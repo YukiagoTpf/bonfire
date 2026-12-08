@@ -278,8 +278,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	}
 	for _, skey := range h.sessionsOfLocked(m + "/") {
 		s := h.sessions[skey]
-		if st := h.stateLocked(s.sum); st != s.sum.State {
-			s.sum.State = st
+		if h.refreshSessionEnvironmentLocked(s) {
 			changed = append(changed, s.sum)
 		}
 	}
@@ -393,8 +392,7 @@ func (h *Hub) daemonGone(d *daemonConn) {
 	for _, skey := range h.sessionsOfLocked(m + "/") {
 		s := h.sessions[skey]
 		h.clearLiveLocked(s)
-		if st := h.stateLocked(s.sum); st != s.sum.State {
-			s.sum.State = st
+		if h.refreshSessionEnvironmentLocked(s) {
 			changed = append(changed, s.sum)
 		}
 	}
@@ -410,15 +408,17 @@ func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {
 	m := d.dev.ID
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if d.conn != nil && h.daemons[m] != d {
+		return
+	}
 	e, moved := h.putEnvLocked(m, info)
 	changed := []proto.Message{e}
 	if moved {
 		changed = append(changed, h.reindexProjectsLocked(m)...)
 	}
-	for _, skey := range h.sessionsOfLocked(m + "/" + info.EnvId + "/") {
+	for _, skey := range h.sessionsOfLocked(m + "/") {
 		s := h.sessions[skey]
-		if st := h.stateLocked(s.sum); st != s.sum.State {
-			s.sum.State = st
+		if h.refreshSessionEnvironmentLocked(s) {
 			changed = append(changed, s.sum)
 		}
 	}
@@ -433,6 +433,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	m := d.dev.ID
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if d.conn != nil && h.daemons[m] != d {
+		return
+	}
 	var changed []proto.Message
 	var dels []*pb.Deleted
 	present := map[string]bool{}
@@ -461,12 +464,21 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			okey := sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: old})
 			if o, ok := h.sessions[okey]; ok {
 				previous = o
-				delete(h.sessions, okey)
-				dels = append(dels, &pb.Deleted{Kind: kindSession, Key: okey})
+				if moveInProgress(o.sum.HeadlessMove) || o.sum.GetHeadlessMove().GetPhase() == moveSucceeded {
+					o.sum.ContinuedBy = ds.SessionId
+					changed = append(changed, o.sum)
+				} else {
+					delete(h.sessions, okey)
+					dels = append(dels, &pb.Deleted{Kind: kindSession, Key: okey})
+				}
 			}
 		}
 		s := h.sessionLocked(ref)
 		s.teamStarted = time.Time{}
+		s.agentSessionID = ds.AgentSessionId
+		if validID(ds.RenamedFrom) && ds.RenamedFrom != ds.SessionId {
+			s.reportRenamedFrom = ds.RenamedFrom
+		}
 		if d.link == nil {
 			s.teamHint, s.teamParentPane = ds.TeamRole, ds.TeamParentPane
 		}
@@ -485,6 +497,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			renamed := previous.sum
 			// And its place in its team.
 			changed = append(changed, h.teamRenamedLocked(renamed, sum)...)
+			changed = append(changed, h.relinkHeadlessMoveLocked(renamed, sum)...)
 			sum.RepoKey, sum.ProjectId = renamed.RepoKey, renamed.ProjectId
 			sum.FireKeeperReplaces, sum.FireKeeperReplacedAgent = renamed.FireKeeperReplaces, renamed.FireKeeperReplacedAgent
 			sum.Trouble, s.trouble = renamed.Trouble, previous.trouble
@@ -523,6 +536,12 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			// A remote hub's word on what a daemon tells otherwise (hub
 			// links, docs/protocol.md §11.7).
 			sum.Model, sum.Effort, sum.PermissionMode, sum.Efforts = m.Model, m.Effort, m.PermissionMode, m.Efforts
+			if m.SandboxMode != "" {
+				sum.SandboxMode = m.SandboxMode
+			}
+			if m.HasCompacting {
+				sum.Compacting = m.Compacting
+			}
 			sum.ContextTokens, sum.ContextWindow, sum.CostUsd = m.ContextTokens, m.ContextWindow, m.CostUsd
 			sum.AccountId = ds.AccountId
 		}
@@ -599,7 +618,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			}
 		}
 		// Gone for good: settle the task before dropping the row and stream.
-		if forget[skey] {
+		keepMove := moveInProgress(s.sum.HeadlessMove) || s.sum.GetHeadlessMove().GetPhase() == moveSucceeded
+		if forget[skey] && !keepMove {
 			if err := h.finishTaskLocked(s.sum); err != nil {
 				h.log.Error("settling forgotten session's task failed", "err", err)
 				continue
@@ -613,7 +633,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		// An ended session without a single item (e.g. one that never got
 		// past its first dialog) has nothing to show. A team member's place
 		// in its team does. Leave cold, already-ended streams on disk.
-		if s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil &&
+		if !keepMove && s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil &&
 			(prevStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.loaded) && h.emptyLocked(skey, s) {
 			delete(h.sessions, skey)
 			dels = append(dels, &pb.Deleted{Kind: kindSession, Key: skey})
@@ -658,6 +678,11 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	var writeBatch func(*sql.Tx) error
 	if d.link == nil {
 		changed = append(changed, h.teamHintsLocked(present, at)...)
+		for _, key := range keys {
+			if s := h.sessions[key]; s != nil && h.refreshHeadlessOfferLocked(s) {
+				changed = append(changed, s.sum)
+			}
+		}
 		for _, ds := range r.Sessions {
 			if s := h.sessions[envKey+"/"+ds.SessionId]; s != nil && h.reportStallLocked(s, ds, at) {
 				changed = append(changed, s.sum)
@@ -674,6 +699,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	}
 	h.reconcileFireKeeperSwapLocked()
 	if d.link == nil {
+		h.reconcileHeadlessMovesLocked(m, r.EnvId)
 		for _, key := range keys {
 			if s := h.sessions[key]; s != nil {
 				h.taskAfterReportLocked(s.sum)

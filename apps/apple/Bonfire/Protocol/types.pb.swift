@@ -194,6 +194,123 @@ public nonisolated enum Bonfire_V1_SessionState: SwiftProtobuf.Enum, Swift.CaseI
 
 }
 
+/// How a move to the headless runtime goes on (HeadlessMove.phase).
+public nonisolated enum Bonfire_V1_HeadlessMovePhase: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// Checking the runtime can take it, then waiting for the running turn
+  /// to end (or interrupting it, MoveToHeadless.interrupt). "等这一轮结束".
+  case waiting // = 1
+
+  /// The handoff method only: the old agent writes handoff.md. "写交接".
+  case handoff // = 2
+
+  /// Ending the terminal session and waiting until it is gone. "结束旧的".
+  case ending // = 3
+
+  /// Starting the headless session. "启动新的".
+  case starting // = 4
+  case succeeded // = 5
+
+  /// Stopped; problem says why, old_running whether the old one still runs.
+  case failed // = 6
+
+  /// The start was sent and its answer lost: the hub matches the runtime's
+  /// reports and never sends a second start.
+  case unknown // = 7
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .waiting
+    case 2: self = .handoff
+    case 3: self = .ending
+    case 4: self = .starting
+    case 5: self = .succeeded
+    case 6: self = .failed
+    case 7: self = .unknown
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .waiting: return 1
+    case .handoff: return 2
+    case .ending: return 3
+    case .starting: return 4
+    case .succeeded: return 5
+    case .failed: return 6
+    case .unknown: return 7
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_HeadlessMovePhase] = [
+    .unspecified,
+    .waiting,
+    .handoff,
+    .ending,
+    .starting,
+    .succeeded,
+    .failed,
+    .unknown,
+  ]
+
+}
+
+public nonisolated enum Bonfire_V1_HeadlessMoveMethod: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// The runtime resumes the same conversation (Claude session, Codex
+  /// thread): the full context stays.
+  case resume // = 1
+
+  /// The old agent writes handoff.md; a new conversation starts in the same
+  /// folder and reads it first.
+  case handoff // = 2
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .resume
+    case 2: self = .handoff
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .resume: return 1
+    case .handoff: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_HeadlessMoveMethod] = [
+    .unspecified,
+    .resume,
+    .handoff,
+  ]
+
+}
+
 public nonisolated enum Bonfire_V1_SessionTroubleKind: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -2321,10 +2438,131 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   /// Clears the value of `trouble`. Subsequent reads from it will return its default value.
   public mutating func clearTrouble() {_uniqueStorage()._trouble = nil}
 
+  /// Moving this terminal (herdr) session to the headless runtime, or where
+  /// it came from (docs/protocol.md §5.11). Set by the hub; unset: nothing
+  /// to offer or show. Old apps ignore it.
+  public var headlessMove: Bonfire_V1_HeadlessMove {
+    get {_storage._headlessMove ?? Bonfire_V1_HeadlessMove()}
+    set {_uniqueStorage()._headlessMove = newValue}
+  }
+  /// Returns true if `headlessMove` has been explicitly set.
+  public var hasHeadlessMove: Bool {_storage._headlessMove != nil}
+  /// Clears the value of `headlessMove`. Subsequent reads from it will return its default value.
+  public mutating func clearHeadlessMove() {_uniqueStorage()._headlessMove = nil}
+
   public var rev: UInt64 {
     get {_storage._rev}
     set {_uniqueStorage()._rev = newValue}
   }
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// SessionSummary.headless_move (docs/protocol.md §5.11). On a terminal
+/// session: the offer and the progress of its move. On the headless
+/// session that took over: moved_from.
+public nonisolated struct Bonfire_V1_HeadlessMove: @unchecked Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The runtime environment this running terminal session can move to
+  /// now; empty: no offer (not hosted by herdr, no runtime environment that
+  /// supports headless_move on its machine and filesystem, a Fire Keeper, a
+  /// hub link, not running, or a move under way). The hub keeps it current.
+  public var targetEnvID: String {
+    get {_storage._targetEnvID}
+    set {_uniqueStorage()._targetEnvID = newValue}
+  }
+
+  /// The method the hub expects to use: RESUME when the agent can resume
+  /// in the runtime (Claude, Codex) and the session has a native id, else
+  /// HANDOFF. The check before ending may still fall back to HANDOFF.
+  public var offerMethod: Bonfire_V1_HeadlessMoveMethod {
+    get {_storage._offerMethod}
+    set {_uniqueStorage()._offerMethod = newValue}
+  }
+
+  /// Unspecified: no move asked for, or one was cancelled.
+  public var phase: Bonfire_V1_HeadlessMovePhase {
+    get {_storage._phase}
+    set {_uniqueStorage()._phase = newValue}
+  }
+
+  /// The method chosen once the runtime was checked.
+  public var method: Bonfire_V1_HeadlessMoveMethod {
+    get {_storage._method}
+    set {_uniqueStorage()._method = newValue}
+  }
+
+  /// The request asked to interrupt a running turn instead of waiting.
+  public var interrupt: Bool {
+    get {_storage._interrupt}
+    set {_uniqueStorage()._interrupt = newValue}
+  }
+
+  /// FAILED and UNKNOWN: why, as a word the apps translate:
+  /// "cancelled", "old_busy" (the turn ran past 5 minutes), "target_unavailable",
+  /// "handoff_failed", "end_failed", "end_unconfirmed", "start_failed",
+  /// "start_unknown", "hub_restarted", "old_changed".
+  public var problem: String {
+    get {_storage._problem}
+    set {_uniqueStorage()._problem = newValue}
+  }
+
+  /// The machine's own words for the problem, if any (shown under it).
+  public var detail: String {
+    get {_storage._detail}
+    set {_uniqueStorage()._detail = newValue}
+  }
+
+  /// FAILED: the terminal session still runs (never ended, or started
+  /// again in the terminal after the headless start failed).
+  public var oldRunning: Bool {
+    get {_storage._oldRunning}
+    set {_uniqueStorage()._oldRunning = newValue}
+  }
+
+  /// SUCCEEDED: the headless session that took over. Apps show
+  /// "已切到无头 ›" on the old session and open this one.
+  public var replacement: Bonfire_V1_SessionRef {
+    get {_storage._replacement ?? Bonfire_V1_SessionRef()}
+    set {_uniqueStorage()._replacement = newValue}
+  }
+  /// Returns true if `replacement` has been explicitly set.
+  public var hasReplacement: Bool {_storage._replacement != nil}
+  /// Clears the value of `replacement`. Subsequent reads from it will return its default value.
+  public mutating func clearReplacement() {_uniqueStorage()._replacement = nil}
+
+  /// HANDOFF method: the old agent did not confirm handoff.md.
+  public var handoffUnconfirmed: Bool {
+    get {_storage._handoffUnconfirmed}
+    set {_uniqueStorage()._handoffUnconfirmed = newValue}
+  }
+
+  public var startedAtMs: Int64 {
+    get {_storage._startedAtMs}
+    set {_uniqueStorage()._startedAtMs = newValue}
+  }
+
+  public var updatedAtMs: Int64 {
+    get {_storage._updatedAtMs}
+    set {_uniqueStorage()._updatedAtMs = newValue}
+  }
+
+  /// On the headless session: the terminal session it took over from.
+  public var movedFrom: Bonfire_V1_SessionRef {
+    get {_storage._movedFrom ?? Bonfire_V1_SessionRef()}
+    set {_uniqueStorage()._movedFrom = newValue}
+  }
+  /// Returns true if `movedFrom` has been explicitly set.
+  public var hasMovedFrom: Bool {_storage._movedFrom != nil}
+  /// Clears the value of `movedFrom`. Subsequent reads from it will return its default value.
+  public mutating func clearMovedFrom() {_uniqueStorage()._movedFrom = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -4072,6 +4310,14 @@ nonisolated extension Bonfire_V1_SessionState: SwiftProtobuf._ProtoNameProviding
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SESSION_STATE_UNSPECIFIED\0\u{1}SESSION_STATE_NEEDS_YOU\0\u{1}SESSION_STATE_WORKING\0\u{1}SESSION_STATE_UNREAD\0\u{1}SESSION_STATE_IDLE\0\u{1}SESSION_STATE_OFFLINE\0\u{1}SESSION_STATE_UNKNOWN\0")
 }
 
+nonisolated extension Bonfire_V1_HeadlessMovePhase: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HEADLESS_MOVE_PHASE_UNSPECIFIED\0\u{1}HEADLESS_MOVE_PHASE_WAITING\0\u{1}HEADLESS_MOVE_PHASE_HANDOFF\0\u{1}HEADLESS_MOVE_PHASE_ENDING\0\u{1}HEADLESS_MOVE_PHASE_STARTING\0\u{1}HEADLESS_MOVE_PHASE_SUCCEEDED\0\u{1}HEADLESS_MOVE_PHASE_FAILED\0\u{1}HEADLESS_MOVE_PHASE_UNKNOWN\0")
+}
+
+nonisolated extension Bonfire_V1_HeadlessMoveMethod: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HEADLESS_MOVE_METHOD_UNSPECIFIED\0\u{1}HEADLESS_MOVE_METHOD_RESUME\0\u{1}HEADLESS_MOVE_METHOD_HANDOFF\0")
+}
+
 nonisolated extension Bonfire_V1_SessionTroubleKind: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SESSION_TROUBLE_KIND_UNSPECIFIED\0\u{1}SESSION_TROUBLE_KIND_STALLED\0\u{1}SESSION_TROUBLE_KIND_INTERRUPTED\0")
 }
@@ -5225,7 +5471,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0\u{3}busy_default\0\u{1}sleeping\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}status_uncertain\0\u{3}repo_key\0\u{3}project_id\0\u{1}handoffs\0\u{3}fire_keeper_replaces\0\u{3}fire_keeper_replaced_agent\0\u{1}trouble\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0\u{3}busy_default\0\u{1}sleeping\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}status_uncertain\0\u{3}repo_key\0\u{3}project_id\0\u{1}handoffs\0\u{3}fire_keeper_replaces\0\u{3}fire_keeper_replaced_agent\0\u{1}trouble\0\u{3}headless_move\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -5302,6 +5548,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _fireKeeperReplaces: Bonfire_V1_SessionRef? = nil
     var _fireKeeperReplacedAgent: String = String()
     var _trouble: Bonfire_V1_SessionTrouble? = nil
+    var _headlessMove: Bonfire_V1_HeadlessMove? = nil
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -5387,6 +5634,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _fireKeeperReplaces = source._fireKeeperReplaces
       _fireKeeperReplacedAgent = source._fireKeeperReplacedAgent
       _trouble = source._trouble
+      _headlessMove = source._headlessMove
       _rev = source._rev
     }
   }
@@ -5481,6 +5729,7 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 80: try { try decoder.decodeSingularMessageField(value: &_storage._fireKeeperReplaces) }()
         case 81: try { try decoder.decodeSingularStringField(value: &_storage._fireKeeperReplacedAgent) }()
         case 82: try { try decoder.decodeSingularMessageField(value: &_storage._trouble) }()
+        case 83: try { try decoder.decodeSingularMessageField(value: &_storage._headlessMove) }()
         default: break
         }
       }
@@ -5718,6 +5967,9 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       try { if let v = _storage._trouble {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 82)
       } }()
+      try { if let v = _storage._headlessMove {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 83)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -5801,7 +6053,162 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._fireKeeperReplaces != rhs_storage._fireKeeperReplaces {return false}
         if _storage._fireKeeperReplacedAgent != rhs_storage._fireKeeperReplacedAgent {return false}
         if _storage._trouble != rhs_storage._trouble {return false}
+        if _storage._headlessMove != rhs_storage._headlessMove {return false}
         if _storage._rev != rhs_storage._rev {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_HeadlessMove: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HeadlessMove"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}target_env_id\0\u{3}offer_method\0\u{1}phase\0\u{1}method\0\u{1}interrupt\0\u{1}problem\0\u{1}detail\0\u{3}old_running\0\u{1}replacement\0\u{3}handoff_unconfirmed\0\u{3}started_at_ms\0\u{3}updated_at_ms\0\u{3}moved_from\0")
+
+  fileprivate class _StorageClass {
+    var _targetEnvID: String = String()
+    var _offerMethod: Bonfire_V1_HeadlessMoveMethod = .unspecified
+    var _phase: Bonfire_V1_HeadlessMovePhase = .unspecified
+    var _method: Bonfire_V1_HeadlessMoveMethod = .unspecified
+    var _interrupt: Bool = false
+    var _problem: String = String()
+    var _detail: String = String()
+    var _oldRunning: Bool = false
+    var _replacement: Bonfire_V1_SessionRef? = nil
+    var _handoffUnconfirmed: Bool = false
+    var _startedAtMs: Int64 = 0
+    var _updatedAtMs: Int64 = 0
+    var _movedFrom: Bonfire_V1_SessionRef? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _targetEnvID = source._targetEnvID
+      _offerMethod = source._offerMethod
+      _phase = source._phase
+      _method = source._method
+      _interrupt = source._interrupt
+      _problem = source._problem
+      _detail = source._detail
+      _oldRunning = source._oldRunning
+      _replacement = source._replacement
+      _handoffUnconfirmed = source._handoffUnconfirmed
+      _startedAtMs = source._startedAtMs
+      _updatedAtMs = source._updatedAtMs
+      _movedFrom = source._movedFrom
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._targetEnvID) }()
+        case 2: try { try decoder.decodeSingularEnumField(value: &_storage._offerMethod) }()
+        case 3: try { try decoder.decodeSingularEnumField(value: &_storage._phase) }()
+        case 4: try { try decoder.decodeSingularEnumField(value: &_storage._method) }()
+        case 5: try { try decoder.decodeSingularBoolField(value: &_storage._interrupt) }()
+        case 6: try { try decoder.decodeSingularStringField(value: &_storage._problem) }()
+        case 7: try { try decoder.decodeSingularStringField(value: &_storage._detail) }()
+        case 8: try { try decoder.decodeSingularBoolField(value: &_storage._oldRunning) }()
+        case 9: try { try decoder.decodeSingularMessageField(value: &_storage._replacement) }()
+        case 10: try { try decoder.decodeSingularBoolField(value: &_storage._handoffUnconfirmed) }()
+        case 11: try { try decoder.decodeSingularInt64Field(value: &_storage._startedAtMs) }()
+        case 12: try { try decoder.decodeSingularInt64Field(value: &_storage._updatedAtMs) }()
+        case 13: try { try decoder.decodeSingularMessageField(value: &_storage._movedFrom) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if !_storage._targetEnvID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._targetEnvID, fieldNumber: 1)
+      }
+      if _storage._offerMethod != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._offerMethod, fieldNumber: 2)
+      }
+      if _storage._phase != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._phase, fieldNumber: 3)
+      }
+      if _storage._method != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._method, fieldNumber: 4)
+      }
+      if _storage._interrupt != false {
+        try visitor.visitSingularBoolField(value: _storage._interrupt, fieldNumber: 5)
+      }
+      if !_storage._problem.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._problem, fieldNumber: 6)
+      }
+      if !_storage._detail.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._detail, fieldNumber: 7)
+      }
+      if _storage._oldRunning != false {
+        try visitor.visitSingularBoolField(value: _storage._oldRunning, fieldNumber: 8)
+      }
+      try { if let v = _storage._replacement {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+      } }()
+      if _storage._handoffUnconfirmed != false {
+        try visitor.visitSingularBoolField(value: _storage._handoffUnconfirmed, fieldNumber: 10)
+      }
+      if _storage._startedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._startedAtMs, fieldNumber: 11)
+      }
+      if _storage._updatedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._updatedAtMs, fieldNumber: 12)
+      }
+      try { if let v = _storage._movedFrom {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
+      } }()
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_HeadlessMove, rhs: Bonfire_V1_HeadlessMove) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._targetEnvID != rhs_storage._targetEnvID {return false}
+        if _storage._offerMethod != rhs_storage._offerMethod {return false}
+        if _storage._phase != rhs_storage._phase {return false}
+        if _storage._method != rhs_storage._method {return false}
+        if _storage._interrupt != rhs_storage._interrupt {return false}
+        if _storage._problem != rhs_storage._problem {return false}
+        if _storage._detail != rhs_storage._detail {return false}
+        if _storage._oldRunning != rhs_storage._oldRunning {return false}
+        if _storage._replacement != rhs_storage._replacement {return false}
+        if _storage._handoffUnconfirmed != rhs_storage._handoffUnconfirmed {return false}
+        if _storage._startedAtMs != rhs_storage._startedAtMs {return false}
+        if _storage._updatedAtMs != rhs_storage._updatedAtMs {return false}
+        if _storage._movedFrom != rhs_storage._movedFrom {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -115,7 +115,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const activeSession = view.kind === "session" ? sessionById(hub, view.id) : undefined;
   const activeSmith =
     view.kind === "project" && activeRepo
-      ? (view.smithId ? activeRepo.smiths?.find((s) => s.id === view.smithId) : undefined) ??
+      ? (view.smithId ? (activeRepo.smiths?.find((s) => s.id === view.smithId) ?? sessionById(hub, view.smithId)) : undefined) ??
         activeRepo.smith ??
         activeRepo.lastSmith
       : undefined;
@@ -404,7 +404,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
                 />
               }
               onOpenSession={openSession}
+              onReplaceSession={(id) => setView({ kind: "board", id: view.id, sessionId: id })}
               onOpenProject={openProjectPage}
+              defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
               showConnection={false}
             />
           </aside>
@@ -421,8 +423,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         inspector={inspector}
         onInspector={() => setInspector((v) => !v)}
         onOpen={openSession}
+        onReplaceSession={openSession}
         onOpenProject={openProjectPage}
         defaultContextOpen={initial?.contextOpen}
+        defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
         composerStopping={initial?.composerStopping}
       />
     );
@@ -441,9 +445,11 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         }}
         onWorkerFocus={setWorkerFocused}
         onOpen={openSession}
+        onReplaceSession={openSession}
         onOpenSmith={openSmithProject}
         onOpenProject={openProjectPage}
         defaultContextOpen={initial?.contextOpen}
+        defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
         composerStopping={initial?.composerStopping}
       />
     );

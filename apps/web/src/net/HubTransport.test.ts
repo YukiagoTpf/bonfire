@@ -1646,4 +1646,66 @@ describe("HubTransport", () => {
 
     t.stop();
   });
+
+  it("negotiates headless_move capability and sends MoveToHeadless with interrupt, cancel, and hub errors", async () => {
+    expect(CAPABILITIES).toContain("headless_move");
+
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["runtime", "ledger", "headless_move"] });
+    await flush();
+    sock.okAll("subscribe");
+    await flush();
+
+    expect(t.getSnapshot().hub.caps.headlessMove).toBe(true);
+    const clientHello = sock.requests("clientHello").at(-1);
+    if (clientHello?.body.case !== "clientHello") throw new Error("expected clientHello");
+    expect(clientHello.body.value.capabilities).toContain("headless_move");
+
+    const startCall = t.moveToHeadless(KEY);
+    await flush();
+    const startReq = sock.requests("moveToHeadless").at(-1)!;
+    if (startReq.body.case !== "moveToHeadless") throw new Error("expected moveToHeadless");
+    expect(startReq.body.value).toMatchObject({
+      session: { machineId: "m1", envId: "native", sessionId: "claude:a" },
+      interrupt: false,
+      cancel: false,
+    });
+    sock.reply(startReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await startCall;
+
+    const interruptCall = t.moveToHeadless(KEY, { interrupt: true });
+    await flush();
+    const interruptReq = sock.requests("moveToHeadless").at(-1)!;
+    if (interruptReq.body.case !== "moveToHeadless") throw new Error("expected moveToHeadless");
+    expect(interruptReq.body.value).toMatchObject({ interrupt: true, cancel: false });
+    sock.reply(interruptReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await interruptCall;
+
+    const cancelCall = t.moveToHeadless(KEY, { cancel: true });
+    await flush();
+    const cancelReq = sock.requests("moveToHeadless").at(-1)!;
+    if (cancelReq.body.case !== "moveToHeadless") throw new Error("expected moveToHeadless");
+    expect(cancelReq.body.value).toMatchObject({ interrupt: false, cancel: true });
+    sock.reply(cancelReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await cancelCall;
+
+    // Hub error message is preserved for the notice slot.
+    const errCall = t.moveToHeadless(KEY, { cancel: true });
+    await flush();
+    const errReq = sock.requests("moveToHeadless").at(-1)!;
+    sock.replyError(errReq.id, "conflict", "已经开始结束旧会话，不能取消");
+    await expect(errCall).rejects.toThrowError("已经开始结束旧会话，不能取消");
+
+    // In-flight drop yields MaybeDoneError and does not auto-retry on reconnect.
+    const dropCall = t.moveToHeadless(KEY);
+    await flush();
+    sock.serverClose(1006);
+    await expect(dropCall).rejects.toBeInstanceOf(MaybeDoneError);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await online(last());
+    expect(last().requests("moveToHeadless")).toHaveLength(0);
+
+    t.stop();
+  });
 });

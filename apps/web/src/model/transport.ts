@@ -100,6 +100,11 @@ export interface SendOptions {
   retryOf?: string;
 }
 
+export interface MoveToHeadlessOptions {
+  interrupt?: boolean;
+  cancel?: boolean;
+}
+
 /**
  * The connection to a Firelink, as the screens see it. The real one
  * (src/net/HubTransport.ts) speaks the protocol over a WebSocket; FakeTransport (src/dev/) plays
@@ -168,6 +173,8 @@ export interface Transport {
   nudgeSession(sessionId: string): Promise<void>;
   /** Dismisses a session's trouble, optionally settling an interrupted Leader task (ResolveTrouble). */
   resolveTrouble(sessionId: string, taskState?: "done" | "failed"): Promise<void>;
+  /** Moves a running terminal session to the headless runtime (MoveToHeadless, protocol §5.11). */
+  moveToHeadless(sessionId: string, options?: MoveToHeadlessOptions): Promise<void>;
   markSeen(sessionId: string): void;
   /**
    * Tells a project's Keeper; the hub starts one when the project has none (docs/protocol.md §5.7).

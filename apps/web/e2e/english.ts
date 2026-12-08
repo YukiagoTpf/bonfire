@@ -105,6 +105,9 @@ export const ALLOWED_WORDS = new Set(
     "log",
     // Path example in AddProjectSheet placeholder (~/code/app).
     "app",
+    // Headless move confirm sheet copy (handoff.md).
+    "handoff",
+    "md",
     // What agents and users wrote in the gallery's own samples
     // (src/dev/gallery/), which are not in the fixtures.
     "bun",

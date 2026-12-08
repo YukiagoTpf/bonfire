@@ -106,6 +106,28 @@ export interface TroubleView {
   batchSize?: number;
 }
 
+export type HeadlessMoveMethod = "resume" | "handoff";
+export type HeadlessMovePhase = "waiting" | "handoff" | "ending" | "starting" | "succeeded" | "failed" | "unknown";
+
+/** Moving a running terminal (herdr) session to the headless runtime (proto HeadlessMove, §5.11). */
+export interface HeadlessMoveView {
+  targetEnvId?: string;
+  offerMethod?: HeadlessMoveMethod;
+  phase?: HeadlessMovePhase;
+  method?: HeadlessMoveMethod;
+  interrupt?: boolean;
+  problem?: string;
+  detail?: string;
+  oldRunning?: boolean;
+  /** Session key ("machine/env/session") of the headless replacement once SUCCEEDED. */
+  replacement?: string;
+  handoffUnconfirmed?: boolean;
+  startedAtMs?: number;
+  updatedAtMs?: number;
+  /** Session key ("machine/env/session") of the old terminal session on the new headless session. */
+  movedFrom?: string;
+}
+
 export interface SessionView {
   /** "<agent>:<the agent's own id>". */
   id: string;
@@ -171,9 +193,13 @@ export interface SessionView {
   muted?: boolean;
   archived?: boolean;
   working?: boolean;
+  /** Host reported WORKING or BLOCKED (proto HostStatus). */
+  hostBusy?: boolean;
   compacting?: boolean;
   /** Non-progress stall or crash interruption tracked by the hub (proto SessionSummary.trouble). */
   trouble?: TroubleView;
+  /** Offer, progress, or link for moving a terminal session to the headless runtime (proto SessionSummary.headless_move). */
+  headlessMove?: HeadlessMoveView;
   /** A leader's workers (proto TeamCounts). */
   workers?: { total: number; working: number; waiting: number; failed: number };
   /** The agent's to-do list as it last wrote it, in its order (proto SessionSummary.todos). */
@@ -423,6 +449,7 @@ export interface HubCapabilities {
   titles?: boolean;
   briefs?: boolean;
   trouble?: boolean;
+  headlessMove?: boolean;
 }
 
 export type InviteTarget = "device" | "machine";

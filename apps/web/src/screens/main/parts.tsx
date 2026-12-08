@@ -143,6 +143,8 @@ export interface Place {
   plugins?: PluginsInitial | true;
   /** Preview helper: open the composer context popover initially. */
   contextOpen?: boolean;
+  /** Preview helper: open the 「切到无头」 confirm sheet initially. */
+  headlessMoveSheet?: boolean;
   /** Preview helper: lock the composer stop button in busy stopping state. */
   composerStopping?: boolean;
 }

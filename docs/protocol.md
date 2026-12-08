@@ -92,7 +92,7 @@ message Error {
 | 740–749 | 实时活动登记：现在只有 `RegisterLiveActivity` 740 |
 | 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
 | 780–799 | agent 的动作：现在只有停掉后台任务 `StopBackgroundTask` 780 |
-| 800–849 | 无界面运行时（能力 `runtime`）：`ForkSession` 800（应答 `SessionSummary` 241）、`ListImportableSessions` 802、`ImportableSessionList` 803、`SideQuestion` 804、`SideQuestionReply` 805、`ReleaseSession` 806（应答 `Ok` 110） |
+| 800–849 | 无界面运行时（能力 `runtime`）：`ForkSession` 800（应答 `SessionSummary` 241）、`ListImportableSessions` 802、`ImportableSessionList` 803、`SideQuestion` 804、`SideQuestionReply` 805、`ReleaseSession` 806（应答 `Ok` 110）；`MoveToHeadless` 807 只在客户端和 hub 之间（能力 `headless_move`，第 5.11 节） |
 | 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节）。目录请求为 `BrowseFolders` 869、`FolderList` 870、`AddProject` 871、`CheckFolder` 872、`FolderCheck` 873，移除项目 `RemoveProject` 874 |
 | 900–949 | 预留：信箱与队伍 v2 |
 | 950–969 | 机器插件管理（第 11.13 节）。单独分段，因为它同时走客户端和机器连接，且与环境自己的 400 段请求分开协商 |
@@ -141,6 +141,7 @@ message Error {
 | `folders` | herdr 和运行时环境，含在线 WSL | 此环境接受 `BrowseFolders`、`CheckFolder`。插件环境省略此项 |
 | `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
 | `fire_keeper_swap` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`）、daemon（运行时的 `EnvInfo.caps`） | 更换 Fire Keeper 的启动配置和查看进度（第 5.9 节） |
+| `headless_move` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`）、daemon（运行时的 `EnvInfo.caps`） | 把终端会话切到无头运行时：`MoveToHeadless` 和 `SessionSummary.headless_move`（第 5.11 节） |
 | `plugins` | daemon（`DaemonHello`）、hub（`DaemonWelcome`；`Welcome` 仅对报了此项的 owner 回）、网页、桌面、iOS、命令行（`ClientHello`） | 机器插件目录、管理请求和审计（第 11.13 节） |
 | `hub_plugins` | daemon（`DaemonHello`）、hub（`DaemonWelcome`；`Welcome` 仅在开了插件宿主且 owner 客户端报了此项时回）、网页、桌面、iOS、命令行（`ClientHello`） | Firelink 插件目标、agent 工具和 owner 审批（第 11.14 节） |
 | `spaces` | hub（`Welcome`）、iOS、Android、桌面（`ClientHello`） | 空间中转：`FleetUpdate.spaces`（`LinkedSpace`）、链路事件 `LinkAttention`（第 11.7 节，`spaces.md`） |
@@ -858,6 +859,47 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 Keeper 每次卡住最多自动打断一次。手动和自动打断都要等会话可以接收输入才发「继续」。正在等答卡片时保留输入框。如果 daemon 回 `delivery=unknown`，「继续」可能已经送达，hub 记日志并向客户端回 `Ok`，同一次请求只发一遍（第 8.1 节）。
 
+### 5.11 终端会话切到无头
+
+2026-12-08 加，能力 `headless_move`。1469 起从 Bonfire 开的会话都在运行时环境里跑；更早开的、用户在终端里自己开的还在 herdr 窗格里，靠钩子和读屏。owner 一键把这样的会话换到同一台电脑、同一文件系统的运行时环境，身份不变。
+
+**谁能切**：hub 在会话摘要的 `headless_move.target_env_id` 里写出要去的运行时环境，客户端只在它非空、且 `Welcome` 里有 `headless_move` 时给 owner 显示按钮。条件：
+
+- 会话在跑，宿主是 herdr（`host_kind` 是 `herdr` 或空），所在电脑直接连本 hub（不经串联）；
+- 不是 Fire Keeper（它有自己的换 agent，第 5.9 节），没有 `continued_by`；
+- 同一台电脑、同一文件系统上有在线的运行时环境，`EnvInfo.caps` 列了 `headless_move`；
+- 没有正在进行的切换。
+
+hub 在会话报告、环境更新（同一台电脑的所有环境）和 daemon 断开时重算。`offer_method` 是预计的方法：agent 是 Claude 或 Codex、会话有原生 id 时 `RESUME`，否则 `HANDOFF`。
+
+**请求**：`MoveToHeadless{session, interrupt, cancel}`（807）→ `Ok`。只有 owner，且双方报了 `headless_move`。hub 先把 `phase = WAITING` 记进摘要再回 `Ok`。不满足上面条件回 `invalid`，已在切回 `conflict`。
+
+- `interrupt`：会话在干活时先中断这一轮，不等。等待中再发一次带 `interrupt` 的，立刻中断。
+- `cancel`：还在 `WAITING` 时取消，`phase` 清空；之后的阶段回 `conflict`。
+
+**步骤**（`HeadlessMove.phase`，客户端照着显示进度）：
+
+| 阶段 | hub 做什么 | 失败时（`FAILED`，`problem`） |
+| --- | --- | --- |
+| `WAITING` | 向运行时发 `StartSession{validate_headless_move: true}` 预检（策略、目录、启动配置、选项；带 `resume_agent_session_id` 时还查 agent 自己的记录里有没有这段对话）。预检回 `not_found` 改用 `HANDOFF` 再检一次。然后等这一轮结束：空闲、没有待答卡片、没有排队、不在压缩；`interrupt` 时先发 `Interrupt`。最多等 5 分钟 | 预检失败 `target_unavailable`（`detail` 是电脑的原话）；等超时 `old_busy`；会话自己没了 `old_changed`。旧会话都照旧在跑 |
+| `HANDOFF` | 只有 `HANDOFF`：用 `now_if_idle` 请旧 agent 在工作目录写 `handoff.md`，回「交接写好了」；从对话确认这一轮结束，最多 5 分钟 | `handoff_failed`，旧会话照旧在跑 |
+| `ENDING` | 发 `EndSession{close_pane: true}`（不强制：agent 自己退出，记录写完），等会话报 `not_running`，最多 30 秒 | `end_failed`、`end_unconfirmed`；`old_running` 说旧的还在不在 |
+| `STARTING` | 确认旧的停了才向运行时发 `StartSession`：同目录，同 agent（`launcher` 是原来的名字，那边没有时按 `agent` 取第一个），同模型、强度、权限模式，队伍角色和任务名。`RESUME` 带 `resume_agent_session_id`；`HANDOFF` 带第一句话：先读 `handoff.md` | 明确失败：hub 用原来的启动配置在原来的 herdr 环境里恢复旧对话，成功则 `old_running`；`start_failed`，`detail` 是原话。应答丢了：`UNKNOWN`（`start_unknown`），不再发第二次启动 |
+| `SUCCEEDED` | 新会话接过身份（下面），旧会话的 `replacement` 指向它，新会话的 `moved_from` 指向旧的 | |
+
+- 同一段对话不会两边同时跑：先看到旧会话 `not_running`，才发启动。
+- `UNKNOWN` 时 hub 按运行时上报的会话核对：`RESUME` 认同一个原生 id 的会话，`HANDOFF` 认这次切换开始后在同一目录、同一 agent 起来的会话，核对上了改 `SUCCEEDED`。
+- hub 重启：`WAITING`、`HANDOFF`、`ENDING` 改成 `FAILED`（`hub_restarted`），`STARTING` 改成 `UNKNOWN`。
+- 失败后旧会话还在跑，就又有 `target_env_id`，可以再点。
+
+**身份**（`SUCCEEDED` 时 hub 搬过去）：项目（按目录归属，自然相同）；队伍角色、上级（Leader 的 Keeper）、`taken_over`；下级（Keeper 的 Leader、Leader 的 Worker）的上级改成新会话；它在处理的卡片；Leader 的任务；用户起的名字、任务 emoji、静音。旧会话留着，已结束，能看。
+
+**客户端**：
+
+- 会话页正在看旧会话、看到它变成 `SUCCEEDED`：跳到 `replacement`。以后打开旧会话，显示「已切到无头 ›」，点了打开新会话。
+- 进度：`WAITING` 等这一轮结束；`HANDOFF` 写交接；`ENDING` 结束旧的；`STARTING` 启动新的；`SUCCEEDED` 完成；`FAILED` 没切成和原因；`UNKNOWN` 结果不明。
+- 老客户端不认 `headless_move`，看到的是旧会话结束、新会话出现。
+
 ## 6. `session/<id>`：轮次和条目
 
 ### 6.1 三种数据
@@ -1510,6 +1552,7 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 | 802 / 803 | `ListImportableSessions{machine_id, env_id, agent, cwd, limit}` | `ImportableSessionList{sessions[]}` | 列出电脑上 agent 原生存储里已有会话供导入（每项 `ImportableSession{agent, native_id, title, cwd, updated_at_ms, model}`） |
 | 804 / 805 | `SideQuestion{session, question, history[]}` | `SideQuestionReply{answer, synthetic}` | 旁路提问（如 `/btw`，仅 `AgentCaps.side_question` 为真时开放），不污染主对话 |
 | 806 | `ReleaseSession{session}` | `Ok`（110） | 显式释放空闲会话的底层进程（保持 `IDLE` 且 `sleeping: true`，需 `AgentCaps.idle_release` 为真），方便在终端接手不撞锁 |
+| 807 | `MoveToHeadless{session, interrupt, cancel}` | `Ok`（110） | 客户端到 hub，把终端会话切到无头运行时（能力 `headless_move`，第 5.11 节） |
 
 ## 9. 终端
 
@@ -2043,6 +2086,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 | `board` | `MoveCard`（看板，见下面） |
 | `ledger` | `StartSession` 带 `SESSION_ROLE_FIRE_KEEPER` 时可以不给 `cwd`，daemon 用它的 Fire Keeper 记忆目录（`ledger.md` 第 6 节）。只有运行时环境报 |
 | `fire_keeper_swap` | 运行时支持 Fire Keeper 换 agent 的启动预检和交接（第 5.9 节） |
+| `headless_move` | 运行时接受 `StartSession.validate_headless_move` 预检和 `StartSession.agent`，终端会话能切过来（第 5.11 节） |
 
 - 回答卡片不在里面：有卡片就能答。
 - `host_kind` 是 `herdr` 或空（老版本）时不看 `caps`，什么都能做。插件的环境 `caps` 为空表示只能看。

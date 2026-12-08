@@ -769,63 +769,165 @@ public nonisolated struct Bonfire_V1_ItemFullRequest: Sendable {
   fileprivate var _session: Bonfire_V1_SessionRef? = nil
 }
 
-public nonisolated struct Bonfire_V1_StartSession: Sendable {
+public nonisolated struct Bonfire_V1_StartSession: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  public var machineID: String = String()
+  public var machineID: String {
+    get {_storage._machineID}
+    set {_uniqueStorage()._machineID = newValue}
+  }
 
-  public var envID: String = String()
+  public var envID: String {
+    get {_storage._envID}
+    set {_uniqueStorage()._envID = newValue}
+  }
 
-  public var cwd: String = String()
+  public var cwd: String {
+    get {_storage._cwd}
+    set {_uniqueStorage()._cwd = newValue}
+  }
 
   /// Must be one of the launchers configured on that machine.
-  public var launcher: String = String()
+  public var launcher: String {
+    get {_storage._launcher}
+    set {_uniqueStorage()._launcher = newValue}
+  }
 
   /// Optional first message.
-  public var prompt: String = String()
+  public var prompt: String {
+    get {_storage._prompt}
+    set {_uniqueStorage()._prompt = newValue}
+  }
 
   /// herdr workspace label; empty: match by directory or create one.
-  public var workspace: String = String()
+  public var workspace: String {
+    get {_storage._workspace}
+    set {_uniqueStorage()._workspace = newValue}
+  }
 
   /// Resume an existing agent session instead of starting a new one.
-  public var resumeAgentSessionID: String = String()
+  public var resumeAgentSessionID: String {
+    get {_storage._resumeAgentSessionID}
+    set {_uniqueStorage()._resumeAgentSessionID = newValue}
+  }
 
   /// For this session only, as launch arguments (docs/features.md §3.11);
   /// empty: the agent's own setting. model is a label from ListModels;
   /// effort and permission_mode use the agent's names (Codex's
   /// permission_mode is "<approval>:<sandbox>").
-  public var model: String = String()
+  public var model: String {
+    get {_storage._model}
+    set {_uniqueStorage()._model = newValue}
+  }
 
-  public var effort: String = String()
+  public var effort: String {
+    get {_storage._effort}
+    set {_uniqueStorage()._effort = newValue}
+  }
 
-  public var permissionMode: String = String()
+  public var permissionMode: String {
+    get {_storage._permissionMode}
+    set {_uniqueStorage()._permissionMode = newValue}
+  }
 
   /// Files for the first message, uploaded beforehand with POST
   /// /v1/uploads?env=… (docs/protocol.md §3.4); sent with the prompt once
   /// the agent is ready. Only to machines whose LauncherList says
   /// takes_files.
-  public var attachments: [Bonfire_V1_Attachment] = []
+  public var attachments: [Bonfire_V1_Attachment] {
+    get {_storage._attachments}
+    set {_uniqueStorage()._attachments = newValue}
+  }
 
   /// Agent teams (docs/architecture.md §5.8), set by the hub for bonfire
   /// team spawn and AskKeeper: the role, the parent's pane (a worker goes in
   /// a split of it), and the short task name for the tab or pane title.
-  public var role: Bonfire_V1_SessionRole = .unspecified
+  public var role: Bonfire_V1_SessionRole {
+    get {_storage._role}
+    set {_uniqueStorage()._role = newValue}
+  }
 
-  public var parentPaneID: String = String()
+  public var parentPaneID: String {
+    get {_storage._parentPaneID}
+    set {_uniqueStorage()._parentPaneID = newValue}
+  }
 
-  public var taskTitle: String = String()
+  public var taskTitle: String {
+    get {_storage._taskTitle}
+    set {_uniqueStorage()._taskTitle = newValue}
+  }
 
   /// Separate sandbox mode axis for agents that expose one (Codex).
-  public var sandboxMode: String = String()
+  public var sandboxMode: String {
+    get {_storage._sandboxMode}
+    set {_uniqueStorage()._sandboxMode = newValue}
+  }
 
   /// Hub-only preflight for replacing a Fire Keeper. Never launches an agent.
-  public var validateFireKeeperSwap: Bool = false
+  public var validateFireKeeperSwap: Bool {
+    get {_storage._validateFireKeeperSwap}
+    set {_uniqueStorage()._validateFireKeeperSwap = newValue}
+  }
+
+  /// Hub-only preflight for moving a terminal session to the headless
+  /// runtime (docs/protocol.md §5.11), to runtime environments that list
+  /// headless_move. Never launches an agent. Checks policy, folder, launcher
+  /// (or agent) and options as a start would; with resume_agent_session_id
+  /// also that the agent's own store has that conversation in cwd
+  /// (not_found otherwise). Reply: Ok.
+  public var validateHeadlessMove: Bool {
+    get {_storage._validateHeadlessMove}
+    set {_uniqueStorage()._validateHeadlessMove = newValue}
+  }
+
+  /// Set by the hub for a headless move: when launcher is not configured
+  /// here, use the first launcher of this agent ("claude", "codex", ...).
+  public var agent: String {
+    get {_storage._agent}
+    set {_uniqueStorage()._agent = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Client → hub: move a running terminal (herdr) session to the headless
+/// runtime environment of its machine (docs/protocol.md §5.11). Owners
+/// only, after both sides announced headless_move. Reply: Ok once the hub
+/// has recorded the move; progress comes in SessionSummary.headless_move.
+public nonisolated struct Bonfire_V1_MoveToHeadless: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: Bonfire_V1_SessionRef {
+    get {_session ?? Bonfire_V1_SessionRef()}
+    set {_session = newValue}
+  }
+  /// Returns true if `session` has been explicitly set.
+  public var hasSession: Bool {self._session != nil}
+  /// Clears the value of `session`. Subsequent reads from it will return its default value.
+  public mutating func clearSession() {self._session = nil}
+
+  /// The session is at work: interrupt the running turn instead of waiting
+  /// for it to end (up to 5 minutes). Sent again with interrupt while the
+  /// move is still waiting: interrupt now.
+  public var interrupt: Bool = false
+
+  /// Stop a move that is still waiting for the turn to end; later phases
+  /// answer conflict.
+  public var cancel: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _session: Bonfire_V1_SessionRef? = nil
 }
 
 /// Not used: files go up with POST /v1/uploads and are sent as attachments.
@@ -3383,7 +3485,192 @@ nonisolated extension Bonfire_V1_ItemFullRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StartSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0\u{3}validate_headless_move\0\u{1}agent\0")
+
+  fileprivate class _StorageClass {
+    var _machineID: String = String()
+    var _envID: String = String()
+    var _cwd: String = String()
+    var _launcher: String = String()
+    var _prompt: String = String()
+    var _workspace: String = String()
+    var _resumeAgentSessionID: String = String()
+    var _model: String = String()
+    var _effort: String = String()
+    var _permissionMode: String = String()
+    var _attachments: [Bonfire_V1_Attachment] = []
+    var _role: Bonfire_V1_SessionRole = .unspecified
+    var _parentPaneID: String = String()
+    var _taskTitle: String = String()
+    var _sandboxMode: String = String()
+    var _validateFireKeeperSwap: Bool = false
+    var _validateHeadlessMove: Bool = false
+    var _agent: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _machineID = source._machineID
+      _envID = source._envID
+      _cwd = source._cwd
+      _launcher = source._launcher
+      _prompt = source._prompt
+      _workspace = source._workspace
+      _resumeAgentSessionID = source._resumeAgentSessionID
+      _model = source._model
+      _effort = source._effort
+      _permissionMode = source._permissionMode
+      _attachments = source._attachments
+      _role = source._role
+      _parentPaneID = source._parentPaneID
+      _taskTitle = source._taskTitle
+      _sandboxMode = source._sandboxMode
+      _validateFireKeeperSwap = source._validateFireKeeperSwap
+      _validateHeadlessMove = source._validateHeadlessMove
+      _agent = source._agent
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._machineID) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._envID) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._cwd) }()
+        case 4: try { try decoder.decodeSingularStringField(value: &_storage._launcher) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._prompt) }()
+        case 6: try { try decoder.decodeSingularStringField(value: &_storage._workspace) }()
+        case 7: try { try decoder.decodeSingularStringField(value: &_storage._resumeAgentSessionID) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._model) }()
+        case 9: try { try decoder.decodeSingularStringField(value: &_storage._effort) }()
+        case 10: try { try decoder.decodeSingularStringField(value: &_storage._permissionMode) }()
+        case 11: try { try decoder.decodeRepeatedMessageField(value: &_storage._attachments) }()
+        case 12: try { try decoder.decodeSingularEnumField(value: &_storage._role) }()
+        case 13: try { try decoder.decodeSingularStringField(value: &_storage._parentPaneID) }()
+        case 14: try { try decoder.decodeSingularStringField(value: &_storage._taskTitle) }()
+        case 15: try { try decoder.decodeSingularStringField(value: &_storage._sandboxMode) }()
+        case 16: try { try decoder.decodeSingularBoolField(value: &_storage._validateFireKeeperSwap) }()
+        case 17: try { try decoder.decodeSingularBoolField(value: &_storage._validateHeadlessMove) }()
+        case 18: try { try decoder.decodeSingularStringField(value: &_storage._agent) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      if !_storage._machineID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._machineID, fieldNumber: 1)
+      }
+      if !_storage._envID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._envID, fieldNumber: 2)
+      }
+      if !_storage._cwd.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._cwd, fieldNumber: 3)
+      }
+      if !_storage._launcher.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._launcher, fieldNumber: 4)
+      }
+      if !_storage._prompt.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._prompt, fieldNumber: 5)
+      }
+      if !_storage._workspace.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._workspace, fieldNumber: 6)
+      }
+      if !_storage._resumeAgentSessionID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._resumeAgentSessionID, fieldNumber: 7)
+      }
+      if !_storage._model.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._model, fieldNumber: 8)
+      }
+      if !_storage._effort.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._effort, fieldNumber: 9)
+      }
+      if !_storage._permissionMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._permissionMode, fieldNumber: 10)
+      }
+      if !_storage._attachments.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._attachments, fieldNumber: 11)
+      }
+      if _storage._role != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._role, fieldNumber: 12)
+      }
+      if !_storage._parentPaneID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._parentPaneID, fieldNumber: 13)
+      }
+      if !_storage._taskTitle.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._taskTitle, fieldNumber: 14)
+      }
+      if !_storage._sandboxMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._sandboxMode, fieldNumber: 15)
+      }
+      if _storage._validateFireKeeperSwap != false {
+        try visitor.visitSingularBoolField(value: _storage._validateFireKeeperSwap, fieldNumber: 16)
+      }
+      if _storage._validateHeadlessMove != false {
+        try visitor.visitSingularBoolField(value: _storage._validateHeadlessMove, fieldNumber: 17)
+      }
+      if !_storage._agent.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._agent, fieldNumber: 18)
+      }
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_StartSession, rhs: Bonfire_V1_StartSession) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._machineID != rhs_storage._machineID {return false}
+        if _storage._envID != rhs_storage._envID {return false}
+        if _storage._cwd != rhs_storage._cwd {return false}
+        if _storage._launcher != rhs_storage._launcher {return false}
+        if _storage._prompt != rhs_storage._prompt {return false}
+        if _storage._workspace != rhs_storage._workspace {return false}
+        if _storage._resumeAgentSessionID != rhs_storage._resumeAgentSessionID {return false}
+        if _storage._model != rhs_storage._model {return false}
+        if _storage._effort != rhs_storage._effort {return false}
+        if _storage._permissionMode != rhs_storage._permissionMode {return false}
+        if _storage._attachments != rhs_storage._attachments {return false}
+        if _storage._role != rhs_storage._role {return false}
+        if _storage._parentPaneID != rhs_storage._parentPaneID {return false}
+        if _storage._taskTitle != rhs_storage._taskTitle {return false}
+        if _storage._sandboxMode != rhs_storage._sandboxMode {return false}
+        if _storage._validateFireKeeperSwap != rhs_storage._validateFireKeeperSwap {return false}
+        if _storage._validateHeadlessMove != rhs_storage._validateHeadlessMove {return false}
+        if _storage._agent != rhs_storage._agent {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_MoveToHeadless: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".MoveToHeadless"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}interrupt\0\u{1}cancel\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3391,96 +3678,35 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       // allocates stack space for every case branch when no optimizations are
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.envID) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self.cwd) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self.launcher) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.prompt) }()
-      case 6: try { try decoder.decodeSingularStringField(value: &self.workspace) }()
-      case 7: try { try decoder.decodeSingularStringField(value: &self.resumeAgentSessionID) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self.model) }()
-      case 9: try { try decoder.decodeSingularStringField(value: &self.effort) }()
-      case 10: try { try decoder.decodeSingularStringField(value: &self.permissionMode) }()
-      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
-      case 12: try { try decoder.decodeSingularEnumField(value: &self.role) }()
-      case 13: try { try decoder.decodeSingularStringField(value: &self.parentPaneID) }()
-      case 14: try { try decoder.decodeSingularStringField(value: &self.taskTitle) }()
-      case 15: try { try decoder.decodeSingularStringField(value: &self.sandboxMode) }()
-      case 16: try { try decoder.decodeSingularBoolField(value: &self.validateFireKeeperSwap) }()
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.interrupt) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.cancel) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.machineID.isEmpty {
-      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 1)
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._session {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if self.interrupt != false {
+      try visitor.visitSingularBoolField(value: self.interrupt, fieldNumber: 2)
     }
-    if !self.envID.isEmpty {
-      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 2)
-    }
-    if !self.cwd.isEmpty {
-      try visitor.visitSingularStringField(value: self.cwd, fieldNumber: 3)
-    }
-    if !self.launcher.isEmpty {
-      try visitor.visitSingularStringField(value: self.launcher, fieldNumber: 4)
-    }
-    if !self.prompt.isEmpty {
-      try visitor.visitSingularStringField(value: self.prompt, fieldNumber: 5)
-    }
-    if !self.workspace.isEmpty {
-      try visitor.visitSingularStringField(value: self.workspace, fieldNumber: 6)
-    }
-    if !self.resumeAgentSessionID.isEmpty {
-      try visitor.visitSingularStringField(value: self.resumeAgentSessionID, fieldNumber: 7)
-    }
-    if !self.model.isEmpty {
-      try visitor.visitSingularStringField(value: self.model, fieldNumber: 8)
-    }
-    if !self.effort.isEmpty {
-      try visitor.visitSingularStringField(value: self.effort, fieldNumber: 9)
-    }
-    if !self.permissionMode.isEmpty {
-      try visitor.visitSingularStringField(value: self.permissionMode, fieldNumber: 10)
-    }
-    if !self.attachments.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.attachments, fieldNumber: 11)
-    }
-    if self.role != .unspecified {
-      try visitor.visitSingularEnumField(value: self.role, fieldNumber: 12)
-    }
-    if !self.parentPaneID.isEmpty {
-      try visitor.visitSingularStringField(value: self.parentPaneID, fieldNumber: 13)
-    }
-    if !self.taskTitle.isEmpty {
-      try visitor.visitSingularStringField(value: self.taskTitle, fieldNumber: 14)
-    }
-    if !self.sandboxMode.isEmpty {
-      try visitor.visitSingularStringField(value: self.sandboxMode, fieldNumber: 15)
-    }
-    if self.validateFireKeeperSwap != false {
-      try visitor.visitSingularBoolField(value: self.validateFireKeeperSwap, fieldNumber: 16)
+    if self.cancel != false {
+      try visitor.visitSingularBoolField(value: self.cancel, fieldNumber: 3)
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
-  public static func ==(lhs: Bonfire_V1_StartSession, rhs: Bonfire_V1_StartSession) -> Bool {
-    if lhs.machineID != rhs.machineID {return false}
-    if lhs.envID != rhs.envID {return false}
-    if lhs.cwd != rhs.cwd {return false}
-    if lhs.launcher != rhs.launcher {return false}
-    if lhs.prompt != rhs.prompt {return false}
-    if lhs.workspace != rhs.workspace {return false}
-    if lhs.resumeAgentSessionID != rhs.resumeAgentSessionID {return false}
-    if lhs.model != rhs.model {return false}
-    if lhs.effort != rhs.effort {return false}
-    if lhs.permissionMode != rhs.permissionMode {return false}
-    if lhs.attachments != rhs.attachments {return false}
-    if lhs.role != rhs.role {return false}
-    if lhs.parentPaneID != rhs.parentPaneID {return false}
-    if lhs.taskTitle != rhs.taskTitle {return false}
-    if lhs.sandboxMode != rhs.sandboxMode {return false}
-    if lhs.validateFireKeeperSwap != rhs.validateFireKeeperSwap {return false}
+  public static func ==(lhs: Bonfire_V1_MoveToHeadless, rhs: Bonfire_V1_MoveToHeadless) -> Bool {
+    if lhs._session != rhs._session {return false}
+    if lhs.interrupt != rhs.interrupt {return false}
+    if lhs.cancel != rhs.cancel {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

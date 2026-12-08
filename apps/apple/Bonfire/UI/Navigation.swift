@@ -445,6 +445,17 @@ struct SessionPage: View {
         SessionView(hubs: hubs, hub: hub, key: key,
                     openAtAsk: openAtAsk,
                     onOpen: { nav.open(.session(hub: hub.id, key: $0)) },
+                    onReplace: { newKey in
+                        let oldRoute = Route.session(hub: hub.id, key: key)
+                        let newRoute = Route.session(hub: hub.id, key: newKey)
+                        if nav.path.contains(oldRoute) || nav.detail == oldRoute {
+                            nav.replace(oldRoute, with: newRoute)
+                        } else if wide {
+                            nav.detail = newRoute
+                        } else {
+                            nav.open(newRoute)
+                        }
+                    },
                     onDown: { nav.push(.session(hub: hub.id, key: $0)) },
                     onUp: { nav.up(.session(hub: hub.id, key: $0)) },
                     onNewSession: hub.account.role == "owner" ? actions.newSession : nil)

@@ -11,6 +11,8 @@ struct SessionView: View {
     let openAtAsk: Bool
     /// Opens another session of the same hub, by key.
     let onOpen: (String) -> Void
+    /// Replaces this session's route in place (no history entry for the old one).
+    let onReplace: (String) -> Void
     /// Opens a session under this one (a leader's worker, a keeper's
     /// leader): back comes here.
     let onDown: (String) -> Void
@@ -52,6 +54,11 @@ struct SessionView: View {
     @State private var cardShown: String?
     @State private var confirmStopTeam = false
     @State private var confirmEnd = false
+    @State private var headlessMoveSheetOpen = false
+    @State private var headlessMoveInFlight: HeadlessMoveInFlight?
+    @State private var headlessMovePending = false
+    @State private var headlessMoveError: String?
+    @State private var observedHeadlessMovePhase: HeadlessMovePhase?
     /// Incrementing token passed to `Composer` when a non-empty draft arrives from the hub (interrupt-restore / other device).
     @State private var remoteDraftNonce = 0
     /// Draft on computer blocking a bubble retry (`input_draft` with `clearable`).
@@ -72,6 +79,7 @@ struct SessionView: View {
 
     init(hubs: Hubs, hub: Hub, key: String, openAtAsk: Bool = false,
          onOpen: @escaping (String) -> Void = { _ in },
+         onReplace: ((String) -> Void)? = nil,
          onDown: ((String) -> Void)? = nil, onUp: ((String) -> Void)? = nil,
          onNewSession: ((NewSessionSeed) -> Void)? = nil, lead: AnyView? = nil) {
         self.hubs = hubs
@@ -79,6 +87,7 @@ struct SessionView: View {
         self.key = key
         self.openAtAsk = openAtAsk
         self.onOpen = onOpen
+        self.onReplace = onReplace ?? onOpen
         self.onDown = onDown ?? onOpen
         self.onUp = onUp ?? onOpen
         self.onNewSession = onNewSession
@@ -191,6 +200,9 @@ struct SessionView: View {
             // 12 between things, a rule between events (docs/ui-guidelines.md 2.4).
             LazyVStack(alignment: .leading, spacing: 12) {
                 top
+                if let movedFrom = HeadlessMoveRules.movedFromKey(for: summary) {
+                    HeadlessMovedFromLine { onDown(movedFrom) }
+                }
                 if let lead { lead }
                 if let it = item, showsBrief(it) {
                     BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
@@ -386,6 +398,17 @@ struct SessionView: View {
         .environment(\.blobSource, model.blobSource)
         .environment(\.gallery) { [model] in pageImages(model.turns.filter { !$0.abandoned }, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
+        .sheet(isPresented: $headlessMoveSheetOpen) {
+            if let s = summary {
+                HeadlessMoveConfirmSheet(
+                    offerMethod: s.headlessMove.offerMethod,
+                    busy: HeadlessMoveRules.isSessionBusy(s, turns: model.turns),
+                    onSubmit: { interrupt in
+                        await sendHeadlessMove(interrupt: interrupt)
+                    }
+                )
+            }
+        }
         .sheet(isPresented: $childrenSheetOpen) {
             if let cs = childrenSummary {
                 ChildrenSheet(
@@ -423,6 +446,29 @@ struct SessionView: View {
             SessionModel.taken(key)
             model.setWorking(state == .working)
             checkOpenAtAskOnAppear()
+            observedHeadlessMovePhase = summary?.headlessMove.phase
+            #if DEBUG
+            if hub.demo,
+               ProcessInfo.processInfo.environment["BONFIRE_DEMO_HEADLESS_SHEET"] == "1",
+               HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless) {
+                headlessMoveSheetOpen = true
+            }
+            #endif
+        }
+        .onChange(of: summary?.headlessMove) { _, next in
+            headlessMovePending = false
+            if let next, next.phase != .unspecified {
+                headlessMoveError = nil
+            }
+        }
+        .onChange(of: summary?.headlessMove.phase) { _, next in
+            let previous = observedHeadlessMovePhase
+            observedHeadlessMovePhase = next
+            if let rep = HeadlessMoveRules.replacementKey(for: summary),
+               HeadlessMoveRules.shouldAutoJump(from: previous, to: next, replacementKey: rep, currentKey: key) {
+                headlessMoveSheetOpen = false
+                onReplace(rep)
+            }
         }
         .onChange(of: nav?.askToken ?? 0) { _, token in
             guard token != handledAskToken,
@@ -573,9 +619,53 @@ struct SessionView: View {
             if let currentItem = item, currentItem.session.hasParentToldTrouble {
                 parentToldNotice(currentItem)
             }
+            headlessMoveHeaderNotice
             if hub.status.isOffline && !hub.demo { linkNotice }
         }
         .animation(.smooth, value: hub.status.isOffline)
+    }
+
+    private var headlessMoveHeaderNotice: some View {
+        HeadlessMoveHeaderNotice(
+            spec: HeadlessMoveRules.notice(for: summary, canMoveHeadless: hub.canMoveHeadless),
+            pending: headlessMovePending,
+            inFlight: headlessMoveInFlight,
+            requestError: headlessMoveError,
+            onOpenConfirm: {
+                headlessMoveError = nil
+                headlessMoveSheetOpen = true
+            },
+            onInterrupt: {
+                Task { _ = await sendHeadlessMove(interrupt: true) }
+            },
+            onCancel: {
+                Task { _ = await sendHeadlessMove(cancel: true) }
+            },
+            onRetry: {
+                headlessMoveError = nil
+                headlessMoveSheetOpen = true
+            },
+            onOpenReplacement: { onOpen($0) },
+            onDismissError: { headlessMoveError = nil }
+        )
+    }
+
+    private func sendHeadlessMove(interrupt: Bool = false, cancel: Bool = false) async -> String? {
+        guard let ref = summary?.ref, headlessMoveInFlight == nil else { return nil }
+        let kind: HeadlessMoveInFlight = cancel ? .cancel : (interrupt ? .interrupt : .start)
+        headlessMoveInFlight = kind
+        headlessMoveError = nil
+        let before = summary?.headlessMove
+        let err = await hub.moveToHeadless(ref, interrupt: interrupt, cancel: cancel)
+        headlessMoveInFlight = nil
+        if let err {
+            headlessMoveError = err
+            return err
+        }
+        if !cancel && summary?.headlessMove == before {
+            headlessMovePending = true
+        }
+        return nil
     }
 
     private func parentToldNotice(_ currentItem: HubSession) -> some View {
@@ -736,7 +826,9 @@ struct SessionView: View {
         let canChangesShortcut = SessionInspectorRules.canInspectChanges(
             session: summary, turns: model.turns, hasCanonicalProject: canonicalProjectId(for: summary, hub: hub) != nil
         )
+        let canOfferHeadlessMove = HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless)
         let hasExtraMenuActions = newSession != nil
+            || canOfferHeadlessMove
             || (hub.canSetEmoji && summary != nil)
             || (hub.canRename && summary != nil)
             || projectDestination != nil
@@ -847,6 +939,13 @@ struct SessionView: View {
                 nav.open(.project(dest.name, at: KeeperPlace(hubId: dest.hubId, machineId: dest.machineId),
                                   hubId: dest.pid != nil ? dest.hubId : nil, projectId: dest.pid))
             }
+        }
+        if HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless) {
+            Button("切到无头", systemImage: "arrow.left.arrow.right") {
+                headlessMoveError = nil
+                headlessMoveSheetOpen = true
+            }
+            .disabled(headlessMoveInFlight != nil)
         }
         if running && caps.focus {
             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }

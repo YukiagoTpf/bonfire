@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { hasHeadlessMoveOffer } from "@/model/headlessMove";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { leaderStatus } from "@/model/leaderStatus";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
@@ -9,7 +10,7 @@ import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { BackIcon, CloseIcon, ComputerIcon, MoreIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
+import { BackIcon, CloseIcon, ComputerIcon, MoreIcon, MoveToHeadlessIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
 import { BackButton } from "@/ui/BackButton";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
@@ -25,6 +26,7 @@ import { sessionState } from "../main/layoutI/model";
 import { STATE_WORDS, StateMark } from "../main/layoutI/StateMark";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
+import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController } from "./HeadlessMoveNotice";
 import { Timeline } from "./Timeline";
 import { ParentToldNote, SessionTroubleNotice } from "./TroubleNotice";
 
@@ -66,6 +68,8 @@ export function WorkerPane({
   onBack,
   backLabel,
   onOpenLeader,
+  onOpenSession,
+  onReplaceSession,
   safeTop = false,
   safeBottom = false,
 }: {
@@ -74,6 +78,8 @@ export function WorkerPane({
   onBack?: () => void;
   backLabel?: string;
   onOpenLeader?: () => void;
+  onOpenSession?: (id: string) => void;
+  onReplaceSession?: (id: string) => void;
   safeTop?: boolean;
   safeBottom?: boolean;
 }) {
@@ -84,13 +90,15 @@ export function WorkerPane({
   const [error, setError] = useState<string | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(worker, (tone, text) => setTerminalNotice({ tone, text }));
+  const headlessMove = useHeadlessMoveController(worker);
   const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(worker.id);
   const { edge, onScrollCapture } = useScrollEdgeKey(worker.id);
   useMarkSeen(worker);
   useWatch(worker.id);
   const working = worker.attention === "working";
   const name = nameOf(worker);
-  const hasMenu = Boolean(onOpenLeader || terminal.focus);
+  const canHeadlessMove = hasHeadlessMoveOffer(hub.hub, worker);
+  const hasMenu = Boolean(onOpenLeader || terminal.focus || canHeadlessMove);
   return (
     <section data-own-scroll-header="" aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
       <header
@@ -155,6 +163,11 @@ export function WorkerPane({
                   回到所属 Leader
                 </MenuItem>
               ) : null}
+              {canHeadlessMove ? (
+                <MenuItem icon={MoveToHeadlessIcon} disabled={!hub.hub.connected} onSelect={headlessMove.openConfirm}>
+                  切到无头
+                </MenuItem>
+              ) : null}
               {terminal.focus ? (
                 <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>
                   回到电脑
@@ -165,6 +178,12 @@ export function WorkerPane({
           {onClose && !onBack ? <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`关掉 Worker ${name}`} onClick={onClose} /> : null}
         </div>
       </header>
+      <HeadlessMoveNotice
+        session={worker}
+        controller={headlessMove}
+        onOpenSession={onOpenSession}
+        onReplaceSession={onReplaceSession ?? onOpenSession}
+      />
       {terminalNotice ? <div className="px-3 pt-2"><Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice></div> : null}
       {error ? (
         <div className="px-3 pt-2">
@@ -177,6 +196,7 @@ export function WorkerPane({
         <div data-safe-bottom={safeBottom ? "" : undefined} className="mx-auto flex w-full max-w-chat flex-col gap-3 px-4 py-3 sm:px-6">
           {detail ? (
             <>
+              <MovedFromLine session={worker} onOpenSession={onOpenSession} />
               <EarlierTurns key={worker.id} sessionId={worker.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
               <Timeline turns={detail.turns} session={worker} cwd={worker.cwd} live={working} now={hub.now} onOpenTerminal={terminal.open} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
             </>

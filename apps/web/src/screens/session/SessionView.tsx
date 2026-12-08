@@ -49,6 +49,7 @@ import { CompactionStatus, useSessionCompact } from "./SessionCompaction";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
+import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController, type HeadlessMoveController } from "./HeadlessMoveNotice";
 import { Timeline } from "./Timeline";
 import { SessionCwdProvider } from "./ToolCalls";
 import { SessionTroubleNotice } from "./TroubleNotice";
@@ -64,6 +65,7 @@ export function SessionView({
   onBack,
   backLabel,
   onOpenSession,
+  onReplaceSession,
   onOpenWorker,
   onOpenProject,
   showProjectButton = true,
@@ -77,6 +79,8 @@ export function SessionView({
   composerAccessory,
   endedComposer,
   defaultContextOpen = false,
+  defaultHeadlessMoveOpen = false,
+  headlessMoveController,
   composerStopping,
   shortHeader = false,
   header = true,
@@ -92,6 +96,8 @@ export function SessionView({
   /** Custom label next to the back chevron on pushed mobile screens. */
   backLabel?: string;
   onOpenSession?: (id: string) => void;
+  /** Replace the current route in-place when a headless move succeeds. */
+  onReplaceSession?: (id: string) => void;
   /** Push or focus one of this Leader's Workers when `teamTab` is off. */
   onOpenWorker?: (workerId: string) => void;
   onOpenProject?: (projectId: string) => void;
@@ -126,6 +132,10 @@ export function SessionView({
   endedComposer?: ReactNode;
   /** Preview helper: start with the context popover expanded. */
   defaultContextOpen?: boolean;
+  /** Preview helper: start with the 「切到无头」 confirm sheet open. */
+  defaultHeadlessMoveOpen?: boolean;
+  /** Optional shared headless-move controller when the outer layout owns the header menu. */
+  headlessMoveController?: HeadlessMoveController;
   /** Preview helper: lock the stop button in its busy stopping state. */
   composerStopping?: boolean;
   /** A 48 px header instead of 56, for short windows (680 px high or less, docs/layout.md 12.2). */
@@ -152,6 +162,10 @@ export function SessionView({
   const names = useNames();
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
+  const localHeadlessMove = useHeadlessMoveController(session, {
+    defaultConfirmOpen: headlessMoveController ? false : defaultHeadlessMoveOpen,
+  });
+  const headlessMove = headlessMoveController ?? localHeadlessMove;
   const compaction = useSessionCompact(hub.hub, session, detail?.turns);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [draft, setDraft, setDraftComposing] = useSessionDraft(transport, sessionId, `session:${sessionId}`);
@@ -245,6 +259,7 @@ export function SessionView({
             onOpenChanges={onOpenChanges}
             onError={fail}
             onNotice={setNotice}
+            onHeadlessMove={headlessMove.openConfirm}
             short={shortHeader}
             safeTop={safeTop}
             terminal={terminal}
@@ -255,6 +270,12 @@ export function SessionView({
             {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
           </div>
         ) : null}
+        <HeadlessMoveNotice
+          session={session}
+          controller={headlessMove}
+          onOpenSession={onOpenSession}
+          onReplaceSession={onReplaceSession ?? onOpenSession}
+        />
         {showConnection && !hub.hub.connected ? (
           <div className="border-b border-border bg-bg">
             <ConnectionLine />
@@ -282,6 +303,7 @@ export function SessionView({
             {intro}
             {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
             <BriefLines session={session} onOpenSession={onOpenSession} />
+            <MovedFromLine session={session} onOpenSession={onOpenSession} />
             <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
             {chat ? (
               <ChatTimeline
@@ -456,6 +478,7 @@ function SessionHeader({
   onOpenChanges,
   onError,
   onNotice,
+  onHeadlessMove,
   short = false,
   safeTop = false,
   terminal,
@@ -469,6 +492,7 @@ function SessionHeader({
   onOpenChanges?: () => void;
   onError: (text: string) => void;
   onNotice: (notice: { tone: NoticeTone; text: string }) => void;
+  onHeadlessMove?: () => void;
   short?: boolean;
   safeTop?: boolean;
   terminal: ReturnType<typeof useTerminalActions>;
@@ -477,7 +501,7 @@ function SessionHeader({
   const transport = useTransport();
   const names = useNames();
   const name = session.titleByUser ? session.title : names.session(session);
-  const sessionMenu = useSessionMenuActions(hub.hub, session, onNotice);
+  const sessionMenu = useSessionMenuActions(hub.hub, session, onNotice, { onHeadlessMove });
   const [confirmEnd, setConfirmEnd] = useState(false);
   const isLeader = session.role === "leader";
   const isKeeper = session.role === "keeper";

@@ -20,6 +20,7 @@ import { DeleteIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
 import { MenuPreview } from "@/ui/Menu";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
+import { HEADLESS_REPLACEMENT_KEEPER_ID } from "../fixtures/headlessMove";
 import { sampleInvite } from "../fixtures/invite";
 import {
   QUESTION_PREVIEW_FAILED_SCENARIO,
@@ -285,6 +286,27 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "trouble-parent-told": sessionState("卡住：已告诉上级（仍显示工作中与琥珀提示）", "trouble-stalled", "agy:l-checkout"),
       "trouble-interrupted": sessionState("中断：普通会话（恢复会话 / 知道了）", "trouble-interrupted", "grok:s-research"),
       "trouble-interrupted-leader": sessionState("中断：Leader 任务（恢复会话 / 标为完成 / 放弃）", "trouble-interrupted", "claude:l-login"),
+      "headless-offer-keeper": sessionState("切到无头：herdr Keeper 提示条（可点击走完全程）", "headless-offer", "claude:k-acme"),
+      "headless-offer-leader": sessionState("切到无头：忙 Leader 提示条（可点击走完全程）", "headless-offer", "claude:l-login"),
+      "headless-confirm-busy": placeState("切到无头：确认面板（工作中 · RESUME）", "headless-offer", {
+        page: "agents",
+        session: "claude:l-login",
+        headlessMoveSheet: true,
+      }),
+      "headless-confirm-handoff": placeState("切到无头：确认面板（工作中 · HANDOFF）", "headless-offer", {
+        page: "agents",
+        session: "agy:l-checkout",
+        headlessMoveSheet: true,
+      }),
+      "headless-waiting": sessionState("切到无头：等这一轮结束（中断后切换 / 取消）", "headless-waiting", "claude:l-login"),
+      "headless-handoff": sessionState("切到无头：写交接（4 步）", "headless-handoff", "agy:l-checkout"),
+      "headless-ending": sessionState("切到无头：结束旧的（3 步）", "headless-ending", "claude:k-acme"),
+      "headless-starting": sessionState("切到无头：启动新的（3 步）", "headless-starting", "claude:k-acme"),
+      "headless-unknown": sessionState("切到无头：结果不明", "headless-unknown", "claude:k-acme"),
+      "headless-failed-running": sessionState("切到无头：失败（旧会话照旧在跑 + 再试）", "headless-failed-running", "claude:k-acme"),
+      "headless-failed-ended": sessionState("切到无头：失败（旧会话已结束，可以恢复）", "headless-failed-ended", "claude:l-login"),
+      "headless-succeeded": sessionState("切到无头：旧会话「已切到无头 ›」", "headless-completed", "claude:k-acme"),
+      "headless-moved-from": sessionState("切到无头：新会话「从终端切过来 ›」", "headless-completed", HEADLESS_REPLACEMENT_KEEPER_ID),
       superagent: sessionState("Fire Keeper：聊天（气泡、工具行、转交卡）", "default", "claude:super"),
       "superagent-streaming": sessionState("Fire Keeper 正在回答（先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
       "leader-asks": sessionState("Leader：Worker 的请求经它转上来", "default", "claude:l-index"),

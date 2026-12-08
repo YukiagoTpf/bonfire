@@ -646,7 +646,7 @@ func TestRev5GuardCountReplayUserTurnsM11(t *testing.T) {
 	defer cancel()
 	tr := runtimetest.NewReplayTransport(
 		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
-		runtimetest.RecordingEntry{Dir: "in", Line: agyInitResp},
+		runtimetest.RecordingEntry{Dir: "in", Line: strings.Replace(agyInitResp, `"resume":{},`, "", 1)},
 		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/load"}`},
 		runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-load-2","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"u1"}}}}`},
 		runtimetest.RecordingEntry{Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-load-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a1"}}}}`},
@@ -663,6 +663,9 @@ func TestRev5GuardCountReplayUserTurnsM11(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tr.Detach()
+	if writes := strings.Join(tr.WriteLines(), "\n"); !strings.Contains(writes, `"method":"session/load"`) {
+		t.Fatalf("load-only agent was not reopened with session/load: %s", writes)
+	}
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "u3"}); err != nil {
 		t.Fatal(err)
 	}

@@ -253,3 +253,93 @@ func TestStalledTurnResubscribeGetsInterrupted(t *testing.T) {
 		t.Fatalf("re-subscribe since=%d dropped the interrupted turn (seq_to=%d): %+v", since, got[0].SeqTo, snap.Turns)
 	}
 }
+
+// TestStalledTurnWaitsOnCard: agy shows its question form and permission
+// prompts while herdr reports it done. A turn whose card waits is not
+// stalled; the grace starts once the card is gone. A card handed back to
+// the computer keeps the turn open until the agent writes or works again.
+func TestStalledTurnWaitsOnCard(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	key := th.skey("agy:a")
+	status := func(st pb.HostStatus) {
+		d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "agy:a", Agent: "agy", PaneId: "p1", HostStatus: st}))
+		waitFor(t, st.String(), func() bool { return th.fleet.session(key).GetHostStatus() == st })
+	}
+	cursor := ""
+	report := func(items ...*pb.Item) {
+		next := cursor + "x"
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+			EnvId: "native", SessionId: "agy:a", History: "h1", PrevCursor: cursor, Cursor: next, Items: items,
+		}}})
+		if a := <-d.acks; a.Resync {
+			t.Fatalf("ack %v", a)
+		}
+		cursor = next
+	}
+	latest := func() *pb.Turn {
+		turns, err := th.store.Turns(key, 0, 1)
+		if err != nil || len(turns) != 1 {
+			t.Fatalf("turns %v, %v", turns, err)
+		}
+		return turns[0]
+	}
+	open := func(id string) {
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native", Interaction: &pb.Interaction{Id: id, Session: &pb.SessionRef{SessionId: "agy:a"}, Via: pb.InteractionVia_INTERACTION_VIA_SCREEN},
+		}}})
+		waitFor(t, "card "+id, func() bool { return th.fleet.session(key).GetPendingInteractions() == 1 })
+	}
+	closeCard := func(id string, reason pb.InteractionCloseReason) {
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
+			EnvId: "native", InteractionId: id, Reason: reason,
+		}}})
+		waitFor(t, "card "+id+" closed", func() bool { return th.fleet.session(key).GetPendingInteractions() == 0 })
+	}
+	stalls := func(after time.Duration) pb.TurnState {
+		th.clock.add(after)
+		th.closeStalled()
+		return latest().State
+	}
+
+	status(pb.HostStatus_HOST_STATUS_WORKING)
+	report(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "Ask me three things.", TurnStart: true},
+		&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "agy-1-0", ToolName: "ask_question"})
+	status(pb.HostStatus_HOST_STATUS_DONE)
+	open("ix_q1")
+	if st := stalls(time.Minute); st != pb.TurnState_TURN_STATE_RUNNING {
+		t.Fatalf("a turn waiting on its card was taken as %v", st)
+	}
+	if s := th.fleet.session(key); s.State != pb.SessionState_SESSION_STATE_NEEDS_YOU {
+		t.Fatalf("session state %v while the card waits", s.State)
+	}
+
+	// Answered on the computer, then the agent stays stopped: the grace
+	// counts from the card's end.
+	closeCard("ix_q1", pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY)
+	if st := stalls(stallGrace / 2); st != pb.TurnState_TURN_STATE_RUNNING {
+		t.Fatalf("ended before the grace after the card: %v", st)
+	}
+	if st := stalls(stallGrace); st != pb.TurnState_TURN_STATE_INTERRUPTED {
+		t.Fatalf("the stalled turn is %v", st)
+	}
+
+	// A new turn whose card goes back to the computer waits there.
+	status(pb.HostStatus_HOST_STATUS_WORKING)
+	report(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "Run a command.", TurnStart: true},
+		&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "agy-2-0", ToolName: "run_command"})
+	status(pb.HostStatus_HOST_STATUS_DONE)
+	open("ix_p1")
+	closeCard("ix_p1", pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_HANDED_BACK)
+	if st := stalls(time.Minute); st != pb.TurnState_TURN_STATE_RUNNING {
+		t.Fatalf("a turn handed back to the computer was taken as %v", st)
+	}
+	// The agent writes on: back to the usual rule.
+	report(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "agy-2-0", Text: "ok"})
+	if st := stalls(stallGrace / 2); st != pb.TurnState_TURN_STATE_RUNNING {
+		t.Fatalf("ended before the grace after new items: %v", st)
+	}
+	if st := stalls(stallGrace * 2); st != pb.TurnState_TURN_STATE_INTERRUPTED {
+		t.Fatalf("the stalled turn is %v", st)
+	}
+}

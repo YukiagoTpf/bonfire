@@ -183,6 +183,9 @@ func (h *Hub) interactionClosed(d *daemonConn, r *pb.InteractionClosed) {
 		return
 	}
 	h.closeLocked(it, next, now)
+	if next == pb.InteractionState_INTERACTION_STATE_HANDED_BACK {
+		h.noteHandedBackLocked(sessionKey(it.ix.Session))
+	}
 	changed := []proto.Message{it.ix}
 	if s := h.refreshLocked(sessionKey(it.ix.Session)); s != nil {
 		changed = append(changed, s)

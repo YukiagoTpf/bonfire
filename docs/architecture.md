@@ -572,11 +572,12 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 - **Grok 未指定权限模式时**沿用自身的配置，包括 `[ui] permission_mode`。为运行中的会话指定 `default` 或 `auto` 时，daemon 带启动参数恢复同一个会话。Grok 1.0.77 的 ACP 权限模式是只读的，`live_permission_switch` 为 false。
 - **Grok 上报项目内的编辑路径时**，实时事件和历史重放都用解析过符号链接的工作目录。同一个文件的多次编辑按同一路径汇总。
 - **健康检查**：`bonfire doctor` 通过各适配器的 `Adapter.Probe` 被动检查安装情况与最低版本要求，不启动 holder、不触发登录或 hook；运行时环境的探测结果独立上报到自身的 `SetupCheck` 与 `AgentInfo.version`，不混入 herdr 环境的 `SetupCheck`。
+- **终端切到无头**：运行时环境声明 `headless_move`（`protocol.md` 第 5.11 节）。预检通过启动和发送策略、工作目录和选项，再按所选启动配置查 agent 的本地记录。Claude 查工作目录对应的对话记录，Codex 按原生 id 查 rollout 文件。预检只读文件，不启动进程。恢复 Keeper 或 Leader 时，和新开队伍会话一样提供角色指南与项目简报。
 - **事件映射与顺序**：规范 `runtime.Event` 映射为现有 `bonfire.v1` 消息（`ItemsReport`、`SessionsReport`、`LiveTail`、`InteractionOpened`/`InteractionClosed`）。一轮结束时严格**先发 `ItemsReport`（带 `turn_end`）再发 `SessionsReport` 切状态**，防止 hub 误判卡死。可见的原始事件用 `raw:<type>` 提示，正文取事件摘要，JSON 放在 `raw_json`。
 - **兼容老 App**：`EnvInfo.caps` 不声明 `terminal` 与 `focus`；`DaemonSession.workspace_name` 填仓库根名或目录名；`AgentInfo` 同时填结构化 `caps`（`AgentCaps`）与老 `actions`；权限交互同时填动态 `options` 与老 `scopes`/`grants` 并在 `runtimeenv` 维护反查表；交互统一标 `INTERACTION_VIA_RUNTIME`，拒绝 `HandBack`。
 - **进程持有与检查点持久化**：生产路径通过 `ProcessHolderManager` 对接 `bonfire-holder` 与 `internal/holder/client`。适配器不调用 `Transport.Ack`，每帧或连续批次事件发出后发射 `CheckpointEvent`；`runtimeenv` 仅在消费 `CheckpointEvent`、处理完其前所有事件并原子落盘（临时文件 `fsync` + `rename`）**之后**才向 holder 发送 `Ack`（轮边界、交互变化与关闭立刻落盘，流式增量按周期节流并在 `ItemsAck` 后裁剪已确认缓冲）。daemon 退出或更新时先 `Detach()`（绝不关闭 stdin 或杀子进程），排空 `Events()` 至 `CloseDetached` 后落盘最后一个检查点；重启 `Attach` 时丢弃 `Seq <= LastSeq` 重放帧并恢复挂起交互卡片；会话正常退出或崩溃时先 `Ack` 终态序号再 `Detach` 与删记录；启动时自动导入 `completed_unacked` spool 并清理无记录的残留 holder。
 - **并发、幂等与空闲释放**：
-  - 同一 `<agent>:<native_id>` 会话强制单写互斥，并发打开返 `REFUSAL_OPEN_ELSEWHERE`；
+  - 运行时环境内，同一 `<agent>:<native_id>` 会话强制单写互斥，并发打开返 `REFUSAL_OPEN_ELSEWHERE`。终端切到无头时，hub 等 herdr 报旧会话已停再启动运行时会话；
   - 交互维护 `pending -> resolving -> closed` 状态机防重答，支持 `ExpiresAt` 按时间收卡；
   - `SendMessage.client_msg_id` 保留 10 分钟幂等表，未写入传输层的拒绝不缓存；遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次；
   - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。有排队消息的会话不释放。

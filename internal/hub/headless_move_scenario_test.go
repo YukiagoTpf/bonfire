@@ -750,14 +750,18 @@ func TestHeadlessMoveScenarioNotOffered(t *testing.T) {
 	t.Run("fire keeper", func(t *testing.T) {
 		w := newHL(t, true, ledgerIdle)
 		w.waitOffer(t)
-		callLedger(t, w.owner, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
-			MachineId: w.h.dev.ID, EnvId: hlRuntime, Role: fireKeeperRole, Cwd: "/home/me/fire-keeper",
-		}}})
-		fire := &pb.SessionRef{MachineId: w.h.dev.ID, EnvId: hlRuntime, SessionId: hlFire}
-		waitFor(t, "fire keeper", func() bool {
-			return w.sum(hlRuntime, hlFire).GetRole() == fireKeeperRole
-		})
-		if w.sum(hlRuntime, hlFire).GetHeadlessMove().GetTargetEnvId() != "" {
+		// A Fire Keeper the daemon reports in a terminal pane (team_role):
+		// the hub never offers it a move, it has its own swap.
+		w.d.send(t, sessionsOn(hlHerdr, w.keeperRow(ledgerIdle), &pb.DaemonSession{
+			SessionId: hlFire, Agent: "claude", AgentSessionId: "fire", Launcher: "claude",
+			Cwd: "/home/me/fire-keeper", PaneId: "w2:p1", HostStatus: ledgerIdle,
+			TeamRole: fireKeeperRole, UpdatedAtMs: 1,
+		}))
+		fire := &pb.SessionRef{MachineId: w.h.dev.ID, EnvId: hlHerdr, SessionId: hlFire}
+		// The daemon's word alone (team_role) does not make it a Fire Keeper
+		// in the summary, but it does keep the offer away.
+		waitFor(t, "fire keeper", func() bool { return running(w.sum(hlHerdr, hlFire)) })
+		if w.sum(hlHerdr, hlFire).GetHeadlessMove().GetTargetEnvId() != "" {
 			t.Fatal("Fire Keeper was offered a move")
 		}
 		if _, err := w.owner.call(t, hlMove(fire, false, false)); code(err) != protocol.CodeInvalid {

@@ -6,7 +6,7 @@ import { modelFamily, safePersonaUrl, safeRepoAvatarUrl, type PersonaFamily } fr
 import { projectColorIndex } from "@/model/projectColor";
 
 import { cn } from "./cn";
-import { ProjectIcon, SuperAgentIcon } from "./icons";
+import { ProjectIcon, SoloIcon, SuperAgentIcon } from "./icons";
 
 // Static class lists, so Tailwind sees every one (docs/layout.md section 5).
 const SOLID = [
@@ -237,6 +237,15 @@ export function SessionAvatar({
 }
 
 /** The SuperAgent: not a project's, so no project colour; a neutral tile. */
+/** The 「独行」 row under a computer (docs/layout.md 12.1): a neutral tile with a dashed circle, never the project folder (1.9). */
+export function SoloAvatar({ size }: { size?: AvatarSize }) {
+  return (
+    <span aria-hidden data-solo-avatar="" className={cn(tile({ size }), "border border-border bg-surface text-secondary")}>
+      <SoloIcon strokeWidth={1.75} />
+    </span>
+  );
+}
+
 export function SuperAgentAvatar({ size }: { size?: AvatarSize }) {
   return (
     <span aria-hidden className={cn(tile({ size }), "border border-border bg-surface-sunken text-text")}>

@@ -314,7 +314,15 @@ describe("RemoveProject UI & navigation", () => {
     await flushMicrotasks();
 
     expect(host.querySelector('[data-root-list] [data-repo="acme-api"]')).toBeNull();
-    const phoneSolo = host.querySelector('[data-root-list] [data-solo-group="m-1/native"]');
+    // The computer's 「独行」 row is folded by default; open it in place (docs/layout.md 12.1).
+    const phoneSolo = host.querySelector('[data-root-list] [data-solo-branch="m-1/native"]');
+    const soloToggle = phoneSolo!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+    expect(soloToggle).toBeTruthy();
+    expect(phoneSolo?.textContent).not.toContain("独行 Keeper");
+    act(() => {
+      soloToggle!.click();
+    });
+    await flushMicrotasks();
     expect(phoneSolo?.textContent).toContain("独行 Keeper");
     const allSoloBtn = phoneSolo!.querySelector<HTMLButtonElement>('button[aria-label*="独行会话"]');
     expect(allSoloBtn).toBeTruthy();
@@ -324,6 +332,7 @@ describe("RemoveProject UI & navigation", () => {
     await flushMicrotasks();
     expect(host.textContent).toContain("修登录超时");
     phoneTransport.dispose();
+    window.localStorage.clear();
 
     // 2. FoldH: viewing ProjectPage on right -> confirm switches back cleanly (off acme-api ProjectPage)
     const foldTransport = new FakeTransport(makeScenario());

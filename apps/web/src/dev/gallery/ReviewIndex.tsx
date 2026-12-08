@@ -72,6 +72,10 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
     items: [
       { screen: "main", state: "default", label: "主界面：平常的一天" },
       { screen: "main", state: "android-parity", label: "主界面：看板入口与草稿标记" },
+      { screen: "solo", state: "folded", label: "独行行：收起（等你红圈与件数）" },
+      { screen: "solo", state: "open", label: "独行行：展开（会话缩进一级）" },
+      { screen: "solo", state: "working", label: "独行行：收起（只有在跑的）" },
+      { screen: "solo", state: "none", label: "独行行：没有独行会话（不出这一行）" },
       { screen: "board", state: "phone", label: "看板：手机分页列" },
       { screen: "board", state: "wide", label: "看板：宽屏多列" },
       { screen: "board", state: "main", label: "看板：主界面与卡片分栏" },

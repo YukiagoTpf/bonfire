@@ -20,7 +20,7 @@ test.describe("phone IA-1 navigation", () => {
     const needYou = root.getByRole("region", { name: "需要你" });
     await expect(needYou).toBeVisible();
     await expect(root.getByRole("region", { name: "项目" })).toBeVisible();
-    await expect(root.getByRole("region", { name: "独行" })).toBeVisible();
+    await expect(root.locator("[data-solo-branch]").first()).toBeVisible();
 
     // Jump straight from 需要你 to a waiting Leader conversation and check the question card is visible.
     await needYou.locator('[data-row="claude:l-login"] button').first().click();

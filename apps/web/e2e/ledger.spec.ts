@@ -95,10 +95,13 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dev/frame/session/claude?theme=light");
 
-    // Sidebar lists canonical projects, nested Leaders, and bottom 「独行」 bucket.
+    // Sidebar lists canonical projects, nested Leaders, and each computer's folded 「独行」 row.
     const nav = page.getByRole("navigation", { name: "Fire Keeper、项目和设置" });
     await expect(nav.locator('[data-repo="acme-api"]')).toBeVisible();
-    await expect(nav.getByRole("heading", { name: "独行" })).toBeVisible();
+    const soloToggle = nav.locator("[data-solo-toggle]").first();
+    await expect(soloToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(nav.locator('[data-tree-session="claude:s-plan"]')).toHaveCount(0);
+    await nav.locator('[data-solo-branch]:has([data-solo-toggle][aria-label*="要你回答"]) [data-solo-toggle]').first().click();
     await expect(nav.locator('[data-tree-session="claude:s-plan"]')).toBeVisible();
 
     // Jump from Leader breadcrumb to Keeper chat, then open inspector to inspect project tabs.

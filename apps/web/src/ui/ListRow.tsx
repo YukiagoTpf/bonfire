@@ -43,7 +43,7 @@ const rowShell = cva("group relative flex min-h-ctl-row gap-3", {
  * to two lines. `qualifier` follows the title and is never cut; it goes to
  * the next line when there is no room (7.7). `aside` is read-only content
  * on the right, at the top (faces). `chevron`: a row that goes somewhere
- * else (「独行 · 3 个会话 ›」). `look`: `"auto"` renders rounded-inset rows
+ * else; with `expanded` it folds open in place and turns down. `look`: `"auto"` renders rounded-inset rows
  * in standalone/sidebar lists and full-bleed inside divided lists or cards.
  */
 export function ListRow({
@@ -146,7 +146,15 @@ export function ListRow({
         {below ? <span className="pt-1">{below}</span> : null}
       </span>
       {aside ? <span className="pointer-events-none flex shrink-0 items-start">{aside}</span> : null}
-      {chevron ? <ForwardIcon aria-hidden className="pointer-events-none size-3.5 shrink-0 self-center text-tertiary" /> : null}
+      {chevron ? (
+        <ForwardIcon
+          aria-hidden
+          className={cn(
+            "pointer-events-none size-3.5 shrink-0 self-center text-tertiary transition-transform duration-fast ease-standard",
+            expanded && "rotate-90",
+          )}
+        />
+      ) : null}
       {trailing ? (
         <span
           className={cn(

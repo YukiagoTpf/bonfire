@@ -204,10 +204,11 @@ describe("Layout I shell & desktop title bar", () => {
         return snap;
       },
     });
+    // The open solo session unfolds its computer's 「独行」 row (docs/layout.md 12.1).
     const html = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <RepoSidebar
-          view={{ kind: "fire-keeper" }}
+          view={{ kind: "session", id: "claude:s-plan" }}
           expanded={{ "acme-api": true }}
           onToggleProject={() => {}}
           onView={() => {}}
@@ -223,6 +224,44 @@ describe("Layout I shell & desktop title bar", () => {
     expect(treeSolo).toBeDefined();
     expect(treeSolo).not.toContain("data-draft-mark=");
     expect(html).toContain("草稿");
+  });
+
+  it("folds each computer's solo sessions into one project-like 「独行」 row, rolled up while closed (layout.md 12.1)", () => {
+    const html = renderToStaticMarkup(
+      <TransportProvider transport={makeTransport()}>
+        <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} />
+      </TransportProvider>,
+    );
+    const branches = [...html.matchAll(/data-solo-toggle="[^"]*"[\s\S]*?<\/button>/gu)].map((m) => m[0]);
+    expect(branches.length).toBeGreaterThan(0);
+    const first = branches[0]!;
+    expect(first).toContain('aria-expanded="false"');
+    expect(first).toContain("data-solo-avatar");
+    expect(first).not.toContain("data-project-avatar");
+    expect(first).toContain('aria-label="独行，5 个会话，有 2 件要你回答"');
+    expect(first).toContain("2 等你");
+    expect(first).toContain('data-mark="asks"');
+    // Closed: its sessions are not listed in the tree (the asking one is still in 需要你).
+    expect(html).not.toContain('data-tree-session="claude:s-plan"');
+    expect(html).toContain('data-need-you="claude:s-plan"');
+  });
+
+  it("leaves out the 「独行」 row on a computer without solo sessions", () => {
+    const transport = new FakeTransport({
+      title: "no-solo",
+      snapshot: () => {
+        const snap = SCENARIOS.default.snapshot();
+        snap.sessions = snap.sessions.filter((s) => s.role !== "solo");
+        return snap;
+      },
+    });
+    const html = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} />
+      </TransportProvider>,
+    );
+    expect(html).not.toContain("data-solo-toggle");
+    expect(html).not.toContain("data-solo-branch");
   });
 
   it("aligns project avatars under the 项目 heading without an empty gutter, puts toggles at the trailing edge, and indents child Leaders with a tree guide", () => {

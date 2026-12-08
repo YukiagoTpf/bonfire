@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -346,7 +347,7 @@ func (f *agyFlavor) ScheduleFromTool(u toolCallPayload) (scheduleSpec, bool) {
 	return spec, true
 }
 
-func (f *agyFlavor) HandleToolUpdate(r *acpRunner, _ string, u toolCallPayload) bool {
+func (f *agyFlavor) HandleToolUpdate(r *acpRunner, sessionID string, u toolCallPayload) bool {
 	// Note background daemons (shown as tracked work; schedules are tracked one by
 	// one through ScheduleFromTool).
 	lowerName := strings.ToLower(u.Name)
@@ -362,27 +363,29 @@ func (f *agyFlavor) HandleToolUpdate(r *acpRunner, _ string, u toolCallPayload) 
 	}
 
 	// Project update_steps into TodoUpdatedEvent alongside normal tool tracking.
-	if lowerName == "update_steps" {
-		raw := u.RawInput
-		if len(raw) == 0 {
-			raw = u.Args
-		}
+	toolName := u.toolName()
+	if toolName == "" {
+		r.mu.Lock()
+		toolName = r.openTools[u.ToolCallID].ToolName
+		r.mu.Unlock()
+	}
+	if toolName == "update_steps" || toolName == "Run update_steps" || toolName == "Running update_steps" {
 		var payload struct {
 			Steps []struct {
 				Title  string `json:"title"`
 				Status string `json:"status"`
 			} `json:"steps"`
 		}
-		if len(raw) > 0 && json.Unmarshal(raw, &payload) == nil && len(payload.Steps) > 0 {
+		if json.Unmarshal(u.input(), &payload) == nil && payload.Steps != nil {
 			items := make([]runtime.TodoItem, len(payload.Steps))
 			for i, st := range payload.Steps {
 				items[i] = runtime.TodoItem{
-					ID:     strings.TrimSpace(st.Title),
-					Text:   st.Title,
+					ID:     fmt.Sprintf("plan-%d", i+1),
+					Text:   strings.TrimSpace(st.Title),
 					Status: mapTodoStatus(st.Status),
 				}
 			}
-			r.emit(func(m runtime.EventMeta) runtime.Event {
+			r.emitForSession(sessionID, func(m runtime.EventMeta) runtime.Event {
 				return runtime.TodoUpdatedEvent{
 					EventMeta: m,
 					Items:     items,

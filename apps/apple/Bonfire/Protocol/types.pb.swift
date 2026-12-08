@@ -1718,6 +1718,13 @@ public nonisolated struct Bonfire_V1_Env: @unchecked Sendable {
   /// Clears the value of `setup`. Subsequent reads from it will return its default value.
   public mutating func clearSetup() {_uniqueStorage()._setup = nil}
 
+  /// As EnvInfo.files_env_id: the environment whose filesystem this one
+  /// shares; empty: its own.
+  public var filesEnvID: String {
+    get {_storage._filesEnvID}
+    set {_uniqueStorage()._filesEnvID = newValue}
+  }
+
   /// The plugin's board, as EnvInfo.board; unset: none.
   public var board: Bonfire_V1_Board {
     get {_storage._board ?? Bonfire_V1_Board()}
@@ -4890,7 +4897,7 @@ nonisolated extension Bonfire_V1_McpServerStatus: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Env"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}caps\0\u{2}\u{4}rev\0\u{1}setup\0\u{2}\u{e}board\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}name\0\u{1}status\0\u{1}error\0\u{1}os\0\u{1}arch\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}caps\0\u{2}\u{4}rev\0\u{1}setup\0\u{3}files_env_id\0\u{2}\u{d}board\0")
 
   fileprivate class _StorageClass {
     var _machineID: String = String()
@@ -4906,6 +4913,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
     var _caps: [String] = []
     var _rev: UInt64 = 0
     var _setup: Bonfire_V1_SetupCheck? = nil
+    var _filesEnvID: String = String()
     var _board: Bonfire_V1_Board? = nil
 
       // This property is used as the initial default value for new instances of the type.
@@ -4930,6 +4938,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
       _caps = source._caps
       _rev = source._rev
       _setup = source._setup
+      _filesEnvID = source._filesEnvID
       _board = source._board
     }
   }
@@ -4962,6 +4971,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
         case 11: try { try decoder.decodeRepeatedStringField(value: &_storage._caps) }()
         case 15: try { try decoder.decodeSingularUInt64Field(value: &_storage._rev) }()
         case 16: try { try decoder.decodeSingularMessageField(value: &_storage._setup) }()
+        case 17: try { try decoder.decodeSingularStringField(value: &_storage._filesEnvID) }()
         case 30: try { try decoder.decodeSingularMessageField(value: &_storage._board) }()
         default: break
         }
@@ -5014,6 +5024,9 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
       try { if let v = _storage._setup {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 16)
       } }()
+      if !_storage._filesEnvID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._filesEnvID, fieldNumber: 17)
+      }
       try { if let v = _storage._board {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
       } }()
@@ -5039,6 +5052,7 @@ nonisolated extension Bonfire_V1_Env: SwiftProtobuf.Message, SwiftProtobuf._Mess
         if _storage._caps != rhs_storage._caps {return false}
         if _storage._rev != rhs_storage._rev {return false}
         if _storage._setup != rhs_storage._setup {return false}
+        if _storage._filesEnvID != rhs_storage._filesEnvID {return false}
         if _storage._board != rhs_storage._board {return false}
         return true
       }

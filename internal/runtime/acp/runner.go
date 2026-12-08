@@ -1445,9 +1445,13 @@ func (r *acpRunner) Respond(ctx context.Context, interactionID string, res runti
 		return runtime.ErrUnsupported
 	}
 	// Mark in-flight ("answering") so concurrent callers cannot double-reply and
-	// turn-end settlement racing with Write closes it as IxResolved instead of IxExpired,
-	// while keeping ix in openIxs until Write succeeds so failures can roll back.
-	r.answeringIxs[interactionID] = runtime.IxResolved
+	// turn-end settlement racing with Write keeps the user's close reason.
+	// Keep ix in openIxs until Write succeeds so failures can roll back.
+	closeReason := runtime.IxResolved
+	if res.Cancel {
+		closeReason = runtime.IxCancelled
+	}
+	r.answeringIxs[interactionID] = closeReason
 	r.mu.Unlock()
 
 	rollback := func() {

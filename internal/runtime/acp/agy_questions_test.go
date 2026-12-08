@@ -117,6 +117,26 @@ func TestAgyInteractionPermissionReplay(t *testing.T) {
 	}
 }
 
+func TestAgyQuestionCancelClosesAsCancelledDuringWrite(t *testing.T) {
+	tr := loadFixtureTransport(t, "agy/21-question-cancel.jsonl")
+	r, ctx := openAgyQuestionTest(t, tr)
+	opened := receiveAgyInteraction(t, ctx, r)
+	var closed runtime.InteractionClosedEvent
+	tr.SetOnWrite(func(_ []byte, _ *runtimetest.ReplayTransport) {
+		events := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			_, ok := ev.(runtime.InteractionClosedEvent)
+			return ok
+		})
+		closed = events[len(events)-1].(runtime.InteractionClosedEvent)
+	})
+	if err := r.Respond(ctx, opened.ID, runtime.Resolution{Kind: runtime.InteractionQuestion, Cancel: true}); err != nil {
+		t.Fatal(err)
+	}
+	if closed.ID != opened.ID || closed.Reason != runtime.IxCancelled {
+		t.Fatalf("card closed as %q, want %q", closed.Reason, runtime.IxCancelled)
+	}
+}
+
 func openAgyQuestionTest(t *testing.T, tr *runtimetest.ReplayTransport) (runtime.Runner, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

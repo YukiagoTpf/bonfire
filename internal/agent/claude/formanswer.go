@@ -21,9 +21,8 @@ import (
 // when the options have previews. Once every question has its answer the
 // review must list exactly them before "Submit answers".
 //
-// The screen is read after every key; anything unexpected stops it with
-// nothing more pressed. Never Esc, never Cancel: either would drop the
-// whole question.
+// The screen is read after every key. On an unexpected screen, stop before
+// submitting. Only an editor opened by this attempt can be rolled back.
 
 // tabAnswer is what to do on one question's tab.
 type tabAnswer struct {
@@ -171,26 +170,14 @@ func answerTab(ctx context.Context, d agent.TypingDriver, t int, p tabAnswer) er
 	if err != nil {
 		return err
 	}
-	if !sameText(f.question, p.q.GetQuestion()) {
-		return notConfirmed("question %d on screen is %q", t+1, f.question)
-	}
-	choices := f.options
-	if f.other {
-		choices = choices[:len(choices)-1]
-	}
-	if len(choices) != len(p.q.GetOptions()) {
-		return notConfirmed("question %d shows %d options, not %d", t+1, len(choices), len(p.q.GetOptions()))
-	}
-	for i, o := range choices {
-		if !sameLabel(o.label, p.q.GetOptions()[i].GetLabel()) {
-			return notConfirmed("option %d on screen is %q", i+1, o.label)
-		}
-	}
-	if f.multi != p.q.GetMultiSelect() {
-		return notConfirmed("question %d is not the kind of question it was", t+1)
+	if err := checkQuestion(f, t, p.q); err != nil {
+		return err
 	}
 	if f.multi {
 		return answerMulti(ctx, d, f, t, p)
+	}
+	if f.preview {
+		return answerPreview(ctx, d, f, t, p)
 	}
 	other := len(f.options) - 1
 	switch {
@@ -198,41 +185,7 @@ func answerTab(ctx context.Context, d agent.TypingDriver, t int, p tabAnswer) er
 		if f, err = moveTo(ctx, d, f, p.picks[0]); err != nil {
 			return err
 		}
-	case len(p.picks) == 1 && f.preview:
-		// A note with the pick: n opens the notes field. Enter there takes
-		// the option only once the arrows have been to it (Claude Code
-		// 2.1.308 answers "no option selected" otherwise), so they go
-		// there from a neighbour.
-		if f.notes.text != "" && !sameText(f.notes.text, p.text) {
-			return notConfirmed("question %d has another note already", t+1)
-		}
-		near := p.picks[0] + 1
-		if near >= len(f.options) {
-			near = p.picks[0] - 1
-		}
-		if near >= 0 && f.cursor == p.picks[0] {
-			if f, err = moveTo(ctx, d, f, near); err != nil {
-				return err
-			}
-		}
-		if f, err = moveTo(ctx, d, f, p.picks[0]); err != nil {
-			return err
-		}
-		if f.notes.text == "" {
-			if err := d.Keys(ctx, "n"); err != nil {
-				return err
-			}
-			if f, err = awaitForm(ctx, d, func(g *form) bool { return g != nil && g.notes.open }); err != nil {
-				return err
-			}
-			if err := d.Type(ctx, p.text); err != nil {
-				return err
-			}
-			if _, err = awaitForm(ctx, d, func(g *form) bool { return g != nil && sameText(g.notes.text, p.text) }); err != nil {
-				return err
-			}
-		}
-	case f.preview || !f.other:
+	case !f.other:
 		return errWordsAlone(p.q)
 	default:
 		words := p.typed()
@@ -243,18 +196,172 @@ func answerTab(ctx context.Context, d agent.TypingDriver, t int, p tabAnswer) er
 		if f, err = moveTo(ctx, d, f, other); err != nil {
 			return err
 		}
-		if have.label == "" {
+		if err := checkQuestion(f, t, p.q); err != nil {
+			return err
+		}
+		if f.options[other].label != "" && !sameText(lastLabel(f), words) {
+			return notConfirmed("other words are typed in question %d already", t+1)
+		}
+		if f.options[other].label == "" {
 			if err := d.Type(ctx, words); err != nil {
 				return err
 			}
-			if _, err = awaitForm(ctx, d, func(g *form) bool {
-				return g != nil && g.active == t && len(g.options) > 0 && sameText(lastLabel(g), words)
+			if f, err = awaitForm(ctx, d, func(g *form) bool {
+				return g != nil && g.other && g.cursor == other && checkQuestion(g, t, p.q) == nil && sameText(lastLabel(g), words)
 			}); err != nil {
 				return err
 			}
 		}
 	}
+	if err := checkQuestion(f, t, p.q); err != nil {
+		return err
+	}
 	return enterAndLeave(ctx, d, t)
+}
+
+func checkQuestion(f *form, t int, q *pb.Question) error {
+	if f.active != t || f.review != nil || !sameText(f.question, q.GetQuestion()) {
+		return notConfirmed("question %d on screen is %q", t+1, f.question)
+	}
+	if f.multi != q.GetMultiSelect() {
+		return notConfirmed("question %d is not the kind of question it was", t+1)
+	}
+	choices := f.options
+	if f.other {
+		choices = choices[:len(choices)-1]
+	}
+	if len(choices) != len(q.GetOptions()) {
+		return notConfirmed("question %d shows %d options, expected %d", t+1, len(choices), len(q.GetOptions()))
+	}
+	for i, o := range choices {
+		label := q.GetOptions()[i].GetLabel()
+		if !sameLabel(o.label, label) {
+			return notConfirmed("option %d on screen is %q", i+1, o.label)
+		}
+		if strings.HasSuffix(o.label, "…") {
+			for j, other := range q.GetOptions() {
+				if j != i && sameLabel(o.label, other.GetLabel()) {
+					return notConfirmed("option %d on screen is ambiguous: %q", i+1, o.label)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func answerPreview(ctx context.Context, d agent.TypingDriver, f *form, t int, p tabAnswer) error {
+	if len(p.picks) != 1 {
+		return errWordsAlone(p.q)
+	}
+	pick := p.picks[0]
+	if p.text != "" && f.notes.text == "" && f.cursor == pick {
+		// Claude can show the cursor on the initial option before it has
+		// selected it internally. Approach it from the neighbouring row.
+		near := pick - 1
+		if near < 0 {
+			near = pick + 1
+		}
+		if near >= len(f.options) {
+			return notConfirmed("there is no adjacent option to move from before adding a note")
+		}
+		var err error
+		if f, err = moveTo(ctx, d, f, near); err != nil {
+			return err
+		}
+		if err := checkQuestion(f, t, p.q); err != nil {
+			return err
+		}
+	}
+	f, err := moveTo(ctx, d, f, pick)
+	if err != nil {
+		return err
+	}
+	if err := checkQuestion(f, t, p.q); err != nil {
+		return err
+	}
+	if !f.preview || f.notes.open {
+		return notConfirmed("question %d changed while moving to option %d", t+1, pick+1)
+	}
+	if f.notes.text != "" && !sameText(f.notes.text, p.text) {
+		return notConfirmed("question %d has another note already", t+1)
+	}
+	if p.text != "" && f.notes.text == "" {
+		if err := writePreviewNote(ctx, d, t, p); err != nil {
+			return err
+		}
+	}
+	return enterAndLeave(ctx, d, t)
+}
+
+func writePreviewNote(ctx context.Context, d agent.TypingDriver, t int, p tabAnswer) error {
+	matches := func(f *form) bool {
+		return f != nil && f.preview && f.cursor == p.picks[0] && checkQuestion(f, t, p.q) == nil
+	}
+	pasted := ""
+	write := func() error {
+		if err := d.Keys(ctx, "n"); err != nil {
+			return err
+		}
+		if _, err := awaitForm(ctx, d, func(f *form) bool { return matches(f) && f.notes.open && f.notes.text == "" }); err != nil {
+			return err
+		}
+		pasted = p.text
+		if err := d.Type(ctx, p.text); err != nil {
+			return err
+		}
+		_, err := awaitForm(ctx, d, func(f *form) bool { return matches(f) && f.notes.open && f.notes.text == p.text })
+		return err
+	}
+	if err := write(); err != nil {
+		// Do not leave a partially pasted remote note when we can still
+		// identify its editor and the observed text came from this attempt.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), agent.ScreenWait)
+		defer cancel()
+		if undoErr := clearPreviewNote(cleanup, d, matches, pasted); undoErr != nil {
+			return notConfirmed("could not write the note: %v; could not confirm the note was cleared: %v", err, undoErr)
+		}
+		return notConfirmed("could not write the note: %v", err)
+	}
+	return nil
+}
+
+func clearPreviewNote(ctx context.Context, d agent.TypingDriver, matches func(*form) bool, text string) error {
+	f, err := readFormNow(ctx, d)
+	if err != nil {
+		return err
+	}
+	if !matches(f) || !strings.HasPrefix(text, f.notes.text) {
+		return notConfirmed("the original notes editor is no longer identifiable")
+	}
+	if !f.notes.open && f.notes.text == "" {
+		return nil
+	}
+	if !f.notes.open {
+		return notConfirmed("the notes editor was closed with text still in it")
+	}
+	editing := func(g *form) bool { return matches(g) && g.notes.open }
+	if f.notes.text != "" {
+		if err := d.Keys(ctx, "ctrl+e"); err != nil {
+			return err
+		}
+		before := f.notes.text
+		if _, err := awaitForm(ctx, d, func(g *form) bool { return editing(g) && g.notes.text == before }); err != nil {
+			return err
+		}
+		if err := d.Keys(ctx, "ctrl+u"); err != nil {
+			return err
+		}
+		if _, err := awaitForm(ctx, d, func(g *form) bool { return editing(g) && g.notes.text == "" }); err != nil {
+			return err
+		}
+	}
+	// Claude routes Esc to the editor while it has focus. Only send it
+	// with the same editor confirmed open and empty.
+	if err := d.Keys(ctx, "esc"); err != nil {
+		return err
+	}
+	_, err = awaitForm(ctx, d, func(g *form) bool { return matches(g) && !g.notes.open && g.notes.text == "" })
+	return err
 }
 
 // answerMulti makes each box what the answer says, then takes Submit.
@@ -268,12 +375,15 @@ func answerMulti(ctx context.Context, d agent.TypingDriver, f *form, t int, p ta
 		if f, err = moveTo(ctx, d, f, i); err != nil {
 			return err
 		}
+		if err := checkQuestion(f, t, p.q); err != nil {
+			return err
+		}
 		was := f.options[i].check
 		if err := d.Keys(ctx, "enter"); err != nil {
 			return err
 		}
 		if f, err = awaitForm(ctx, d, func(g *form) bool {
-			return g != nil && g.active == t && len(g.options) > i && g.options[i].check != was
+			return g != nil && g.cursor == i && checkQuestion(g, t, p.q) == nil && g.options[i].check != was
 		}); err != nil {
 			return err
 		}
@@ -287,12 +397,18 @@ func answerMulti(ctx context.Context, d agent.TypingDriver, f *form, t int, p ta
 			if f, err = moveTo(ctx, d, f, n); err != nil {
 				return err
 			}
+			if err := checkQuestion(f, t, p.q); err != nil {
+				return err
+			}
+			if !f.other || f.options[n].label != "" {
+				return notConfirmed("the free-text field changed in question %d", t+1)
+			}
 			if err := d.Type(ctx, p.text); err != nil {
 				return err
 			}
 			// Typing checks the box.
 			if f, err = awaitForm(ctx, d, func(g *form) bool {
-				return g != nil && g.active == t && len(g.options) > n && g.options[n].check == "on" && sameText(lastLabel(g), p.text)
+				return g != nil && g.other && g.cursor == n && checkQuestion(g, t, p.q) == nil && g.options[n].check == "on" && sameText(lastLabel(g), p.text)
 			}); err != nil {
 				return err
 			}
@@ -304,6 +420,14 @@ func answerMulti(ctx context.Context, d agent.TypingDriver, f *form, t int, p ta
 	}
 	if f, err = moveTo(ctx, d, f, cursorSubmit); err != nil {
 		return err
+	}
+	if err := checkQuestion(f, t, p.q); err != nil {
+		return err
+	}
+	for i := range n {
+		if (f.options[i].check == "on") != slices.Contains(p.picks, i) {
+			return notConfirmed("option %d changed in question %d", i+1, t+1)
+		}
 	}
 	return enterAndLeave(ctx, d, t)
 }
@@ -437,6 +561,9 @@ func moveTo(ctx context.Context, d agent.TypingDriver, f *form, target int) (*fo
 	for n := 0; ; n++ {
 		if f.cursor == cursorUnknown {
 			return nil, notConfirmed("cannot tell where the cursor is")
+		}
+		if f.notes.open {
+			return nil, screen.ErrTyping
 		}
 		at, want := f.row(f.cursor), f.row(target)
 		if at == want {

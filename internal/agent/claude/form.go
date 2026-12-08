@@ -202,7 +202,7 @@ func (f *form) readQuestion(lines []screen.Line, texts []string, i int) bool {
 			f.question = joinFormLine(f.question, formQuestionText(t))
 		}
 	}
-	indent := 0
+	indent, notesAt := 0, -1
 	for ; i < len(texts) && !isSolidRule(texts[i]); i++ {
 		raw := texts[i]
 		left := clipPreview(raw)
@@ -213,7 +213,18 @@ func (f *form) readQuestion(lines []screen.Line, texts []string, i int) bool {
 		if t == "" {
 			continue
 		}
-		if m := optionRe.FindStringSubmatch(left); m != nil {
+		if notesAt >= 0 {
+			if leadingSpaces(left) <= notesAt {
+				return false
+			}
+			f.notes.text = joinFormLine(f.notes.text, t)
+			continue
+		}
+		if m := optionRe.FindStringSubmatch(left); m != nil && (len(f.options) == 0 || numberColumn(left) == indent) {
+			n, err := strconv.Atoi(m[2])
+			if err != nil || n != len(f.options)+1 {
+				return false
+			}
 			o := formOption{}
 			label := m[3]
 			if c := checkboxRe.FindStringSubmatch(label); c != nil {
@@ -223,19 +234,20 @@ func (f *form) readQuestion(lines []screen.Line, texts []string, i int) bool {
 					o.check = "on"
 				}
 			}
-			if l, ok := strings.CutSuffix(label, " ✔"); ok {
-				label, o.chosen = l, true
-			}
 			o.label = strings.TrimSpace(label)
-			if strings.Contains(left, "❯") {
+			if strings.HasPrefix(t, "❯") {
+				if f.cursor != cursorUnknown {
+					return false
+				}
 				f.cursor = len(f.options)
 			}
 			f.options = append(f.options, o)
 			indent = numberColumn(left)
 			continue
 		}
-		if rest, ok := strings.CutPrefix(t, "Notes:"); ok {
+		if rest, ok := strings.CutPrefix(t, "Notes:"); ok && f.preview && leadingSpaces(left) > indent {
 			f.notes = readNotes(lines[i], strings.TrimSpace(rest))
+			notesAt = leadingSpaces(left)
 			continue
 		}
 		if strings.TrimSpace(strings.TrimPrefix(t, "❯")) == "Submit" && f.multi {
@@ -260,8 +272,20 @@ func (f *form) readQuestion(lines []screen.Line, texts []string, i int) bool {
 			footer = true
 		}
 	}
-	if !footer || len(f.options) == 0 {
+	if !footer || len(f.options) == 0 || f.preview && f.multi {
 		return false
+	}
+	for i := range f.options {
+		o := &f.options[i]
+		if f.preview && o.detail != "" {
+			// The preview replaces descriptions, so indented rows belong to
+			// the label. Join them before looking for the answered mark.
+			o.label = joinFormLine(o.label, o.detail)
+			o.detail = ""
+		}
+		if l, ok := strings.CutSuffix(o.label, " ✔"); ok {
+			o.label, o.chosen = l, true
+		}
 	}
 	// Without previews the last option takes typed words.
 	if !f.preview {
@@ -276,20 +300,23 @@ func (f *form) readQuestion(lines []screen.Line, texts []string, i int) bool {
 
 // readNotes reads the notes line of a question with previews.
 func readNotes(l screen.Line, text string) formNotes {
-	switch text {
-	case "press n to add notes":
-		return formNotes{}
-	case "Add notes on this design…":
-		return formNotes{open: true}
-	}
-	// Written notes are gray and slanted once the field lets go of the keys.
-	open := true
 	for _, sp := range l.Spans {
-		if strings.TrimSpace(sp.Text) != "" && strings.Contains(text, strings.TrimSpace(sp.Text)) && sp.Italic {
-			open = false
+		part := strings.TrimSpace(sp.Text)
+		if part == "" || !strings.Contains(text, part) {
+			continue
+		}
+		if sp.Dim && part == text && text == "Add notes on this design…" {
+			return formNotes{open: true}
+		}
+		// Claude shows both the idle hint and closed notes in italics.
+		if sp.Italic {
+			if text == "press n to add notes" {
+				return formNotes{}
+			}
+			return formNotes{text: text}
 		}
 	}
-	return formNotes{open: open, text: text}
+	return formNotes{open: true, text: text}
 }
 
 func (f *form) readReview(texts []string, i int) bool {

@@ -23,11 +23,10 @@ type agyChoice struct {
 }
 
 type agyQuestionField struct {
-	Type        string      `json:"type"`
-	Title       string      `json:"title"`
-	Description string      `json:"description"`
-	OneOf       []agyChoice `json:"oneOf"`
-	Items       struct {
+	Type  string      `json:"type"`
+	Title string      `json:"title"`
+	OneOf []agyChoice `json:"oneOf"`
+	Items struct {
 		Type  string      `json:"type"`
 		AnyOf []agyChoice `json:"anyOf"`
 	} `json:"items"`
@@ -206,19 +205,19 @@ func openAgyQuestion(r *acpRunner, rpcID json.RawMessage, sessionID, toolID, nat
 	}
 }
 
-func agyAnswerOption(q runtime.Question, value string) (string, bool) {
-	var labelMatch string
-	matches := 0
+func agyAnswerOptions(q runtime.Question) map[string]string {
+	values := make(map[string]string, 2*len(q.Options))
 	for _, o := range q.Options {
-		if o.Value == value {
-			return o.Value, true
-		}
-		if o.Label == value {
-			labelMatch = o.Value
-			matches++
+		if _, ambiguous := values[o.Label]; ambiguous {
+			values[o.Label] = ""
+		} else {
+			values[o.Label] = o.Value
 		}
 	}
-	return labelMatch, matches == 1
+	for _, o := range q.Options {
+		values[o.Value] = o.Value
+	}
+	return values
 }
 
 func agyFormAnswer(questions []runtime.Question, answers []runtime.QuestionAnswer) (map[string]any, error) {
@@ -251,10 +250,19 @@ func agyFormAnswer(questions []runtime.Question, answers []runtime.QuestionAnswe
 		answered[id] = true
 		values := make([]string, 0, len(answer.Selected))
 		seen := make(map[string]bool, len(answer.Selected))
+		optionIDs := agyAnswerOptions(q)
+		var extra []string
+		if custom {
+			extra = append(extra, answer.Text)
+		}
 		for _, selected := range answer.Selected {
-			value, ok := agyAnswerOption(q, selected)
-			if !ok {
-				return nil, runtime.ErrInvalidOption
+			value := optionIDs[selected]
+			if value == "" {
+				if !q.MultiSelect || !q.AllowCustom || strings.TrimSpace(selected) == "" {
+					return nil, runtime.ErrInvalidOption
+				}
+				extra = append(extra, selected)
+				continue
 			}
 			if !seen[value] {
 				seen[value] = true
@@ -268,8 +276,8 @@ func agyFormAnswer(questions []runtime.Question, answers []runtime.QuestionAnswe
 				content[id] = values[0]
 			}
 		}
-		if custom && (q.MultiSelect || len(values) == 0) {
-			content[id+"_other"] = answer.Text
+		if len(extra) > 0 && (q.MultiSelect || len(values) == 0) {
+			content[id+"_other"] = strings.Join(extra, "\n")
 		}
 	}
 	if len(content) == 0 {
@@ -292,8 +300,8 @@ func (f *agyFlavor) RespondInteraction(_ *acpRunner, _ context.Context, ix pendi
 			len(a.Selected) != 1 || strings.TrimSpace(a.Text) != "" {
 			return true, nil, runtime.ErrInvalidOption
 		}
-		value, ok := agyAnswerOption(q, a.Selected[0])
-		if !ok {
+		value := agyAnswerOptions(q)[a.Selected[0]]
+		if value == "" {
 			return true, nil, runtime.ErrInvalidOption
 		}
 		b, err := marshalResponse(ix.RPCID, map[string]any{

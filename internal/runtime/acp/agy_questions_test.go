@@ -32,6 +32,9 @@ func TestAgyAskQuestionReplay(t *testing.T) {
 		{"text-only-multi", []runtime.QuestionAnswer{
 			{QuestionID: "q2", Text: "Integration checks"},
 		}, `{"action":"accept","content":{"q2_other":"Integration checks"}}`},
+		{"multi-extra", []runtime.QuestionAnswer{
+			{QuestionID: "q2", Selected: []string{"1", "3", `Attached file "spec.txt": "/home/me/project/spec.txt"`}},
+		}, `{"action":"accept","content":{"q2":["1","3"],"q2_other":"Attached file \"spec.txt\": \"/home/me/project/spec.txt\""}}`},
 		{"cancel", nil, `{"action":"cancel"}`},
 		{"order", []runtime.QuestionAnswer{
 			{QuestionID: "q1", Selected: []string{"2"}},
@@ -41,7 +44,7 @@ func TestAgyAskQuestionReplay(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := tc.name
-			if fixture == "text-only-multi" {
+			if fixture == "text-only-multi" || fixture == "multi-extra" {
 				fixture = "text"
 			}
 			tr := loadFixtureTransport(t, "agy/21-question-"+fixture+".jsonl")

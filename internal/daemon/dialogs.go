@@ -492,6 +492,13 @@ func (d *ScreenDialogs) Resolve(ctx context.Context, id string, res *pb.Resoluti
 		d.close(ctx, sid, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY)
 		return true, protocol.Errorf(protocol.CodePromptChanged, "the dialog changed; nothing was pressed")
 	}
+	if p := res.GetPermission(); p != nil && !p.GetAllow() && strings.TrimSpace(p.GetMessage()) != "" && st.Dialog.Approval != nil && st.Dialog.Approval.AllowRejectMessage {
+		if denial, ok := ad.(agent.PermissionDenial); ok {
+			return true, d.finishScreenAnswer(ctx, sid, cur, func() error {
+				return denial.DenyWithReason(ctx, paneDriver{d.env.host, paneID}, st.Dialog, p.GetMessage())
+			})
+		}
+	}
 	keys, text, then, err := dialogKeys(st.Dialog, res)
 	if errors.Is(err, screen.ErrTyping) {
 		return true, refused(pb.Refusal_REFUSAL_INPUT_DRAFT, err.Error())
@@ -533,6 +540,12 @@ func (d *ScreenDialogs) answerForm(ctx context.Context, sid string, cur *screenI
 	if !ok {
 		return protocol.Errorf(protocol.CodeInvalid, "this agent's questions are not answered from here")
 	}
+	return d.finishScreenAnswer(ctx, sid, cur, func() error {
+		return qf.AnswerForm(ctx, paneDriver{d.env.host, paneID}, cur.questions, res.GetAnswers().GetAnswers())
+	})
+}
+
+func (d *ScreenDialogs) finishScreenAnswer(ctx context.Context, sid string, cur *screenIx, answer func() error) error {
 	defer d.actions.lockTyping(sid)()
 	d.mu.Lock()
 	if cur.answering || d.open[sid] != cur {
@@ -547,13 +560,13 @@ func (d *ScreenDialogs) answerForm(ctx context.Context, sid string, cur *screenI
 		d.mu.Unlock()
 	}()
 	d.env.touch(sid)
-	err = qf.AnswerForm(ctx, paneDriver{d.env.host, paneID}, cur.questions, res.GetAnswers().GetAnswers())
+	err := answer()
 	switch {
 	case err == nil:
 	case errors.Is(err, screen.ErrTyping):
 		return refused(pb.Refusal_REFUSAL_INPUT_DRAFT, err.Error())
 	case errors.Is(err, agent.ErrNotConfirmed):
-		d.log.Info("question form not answered", "session", sid, "err", err)
+		d.log.Info("screen card not answered", "session", sid, "err", err)
 		return refused(pb.Refusal_REFUSAL_NOT_CONFIRMED, err.Error())
 	case errors.Is(err, agent.ErrNoSuchOption):
 		return protocol.Errorf(protocol.CodeInvalid, "%v", err)

@@ -230,6 +230,52 @@ type replayForm struct {
 	reads     int
 }
 
+func TestDenyAgyCommandWithReason(t *testing.T) {
+	a, ok := any(&Adapter{}).(interface {
+		DenyWithReason(context.Context, agent.TypingDriver, *screen.Dialog, string) error
+	})
+	if !ok {
+		t.Fatal("agy needs to submit the reason through the native permission editor")
+	}
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("testdata", "ask", name+".ansi"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	const reason = "skip the command, just create note.md"
+	base, empty, filled := read("perm-cmd"), read("perm-cmd-no-amend"), read("perm-cmd-no-typed")
+	initial := ParseScreen(base).Dialog
+	if initial == nil || initial.Approval == nil {
+		t.Fatal("missing command approval in fixture")
+	}
+	moved := strings.Replace(base, "> 1. Yes, run command", "  1. Yes, run command", 1)
+	moved = strings.Replace(moved, "  4. No, cancel", "> 4. No, cancel", 1)
+	t.Run("submit the reason in the denial editor", func(t *testing.T) {
+		d := &replayForm{t: t, frames: []string{base, moved, empty, filled, read("after-submit")}, want: []string{"move:down,down,down", "tab", "type:" + reason, "enter"}}
+		if err := a.DenyWithReason(context.Background(), approvalReplay{d}, initial, reason); err != nil || d.index != len(d.want) {
+			t.Fatalf("deny = %v, actions = %d", err, d.index)
+		}
+	})
+	t.Run("keep local text", func(t *testing.T) {
+		d := &replayForm{t: t, frames: []string{base, moved, filled}, want: []string{"move:down,down,down", "tab"}}
+		if err := a.DenyWithReason(context.Background(), approvalReplay{d}, initial, reason); !errors.Is(err, screen.ErrTyping) {
+			t.Fatalf("deny = %v, want ErrTyping", err)
+		}
+	})
+}
+
+type approvalReplay struct{ *replayForm }
+
+func (d approvalReplay) Keys(ctx context.Context, keys ...string) error {
+	if len(keys) > 1 {
+		return d.press("move:" + strings.Join(keys, ","))
+	}
+	return d.replayForm.Keys(ctx, keys...)
+}
+
 func (d *replayForm) Screen(context.Context) (string, error) {
 	d.reads++
 	if frame := d.transient[d.index]; d.reads == 1 && frame != "" {

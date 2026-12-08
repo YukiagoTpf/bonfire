@@ -814,9 +814,21 @@ final class Hubs {
 
     func resolve(_ hubId: String, interaction: String, _ r: Bonfire_V1_Resolution) async throws {
         #if DEBUG
-        // The demo's hub takes the answer itself, a moment later.
+        // The demo's hub takes the answer itself, a moment later (or refuses with
+        // NOT_CONFIRMED when BONFIRE_DEMO_ASK_PREVIEW=fail for failure screenshots).
         if let h = hub(hubId), h.demo {
-            try? await Task.sleep(for: .milliseconds(600))
+            try? await Task.sleep(for: .milliseconds(300))
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_ASK_PREVIEW"] == "fail" {
+                let err = Bonfire_V1_Error.with {
+                    $0.code = "refused"
+                    $0.message = "not_confirmed"
+                    $0.refusal = .with {
+                        $0.refusal = .notConfirmed
+                        $0.delivery = .unknown
+                    }
+                }
+                throw HubError(code: "refused", message: "not_confirmed", detail: err)
+            }
             h.fleet.resolveDemo(interaction, r)
             return
         }

@@ -22,6 +22,7 @@ const (
 	headlessTestByNote    = pb.HeadlessMoveMethod_HEADLESS_MOVE_METHOD_HANDOFF
 	headlessTestWorking   = pb.HostStatus_HOST_STATUS_WORKING
 	headlessTestStopped   = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+	headlessTestClaudeID  = "25c7fb55-6c1c-4ced-92f4-f5fda15731a0"
 )
 
 type headlessRig struct {
@@ -98,6 +99,22 @@ func (r *headlessRig) phase(t *testing.T, phase pb.HeadlessMovePhase) *pb.Headle
 		return s != nil && s.GetHeadlessMove().GetPhase() == phase
 	})
 	return r.summary().GetHeadlessMove()
+}
+
+func (r *headlessRig) replacement(t *testing.T, id string) *pb.SessionRef {
+	t.Helper()
+	want := &pb.SessionRef{MachineId: r.ref.MachineId, EnvId: "runtime", SessionId: id}
+	got := r.phase(t, headlessTestSucceeded).GetReplacement()
+	if !proto.Equal(got, want) {
+		t.Fatalf("replacement = %v, want %v", got, want)
+	}
+	old, next := r.summary(), r.fleet.session(sessionKey(want))
+	if !proto.Equal(old.GetRef(), r.ref) || old.GetHostStatus() != headlessTestStopped ||
+		!proto.Equal(next.GetRef(), want) || !running(next) ||
+		!proto.Equal(next.GetHeadlessMove().GetMovedFrom(), r.ref) {
+		t.Fatalf("terminal = %v, runtime = %v", old, next)
+	}
+	return want
 }
 
 func (r *headlessRig) begin(t *testing.T, interrupt bool) {
@@ -276,6 +293,58 @@ func TestHeadlessMoveResumeWaitsForStop(t *testing.T) {
 		s := r.sessions[sessionKey(got.Replacement)]
 		return s != nil && !s.teamStarted.IsZero() && running(s.sum) && proto.Equal(s.sum.GetHeadlessMove().GetMovedFrom(), r.ref)
 	})
+}
+
+func TestHeadlessMoveClaudeResumeKeepsSessionEnvironmentsSeparate(t *testing.T) {
+	const runtimeID = "claude:" + headlessTestClaudeID
+	for _, tc := range []struct {
+		name, sessionID, agentSessionID string
+	}{
+		{"prefixed", runtimeID, headlessTestClaudeID},
+		{"bare", headlessTestClaudeID, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := headlessOld("claude", tc.sessionID, ledgerIdle)
+			old.AgentSessionId = tc.agentSessionID
+			r := newHeadlessRig(t, old)
+			if ack := reportItems(r.d, t, old.SessionId, "", "1", aTurn("terminal prompt", "terminal answer")); ack.Resync {
+				t.Fatal(ack)
+			}
+			r.begin(t, false)
+			r.validate(t, runtimeID)
+			r.ok()
+			r.endAndStop(t)
+			start := r.next(t).GetStartSession()
+			if start.GetEnvId() != "runtime" || start.GetResumeAgentSessionId() != runtimeID {
+				t.Fatal(start)
+			}
+			r.started(start, runtimeID)
+			ref := r.replacement(t, runtimeID)
+			r.runtimeReport(t, headlessOld("claude", runtimeID, ledgerIdle))
+			r.d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+				EnvId: ref.EnvId, SessionId: ref.SessionId, History: "runtime-history", Cursor: "1",
+				Items: aTurn("runtime prompt", "runtime answer"),
+			}}})
+			select {
+			case ack := <-r.d.acks:
+				if ack.Resync || ack.EnvId != ref.EnvId || ack.NextSeq != 3 {
+					t.Fatal(ack)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing runtime transcript acknowledgement")
+			}
+			r.replacement(t, runtimeID)
+			for key, want := range map[string]string{
+				sessionKey(r.ref): "terminal answer",
+				sessionKey(ref):   "runtime answer",
+			} {
+				turns, err := r.store.Turns(key, 0, 2)
+				if err != nil || len(turns) != 1 || turns[0].Answer != want {
+					t.Fatalf("transcript for %s = %v, %v", key, turns, err)
+				}
+			}
+		})
+	}
 }
 
 func TestHeadlessMoveHandoffFallbackAndRename(t *testing.T) {
@@ -495,9 +564,13 @@ func setHeadlessTestWaits(h *Hub) {
 }
 
 func TestHeadlessMoveUnknownReconciles(t *testing.T) {
-	for _, agent := range []string{"codex", "pi"} {
+	for _, agent := range []string{"claude", "codex", "pi"} {
 		t.Run(agent, func(t *testing.T) {
-			r := newHeadlessRig(t, headlessOld(agent, agent+":old", ledgerIdle))
+			old := headlessOld(agent, agent+":old", ledgerIdle)
+			if agent == "claude" {
+				old.SessionId, old.AgentSessionId = "claude:"+headlessTestClaudeID, headlessTestClaudeID
+			}
+			r := newHeadlessRig(t, old)
 			newID, resume := r.old.SessionId, r.old.SessionId
 			if agent == "pi" {
 				newID, resume = "pi:new", ""
@@ -548,12 +621,8 @@ func TestHeadlessMoveUnknownReconciles(t *testing.T) {
 			}
 			r.runtimeReport(t, headlessOld(agent, newID, ledgerIdle))
 			after.runtimeReport(t, headlessOld(agent, newID, ledgerIdle))
-			if got := r.phase(t, headlessTestSucceeded); got.GetReplacement().GetSessionId() != newID {
-				t.Fatal(got)
-			}
-			if got := after.phase(t, headlessTestSucceeded); got.GetReplacement().GetSessionId() != newID {
-				t.Fatal(got)
-			}
+			r.replacement(t, newID)
+			after.replacement(t, newID)
 			r.quiet(t)
 		})
 	}

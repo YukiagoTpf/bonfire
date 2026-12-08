@@ -112,6 +112,7 @@ hub 启动时读取 `meta.project_folder_migration`。迁移已有数据库前�
 - 客户端（手机、桌面、Web、Telegram）发的 `StartSession`，和队伍开的 Keeper、Leader、Worker，hub 都转到与目标文件系统共用的运行时环境（`internal/hub/files_env.go` 的 `routeStartLocked`）。老客户端点名 herdr 环境时同样转过去；它先问的启动配置和不带会话的模型列表也按运行时环境回答。
 - 要恢复的会话在另一个共用文件系统的环境里还开着时（比如还在终端里），hub 直接回那个会话，不再开第二份。
 - 这台电脑没有运行时环境时，启动失败：回 `unsupported` 和一句中文说明（怎么开），不退回 herdr。
+- 更早开的、还在终端里的会话（包括 Keeper、Leader），owner 可以在会话页一键切到无头（2026-12-08，`protocol.md` 第 5.11 节）：Claude、Codex 恢复同一段对话；别的 agent、或者对话找不到时，先写 `handoff.md` 再开新的。项目、角色、队伍不变，旧会话指向新会话。
 - 在终端里开的会话照旧归入同一个项目。
 
 ### 2.10 文件系统归并

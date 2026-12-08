@@ -3705,7 +3705,11 @@ func extractToolOutput(u toolCallPayload) (string, *int) {
 	if len(u.RawOutput) > 0 {
 		var obj map[string]any
 		if json.Unmarshal(u.RawOutput, &obj) == nil {
-			if ec, ok := obj["exit_code"].(float64); ok {
+			ec, hasExitCode := obj["exit_code"].(float64)
+			if !hasExitCode {
+				ec, hasExitCode = obj["exitCode"].(float64)
+			}
+			if hasExitCode {
 				v := int(ec)
 				exitCode = &v
 			}
@@ -3723,6 +3727,11 @@ func extractToolOutput(u toolCallPayload) (string, *int) {
 				out = s
 			} else if s, ok := obj["output"].(string); ok {
 				out = s
+			}
+			if out == "" {
+				combined, _ := obj["combinedOutput"].(string)
+				combinedSnake, _ := obj["combined_output"].(string)
+				out = firstToolValue(combined, combinedSnake)
 			}
 		} else {
 			var s string

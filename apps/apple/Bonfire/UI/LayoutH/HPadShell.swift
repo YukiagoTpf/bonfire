@@ -38,6 +38,11 @@ enum HPadDestination: Hashable {
             defaultHubId: defaultHubId
         )
     }
+
+    func matchesSolo(_ sessions: [HubSession]) -> Bool {
+        guard case let .session(hubId, key) = self else { return false }
+        return HSoloGroup.containsSession(sessions, hubId: hubId, key: key)
+    }
 }
 
 /// Layout H on iPad (`sizeClass == .regular`): a balanced `NavigationSplitView`
@@ -285,32 +290,46 @@ struct HPadShell: View {
                                 }
                                 .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
                             }
-                            ForEach(g.solo) { s in
-                                let state = hStateMark(for: s, children: home.sections.children[s.id] ?? [])
-                                HStack(spacing: 10) {
-                                    SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: 24)
-                                        .accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(s.goal)
-                                            .fontWeight(state == .unseen ? .semibold : .regular)
-                                            .lineLimit(1)
-                                        let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
-                                        if !detail.isEmpty {
-                                            Text(detail)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    Spacer(minLength: 4)
-                                    if state != .idle {
-                                        HStateMark(kind: state, size: 9)
-                                            .accessibilityHidden(true)
+                            if !g.solo.isEmpty {
+                                let soloId = HSoloGroup.expansionId(for: g.id)
+                                let soloDefaultExpanded = selection?.matchesSolo(g.solo) ?? false
+                                let soloExpanded = machineExpansion.isExpanded(soloId, defaultExpanded: soloDefaultExpanded)
+                                let soloSummary = HSoloGroup(sessions: g.solo, children: home.sections.children)
+                                HSoloGroupRow(summary: soloSummary, expanded: soloExpanded, style: .padSidebar) {
+                                    withAnimation(.snappy) {
+                                        machineExpansion.toggle(soloId, defaultExpanded: soloDefaultExpanded)
                                     }
                                 }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
-                                .tag(HPadDestination.session(hubId: s.hubId, key: s.session.ref.key))
+                                if soloExpanded {
+                                    ForEach(g.solo) { s in
+                                        let state = hStateMark(for: s, children: home.sections.children[s.id] ?? [])
+                                        HStack(spacing: 10) {
+                                            SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: 24)
+                                                .accessibilityHidden(true)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(s.goal)
+                                                    .fontWeight(state == .unseen ? .semibold : .regular)
+                                                    .lineLimit(1)
+                                                let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
+                                                if !detail.isEmpty {
+                                                    Text(detail)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer(minLength: 4)
+                                            if state != .idle {
+                                                HStateMark(kind: state, size: 9)
+                                                    .accessibilityHidden(true)
+                                            }
+                                        }
+                                        .padding(.leading, HSoloGroupRow.Style.padSidebar.childIndent)
+                                        .accessibilityElement(children: .combine)
+                                        .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
+                                        .tag(HPadDestination.session(hubId: s.hubId, key: s.session.ref.key))
+                                    }
+                                }
                             }
                         }
                     } header: {

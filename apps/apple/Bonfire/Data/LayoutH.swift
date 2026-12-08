@@ -448,6 +448,43 @@ func projectTreeState(for project: Project, children: [String: [HubSession]]) ->
     return HStateMarkKind.mostPressing(scope.map { hStateMark(for: $0, children: children[$0.id] ?? []) })
 }
 
+/// Aggregate state, ask count and expansion helpers for one computer's 「独行」
+/// row in Layout H (iPhone Agents list and iPad sidebar; ui-guidelines 4.3, 10.2).
+struct HSoloGroup: Equatable {
+    let count: Int
+    let askingCount: Int
+    let state: HStateMarkKind
+
+    init(sessions: [HubSession], children: [String: [HubSession]] = [:]) {
+        count = sessions.count
+        let marks = sessions.map { hStateMark(for: $0, children: children[$0.id] ?? []) }
+        askingCount = marks.count { $0 == .asks }
+        state = HStateMarkKind.mostPressing(marks)
+    }
+
+    /// Key in `MachineGroupExpansion` for a machine group's 「独行」 row,
+    /// inheriting the hub/space scope encoded in `groupId`.
+    static func expansionId(for groupId: String) -> String {
+        "solo:\(groupId)"
+    }
+
+    /// Whether a sidebar session selection belongs to this group's solo sessions.
+    static func containsSession(_ sessions: [HubSession], hubId: String, key: String) -> Bool {
+        sessions.contains { $0.hubId == hubId && $0.session.ref.key == key }
+    }
+
+    /// VoiceOver label: 「独行，N 个会话[，M 件等你][，<state label>]」 (ui-guidelines 0.4, 4.3, 10.2).
+    var accessibilityLabel: String {
+        var parts = ["独行", "\(count) 个会话"]
+        if askingCount > 0 {
+            parts.append("\(askingCount) 件等你")
+        } else if state != .idle {
+            parts.append(state.label)
+        }
+        return parts.joined(separator: "，")
+    }
+}
+
 /// An item in the 「需要你 N」 section (docs/layout.md 12.1, 12.3): one row per waiting
 /// Smith, Leader (with Worker asks rolled up), or solo session.
 struct HNeedYouItem: Identifiable, Equatable {

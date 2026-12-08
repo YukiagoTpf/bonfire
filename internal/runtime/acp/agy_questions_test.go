@@ -22,16 +22,22 @@ func TestAgyAskQuestionReplay(t *testing.T) {
 		{"picks", []runtime.QuestionAnswer{
 			{QuestionID: "q1", Selected: []string{"2"}},
 			{QuestionID: "q2", Selected: []string{"1", "3"}},
-			{QuestionID: "q10", Selected: []string{"1"}},
-		}, `{"action":"accept","content":{"q1":"2","q2":["1","3"],"q10":"1"}}`},
+			{QuestionID: "q3", Selected: []string{"2"}},
+		}, `{"action":"accept","content":{"q1":"2","q2":["1","3"],"q3":"2"}}`},
 		{"text", []runtime.QuestionAnswer{
 			{QuestionID: "q1", Text: "Canary"},
 			{QuestionID: "q2", Selected: []string{"1", "3"}, Text: "Integration checks"},
-		}, `{"action":"accept","content":{"q1_other":"Canary","q2":["1","3"],"q2_other":"Integration checks"}}`},
+			{QuestionID: "q3", Selected: []string{"2"}},
+		}, `{"action":"accept","content":{"q1_other":"Canary","q2":["1","3"],"q2_other":"Integration checks","q3":"2"}}`},
 		{"text-only-multi", []runtime.QuestionAnswer{
 			{QuestionID: "q2", Text: "Integration checks"},
 		}, `{"action":"accept","content":{"q2_other":"Integration checks"}}`},
 		{"cancel", nil, `{"action":"cancel"}`},
+		{"order", []runtime.QuestionAnswer{
+			{QuestionID: "q1", Selected: []string{"2"}},
+			{QuestionID: "q2", Selected: []string{"1", "3"}},
+			{QuestionID: "q10", Selected: []string{"1"}},
+		}, `{"action":"accept","content":{"q1":"2","q2":["1","3"],"q10":"1"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := tc.name
@@ -45,13 +51,21 @@ func TestAgyAskQuestionReplay(t *testing.T) {
 			for _, q := range opened.Questions {
 				ids = append(ids, q.ID)
 			}
-			if opened.Kind != runtime.InteractionQuestion || !slices.Equal(ids, []string{"q1", "q2", "q10"}) {
-				t.Fatalf("got %s with question IDs %v, want question card with q1, q2, q10", opened.Kind, ids)
+			wantIDs := []string{"q1", "q2", "q3"}
+			wantTitle := "Choose checks"
+			wantLastCustom := true
+			if tc.name == "order" {
+				wantIDs[2] = "q10"
+				wantTitle = "Which checks?"
+				wantLastCustom = false
+			}
+			if opened.Kind != runtime.InteractionQuestion || !slices.Equal(ids, wantIDs) {
+				t.Fatalf("got %s with question IDs %v, want question card with %v", opened.Kind, ids, wantIDs)
 			}
 			q := opened.Questions[1]
-			if !q.MultiSelect || !q.AllowCustom || q.Question != "Which checks?" ||
-				q.Options[2].Value != "3" || q.Options[2].Label != "Smoke tests" ||
-				opened.Questions[2].AllowCustom || opened.Questions[0].MultiSelect {
+			if !q.MultiSelect || !q.AllowCustom || q.Question != wantTitle ||
+				len(q.Options) != 3 || q.Options[2].Value != "3" || q.Options[2].Label != "Smoke tests" ||
+				opened.Questions[2].AllowCustom != wantLastCustom || opened.Questions[0].MultiSelect {
 				t.Fatalf("unexpected questions: %+v", opened.Questions)
 			}
 			if err := r.Respond(ctx, opened.ID, runtime.Resolution{

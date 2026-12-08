@@ -1,5 +1,6 @@
 import { MaybeDoneError } from "./transport";
 import {
+  isPluginEnv,
   machineTargets,
   machineScopeKey,
   targetByKey,
@@ -33,7 +34,7 @@ export function isLocalProjectTarget(target: MachineTarget | undefined, localMac
 /** Machine label in the 添加项目 picker: WSL is its own machine row. */
 export function addProjectEnvLabel(env: EnvView): string {
   const wsl = wslDistro(env.envId);
-  if (env.hostKind === "plugin") return `${env.machineName} · ${env.name || env.envId}`;
+  if (isPluginEnv(env)) return `${env.machineName} · ${env.name || env.envId}`;
   return wsl ? `${env.machineName} · WSL (${wsl})` : env.machineName;
 }
 
@@ -48,13 +49,24 @@ export function envKey(env: Pick<EnvView, "machineId" | "envId">): string {
  */
 export function addProjectTargets(envs: readonly EnvView[], machines: readonly MachineView[] = []): MachineTarget[] {
   const byKey = new Map(envs.map((env) => [envKey(env), env]));
-  return machineTargets(envs, machines, { includePlugins: true, includeOfflineMachines: true }).filter((target) => {
-    if (target.kind === "plugin") return Boolean(target.env && canAddProjectEnv(target.env));
-    return target.envKeys.some((key) => {
+  const out: MachineTarget[] = [];
+  for (const target of machineTargets(envs, machines, { includePlugins: true, includeOfflineMachines: true })) {
+    if (target.kind === "plugin") {
+      if (target.env && canAddProjectEnv(target.env)) out.push(target);
+      continue;
+    }
+    const hasFolderCapableEnv = target.envKeys.some((key) => {
       const env = byKey.get(key);
       return Boolean(env && canAddProjectEnv(env));
     });
-  });
+    if (!hasFolderCapableEnv) continue;
+    if (target.env && !canAddProjectEnv(target.env) && !target.blocked) {
+      out.push({ ...target, blocked: "folders-unsupported" });
+    } else {
+      out.push(target);
+    }
+  }
+  return out;
 }
 
 export function defaultAddProjectTarget(
@@ -66,7 +78,7 @@ export function defaultAddProjectTarget(
   const local = targets.find((target) => isLocalProjectTarget(target, localMachineId));
   if (local) return local;
   const recent = targetByKey(targets, lastUsedKey);
-  if (recent) return recent;
+  if (recent && !recent.blocked) return recent;
   for (const env of envOrder) {
     if (env.hostKind === "herdr" || !canAddProjectEnv(env)) continue;
     const target = targetByKey(targets, envKey(env));

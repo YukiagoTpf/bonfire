@@ -142,6 +142,21 @@ describe("addProject helpers", () => {
     expect(addProjectEnvLabel(ENV_LOCAL_HERDR)).toBe("my-mac");
   });
 
+  it("blocks a runtime that lacks folders instead of browsing through herdr", () => {
+    const runtimeWithoutFolders = { ...ENV_LOCAL_NATIVE, caps: [] };
+    const targets = addProjectTargets([ENV_LOCAL_HERDR, runtimeWithoutFolders]);
+    expect(targets).toHaveLength(1);
+    expect(targets[0]?.env?.envId).toBe("native");
+    expect(targets[0]?.blocked).toBe("folders-unsupported");
+  });
+
+  it("does not reuse a blocked last-used machine when an unblocked target exists", () => {
+    const targets = addProjectTargets([ENV_LOCAL_HERDR, ENV_REMOTE_NATIVE]);
+    const picked = defaultAddProjectTarget(targets, undefined, "m-1/native");
+    expect(picked?.machineId).toBe("m-2");
+    expect(picked?.blocked).toBeUndefined();
+  });
+
   it("shortens paths relative to home and computes parent/child prefixes", () => {
     expect(formatHomePath("/home/me/code/app", "/home/me")).toBe("~/code/app");
     expect(formatHomePath("/home/me", "/home/me/")).toBe("~");

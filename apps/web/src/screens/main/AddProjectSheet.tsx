@@ -384,10 +384,14 @@ function AddProjectBody({
     const baseLabel = target.kind === "plugin"
       ? `${target.machineName} · ${target.env?.name || target.env?.envId}`
       : target.wsl ? `${target.machineName} · WSL (${target.wsl})` : target.machineName;
-    const label = target.machineId === localMachineId ? `本机 · ${baseLabel}` : baseLabel;
+    const label = isLocalProjectTarget(target, localMachineId) ? `本机 · ${baseLabel}` : baseLabel;
     const detail = [
       target.kind === "plugin" ? "插件" : "",
-      target.blocked === "runtime-missing" ? "未启用运行时" : target.blocked === "offline" ? "离线" : "",
+      target.blocked === "runtime-missing"
+        ? "未启用运行时"
+        : target.blocked === "offline"
+          ? "离线"
+          : target.blocked === "folders-unsupported" ? "不支持浏览目录" : "",
     ].filter(Boolean);
     return { value: target.key, label, detail: detail.join(" · ") };
   });
@@ -462,8 +466,9 @@ function AddProjectBody({
           <Select
             value={activeKey || null}
             onValueChange={(next) => {
+              const nextTarget = targetByKey(targets, next);
               setSelectedTargetKey(next);
-              saveLastEnvKey(next);
+              if (nextTarget && !nextTarget.blocked) saveLastEnvKey(next);
               setQueryText("");
               setDebouncedQuery("");
               setPickedPath("");
@@ -529,6 +534,10 @@ function AddProjectBody({
         ) : selectedTarget?.blocked === "offline" ? (
           <div className="p-3">
             <Notice tone="warning">这台电脑现在不在线，等它上线后再添加项目。</Notice>
+          </div>
+        ) : selectedTarget?.blocked === "folders-unsupported" ? (
+          <div className="p-3">
+            <Notice tone="warning">这个运行时还不支持浏览目录或添加项目。请升级电脑上的 bonfire；不会改用 herdr。</Notice>
           </div>
         ) : currentError ? (
           <div className="p-2">

@@ -130,11 +130,12 @@ struct KeeperSheet: View {
                 set: { p in picked = KeeperMachineChoices.pick(choices, KeeperAsk(project: p, at: ask.at))?.id ?? "" })
     }
 
-    /// The machine picker's label: the machine name (the runtime env is the
-    /// implicit target per R2), the hub name when several Firelinks are
-    /// paired, and the directory only when same-named projects share a machine.
+    /// The machine picker's label: the filesystem scope label (machine name,
+    /// or "<machine> · WSL…" for a distro), the hub name when several
+    /// Firelinks are paired, and the directory only when same-named projects
+    /// share a physical machine.
     private func place(_ c: KeeperMachineChoice) -> String {
-        var parts = [c.machine]
+        var parts = [c.scopeLabel]
         if hubs.hubs.count > 1, let hubName = hubs.hub(c.hubId)?.name, !hubName.isEmpty {
             parts.append(hubName)
         }

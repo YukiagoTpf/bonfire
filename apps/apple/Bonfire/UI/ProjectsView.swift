@@ -373,119 +373,128 @@ private struct RemoveProjectConfirmation: ViewModifier {
     }
 }
 
-/// A new session in a project (docs/layout.md §3.3, spec R2): the seed names
-/// the project's machine and that machine's runtime env (host_kind "runtime",
-/// resolved by `MachineGroups`). The cwd is the project directory on that
-/// machine; `native` and `runtime` share one filesystem per R1. All known
-/// location directories are carried in `locationCwds` keyed by their recorded
-/// `"hubId|machine/env"` so switching machines in the sheet prefills a dir.
-/// With a fleet that has no runtime on the chosen machine this returns nil:
-/// the caller hides the start action and the picker shows the R3 guidance,
-/// never targeting the herdr env silently.
+/// A new session in a project (docs/layout.md §3.3, spec R2 + WSL follow-up):
+/// the seed names the project's filesystem scope (the host native FS or one
+/// WSL distro) and that scope's runtime env (`runtime` or
+/// `wsl:<distro>:runtime`), resolved via `MachineGroups`/`MachineFilesystem`
+/// so a WSL project never starts in the Windows runtime with a Linux path.
+/// The cwd is the project directory in that scope; a scope's herdr and
+/// runtime share one filesystem (R1). All known location directories are
+/// carried in `locationCwds` keyed by their recorded `"hubId|machine/env"`.
+/// With a fleet that has no usable runtime for the project's scope this
+/// returns nil: the caller hides the start action and the picker shows R3,
+/// never targeting the herdr env or another filesystem's runtime silently.
 func newSessionSeed(_ p: Project, fleet: Fleet? = nil) -> NewSessionSeed? {
     var locationCwds: [String: String] = [:]
-    /// Machine id -> hub id that owns the project presence.
-    var hubByMachine: [String: String] = [:]
-    /// Machine id -> project directories in canonical-location order.
-    var dirsByMachine: [String: [String]] = [:]
+    /// Scope key "hub|machine|fs" -> project directories in canonical order.
+    var dirsByScope: [String: [String]] = [:]
+
+    func fsKey(envId: String) -> String { MachineFilesystem.key(forEnvID: envId) }
+    func scopeKey(hub: String, machine: String, envId: String) -> String {
+        "\(hub)|\(machine)|\(fsKey(envId: envId))"
+    }
+    func addDir(_ sk: String, _ dir: String) {
+        guard !dir.isEmpty else { return }
+        dirsByScope[sk, default: []].append(dir)
+    }
 
     if let hubId = p.hubId, let hp = p.hubProject {
         for loc in hp.locations where !loc.dir.isEmpty {
             locationCwds["\(hubId)|\(loc.machineID)/\(loc.envID)"] = loc.dir
-            dirsByMachine[loc.machineID, default: []].append(loc.dir)
-            hubByMachine[loc.machineID] = hubId
+            addDir(scopeKey(hub: hubId, machine: loc.machineID, envId: loc.envID), loc.dir)
         }
     }
     for s in p.sessions where !s.session.cwd.isEmpty {
         let mid = s.session.ref.machineID
-        locationCwds["\(s.hubId)|\(mid)/\(s.session.ref.envID)"] = s.session.cwd
-        if !(dirsByMachine[mid] ?? []).contains(s.session.cwd) {
-            dirsByMachine[mid, default: []].append(s.session.cwd)
+        let envId = s.session.ref.envID
+        locationCwds["\(s.hubId)|\(mid)/\(envId)"] = s.session.cwd
+        let sk = scopeKey(hub: s.hubId, machine: mid, envId: envId)
+        if !(dirsByScope[sk] ?? []).contains(s.session.cwd) {
+            addDir(sk, s.session.cwd)
         }
-        hubByMachine[mid] = s.hubId
     }
 
     let activeSessions = p.running.isEmpty ? p.sessions : p.running
     let latestStartable = activeSessions.filter(\.canStart)
         .max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs })
 
-    // Candidate machines in priority order: the latest startable session's
-    // machine, canonical locations in order, then any known directory machine.
-    var candidates: [(hubId: String, machineId: String)] = []
+    // Candidate scopes in priority order: latest startable session's scope,
+    // then canonical locations in order, then session cwd scopes.
+    var candidates: [(hubId: String, machineId: String, fsKey: String, envId: String)] = []
     var seenCandidates = Set<String>()
-    func addCandidate(_ hubId: String, _ machineId: String) {
+    func addCandidate(_ hubId: String, _ machineId: String, _ envId: String) {
         guard !machineId.isEmpty else { return }
-        let key = hubId + "|" + machineId
+        let fs = fsKey(envId: envId)
+        let key = "\(hubId)|\(machineId)|\(fs)"
         guard seenCandidates.insert(key).inserted else { return }
-        candidates.append((hubId, machineId))
+        candidates.append((hubId, machineId, fs, envId))
     }
     if let latest = latestStartable {
-        addCandidate(latest.hubId, latest.session.ref.machineID)
+        addCandidate(latest.hubId, latest.session.ref.machineID, latest.session.ref.envID)
     }
     if let hp = p.hubProject {
         for loc in hp.locations where !loc.dir.isEmpty {
-            addCandidate(p.hubId ?? hubByMachine[loc.machineID] ?? "", loc.machineID)
+            addCandidate(p.hubId ?? "", loc.machineID, loc.envID)
         }
     }
-    for mid in dirsByMachine.keys.sorted() {
-        addCandidate(hubByMachine[mid] ?? p.hubId ?? "", mid)
+    for s in p.sessions where !s.session.cwd.isEmpty {
+        addCandidate(s.hubId, s.session.ref.machineID, s.session.ref.envID)
     }
     guard let firstCandidate = candidates.first else { return nil }
 
-    var chosenHubId = firstCandidate.hubId
-    var chosenMachine = firstCandidate.machineId
+    var chosen = firstCandidate
     var envId = ""
 
     if let fleet {
-        // R2/R3: choose the first candidate machine with a usable runtime
-        // (machine online, env online and `start` cap). A project presence on
-        // a runtime-less or dead-runtime machine must not produce a seed that
-        // targets herdr or an unstartable env; with no usable runtime the seed
-        // is nil so callers hide the start action and the picker shows R3.
-        guard let chosen = candidates.first(where: {
-            MachineGroups.startableRuntime(in: fleet, machineId: $0.machineId) != nil
+        // R2/R3 + WSL: choose the first candidate scope with a usable runtime
+        // in THAT filesystem (never the machine's native runtime for a WSL scope).
+        guard let c = candidates.first(where: {
+            MachineGroups.startableRuntime(in: fleet, machineId: $0.machineId, fsKey: $0.fsKey) != nil
         }) else { return nil }
-        chosenHubId = chosen.hubId
-        chosenMachine = chosen.machineId
-        envId = MachineGroups.startableRuntime(in: fleet, machineId: chosenMachine)!.envID
+        chosen = c
+        envId = MachineGroups.startableRuntime(in: fleet, machineId: chosen.machineId, fsKey: chosen.fsKey)!.envID
     } else {
-        // No fleet in this context (e.g. a context menu without a hold): keep
-        // the priority candidate's recorded env; the sheet remaps to runtime.
-        envId = latestStartable?.session.ref.envID
-            ?? p.hubProject?.locations.first(where: { $0.machineID == chosenMachine })?.envID
-            ?? "runtime"
+        // No fleet (context menu without a hold): keep the priority scope's
+        // recorded env; the sheet remaps to that scope's runtime.
+        envId = chosen.envId
     }
 
-    // Best cwd on the chosen machine: a location recorded for the runtime
-    // env, else the latest session cwd there, else the first known directory.
+    let chosenScopeKey = "\(chosen.hubId)|\(chosen.machineId)|\(chosen.fsKey)"
+    // Best cwd: a canonical location recorded for the resolved runtime env
+    // (older data), else the latest session cwd in the scope, else the first
+    // canonical directory in the scope (the hub now keys locations by files env).
     let cwd: String = {
         if let hp = p.hubProject,
-           let match = hp.locations.first(where: { $0.machineID == chosenMachine && $0.envID == envId && !$0.dir.isEmpty }) {
-            return match.dir
+           let exact = hp.locations.first(where: {
+               $0.machineID == chosen.machineId && $0.envID == envId && !$0.dir.isEmpty
+           }) {
+            return exact.dir
         }
         if let s = latestStartable,
-           s.hubId == chosenHubId,
-           s.session.ref.machineID == chosenMachine,
+           s.hubId == chosen.hubId,
+           s.session.ref.machineID == chosen.machineId,
+           fsKey(envId: s.session.ref.envID) == chosen.fsKey,
            !s.session.cwd.isEmpty {
             return s.session.cwd
         }
-        return dirsByMachine[chosenMachine]?.first ?? ""
+        return dirsByScope[chosenScopeKey]?.first ?? ""
     }()
     if !cwd.isEmpty {
-        locationCwds["\(chosenHubId)|\(chosenMachine)/\(envId)"] = cwd
+        locationCwds["\(chosen.hubId)|\(chosen.machineId)/\(envId)"] = cwd
     }
 
     if let latest = latestStartable,
-       latest.hubId == chosenHubId,
-       latest.session.ref.machineID == chosenMachine {
+       latest.hubId == chosen.hubId,
+       latest.session.ref.machineID == chosen.machineId,
+       fsKey(envId: latest.session.ref.envID) == chosen.fsKey {
         let s = latest.session
         let ws = s.workspaceName.trimmingCharacters(in: .whitespaces)
-        return NewSessionSeed(hubId: chosenHubId, machineId: chosenMachine, envId: envId, cwd: cwd,
+        return NewSessionSeed(hubId: chosen.hubId, machineId: chosen.machineId, envId: envId, cwd: cwd,
                               launcher: s.launcher, agent: s.agent,
                               workspace: ws == p.name ? ws : "",
                               locationCwds: locationCwds)
     }
-    return NewSessionSeed(hubId: chosenHubId, machineId: chosenMachine, envId: envId, cwd: cwd,
+    return NewSessionSeed(hubId: chosen.hubId, machineId: chosen.machineId, envId: envId, cwd: cwd,
                           locationCwds: locationCwds)
 }
 

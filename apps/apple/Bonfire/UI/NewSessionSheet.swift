@@ -91,20 +91,24 @@ struct NewSessionSheet: View {
         if let locCwd = seed.locationCwds[exactKey], !locCwd.isEmpty, seen.insert(locCwd).inserted {
             list.append(locCwd)
         }
-        // A seed recorded against the machine's herdr env still applies when the
-        // picker remapped to the runtime: native and runtime share the filesystem (R1).
+        // A seed recorded against the scope's herdr env still applies when the
+        // picker remapped to the runtime: herdr and runtime share the filesystem
+        // (R1). WSL scopes must not borrow the Windows native directories.
         if !p.isPlugin {
             let prefix = "\(p.hubId)|\(p.machineId)/"
-            for (key, dir) in seed.locationCwds where key.hasPrefix(prefix) && !dir.isEmpty && seen.insert(dir).inserted {
-                list.append(dir)
+            for (key, dir) in seed.locationCwds where key.hasPrefix(prefix) && !dir.isEmpty {
+                let envPart = String(key.dropFirst(prefix.count))
+                guard MachineFilesystem.key(forEnvID: envPart) == p.fsKey else { continue }
+                if seen.insert(dir).inserted { list.append(dir) }
             }
         }
         for d in h.fleet.sessions.values
             .filter({ s in
                 guard !s.cwd.isEmpty, s.ref.machineID == p.machineId else { return false }
-                // Machine runtime rows share the machine filesystem with herdr
-                // sessions; plugin rows stay env-specific (review #6).
-                return p.isPlugin ? s.ref.envID == p.envId : true
+                if p.isPlugin { return s.ref.envID == p.envId }
+                // Machine scope row: only sessions in the same filesystem
+                // (native host FS or the same WSL distro).
+                return MachineFilesystem.key(forEnvID: s.ref.envID) == p.fsKey
             })
             .sorted(by: { $0.updatedAtMs > $1.updatedAtMs })
             .map(\.cwd) where seen.insert(d).inserted {
@@ -421,11 +425,16 @@ struct NewSessionSheet: View {
 
     // MARK: - Loading and starting
 
-    /// The seed's picks, else the seed's machine resolved to its runtime,
-    /// else the first available machine and its latest project.
+    /// The seed's picks, else the seed's scope resolved to its runtime,
+    /// else the first available scope and its latest project.
     private func pickSeed() {
         guard place == nil else { return }
+        let seedFS = MachineFilesystem.key(forEnvID: seed.envId)
         place = places.first { $0.hubId == seed.hubId && $0.machineId == seed.machineId && $0.envId == seed.envId }
+            ?? places.first {
+                !$0.isPlugin && $0.hubId == seed.hubId && $0.machineId == seed.machineId
+                    && $0.fsKey == seedFS && $0.available
+            }
             ?? places.first { $0.hubId == seed.hubId && $0.machineId == seed.machineId && $0.available }
             ?? places.first(where: { $0.available })
             ?? places.first
@@ -448,21 +457,28 @@ struct NewSessionSheet: View {
             launcher = nil
             return
         }
-        // Prefill the directory for the picked place. A same-machine env remap
-        // (seed herdr/native -> picked runtime) keeps the seed cwd because the
-        // filesystems are shared (R1); only a real machine switch replaces it.
+        // Prefill the directory for the picked scope. A same-filesystem env
+        // remap (seed herdr -> picked runtime, including wsl:<distro> ->
+        // wsl:<distro>:runtime) keeps the seed cwd because the filesystem is
+        // shared (R1); switching scope/machine replaces it.
         let key = "\(p.hubId)|\(p.machineId)/\(p.envId)"
-        let sameMachineAsSeed = p.hubId == seed.hubId && p.machineId == seed.machineId
-        let exactSeedPlace = sameMachineAsSeed && p.envId == seed.envId
+        let seedFS = MachineFilesystem.key(forEnvID: seed.envId)
+        let sameScopeAsSeed = p.hubId == seed.hubId && p.machineId == seed.machineId
+            && (p.isPlugin || p.fsKey == seedFS)
+        let exactSeedPlace = sameScopeAsSeed && p.envId == seed.envId
         if exactSeedPlace {
             if cwd.isEmpty {
                 cwd = seed.locationCwds[key] ?? recent.first ?? ""
             }
-        } else if sameMachineAsSeed {
+        } else if sameScopeAsSeed {
             if cwd.isEmpty {
-                cwd = seed.locationCwds[key]
-                    ?? seed.locationCwds.first(where: { $0.key.hasPrefix("\(p.hubId)|\(p.machineId)/") })?.value
-                    ?? recent.first ?? ""
+                let fsPrefix = "\(p.hubId)|\(p.machineId)/"
+                let fsMatch = seed.locationCwds.first { entry in
+                    guard entry.key.hasPrefix(fsPrefix) else { return false }
+                    let envPart = String(entry.key.dropFirst(fsPrefix.count))
+                    return MachineFilesystem.key(forEnvID: envPart) == p.fsKey
+                }?.value
+                cwd = seed.locationCwds[key] ?? fsMatch ?? recent.first ?? ""
             }
         } else {
             cwd = seed.locationCwds[key] ?? (recent.contains(cwd) ? cwd : recent.first ?? "")

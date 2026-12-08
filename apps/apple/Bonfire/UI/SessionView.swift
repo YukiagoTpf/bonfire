@@ -823,9 +823,10 @@ struct SessionView: View {
     private func commonMenuSections(running: Bool, newSession: ((NewSessionSeed) -> Void)?) -> some View {
         if let onNewSession = newSession, let s = summary {
             Button("新建会话", systemImage: "plus") {
-                // R2: target this machine's runtime when usable; otherwise an
-                // empty env makes NewSessionSheet show the R3 guidance (review #6).
-                let runtimeEnv = MachineGroups.startableRuntime(in: hub.fleet, machineId: s.ref.machineID)?.envID ?? ""
+                // R2 + WSL: target the runtime sharing this session's filesystem
+                // (native or its WSL distro); empty env -> NewSessionSheet R3 row.
+                let fsKey = MachineFilesystem.key(forEnvID: s.ref.envID)
+                let runtimeEnv = MachineGroups.startableRuntime(in: hub.fleet, machineId: s.ref.machineID, fsKey: fsKey)?.envID ?? ""
                 onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: runtimeEnv,
                                             cwd: s.cwd, launcher: s.launcher, agent: s.agent,
                                             workspace: s.workspaceName.trimmingCharacters(in: .whitespaces)))

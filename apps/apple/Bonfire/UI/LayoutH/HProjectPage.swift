@@ -103,7 +103,17 @@ struct HProjectPage: View {
 
     private var defaultMachineName: String? {
         if let place = defaultPlace, let hub = resolvedHub {
-            let name = hold.fleet(hub).machines[place.machineId]?.name.trimmingCharacters(in: .whitespaces)
+            let fleet = hold.fleet(hub)
+            // WSL project: name the distro scope ("my-pc · WSL[/ (Ubuntu)]"),
+            // not just the Windows host, so the hint matches the picker (WSL follow-up).
+            let fs = MachineFilesystem.key(forEnvID: place.envId)
+            if fs != MachineFilesystem.native,
+               let scope = MachineGroups.scopes(in: fleet).first(where: {
+                   $0.machineId == place.machineId && $0.fsKey == fs
+               }) {
+                return scope.label
+            }
+            let name = fleet.machines[place.machineId]?.name.trimmingCharacters(in: .whitespaces)
             if let name, !name.isEmpty { return name }
             if !place.machineId.isEmpty { return place.machineId }
         }

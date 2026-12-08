@@ -77,8 +77,9 @@ struct MachineGroupsTests {
         let groups = MachineGroups.build(hubId: "h", fleet: fleet, projects: [], sessions: listed)
 
         #expect(groups.map(\.machineId) == ["m2", "m1", "m3"])
+        #expect(groups.map(\.fsKey) == [MachineFilesystem.native, MachineFilesystem.native, MachineFilesystem.native])
         #expect(groups.map(\.online) == [true, true, false])
-        #expect(MachineGroups.defaultExpandedId(groups) == "h|m2")
+        #expect(MachineGroups.defaultExpandedId(groups) == "h|m2|native")
         #expect(groups.first?.lastActiveMs == 500)
         // The offline machine's newer activity does not lift it above online ones.
         #expect(groups.last?.lastActiveMs == 9999)
@@ -221,5 +222,118 @@ struct MachineGroupsTests {
         reopened.reset()
         let afterReset = MachineGroupExpansion(defaults: defaults)
         #expect(afterReset.isExpanded("h|m1", defaultExpanded: true) == true)
+    }
+
+    // MARK: - Windows + WSL filesystem scopes (WSL follow-up 2026-12-08)
+
+    private func wslFleet(includeDebian: Bool = false) -> Fleet {
+        var fleet = Fleet()
+        fleet.machines["win"] = .with {
+            $0.machineID = "win"; $0.name = "my-pc"; $0.online = true; $0.os = "windows"
+        }
+        fleet.envs["win/native"] = .with {
+            $0.machineID = "win"; $0.envID = "native"; $0.hostKind = "herdr"; $0.status = .online
+        }
+        fleet.envs["win/runtime"] = .with {
+            $0.machineID = "win"; $0.envID = "runtime"; $0.hostKind = "runtime"
+            $0.status = .online; $0.caps = ["start", "folders"]; $0.filesEnvID = "native"
+        }
+        fleet.envs["win/wsl:Ubuntu"] = .with {
+            $0.machineID = "win"; $0.envID = "wsl:Ubuntu"; $0.hostKind = "herdr"; $0.status = .online
+            $0.name = "WSL Ubuntu"
+        }
+        fleet.envs["win/wsl:Ubuntu:runtime"] = .with {
+            $0.machineID = "win"; $0.envID = "wsl:Ubuntu:runtime"; $0.hostKind = "runtime"
+            $0.status = .online; $0.caps = ["start", "folders"]; $0.filesEnvID = "wsl:Ubuntu"
+        }
+        if includeDebian {
+            fleet.envs["win/wsl:Debian"] = .with {
+                $0.machineID = "win"; $0.envID = "wsl:Debian"; $0.hostKind = "herdr"; $0.status = .online
+            }
+            fleet.envs["win/wsl:Debian:runtime"] = .with {
+                $0.machineID = "win"; $0.envID = "wsl:Debian:runtime"; $0.hostKind = "runtime"
+                $0.status = .online; $0.caps = ["start"]; $0.filesEnvID = "wsl:Debian"
+            }
+        }
+        return fleet
+    }
+
+    @Test func wslDistroDerivationAndFilesystemKeys() {
+        #expect(MachineFilesystem.wslDistro("wsl:Ubuntu") == "Ubuntu")
+        #expect(MachineFilesystem.wslDistro("wsl:Ubuntu:runtime") == "Ubuntu")
+        #expect(MachineFilesystem.wslDistro("native") == nil)
+        #expect(MachineFilesystem.key(forEnvID: "wsl:Ubuntu:runtime") == "wsl:Ubuntu")
+        #expect(MachineFilesystem.key(forEnvID: "runtime") == MachineFilesystem.native)
+
+        let fleet = wslFleet()
+        #expect(MachineFilesystem.key(for: fleet.envs["win/wsl:Ubuntu:runtime"]!) == "wsl:Ubuntu")
+        #expect(MachineFilesystem.key(for: fleet.envs["win/runtime"]!) == MachineFilesystem.native)
+        // Old runtime without filesEnvID but with a wsl-style id derives the distro.
+        let legacyWslRuntime = Bonfire_V1_Env.with {
+            $0.machineID = "win"; $0.envID = "wsl:Ubuntu:runtime"; $0.hostKind = "runtime"; $0.status = .online
+        }
+        #expect(MachineFilesystem.key(for: legacyWslRuntime) == "wsl:Ubuntu")
+    }
+
+    @Test func windowsWslFleetBuildsSeparateScopedGroups() {
+        let fleet = wslFleet()
+        let nativeProject = HubProject.with {
+            $0.id = "p-win"; $0.name = "win-app"
+            $0.locations = [.with { $0.machineID = "win"; $0.envID = "native"; $0.dir = "C:\\Users\\me\\proj" }]
+        }
+        let wslProject = HubProject.with {
+            $0.id = "p-wsl"; $0.name = "linux-app"
+            $0.locations = [.with { $0.machineID = "win"; $0.envID = "wsl:Ubuntu"; $0.dir = "/home/me/proj" }]
+        }
+        let nativeSession = SessionSummary.with {
+            $0.ref = .with { $0.machineID = "win"; $0.envID = "runtime"; $0.sessionID = "n1" }
+            $0.state = .needsYou; $0.hostStatus = .idle; $0.updatedAtMs = 100
+        }
+        let wslSession = SessionSummary.with {
+            $0.ref = .with { $0.machineID = "win"; $0.envID = "wsl:Ubuntu:runtime"; $0.sessionID = "w1" }
+            $0.state = .working; $0.hostStatus = .working; $0.updatedAtMs = 900
+        }
+        let listed = [
+            HubSession(hubId: "h", session: nativeSession, machine: "my-pc"),
+            HubSession(hubId: "h", session: wslSession, machine: "my-pc"),
+        ]
+        let projects = [
+            Project(name: "win-app", sessions: [], hubId: "h", projectId: "p-win", hubProject: nativeProject),
+            Project(name: "linux-app", sessions: [], hubId: "h", projectId: "p-wsl", hubProject: wslProject),
+        ]
+
+        let groups = MachineGroups.build(hubId: "h", fleet: fleet, projects: projects, sessions: listed)
+        let byFS = Dictionary(uniqueKeysWithValues: groups.map { ($0.fsKey, $0) })
+
+        #expect(groups.map(\.name).sorted() == ["my-pc", "my-pc · WSL"])
+        let native = byFS[MachineFilesystem.native]
+        let wsl = byFS["wsl:Ubuntu"]
+        #expect(native?.id == "h|win|native")
+        #expect(wsl?.id == "h|win|wsl:Ubuntu")
+        #expect(wsl?.name == "my-pc · WSL")
+        // The WSL project/session stay in the WSL scope; Windows ones in native.
+        #expect(native?.projects.map(\.id) == ["h|p-win"])
+        #expect(wsl?.projects.map(\.id) == ["h|p-wsl"])
+        #expect(native?.solo.map(\.id) == ["h|win/runtime/n1"])
+        #expect(wsl?.solo.map(\.id) == ["h|win/wsl:Ubuntu:runtime/w1"])
+        #expect(native?.waitingCount == 1)
+        #expect(wsl?.waitingCount == 0)
+        // The bug regression: the WSL scope resolves the WSL runtime, never the Windows "runtime".
+        #expect(native?.runtimeEnvId == "runtime")
+        #expect(wsl?.runtimeEnvId == "wsl:Ubuntu:runtime")
+        #expect(MachineGroups.startableRuntime(in: fleet, machineId: "win", fsKey: "wsl:Ubuntu")?.envID
+                == "wsl:Ubuntu:runtime")
+        #expect(MachineGroups.startableRuntime(in: fleet, machineId: "win")?.envID == "runtime")
+        // Activity ordering puts the active WSL scope first (wsl session updatedAt 900).
+        #expect(groups.first?.fsKey == "wsl:Ubuntu")
+    }
+
+    @Test func multipleWslDistrosUseParenthesizedLabels() {
+        let fleet = wslFleet(includeDebian: true)
+        let groups = MachineGroups.build(hubId: "h", fleet: fleet, projects: [], sessions: [])
+        let labels = Dictionary(uniqueKeysWithValues: groups.map { ($0.fsKey, $0.name) })
+        #expect(labels[MachineFilesystem.native] == "my-pc")
+        #expect(labels["wsl:Ubuntu"] == "my-pc · WSL (Ubuntu)")
+        #expect(labels["wsl:Debian"] == "my-pc · WSL (Debian)")
     }
 }

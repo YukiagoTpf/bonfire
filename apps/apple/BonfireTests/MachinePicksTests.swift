@@ -176,7 +176,8 @@ struct MachinePicksTests {
         // Review #4: opening from project A and switching the picker to project
         // B on the same machine must not send A's directory.
         let choice = KeeperMachineChoice(
-            hubId: "h", machineId: "m1", machine: "my-mac", project: "api", projectId: "p-api",
+            hubId: "h", machineId: "m1", fsKey: MachineFilesystem.native, scopeLabel: "my-mac",
+            project: "api", projectId: "p-api",
             envId: "runtime", cwd: "/project/choice", lastActiveMs: 1,
             keeper: nil, latest: nil, runtimeMissing: false
         )
@@ -196,5 +197,103 @@ struct MachinePicksTests {
         let otherMachine = KeeperAsk(project: "api", projectId: "p-api",
                                      at: KeeperPlace(hubId: "h", machineId: "m2", cwd: "/project/from"))
         #expect(choice.preferredCwd(ask: otherMachine) == "/project/choice")
+    }
+
+    // MARK: - Windows + WSL picker scopes (WSL follow-up 2026-12-08)
+
+    private func wslFleet() -> Fleet {
+        var fleet = Fleet()
+        fleet.machines["win"] = .with {
+            $0.machineID = "win"; $0.name = "my-pc"; $0.online = true; $0.os = "windows"
+        }
+        fleet.envs["win/native"] = .with {
+            $0.machineID = "win"; $0.envID = "native"; $0.hostKind = "herdr"; $0.status = .online
+        }
+        fleet.envs["win/runtime"] = .with {
+            $0.machineID = "win"; $0.envID = "runtime"; $0.hostKind = "runtime"
+            $0.status = .online; $0.caps = ["start", "folders"]; $0.filesEnvID = "native"
+        }
+        fleet.envs["win/wsl:Ubuntu"] = .with {
+            $0.machineID = "win"; $0.envID = "wsl:Ubuntu"; $0.hostKind = "herdr"; $0.status = .online
+        }
+        fleet.envs["win/wsl:Ubuntu:runtime"] = .with {
+            $0.machineID = "win"; $0.envID = "wsl:Ubuntu:runtime"; $0.hostKind = "runtime"
+            $0.status = .online; $0.caps = ["start", "folders"]; $0.filesEnvID = "wsl:Ubuntu"
+        }
+        return fleet
+    }
+
+    @Test func windowsWslPicksAreSeparateScopedRows() {
+        var fleet = wslFleet()
+        // A physical-machine plugin must appear exactly once even though the
+        // Windows machine has two filesystem scopes (native + WSL) (review follow-up).
+        fleet.envs["win/plugin:ops"] = .with {
+            $0.machineID = "win"; $0.envID = "plugin:ops"; $0.hostKind = "ops"
+            $0.status = .online; $0.caps = ["start"]; $0.name = "Ops"
+        }
+
+        let picks = MachinePicks.startPicks(hubId: "h", isHubOnline: true, role: "owner", fleet: fleet)
+        let machineRows = picks.filter { !$0.isPlugin }
+        #expect(machineRows.map(\.label) == ["my-pc", "my-pc · WSL"])
+        let native = machineRows.first { $0.fsKey == MachineFilesystem.native }
+        let wsl = machineRows.first { $0.fsKey == "wsl:Ubuntu" }
+        #expect(native?.envId == "runtime" && native?.available == true)
+        #expect(wsl?.envId == "wsl:Ubuntu:runtime" && wsl?.available == true)
+        #expect(wsl?.id == "h|scope|win|wsl:Ubuntu")
+        // No herdr env is ever a pick target.
+        #expect(!picks.contains { $0.envId == "native" || $0.envId == "wsl:Ubuntu" })
+        // Plugin row emitted once per physical machine, not once per scope.
+        let pluginRows = picks.filter { $0.isPlugin }
+        #expect(pluginRows.map(\.envId) == ["plugin:ops"])
+        #expect(pluginRows.first?.label == "my-pc · Ops")
+
+        // Add Project requires folders on each scope runtime; both advertise it.
+        let addPicks = MachinePicks.addProjectPicks(hubId: "h", isHubOnline: true, role: "owner",
+                                                    hasAddProject: true, fleet: fleet)
+        #expect(addPicks.filter { !$0.isPlugin }.allSatisfy { $0.available })
+
+        // A WSL runtime lacking folders makes only the WSL scope missing.
+        var noFolders = fleet
+        noFolders.envs["win/wsl:Ubuntu:runtime"] = .with {
+            $0.machineID = "win"; $0.envID = "wsl:Ubuntu:runtime"; $0.hostKind = "runtime"
+            $0.status = .online; $0.caps = ["start"]; $0.filesEnvID = "wsl:Ubuntu"
+        }
+        let blocked = MachinePicks.addProjectPicks(hubId: "h", isHubOnline: true, role: "owner",
+                                                   hasAddProject: true, fleet: noFolders)
+        let blockedWsl = blocked.first { $0.fsKey == "wsl:Ubuntu" && !$0.isPlugin }
+        #expect(blockedWsl?.missingRuntime == true)
+        let blockedNative = blocked.first { $0.fsKey == MachineFilesystem.native && !$0.isPlugin }
+        #expect(blockedNative?.available == true)
+    }
+
+    @Test func keeperChoicesProjectWslCandidateToDistroRuntime() {
+        let fleet = wslFleet()
+        let tNative = KeeperTarget(
+            hubId: "h", machineId: "win", envId: "native", project: "linux-app", projectId: "p-wsl",
+            machine: "my-pc", lastActiveMs: 1, cwd: "C:\\Users\\me\\proj"
+        )
+        let tWsl = KeeperTarget(
+            hubId: "h", machineId: "win", envId: "wsl:Ubuntu", project: "linux-app", projectId: "p-wsl",
+            machine: "my-pc", lastActiveMs: 2, cwd: "/home/me/proj"
+        )
+
+        let choices = KeeperMachineChoices.build(from: [tNative, tWsl]) { _ in fleet }
+        // Same project id but two filesystems -> two machine choices.
+        #expect(choices.count == 2)
+        let wslChoice = choices.first { $0.fsKey == "wsl:Ubuntu" }
+        #expect(wslChoice?.scopeLabel == "my-pc · WSL")
+        #expect(wslChoice?.envId == "wsl:Ubuntu:runtime")
+        #expect(wslChoice?.cwd == "/home/me/proj")
+        #expect(wslChoice?.whereLine.contains("my-pc · WSL") == true)
+        let nativeChoice = choices.first { $0.fsKey == MachineFilesystem.native }
+        #expect(nativeChoice?.envId == "runtime")
+        #expect(nativeChoice?.cwd == "C:\\Users\\me\\proj")
+
+        // Coming from the WSL location preselects the WSL scope even though the
+        // project name matches both rows.
+        let askWsl = KeeperAsk(project: "linux-app", projectId: "p-wsl",
+                               at: KeeperPlace(hubId: "h", machineId: "win", envId: "wsl:Ubuntu", cwd: "/home/me/proj"))
+        #expect(KeeperMachineChoices.pick(choices, askWsl)?.fsKey == "wsl:Ubuntu")
+        #expect(KeeperMachineChoices.pick(choices, askWsl)?.envId == "wsl:Ubuntu:runtime")
     }
 }

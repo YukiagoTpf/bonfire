@@ -864,26 +864,41 @@ struct LayoutHTests {
         #expect(withAsks.askingCount == 2)
         #expect(withAsks.state == .asks)
         #expect(withAsks.accessibilityLabel == "独行，5 个会话，2 件等你")
+        // Collapsed with asks: 「N 等你」 replaces total count, followed by .asks mark.
+        #expect(withAsks.trailingText(expanded: false) == ("2 等你", true))
+        #expect(withAsks.trailingMark(expanded: false) == .asks)
+        // Expanded: total count returns, no mark.
+        #expect(withAsks.trailingText(expanded: true) == ("5", false))
+        #expect(withAsks.trailingMark(expanded: true) == nil)
 
         let withError = HSoloGroup(sessions: [idle, unseen, working, err])
         #expect(withError.count == 4)
         #expect(withError.askingCount == 0)
         #expect(withError.state == .error)
         #expect(withError.accessibilityLabel == "独行，4 个会话，出错了")
+        #expect(withError.trailingText(expanded: false) == ("4", false))
+        #expect(withError.trailingMark(expanded: false) == .error)
+        #expect(withError.trailingMark(expanded: true) == nil)
 
         let withWorking = HSoloGroup(sessions: [idle, unseen, working])
         #expect(withWorking.state == .working)
         #expect(withWorking.accessibilityLabel == "独行，3 个会话，工作中")
+        #expect(withWorking.trailingText(expanded: false) == ("3", false))
+        #expect(withWorking.trailingMark(expanded: false) == .working)
 
         let withUnseen = HSoloGroup(sessions: [idle, unseen])
         #expect(withUnseen.state == .unseen)
         #expect(withUnseen.accessibilityLabel == "独行，2 个会话，做完了，还没看")
+        #expect(withUnseen.trailingText(expanded: false) == ("2", false))
+        #expect(withUnseen.trailingMark(expanded: false) == .unseen)
 
         let onlyQuiet = HSoloGroup(sessions: [idle, ended, staleAsk])
         #expect(onlyQuiet.count == 3)
         #expect(onlyQuiet.askingCount == 0)
         #expect(onlyQuiet.state == .idle)
         #expect(onlyQuiet.accessibilityLabel == "独行，3 个会话")
+        #expect(onlyQuiet.trailingText(expanded: false) == ("3", false))
+        #expect(onlyQuiet.trailingMark(expanded: false) == nil)
     }
 
     @Test func soloGroupExpansionIdSelectionMatchingAndPersistence() {

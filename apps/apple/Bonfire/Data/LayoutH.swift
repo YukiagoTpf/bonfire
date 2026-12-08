@@ -483,6 +483,22 @@ struct HSoloGroup: Equatable {
         }
         return parts.joined(separator: "，")
     }
+
+    /// Trailing badge text for `HSoloGroupRow`: when collapsed with waiting
+    /// sessions, shows 「N 等你」 in place of the total count; otherwise shows
+    /// the session count (aligned with web; ui-guidelines 0.3, 4.3).
+    func trailingText(expanded: Bool) -> (text: String, isWaiting: Bool) {
+        if !expanded && askingCount > 0 {
+            return ("\(askingCount) 等你", true)
+        }
+        return ("\(count)", false)
+    }
+
+    /// Trailing status mark for `HSoloGroupRow`: shown only when collapsed and
+    /// non-idle.
+    func trailingMark(expanded: Bool) -> HStateMarkKind? {
+        (!expanded && state != .idle) ? state : nil
+    }
 }
 
 /// An item in the 「需要你 N」 section (docs/layout.md 12.1, 12.3): one row per waiting

@@ -393,8 +393,7 @@ struct HSoloGroupRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         title(emphasizeUnseen: emphasizeUnseen)
                         HStack(spacing: 6) {
-                            collapsedIndicators
-                            countText
+                            trailingSummary
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -403,8 +402,7 @@ struct HSoloGroupRow: View {
                     title(emphasizeUnseen: emphasizeUnseen)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 6) {
-                        collapsedIndicators
-                        countText
+                        trailingSummary
                         chevron
                     }
                     .fixedSize()
@@ -440,31 +438,20 @@ struct HSoloGroupRow: View {
             .lineLimit(1)
     }
 
+    /// Order: [count or 「N 等你」] [mark] (mark only when collapsed and non-idle).
     @ViewBuilder
-    private var collapsedIndicators: some View {
-        if !expanded {
-            if summary.askingCount > 0 {
-                Text("\(summary.askingCount) 等你")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(StateTone.needsYou.text)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .accessibilityHidden(true)
-            }
-            if summary.state != .idle {
-                HStateMark(kind: summary.state, size: style.markSize)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-
-    private var countText: some View {
-        Text("\(summary.count)")
+    private var trailingSummary: some View {
+        let badge = summary.trailingText(expanded: expanded)
+        Text(badge.text)
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(badge.isWaiting ? StateTone.needsYou.text : Color.secondary)
             .lineLimit(1)
             .fixedSize()
             .accessibilityHidden(true)
+        if let mark = summary.trailingMark(expanded: expanded) {
+            HStateMark(kind: mark, size: style.markSize)
+                .accessibilityHidden(true)
+        }
     }
 
     private var chevron: some View {

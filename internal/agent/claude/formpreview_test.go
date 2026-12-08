@@ -218,6 +218,68 @@ func TestPreviewNoteMayEqualPlaceholder(t *testing.T) {
 	}
 }
 
+func TestReadFormRecordedNotesEditor(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		notes *formNotes // nil when the form has gone
+	}{
+		{"notes_k0_typed", &formNotes{open: true, text: "备注 test"}},
+		{"notes_k1_ctrl_e", &formNotes{open: true, text: "备注 test"}},
+		{"notes_k2_ctrl_u", &formNotes{open: true}},
+		{"notes_k3_esc", &formNotes{}},
+		{"notes_k4_esc_closed", nil},
+		{"plain_enter_initial", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := readFormFixture(t, "askpreview_"+c.name)
+			if c.notes == nil {
+				if f != nil {
+					t.Fatalf("expected the form to be gone, got %+v", f)
+				}
+				return
+			}
+			if f == nil || !f.preview || f.cursor != 0 || f.notes != *c.notes {
+				t.Fatalf("expected preview on option 1 with notes %+v, got %+v", *c.notes, f)
+			}
+		})
+	}
+}
+
+func TestClearPreviewNoteRecorded(t *testing.T) {
+	const typed = "askpreview_notes_k0_typed"
+	const atEnd = "askpreview_notes_k1_ctrl_e"
+	const empty = "askpreview_notes_k2_ctrl_u"
+	const closed = "askpreview_notes_k3_esc"
+	const cancelled = "askpreview_notes_k4_esc_closed"
+	q := recordedPreviewQuestions(t).GetQuestions()[0]
+	matches := func(f *form) bool {
+		return f != nil && f.preview && f.cursor == 0 && checkQuestion(f, 0, q) == nil
+	}
+	for _, c := range []struct {
+		start string
+		end   string
+		keys  []string
+		err   error
+	}{
+		{typed, closed, []string{"ctrl+e", "ctrl+u", "esc"}, nil},
+		{closed, closed, nil, nil},
+		{cancelled, cancelled, nil, agent.ErrNotConfirmed},
+	} {
+		t.Run(c.start, func(t *testing.T) {
+			d := &formDriver{t: t, cur: c.start, script: map[string]string{
+				typed + " ctrl+e": atEnd,
+				atEnd + " ctrl+u": empty,
+				empty + " esc":    closed,
+				closed + " esc":   cancelled,
+			}}
+			err := clearPreviewNote(context.Background(), d, matches, "备注 test")
+			if !errors.Is(err, c.err) || d.cur != c.end || !slices.Equal(d.sent, c.keys) {
+				t.Fatalf("cleanup: err %v, screen %s, keys %v, want err %v, screen %s, keys %v", err, d.cur, d.sent, c.err, c.end, c.keys)
+			}
+		})
+	}
+}
+
 type changedFormDriver struct {
 	*formDriver
 	replace func(string) string

@@ -170,6 +170,17 @@ function placeState(title: string, name: ScenarioName, initial: Place): GalleryS
   ));
 }
 
+/** The terminal button in the header (no row of its own): the Keeper, the Fire Keeper and a Leader all have a terminal here. */
+function terminalHeaderState(title: string, initial: Place): GalleryState {
+  const base = SCENARIOS.default;
+  const scenario: Scenario = { ...base, fake: { terminalSessionIds: ["claude:k-acme", "claude:super"] } };
+  return showcase(title, () => (
+    <Demo scenario={scenario}>
+      <MainScreen initial={initial} />
+    </Demo>
+  ));
+}
+
 function terminalState(title: string, terminal: TerminalStatus): GalleryState {
   const base = SCENARIOS.default;
   const scenario: Scenario = { ...base, fake: { terminal } };
@@ -275,6 +286,9 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "delivery-maybe": sessionState("发消息：可能已经发出去了（先看看对话里有没有 + 看终端）", "delivery-maybe", "claude:l-login"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
+      "terminal-keeper": terminalHeaderState("顶栏里的「打开终端」：Keeper", { page: "agents", session: "claude:k-acme" }),
+      "terminal-fire-keeper": terminalHeaderState("顶栏里的「打开终端」：Fire Keeper", { page: "fire-keeper" }),
+      "terminal-leader": terminalHeaderState("顶栏里的「打开终端」：Leader", { page: "agents", session: "claude:l-login" }),
       rename: showcase("改会话名字", () => {
         const scenario = SCENARIOS.default;
         const session = scenario.snapshot().sessions.find((item) => item.id === AGENT_SHOWCASE.claude)!;

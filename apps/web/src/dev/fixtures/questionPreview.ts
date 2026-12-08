@@ -101,7 +101,7 @@ function buildQuestionPreviewSnapshot(interaction: Extract<InteractionView, { ki
           {
             kind: "text",
             id: "b-ask-preview-text",
-            text: "看了当前侧栏的结构，整理了几种排法，可以对照右侧预览选一种：",
+            text: "看了当前侧栏的结构，整理了几种排法，可以对照预览选一种：",
           },
           {
             kind: "interaction",

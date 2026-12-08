@@ -240,9 +240,9 @@ export function ChoiceList({
           >
             <RowNumber n={index + 1} />
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-text">
-                {option.label}
-                {option.recommended ? <span className="text-xs text-tertiary">推荐</span> : null}
+              <span className="flex min-w-0 items-baseline gap-2 text-sm text-text">
+                <span className="min-w-0 truncate">{option.label}</span>
+                {option.recommended ? <span className="shrink-0 text-xs text-tertiary">推荐</span> : null}
               </span>
               {option.detail ? <span className="text-xs text-secondary">{option.detail}</span> : null}
             </span>

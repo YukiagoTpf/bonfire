@@ -122,6 +122,11 @@ describe("QuestionCard with option previews", () => {
     expect(wide?.textContent).toContain("line 6");
     expect(wide?.querySelector("[data-preview-caption]")?.textContent).toBe("留在电脑下");
 
+    // Option label stays single-line truncated so 「推荐」 and check mark never wrap to an orphan line.
+    const firstRadio = el.querySelector<HTMLButtonElement>('[role="radio"]');
+    expect(firstRadio?.querySelector(".truncate")?.textContent).toBe("留在电脑下");
+    expect(firstRadio?.innerHTML).not.toContain("flex-wrap");
+
     // Narrow preview starts collapsed behind 「看预览」 and expands on click.
     const narrowTrigger = narrow?.querySelector<HTMLButtonElement>("button");
     expect(narrowTrigger?.textContent).toContain("看预览");

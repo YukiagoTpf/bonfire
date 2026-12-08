@@ -15,6 +15,7 @@ import { ScrollArea } from "@/ui/ScrollArea";
 import { StatusDot } from "@/ui/StatusDot";
 
 import { InteractionCard } from "../../session/InteractionCard";
+import { useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { pendingOf, workerAsks, type PendingInteraction } from "./model";
 
@@ -40,16 +41,25 @@ export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): I
  * For Workers, the Worker title and 「去 Worker 里看」 live directly inside
  * the card header instead of stacking an extra outer header line above the card.
  */
-export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenWorker: (workerId: string) => void }) {
+export function PinnedAsk({
+  session,
+  onOpenWorker,
+  onOpenTerminal,
+}: {
+  session: Session;
+  onOpenWorker: (workerId: string) => void;
+  onOpenTerminal?: () => void;
+}) {
   const hub = useHub();
   const transport = useTransport();
   const names = useNames();
   const items = pinnedItems(hub, session);
   const [index, setIndex] = useState(0);
-  if (items.length === 0) return null;
-  const at = Math.min(index, items.length - 1);
+  const at = Math.min(index, Math.max(0, items.length - 1));
   const item = items[at];
-  if (!item) return null;
+  const terminal = useTerminalActions(item?.kind === "worker" ? item.worker : session, () => {});
+  if (items.length === 0 || !item) return null;
+  const openTerminal = onOpenTerminal ?? terminal.open;
 
   const title =
     item.kind === "worker"
@@ -88,7 +98,7 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
 
   return (
     <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="-m-1">
-      <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-80">
+      <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-112">
         <div className="flex flex-col gap-1.5 p-1">
           {usesOwnCard ? (
             <div className="motion-appear">
@@ -123,6 +133,7 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
               key={item.key}
               interaction={item.interaction}
               header={header}
+              onOpenTerminal={openTerminal}
               onRespond={(r) => transport.respond(session.id, item.interaction.id, r)}
             />
           ) : (
@@ -130,6 +141,7 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
               key={item.key}
               interaction={item.interaction}
               header={header}
+              onOpenTerminal={openTerminal}
               onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)}
             />
           )}

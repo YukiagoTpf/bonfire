@@ -12,6 +12,7 @@ import { ManagePage } from "@/screens/main/ManagePage";
 import { PairRequestSheet } from "@/screens/main/PairRequests";
 import type { Place } from "@/screens/main/parts";
 import { PersonasPage } from "@/screens/main/PersonasPage";
+import { InteractionPreviewProvider } from "@/screens/session/InteractionCard";
 import { SessionTitleSheet } from "@/screens/session/SessionActions";
 import { CompactionStatus } from "@/screens/session/SessionCompaction";
 import { ContextRing } from "@/ui/ContextRing";
@@ -20,6 +21,12 @@ import { MenuPreview } from "@/ui/Menu";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { sampleInvite } from "../fixtures/invite";
+import {
+  QUESTION_PREVIEW_FAILED_SCENARIO,
+  QUESTION_PREVIEW_MULTI_SCENARIO,
+  QUESTION_PREVIEW_SCENARIO,
+  QUESTION_PREVIEW_SESSION_ID,
+} from "../fixtures/questionPreview";
 import { RENDER_SCENARIOS } from "../fixtures/render";
 import {
   SAMPLE_HUB_PLUGIN_APPROVAL,
@@ -233,6 +240,30 @@ export const GALLERY: Record<string, GalleryScreen> = {
       agy: sessionState("Agy：只能等这轮结束再发（没有胶囊），定时唤醒", "default", AGENT_SHOWCASE.agy),
       plan: sessionState("计划卡", "default", "claude:s-plan"),
       questions: sessionState("提问卡：三道题一次一题，推荐项在前，「自己写…」", "default", "claude:s-onboard"),
+      "question-preview": sessionFixture(
+        "提问卡（带预览）：宽屏左右分栏、窄屏折起「看预览」、可选备注与「就选这个」",
+        QUESTION_PREVIEW_SCENARIO,
+        QUESTION_PREVIEW_SESSION_ID,
+      ),
+      "question-preview-expanded": showcase("提问卡（带预览）：「看预览」展开态", () => (
+        <Demo scenario={QUESTION_PREVIEW_SCENARIO}>
+          <InteractionPreviewProvider defaultPreviewOpen defaultPicked={["留在电脑下，样子改成一行"]}>
+            <MainScreen initial={{ page: "agents", session: QUESTION_PREVIEW_SESSION_ID }} />
+          </InteractionPreviewProvider>
+        </Demo>
+      )),
+      "question-preview-failed": showcase("提问卡（带预览）：回答未确认（顶栏提示 + 看终端）", () => (
+        <Demo scenario={QUESTION_PREVIEW_FAILED_SCENARIO}>
+          <InteractionPreviewProvider initialUnconfirmedError defaultPicked={["留在电脑下，样子改成一行"]}>
+            <MainScreen initial={{ page: "agents", session: QUESTION_PREVIEW_SESSION_ID }} />
+          </InteractionPreviewProvider>
+        </Demo>
+      )),
+      "question-preview-multi": sessionFixture(
+        "提问卡（多选带预览，含无预览选项）",
+        QUESTION_PREVIEW_MULTI_SCENARIO,
+        QUESTION_PREVIEW_SESSION_ID,
+      ),
       keeper: sessionState("Keeper", "default", "claude:k-acme"),
       fresh: sessionState("新进展", "default", "claude:s-slog"),
       ended: sessionState("已结束（恢复会话）", "default", "codex:s-old"),

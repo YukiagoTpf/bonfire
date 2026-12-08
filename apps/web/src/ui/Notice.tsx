@@ -50,6 +50,7 @@ function ToneIcon({ tone }: { tone: NoticeTone }) {
 export function Notice({
   tone,
   children,
+  action,
   onRetry,
   retryLabel,
   retryText,
@@ -60,6 +61,8 @@ export function Notice({
   tone: NoticeTone;
   /** What happened + what to do (11.4). */
   children: ReactNode;
+  /** Optional inline action control (e.g. 「看终端」) placed beside the message. */
+  action?: ReactNode;
   onRetry?: () => void;
   /** 「重试发送」: verb + object (1.2). */
   retryLabel?: string;
@@ -90,11 +93,20 @@ export function Notice({
       </button>
     );
   }
+  const dismissButton =
+    onDismiss && tone === "error" ? (
+      <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" shape="round" variant="ghost" onClick={onDismiss} />
+    ) : null;
   return (
     <div role={speaks ? (tone === "error" ? "alert" : "status") : undefined} aria-live={live} className={row({ openable: false })}>
       <ToneIcon tone={tone} />
       {text}
-      {onRetry && retryText ? (
+      {action ? (
+        <span className="-my-1 -mr-1 flex shrink-0 items-center gap-2">
+          {action}
+          {dismissButton}
+        </span>
+      ) : onRetry && retryText ? (
         <span className="-my-1 -mr-1 shrink-0">
           <Button size="sm" variant="ghost" aria-label={retryLabel ?? retryText} onClick={onRetry}>
             {retryText}
@@ -104,10 +116,8 @@ export function Notice({
         <span className="-my-1 -mr-2 shrink-0">
           <IconButton icon={RetryIcon} label={retryLabel} size="sm" shape="round" variant="ghost" onClick={onRetry} />
         </span>
-      ) : onDismiss && tone === "error" ? (
-        <span className="-my-1 -mr-2 shrink-0">
-          <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" shape="round" variant="ghost" onClick={onDismiss} />
-        </span>
+      ) : dismissButton ? (
+        <span className="-my-1 -mr-2 shrink-0">{dismissButton}</span>
       ) : null}
     </div>
   );

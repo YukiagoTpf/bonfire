@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, use, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { answerText, answerWords, answered, choicesOf, type QuestionAnswer } from "@/model/choices";
+import { answerText, answerWords, answered, choicesOf, questionHasPreviews, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
 import { useNames } from "@/model/names";
 import { allowNeedsConfirm, destructiveConfirm, destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import { relativeToCwd } from "@/model/process";
-import { MaybeDoneError, type Resolution } from "@/model/transport";
+import { InteractionUnconfirmedError, MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { permissionModeName, permissionToolWords } from "@/model/words";
 import { Badge } from "@/ui/Badge";
@@ -14,8 +14,10 @@ import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { CodeBlock } from "@/ui/CodeBlock";
+import { enterAction } from "@/ui/enterToSend";
 import { BackIcon, EditFileIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Input } from "@/ui/Input";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
@@ -26,6 +28,7 @@ import { ScrollArea } from "@/ui/ScrollArea";
 import { StatusDot } from "@/ui/StatusDot";
 import { Textarea } from "@/ui/Textarea";
 import { Tooltip } from "@/ui/Tooltip";
+import { useComposerComposition } from "@/ui/useComposerComposition";
 import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { AnsweredLine } from "../cards/AnsweredLine";
@@ -38,26 +41,55 @@ export interface InteractionHeader {
   trailing?: ReactNode;
 }
 
+export interface InteractionPreviewDefaults {
+  /** Expand the narrow 「看预览」 disclosure on mount (review scenes / tests). */
+  defaultPreviewOpen?: boolean;
+  /** Show the question NOT_CONFIRMED banner on mount (review scenes / tests). */
+  initialUnconfirmedError?: boolean;
+  /** Pre-pick option labels on step 0 (review scenes / tests). */
+  defaultPicked?: readonly string[];
+}
+
+const InteractionPreviewContext = createContext<InteractionPreviewDefaults | null>(null);
+
+export function InteractionPreviewProvider({
+  children,
+  ...defaults
+}: InteractionPreviewDefaults & { children: ReactNode }) {
+  return <InteractionPreviewContext value={defaults}>{children}</InteractionPreviewContext>;
+}
+
+type CardError = { kind: "unconfirmed"; message: string } | { kind: "other"; message: string };
+
 /**
  * Cards the agent puts in front of the user: a permission, a question, a
  * plan, an extension's dialog. Every answer is a light button (ui-guidelines
  * 1.6). An answer that went through turns the card into one line where it
  * was; one that failed leaves the card as it was and says why right under
- * it (5.11); nothing is resent by itself (5.7).
+ * it (5.11), or inside at the top with 「看终端」 on question NOT_CONFIRMED
+ * (8.17); nothing is resent by itself (5.7).
  */
 export function InteractionCard({
   interaction,
   header,
   onRespond,
+  onOpenTerminal,
 }: {
   interaction: InteractionView;
   /** Optional header override/actions when pinned above the composer (single card, single cue). */
   header?: InteractionHeader;
   /** Resolves when the hub took it; rejects with the reason to show. */
   onRespond: (resolution: Resolution) => Promise<void>;
+  /** Opens the session's terminal when available (used on question NOT_CONFIRMED failures, 1.11, 8.17). */
+  onOpenTerminal?: () => void;
 }) {
+  const previewDefaults = use(InteractionPreviewContext);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CardError | null>(() =>
+    interaction.kind === "question" && previewDefaults?.initialUnconfirmedError
+      ? { kind: "unconfirmed", message: "没答上，去终端看看" }
+      : null,
+  );
   const announce = useAnnounce();
   const act = (key: string, resolution: Resolution) => async () => {
     setBusy(key);
@@ -66,19 +98,43 @@ export function InteractionCard({
       await onRespond(resolution);
       announce(resolutionLine(interaction, resolution));
     } catch (e) {
-      setError(e instanceof MaybeDoneError ? e.message : failedLine(resolution, e instanceof Error ? e.message : String(e)));
+      if (interaction.kind === "question" && e instanceof InteractionUnconfirmedError) {
+        setError({ kind: "unconfirmed", message: e.message });
+      } else {
+        setError({
+          kind: "other",
+          message: e instanceof MaybeDoneError ? e.message : failedLine(resolution, e instanceof Error ? e.message : String(e)),
+        });
+      }
     } finally {
       setBusy(null);
     }
   };
 
   if (interaction.state !== "pending") return <Resolved interaction={interaction} />;
+  const topError =
+    interaction.kind === "question" && error?.kind === "unconfirmed" ? (
+      <Notice
+        tone="error"
+        action={
+          onOpenTerminal ? (
+            <Button size="sm" variant="ghost" onClick={onOpenTerminal}>
+              看终端
+            </Button>
+          ) : undefined
+        }
+        onDismiss={() => setError(null)}
+      >
+        {error.message}
+      </Notice>
+    ) : null;
+
   return (
     <div key={interaction.id} data-pending-card={interaction.kind} className="motion-appear flex scroll-my-24 flex-col gap-2">
-      <PendingCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} />
-      {error ? (
+      <PendingCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} topError={topError} />
+      {error && error.kind === "other" ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
-          {error}
+          {error.message}
         </Notice>
       ) : null}
     </div>
@@ -90,17 +146,27 @@ function PendingCard({
   header,
   busy,
   act,
+  topError,
 }: {
   interaction: InteractionView;
   header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
+  topError?: ReactNode;
 }) {
   switch (interaction.kind) {
     case "permission":
       return <PermissionCard interaction={interaction} header={header} busy={busy} act={act} />;
     case "question":
-      return <QuestionCard interaction={interaction} header={header} busy={busy !== null} onAnswer={(text, answers) => act("answer", { kind: "answer", text, answers })()} />;
+      return (
+        <QuestionCard
+          interaction={interaction}
+          header={header}
+          busy={busy !== null}
+          topError={topError}
+          onAnswer={(text, answers) => act("answer", { kind: "answer", text, answers })()}
+        />
+      );
     case "plan":
       return <PlanCard interaction={interaction} header={header} busy={busy} act={act} />;
     case "dialog":
@@ -289,23 +355,72 @@ function PermissionCard({
   );
 }
 
+/** Optional note field attached to a preview question's picked option (ui-guidelines 3.6, 8.17). */
+function PreviewNoteInput({
+  value,
+  onChange,
+  canSubmit,
+  busy,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (text: string) => void;
+  canSubmit: boolean;
+  busy: boolean;
+  onSubmit: () => void;
+}) {
+  const composition = useComposerComposition(value);
+  return (
+    <div className="min-w-0 flex-1">
+      <Input
+        size="sm"
+        type="text"
+        value={value}
+        placeholder="加备注…"
+        aria-label="给所选选项加备注"
+        {...composition.handlers}
+        onChange={(event) => {
+          composition.markEdit(event.currentTarget.value);
+          onChange(event.currentTarget.value);
+        }}
+        onKeyDown={(event) => {
+          const action = enterAction(composition.keyDown(event), false);
+          if (action) {
+            event.preventDefault();
+            if (canSubmit && !busy) onSubmit();
+          }
+        }}
+      />
+    </div>
+  );
+}
+
 function QuestionCard({
   interaction,
   header,
   busy,
+  topError,
   onAnswer,
 }: {
   interaction: Extract<InteractionView, { kind: "question" }>;
   header?: InteractionHeader;
   busy: boolean;
+  topError?: ReactNode;
   onAnswer: (text: string, answers: QuestionAnswer[]) => Promise<void>;
 }) {
   const names = useNames();
+  const previewDefaults = use(InteractionPreviewContext);
   const questions = interaction.questions.map((q) => ({ ...q, choices: choicesOf(q.options) }));
   const count = questions.length;
   const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState<QuestionAnswer[]>(() => questions.map(() => ({ picked: [], own: "" })));
+  const [answers, setAnswers] = useState<QuestionAnswer[]>(() =>
+    questions.map((_, index) => ({
+      picked: index === 0 && previewDefaults?.defaultPicked ? [...previewDefaults.defaultPicked] : [],
+      own: "",
+    })),
+  );
   const card = useRef<HTMLDivElement>(null);
+  const topErrorRef = useRef<HTMLDivElement>(null);
   const list = useRef<ChoiceListHandle>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   // Moving on with the keyboard keeps the focus in the card (8.11).
@@ -316,6 +431,10 @@ function QuestionCard({
     if (step < count) list.current?.focus();
     else submitButton.current?.focus();
   }, [step, count]);
+
+  useEffect(() => {
+    if (topError) topErrorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [topError]);
 
   const go = (next: number) => {
     refocus.current = Boolean(card.current?.contains(document.activeElement)) || document.activeElement === document.body;
@@ -328,15 +447,17 @@ function QuestionCard({
   const onlyOne = count === 1;
   const q = questions[step];
   const current = answers[step];
+  const hasPreviews = Boolean(q && questionHasPreviews(q.choices));
+  const stepAnswered = answered(current, hasPreviews);
+  const allAnswered = answers.every((a, i) => answered(a, questionHasPreviews(questions[i]?.choices ?? [])));
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
     if (event.target instanceof Element && event.target.closest("[data-option-preview]")) return;
-    if (onlyOne) return;
-    if (event.key === "ArrowLeft" && step > 0) {
+    if (!onlyOne && event.key === "ArrowLeft" && step > 0) {
       event.preventDefault();
       go(step - 1);
-    } else if (event.key === "ArrowRight" && step < count && answered(current)) {
+    } else if (!onlyOne && event.key === "ArrowRight" && step < count && stepAnswered) {
       event.preventDefault();
       go(step + 1);
     } else if (/^[1-9]$/u.test(event.key) && step < count && !(event.target instanceof Element && event.target.closest("[role=radiogroup],[role=group]"))) {
@@ -351,6 +472,11 @@ function QuestionCard({
       {/* Keys work anywhere in the card; the rows are the controls. */}
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- forwards ←, → and number keys from the card's own buttons */}
       <div ref={card} onKeyDown={onKeyDown} className="flex flex-col gap-3">
+        {topError ? (
+          <div ref={topErrorRef} data-card-top-error="">
+            {topError}
+          </div>
+        ) : null}
         {hasCustomHeader ? (
           <div className="flex items-center gap-2">
             <StatusDot tone="waiting" />
@@ -393,38 +519,69 @@ function QuestionCard({
               handle={list}
               label={q.question}
               multiple={q.multiSelect}
+              defaultPreviewOpen={previewDefaults?.defaultPreviewOpen}
               options={q.choices.map((c) => ({
                 value: c.label,
                 label: c.label,
                 detail: c.detail,
                 recommended: c.recommended,
-                preview: c.preview ? <CodeBlock code={c.preview} kind="text" label={`${c.label}的预览`} lines={4} wrap={false} copy={false} /> : undefined,
+                preview: c.preview,
               }))}
               value={current.picked}
-              onChange={(picked) => set(step, q.multiSelect ? { picked } : { picked, own: "" })}
-              onPick={(value) => {
-                const next = answers.map((a, i) => (i === step ? { picked: [value], own: "" } : a));
-                setAnswers(next);
-                if (onlyOne) void submit(next);
-                else go(step + 1);
-              }}
-              own={{
-                text: current.own,
-                onText: (own) => set(step, q.multiSelect ? { own } : { own, picked: [] }),
-                onSubmit: () => {
-                  if (onlyOne && !q.multiSelect) void submit();
-                  else if (!onlyOne) go(step + 1);
-                },
-              }}
+              onChange={(picked) => set(step, q.multiSelect || hasPreviews ? { picked } : { picked, own: "" })}
+              onPick={
+                hasPreviews
+                  ? undefined
+                  : (value) => {
+                      const next = answers.map((a, i) => (i === step ? { picked: [value], own: "" } : a));
+                      setAnswers(next);
+                      if (onlyOne) void submit(next);
+                      else go(step + 1);
+                    }
+              }
+              own={
+                hasPreviews
+                  ? undefined
+                  : {
+                      text: current.own,
+                      onText: (own) => set(step, q.multiSelect ? { own } : { own, picked: [] }),
+                      onSubmit: () => {
+                        if (onlyOne && !q.multiSelect) void submit();
+                        else if (!onlyOne) go(step + 1);
+                      },
+                    }
+              }
             />
-            {q.multiSelect || current.own.trim() ? (
+            {hasPreviews ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <PreviewNoteInput
+                  value={current.own}
+                  onChange={(own) => set(step, { own })}
+                  canSubmit={stepAnswered}
+                  busy={onlyOne ? busy : false}
+                  onSubmit={() => {
+                    if (onlyOne) void submit();
+                    else go(step + 1);
+                  }}
+                />
+                {onlyOne ? (
+                  <Button size="sm" disabled={!stepAnswered} busy={busy} onClick={() => submit()}>
+                    {q.multiSelect ? "提交回答" : "就选这个"}
+                  </Button>
+                ) : (
+                  <Button size="sm" disabled={!stepAnswered} onClick={() => go(step + 1)}>
+                    继续
+                  </Button>
+                )}
+              </div>
+            ) : q.multiSelect || current.own.trim() ? (
               <div className="flex justify-end gap-2">
                 {onlyOne ? (
-                  <Button size="sm" disabled={!answered(current)} busy={busy} onClick={() => submit()}>
+                  <Button size="sm" disabled={!stepAnswered} busy={busy} onClick={() => submit()}>
                     提交回答
                   </Button>
                 ) : (
-                  <Button size="sm" disabled={!answered(current)} onClick={() => go(step + 1)}>
+                  <Button size="sm" disabled={!stepAnswered} onClick={() => go(step + 1)}>
                     继续
                   </Button>
                 )}
@@ -448,7 +605,7 @@ function QuestionCard({
               ))}
             </ul>
             <div className="flex justify-end gap-2">
-              <Button ref={submitButton} size="sm" disabled={!answers.every(answered)} busy={busy} onClick={() => submit()}>
+              <Button ref={submitButton} size="sm" disabled={!allAnswered} busy={busy} onClick={() => submit()}>
                 提交回答
               </Button>
             </div>

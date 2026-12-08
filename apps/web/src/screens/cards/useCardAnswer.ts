@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { answeredWords, failedWords, type AnswerPick, type WaitingCardData } from "@/model/cards";
-import { MaybeDoneError } from "@/model/transport";
+import { InteractionUnconfirmedError, MaybeDoneError } from "@/model/transport";
 import { useAnnounce } from "@/ui/LiveRegion";
 
 export type CardAnswerState =
@@ -29,7 +29,10 @@ export function useCardAnswer(data: Pick<WaitingCardData, "answer" | "subject" |
       setState({ kind: "done", ...words });
       announce(words.line);
     } catch (e) {
-      setState({ kind: "failed", text: e instanceof MaybeDoneError ? e.message : failedWords(data, pick, e instanceof Error ? e.message : String(e)) });
+      setState({
+        kind: "failed",
+        text: e instanceof MaybeDoneError || e instanceof InteractionUnconfirmedError ? e.message : failedWords(data, pick, e instanceof Error ? e.message : String(e)),
+      });
     }
   };
   return { state, send, dismiss: () => setState({ kind: "idle" }) };

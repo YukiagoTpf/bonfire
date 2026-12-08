@@ -35,7 +35,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `Menu`、`MenuItem`、`MenuChoices` | 菜单、胶囊选项 | 12 px 圆角、4 px 内边距、`shadow-popover` 和 `motion-popup`。行至少 `ctl-md` 高。图标、说明、快捷键和选中对勾各自对齐，危险项放最后 |
 | `MenuHighlight` | 菜单和下拉列表的高亮 | `Menu`、`Select` 和有菜单的 `Pill` 共用一块滑动底色。它跟随键盘或指针高亮项，遇到禁用项或指针移出时隐藏 |
 | `focusModality` | 焦点和提示 | 记录指针点按与键盘导航，写入 `data-input-modality`。鼠标关菜单时，焦点回到触发器而不闪焦点环或弹提示 |
-| `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」。有鼠标时显示 1–9、数字键选（8.11、8.12）。有预览时放在对应选项下方，保留缩进，不折行 |
+| `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」。有鼠标时显示 1–9、数字键选（8.11、8.12）。任一选项含预览时按容器宽度切换排法（8.17）：宽卡片左列选项、右列单块等宽双向滚动预览区（悬停 > 聚焦 > 已选/最后切换 > 第一项，无预览显「这个选项没有预览」）；窄卡片只在列表下方放默认折起的「看预览」单块预览 |
 | `ConfirmDialog` | 改不回来的操作 | 居中、`max-w-dialog`、`motion-dialog`；红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
 | `Sheet` | 面板 | 窄屏从下面滑出（带抓手），宽屏从右边出（8.7）；`shadow-dialog`、遮罩 `bg-scrim`；默认 `layout="scroll"` 仅正文滚，`layout="fill"` 让子项 `flex-1` 填满剩余高度并贴底固定操作栏，支持按开启方式和面板 ref 定制 `initialFocus` |
 | `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
@@ -327,7 +327,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 | 模型名与列表 | 只在显示时换：去掉 `/` 前面的服务商（网关、Pi 的），Claude 的 id 照 iOS 写成「Opus 5.5 · 1M」（`modelName`）；请求里照旧用 agent 的 id。完整列表只在用户点开模型胶囊时发 `ListModels`（它会打开电脑上 agent 的选择器，不在打开会话时问）；读取中转圈、出错在菜单里提示并可重试；带 `relaunch` 的模型确认后先结束再带新模型恢复 |
 | 改动的行数 | 改文件的工具调用要有结果、没出错才算（等着权限的 Write 还没改） |
 | 计划 | 「批准，逐个确认」发送 `default`。会话提供 accept edits（如 `acceptEdits`、`accept-edits`）且计划允许切换时，才提供相应的批准入口。所有批准带具体模式，因为 herdr 上的 Claude 把空模式当成 auto |
-| 提问 | 选项的 `preview` 以预格式化文字放在该选项下方。读预览或展开长预览时不会选择答案 |
+| 提问 | 任一选项含 `preview` 时按容器宽度排布（ui-guidelines 8.17）：宽卡片左右分栏显示单块等宽无截断双向滚动预览，窄卡片列表下默认折起单块「看预览」；点选与数字键只选中，由浅色按钮（「就选这个」/「提交回答」/「继续」）提交，并以可选「加备注…」替代「自己写…」（仅文字不能作答，备注随已选项的 `text` 发送）。回答遇 `NOT_CONFIRMED` 时在卡内顶部提示「没答上，去终端看看」并附「看终端」按钮，保留已选项且不自动重发（5.7）。审阅见 `session/question-preview`、`question-preview-expanded`、`question-preview-failed`、`question-preview-multi` |
 | 轮次提示 | `compacted` 开轮时也显示压缩结果。手动压缩期间，该次结果合入时间线的本地状态行。`raw:*` 显示为次要色的一行「未识别的事件：<类型>」，有内容时折叠显示原文 |
 | 表单卡片 | `FormRequest` 按 `schema_json` 渲染平铺表单字段（字符串含邮箱/网址/日期/密码、数字/整数、布尔、单选 `enum`/`oneOf`、多选数组），本地校验后发 `FormDecision`（`accept` 带 `content_json`，或 `decline`/`cancel`）；不支持的嵌套或超限 schema 失败关闭，只保留拒绝与取消，首页行只打开会话不一键提交 |
 | 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |

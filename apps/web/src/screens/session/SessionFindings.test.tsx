@@ -83,7 +83,7 @@ describe("runtime session rendering", () => {
     expect(html).not.toContain(">这个会话里都允许<");
   });
 
-  it("renders question previews outside the option button and keeps indentation", () => {
+  it("renders question previews in the dedicated preview panes and keeps indentation", () => {
     const interaction = interactionView(create(InteractionSchema, {
       id: "question",
       state: InteractionState.PENDING,
@@ -93,7 +93,11 @@ describe("runtime session rendering", () => {
       },
     }))!;
     const html = renderCard(interaction);
-    expect(html).toMatch(/Tree.*?<\/button>[\s\S]*?<pre[^>]*>[\s\S]*?root\n  &lt;leaf&gt;[\s\S]*?Plain/u);
+    // Options render together before the preview panes (never inline between options).
+    expect(html).toMatch(/Tree[\s\S]*?Plain[\s\S]*?data-preview-pane="wide"[\s\S]*?<pre[^>]*>[\s\S]*?root\n  &lt;leaf&gt;/u);
+    expect(html).toContain('data-preview-pane="narrow"');
+    expect(html).toContain("看预览");
+    expect(html).not.toContain("显示全部");
   });
 
   it.each([true, false])("renders raw notices as muted rows (has payload: %s)", (hasPayload) => {

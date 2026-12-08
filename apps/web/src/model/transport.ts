@@ -309,6 +309,15 @@ export class SendUnconfirmedError extends MaybeDoneError {
   }
 }
 
+/**
+ * Answering a question card failed with `Refusal.NOT_CONFIRMED` (docs/protocol.md §7.4):
+ * the screen did not confirm the keystrokes, so the card stays answerable and shows
+ * a terminal shortcut at the top (ui-guidelines 8.17).
+ */
+export class InteractionUnconfirmedError extends Error {
+  override name = "InteractionUnconfirmedError";
+}
+
 export type HostProblemCode = "missing" | "too_old" | "start_failed" | "autostart_off" | "unknown";
 
 export interface HostProblemInput {
@@ -366,7 +375,7 @@ export class HostUnavailableError extends Error {
 
 /** What to say under an action that failed: 「没发出去：<why>」, or a self-contained error's own words. */
 export function failureText(what: string, e: unknown, after = ""): string {
-  if (e instanceof MaybeDoneError || e instanceof HostUnavailableError) return e.message;
+  if (e instanceof MaybeDoneError || e instanceof HostUnavailableError || e instanceof InteractionUnconfirmedError) return e.message;
   return `${what}：${e instanceof Error ? e.message : String(e)}${after}`;
 }
 

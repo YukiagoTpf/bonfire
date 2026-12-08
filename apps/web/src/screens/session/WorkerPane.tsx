@@ -178,7 +178,7 @@ export function WorkerPane({
           {detail ? (
             <>
               <EarlierTurns key={worker.id} sessionId={worker.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
-              <Timeline turns={detail.turns} session={worker} cwd={worker.cwd} live={working} now={hub.now} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
+              <Timeline turns={detail.turns} session={worker} cwd={worker.cwd} live={working} now={hub.now} onOpenTerminal={terminal.open} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
             </>
           ) : (
             <EmptyState title="Worker 不在了" detail="它可能已经结束。" />

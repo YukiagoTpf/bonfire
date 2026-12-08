@@ -26,6 +26,7 @@ import {
   HOST_UNAVAILABLE_FALLBACK,
   HostUnavailableError,
   HubPluginDecideLostError,
+  InteractionUnconfirmedError,
   MaybeDoneError,
   PluginApprovalExpiredError,
   SendUnconfirmedError,
@@ -450,7 +451,7 @@ async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
   try {
     return await p;
   } catch (e) {
-    if (e instanceof SendUnconfirmedError) throw e;
+    if (e instanceof SendUnconfirmedError || e instanceof InteractionUnconfirmedError) throw e;
     const said = reasonOf(e, maybe);
     // Typed halfway (a refusal with delivery unknown) is a maybe too: the words may be in the agent's box.
     const typedHalfway = e instanceof HubError && e.detail?.detail.case === "refusal" && e.detail.detail.value.delivery === PDelivery.UNKNOWN;
@@ -1128,10 +1129,22 @@ export class HubTransport implements Transport {
     const ix: Interaction | undefined = this.fleet.interactions.get(interactionId);
     if (!ix) throw new Error("已经不在了");
     await plain(
-      this.link.call({
-        case: "resolveInteraction",
-        value: create(ResolveInteractionSchema, { interactionId, resolution: resolutionOf(ix, resolution), requestId: crypto.randomUUID() }),
-      }),
+      this.link
+        .call({
+          case: "resolveInteraction",
+          value: create(ResolveInteractionSchema, { interactionId, resolution: resolutionOf(ix, resolution), requestId: crypto.randomUUID() }),
+        })
+        .catch((e: unknown) => {
+          if (
+            resolution.kind === "answer" &&
+            e instanceof HubError &&
+            e.detail?.detail.case === "refusal" &&
+            e.detail.detail.value.refusal === Refusal.NOT_CONFIRMED
+          ) {
+            throw new InteractionUnconfirmedError("没答上，去终端看看", { cause: e });
+          }
+          throw e;
+        }),
     );
   }
 

@@ -74,6 +74,7 @@ export function ChatTimeline({
               onRespond={onRespond}
               onOpenSession={onOpenSession}
               onOpenProject={onOpenProject}
+              onOpenTerminal={onOpenTerminal}
             />
           </li>
         ))}
@@ -97,6 +98,7 @@ function ChatRow({
   onRespond,
   onOpenSession,
   onOpenProject,
+  onOpenTerminal,
 }: {
   item: ChatItem;
   readOnly?: boolean;
@@ -107,6 +109,7 @@ function ChatRow({
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onOpenTerminal?: () => void;
 }) {
   switch (item.kind) {
     case "line":
@@ -124,7 +127,19 @@ function ChatRow({
         </AgentRow>
       );
     case "reply":
-      return turn ? <Reply item={item} turn={turn} session={session} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} /> : null;
+      return turn ? (
+        <Reply
+          item={item}
+          turn={turn}
+          session={session}
+          live={live}
+          now={now}
+          onRespond={onRespond}
+          onOpenSession={onOpenSession}
+          onOpenProject={onOpenProject}
+          onOpenTerminal={onOpenTerminal}
+        />
+      ) : null;
   }
 }
 
@@ -189,6 +204,7 @@ function Reply({
   onRespond,
   onOpenSession,
   onOpenProject,
+  onOpenTerminal,
 }: {
   item: Extract<ChatItem, { kind: "reply" }>;
   turn: TurnView;
@@ -198,6 +214,7 @@ function Reply({
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onOpenTerminal?: () => void;
 }) {
   const working = item.running && live;
   const bubbles = item.parts.filter((p): p is Extract<ReplyPart, { kind: "bubble" }> => p.kind === "bubble" && Boolean(p.text));
@@ -214,7 +231,15 @@ function Reply({
   return (
     <div className="flex flex-col gap-2">
       {item.parts.map((part, index) => (
-        <Part key={partKey(part, index)} part={part} first={part === firstBubble} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
+        <Part
+          key={partKey(part, index)}
+          part={part}
+          first={part === firstBubble}
+          onRespond={onRespond}
+          onOpenSession={onOpenSession}
+          onOpenProject={onOpenProject}
+          onOpenTerminal={onOpenTerminal}
+        />
       ))}
       {lastBubble && session ? (
         <PortChips
@@ -261,12 +286,14 @@ function Part({
   onRespond,
   onOpenSession,
   onOpenProject,
+  onOpenTerminal,
 }: {
   part: ReplyPart;
   first: boolean;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onOpenTerminal?: () => void;
 }) {
   switch (part.kind) {
     case "bubble":
@@ -285,7 +312,7 @@ function Part({
       const block = part.block;
       let card: ReactNode = null;
       if (block.kind === "handoff") card = <HandoffCard handoff={handoffFromBlock(block)} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />;
-      else if (block.kind === "interaction") card = <InteractionCard interaction={block.interaction} onRespond={(r) => onRespond(block.interaction.id, r)} />;
+      else if (block.kind === "interaction") card = <InteractionCard interaction={block.interaction} onOpenTerminal={onOpenTerminal} onRespond={(r) => onRespond(block.interaction.id, r)} />;
       else if (block.kind === "notice") card = <Notice tone={block.tone}>{block.text}</Notice>;
       else if (block.kind === "rawNotice") card = <RawNotice {...block} />;
       else if (block.kind === "files") card = <MediaBlock files={block.files} />;

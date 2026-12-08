@@ -34,8 +34,13 @@ export interface QuestionAnswer {
   own: string;
 }
 
-export function answered(a: QuestionAnswer | undefined): boolean {
-  return Boolean(a && (a.picked.length > 0 || a.own.trim()));
+export function questionHasPreviews(options: ReadonlyArray<{ preview?: string }>): boolean {
+  return options.some((o) => Boolean(o.preview));
+}
+
+export function answered(a: QuestionAnswer | undefined, requiresPick = false): boolean {
+  if (!a) return false;
+  return requiresPick ? a.picked.length > 0 : Boolean(a.picked.length > 0 || a.own.trim());
 }
 
 /** 「GitHub Actions cache」, several joined with 「、」. */

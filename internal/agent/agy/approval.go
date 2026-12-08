@@ -56,7 +56,7 @@ func permissionDialog(title string, body []string, width int) *screen.Dialog {
 	cursor := -1
 	var rows []optionRow
 	for _, l := range lines[q+1 : footerAt] {
-		if !appendOption(&rows, &cursor, l, 4) {
+		if !appendOption(&rows, &cursor, l, 4, false) {
 			return nil
 		}
 	}

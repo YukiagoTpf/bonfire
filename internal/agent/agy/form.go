@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
@@ -62,14 +64,14 @@ func parseQuestionForm(body []string, width int) *questionForm {
 		case strings.HasPrefix(line, "↑/↓ Navigate"):
 			return f.finishMenu(strings.Join(lines[i:], " "), width)
 		}
-		if !appendOption(&f.rows, &f.cursor, line, maxChoices+1) {
+		if !appendOption(&f.rows, &f.cursor, line, maxChoices+1, true) {
 			return nil
 		}
 	}
 	return nil
 }
 
-func appendOption(rows *[]optionRow, cursor *int, line string, limit int) bool {
+func appendOption(rows *[]optionRow, cursor *int, line string, limit int, joinCJK bool) bool {
 	i := len(*rows)
 	m := optionLine.FindStringSubmatch(line)
 	if m == nil {
@@ -80,7 +82,11 @@ func appendOption(rows *[]optionRow, cursor *int, line string, limit int) bool {
 		if len(last.label)+len(line)+1 > maxAnswerBytes {
 			return false
 		}
-		last.label = strings.TrimSpace(last.label + " " + line)
+		separator := " "
+		if joinCJK && cjkWrap(last.label, line) {
+			separator = ""
+		}
+		last.label = strings.TrimSpace(last.label + separator + line)
 		return true
 	}
 	if i >= limit || m[2] != strconv.Itoa(i+1) || m[1] != "" && *cursor >= 0 {
@@ -100,6 +106,18 @@ func appendOption(rows *[]optionRow, cursor *int, line string, limit int) bool {
 	}
 	*rows = append(*rows, row)
 	return true
+}
+
+// Agy wraps CJK labels between adjacent characters. A Latin marker such
+// as "(Recommended)" still takes a space before the continuation.
+func cjkWrap(before, after string) bool {
+	last, _ := utf8.DecodeLastRuneInString(before)
+	first, _ := utf8.DecodeRuneInString(after)
+	isCJK := func(r rune) bool {
+		return unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana) ||
+			screen.IsWide(r) && unicode.IsPunct(r)
+	}
+	return isCJK(last) && isCJK(first)
 }
 
 func (f *questionForm) finishEditor(lines []string) *questionForm {

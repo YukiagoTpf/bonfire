@@ -1,0 +1,47 @@
+[0m[1m[38;2;138;180;248m  multi-select, title Pick extras, options: (Recommended)[0m
+[0m[1m[38;2;138;180;248m  折叠后的那一行仍然能看出有人在工作，点开会在原处展开每一条会话，窄屏上长[0m
+[0m[1m[38;2;138;180;248m  句子按宽度折成两三行。[0m
+[0m[1m[38;2;138;180;248m  || 保持现在这样，每个会话单独占一行，长选项一律截断不换行。 After the[0m
+[0m[1m[38;2;138;180;248m  answers, reply in one line.[0m
+
+[0m[38;2;189;193;198m▸ Thought for 6s, 766 tokens[0m
+[0m[38;2;189;193;198m  Manual split causes misalignment in the middle of Option 1. Re-evaluat...[0m
+
+[0m[1m[38;2;253;214;99m?[0m Pick a plan
+[0m[1m[38;2;138;180;248m> 把每个独行会话直接铺在项目下面，不折叠也不显示等你的数量。[0m
+[0m[1m[38;2;253;214;99m?[0m Pick extras
+[0m[1m[38;2;138;180;248m> (Recommended)[0m
+[0m[1m[38;2;138;180;248m折叠后的那一行仍然能看出有人在工作，点开会在原处展开每一条会话，窄屏上长句[0m
+[0m[1m[38;2;138;180;248m子按宽度折成两三行。[0m
+
+  [0m[38;2;232;234;237m已收到选择：方案选了直接铺开每个独行会话且不折叠不显示等待数量，附加项 [0m
+  [0m[38;2;232;234;237m选了保留工作状态显示、原处展开与窄屏自动换行。                         [0m
+
+[0m[38;2;60;64;67m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;2;138;180;248m> Run exactly this one shell command and do not read or edit files: echo[0m
+[0m[1m[38;2;138;180;248m  this-is-a-very-long-command-line-written-so-the-permission-card-wraps-it-[0m
+[0m[1m[38;2;138;180;248m  across-two-or-three-rows-inside-a-narrow-pane.[0m
+[0m[1m[38;2;138;180;248m  Then reply done.[0m
+
+[0m[38;2;189;193;198m○[0m [0m[38;2;189;193;198mThought for 10.4s[0m [0m[38;2;189;193;198m(Command parameter contains an embedded period at t...)[0m
+[0m[38;2;253;214;99m●[0m [0m[1m[38;2;253;214;99mRan[0m [0m[38;2;189;193;198m(echo this-is-a-very-long-command-line-writt...)[0m [0m[38;2;189;193;198m(ctrl+o to expand)[0m
+
+[0m[1m[38;2;253;214;99mCommand[0m
+[0m[38;2;60;64;67m────────────────────────────────────────────────────────────────────────────[0m
+
+[0m[1m[38;2;189;193;198mRequesting permission for:[0m
+[0m[38;2;189;193;198m   echo[0m
+[0m[38;2;189;193;198mthis-is-a-very-long-command-line-written-so-the-permission-card-wraps-[0m
+[0m[38;2;189;193;198mit-across-two-or-three-rows-inside-a-narrow-pane[0m
+
+[0m[1mRun this command?[0m
+[0m[38;2;138;180;248m> 1. Yes, run command[0m
+  2. Yes, and always allow in this conversation for commands that start with
+'echo'
+  3. Yes, and always allow for commands that start with 'echo' (Persist to
+settings.json)
+  4. No, cancel
+
+  [0m[1m[38;2;138;180;248m↑/↓[0m[38;2;154;160;166m Navigate · [0m[1m[38;2;138;180;248mtab[0m[38;2;154;160;166m Amend · [0m[1m[38;2;138;180;248mctrl+g[0m[38;2;154;160;166m edit/expand command[0m
+[0m[38;2;166;173;200m[48;2;54;56;72m 󰝰 project  [0m[38;2;203;166;247m[48;2;69;55;94m 󱙺 Gemini 4 Neon[0m[38;2;166;173;200m[48;2;69;55;94m · xhigh       [0m[38;2;137;180;250m[48;2;40;58;90m 󰍛 ctx [0m[38;2;166;227;161m[48;2;40;58;90m▎            2%[0m[38;2;166;173;200m[48;2;40;58;90m 22k/1M  [0m[38;2;137;220;235m[48;2;30;72;80m 󰒓 to[0m
+[0m[38;2;205;214;244m[48;2;42;44;58m 󰀄 ULTRA [0m[38;2;250;179;135m[48;2;74;48;32m 󱎫 5h  [0m[38;2;166;227;161m[48;2;74;48;32m█▎          12%[0m[38;2;166;173;200m[48;2;74;48;32m 󰑐 4h26m [0m[38;2;137;180;250m[48;2;26;42;80m 󰃭 7d  [0m[38;2;166;227;161m[48;2;26;42;80m████▋       46%[0m[38;2;166;173;200m[48;2;26;42;80m 󰑐 4d20h [0m[38;2;137;220;235m[48;2;30;72;80m 󰓅 38[0m

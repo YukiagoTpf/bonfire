@@ -717,6 +717,10 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 			return nil, forbidden("start sessions")
 		}
 		m := b.StartSession
+		if m.GetValidateHeadlessMove() {
+			return nil, forbidden("validate a headless move")
+		}
+		m.Agent = ""
 		// As from an app: team roles come from this hub's own team
 		// requests only, and teams do not reach over a link.
 		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
@@ -731,7 +735,10 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		var running *pb.SessionSummary
 		if err == nil {
 			running = h.runningElsewhereLocked(m)
-			if running == nil && h.resumesFireKeeperLocked(m) {
+			if running == nil && h.resumingMovingSessionLocked(m) {
+				err = protocol.Errorf("conflict", "the session is moving to headless")
+			}
+			if err == nil && running == nil && h.resumesFireKeeperLocked(m) {
 				err = invalidf("start a new Fire Keeper instead of resuming the old session")
 			}
 		}

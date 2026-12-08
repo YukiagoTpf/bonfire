@@ -200,7 +200,7 @@ func (h *Hub) runFireKeeperSwap(s *pb.FireKeeperSwapStatus, start *pb.StartSessi
 			s.HandoffUnconfirmed = err != nil && !h.fireKeeperCanHandoff(ref)
 		}
 		if !s.HandoffUnconfirmed {
-			ready := h.waitFireKeeper(ref, handoffTimeout, func(old *session) bool {
+			ready := h.waitSession(ref, handoffTimeout, func(old *session) bool {
 				return canSwapHandoff(old.sum) || !running(old.sum)
 			})
 			if !ready && s.Request.Handoff == swapWait {
@@ -213,7 +213,7 @@ func (h *Hub) runFireKeeperSwap(s *pb.FireKeeperSwapStatus, start *pb.StartSessi
 			if !h.advanceFireKeeperSwap(s, swapHandoff, "") {
 				return
 			}
-			started, confirmed := h.writeFireKeeperHandoff(ref, handoffTimeout)
+			started, confirmed := h.writeSessionHandoff(ref, swapHandoffPrompt, handoffTimeout)
 			s.HandoffUnconfirmed = !confirmed
 			force = force || started && !confirmed
 		}
@@ -222,12 +222,12 @@ func (h *Hub) runFireKeeperSwap(s *pb.FireKeeperSwapStatus, start *pb.StartSessi
 		return
 	}
 	stopped := func(old *session) bool { return !running(old.sum) }
-	if !h.waitFireKeeper(ref, 0, stopped) {
-		if err := h.endSession(ref, force); err != nil && !h.waitFireKeeper(ref, 0, stopped) {
+	if !h.waitSession(ref, 0, stopped) {
+		if err := h.endSession(ref, force); err != nil && !h.waitSession(ref, 0, stopped) {
 			h.advanceFireKeeperSwap(s, swapFailed, "end_failed")
 			return
 		}
-		if !h.waitFireKeeper(ref, endTimeout, stopped) {
+		if !h.waitSession(ref, endTimeout, stopped) {
 			h.advanceFireKeeperSwap(s, swapFailed, "end_unconfirmed")
 			return
 		}
@@ -276,11 +276,11 @@ func canSwapHandoff(s *pb.SessionSummary) bool {
 }
 
 func (h *Hub) fireKeeperCanHandoff(ref *pb.SessionRef) bool {
-	return h.waitFireKeeper(ref, 0, func(s *session) bool { return canSwapHandoff(s.sum) })
+	return h.waitSession(ref, 0, func(s *session) bool { return canSwapHandoff(s.sum) })
 }
 
 // A missing row or disconnected machine never proves that the old agent exited.
-func (h *Hub) waitFireKeeper(ref *pb.SessionRef, timeout time.Duration, check func(*session) bool) bool {
+func (h *Hub) waitSession(ref *pb.SessionRef, timeout time.Duration, check func(*session) bool) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	key := sessionKey(ref)
@@ -301,7 +301,7 @@ func (h *Hub) waitFireKeeper(ref *pb.SessionRef, timeout time.Duration, check fu
 	}
 }
 
-func (h *Hub) writeFireKeeperHandoff(ref *pb.SessionRef, timeout time.Duration) (started, confirmed bool) {
+func (h *Hub) writeSessionHandoff(ref *pb.SessionRef, prompt string, timeout time.Duration) (started, confirmed bool) {
 	key := sessionKey(ref)
 	h.mu.Lock()
 	old := h.sessions[key]
@@ -312,13 +312,13 @@ func (h *Hub) writeFireKeeperHandoff(ref *pb.SessionRef, timeout time.Duration) 
 	history, nextSeq := old.stream.History, old.stream.NextSeq
 	h.mu.Unlock()
 	result, err := h.sendSessionMessage(&pb.SendMessage{
-		Session: ref, Text: swapHandoffPrompt, Delivery: "now_if_idle", ClientMsgId: "swap:" + ledgerID(),
+		Session: ref, Text: prompt, Delivery: "now_if_idle", ClientMsgId: "handoff:" + ledgerID(),
 	}, true)
 	if err != nil || result.GetDelivery() != pb.Delivery_DELIVERY_YES {
 		return false, false
 	}
 	var acknowledged bool
-	h.waitFireKeeper(ref, timeout, func(old *session) bool {
+	h.waitSession(ref, timeout, func(old *session) bool {
 		if !running(old.sum) || history != "" && old.stream.History != history {
 			return true
 		}
@@ -330,7 +330,7 @@ func (h *Hub) writeFireKeeperHandoff(ref *pb.SessionRef, timeout time.Duration) 
 			return false
 		}
 		for _, turn := range turns {
-			if turn.SeqFrom >= nextSeq && turn.Prompt == swapHandoffPrompt && !turn.Abandoned &&
+			if turn.SeqFrom >= nextSeq && turn.Prompt == prompt && !turn.Abandoned &&
 				turn.State != pb.TurnState_TURN_STATE_RUNNING {
 				acknowledged = turn.State == pb.TurnState_TURN_STATE_DONE && strings.Contains(turn.Answer, "交接写好了")
 				return true

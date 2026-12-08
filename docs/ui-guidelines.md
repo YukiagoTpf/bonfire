@@ -82,6 +82,7 @@
 | 首页规则（Web 叫 Agents 规则，11.10） | `line.3.horizontal.decrease` | `Rule` | `HomeRulesIcon`（`ListFilter`） |
 | 看板（2026-11-06） | `rectangle.split.3x1` | `ViewKanban` | `BoardIcon`（`Columns3`） |
 | 独行（每台电脑组里那一行的头像，2026-12-08；不用文件夹，文件夹是项目） | `circle.dashed` | — | `SoloIcon`（`CircleDashed`） |
+| 切到无头（将终端会话切到无头运行时，2026-12-08） | — | — | `MoveToHeadlessIcon`（`ArrowRightFromLine`） |
 | 把卡片移到别的列 | `arrow.right.square` | `AutoMirrored.DriveFileMove` | —（Web 还没用到） |
 | 添加电脑 | `desktopcomputer.and.arrow.down` | `Computer`（「添加第一台电脑」用 `Add`） | `ComputerIcon`（`Monitor`） |
 | 添加设备、配对二维码 | `qrcode` | `Devices` | `AddIcon`（`Plus`） |

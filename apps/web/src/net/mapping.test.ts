@@ -28,6 +28,9 @@ import {
   FormRequestSchema,
   HandoffSchema,
   HandoffState,
+  HeadlessMoveMethod,
+  HeadlessMovePhase,
+  HeadlessMoveSchema,
   HostStatus,
   ImageSchema,
   InteractionSchema,
@@ -1192,5 +1195,104 @@ describe("background task mapping", () => {
     });
     expect(troubleSnap.hub.caps.trouble).toBe(true);
     expect(troubleSnap.tasks[0]?.state).toBe("interrupted");
+  });
+
+  it("maps SessionSummary.headlessMove, hostBusy, and headlessMove hub capability", () => {
+    const offer = summary("claude:offer", {
+      role: SessionRole.KEEPER,
+      hostStatus: HostStatus.IDLE,
+      headlessMove: create(HeadlessMoveSchema, {
+        targetEnvId: "runtime",
+        offerMethod: HeadlessMoveMethod.RESUME,
+      }),
+    });
+    const waiting = summary("claude:waiting", {
+      role: SessionRole.LEADER,
+      state: SessionState.WORKING,
+      hostStatus: HostStatus.BLOCKED,
+      headlessMove: create(HeadlessMoveSchema, {
+        phase: HeadlessMovePhase.WAITING,
+        offerMethod: HeadlessMoveMethod.HANDOFF,
+        method: HeadlessMoveMethod.HANDOFF,
+        interrupt: true,
+        startedAtMs: 10_000n,
+        updatedAtMs: 12_000n,
+      }),
+    });
+    const failed = summary("claude:failed", {
+      hostStatus: HostStatus.NOT_RUNNING,
+      headlessMove: create(HeadlessMoveSchema, {
+        phase: HeadlessMovePhase.FAILED,
+        method: HeadlessMoveMethod.RESUME,
+        problem: "end_unconfirmed",
+        detail: "pane did not exit",
+        oldRunning: false,
+        handoffUnconfirmed: true,
+      }),
+    });
+    const succeeded = summary("claude:old", {
+      hostStatus: HostStatus.NOT_RUNNING,
+      headlessMove: create(HeadlessMoveSchema, {
+        phase: HeadlessMovePhase.SUCCEEDED,
+        method: HeadlessMoveMethod.RESUME,
+        replacement: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:new" }),
+      }),
+    });
+    const movedNew = summary("claude:new", {
+      ref: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:new" }),
+      headlessMove: create(HeadlessMoveSchema, {
+        movedFrom: create(SessionRefSchema, { machineId: "m1", envId: "native", sessionId: "claude:old" }),
+      }),
+    });
+    const lonelyUnconfirmed = summary("claude:lonely", {
+      headlessMove: create(HeadlessMoveSchema, {
+        handoffUnconfirmed: true,
+      }),
+    });
+
+    const fleet = fleetOf({ sessions: [offer, waiting, failed, succeeded, movedNew, lonelyUnconfirmed] });
+    const snap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 50_000,
+      caps: { headlessMove: true },
+    });
+
+    expect(snap.hub.caps.headlessMove).toBe(true);
+    const mappedOffer = snap.sessions.find((s) => s.id === "m1/native/claude:offer");
+    expect(mappedOffer?.hostBusy).toBeUndefined();
+    expect(mappedOffer?.headlessMove).toEqual({ targetEnvId: "runtime", offerMethod: "resume" });
+    expect(snap.sessions.find((s) => s.id === "m1/native/claude:waiting")).toMatchObject({
+      hostBusy: true,
+      headlessMove: {
+        phase: "waiting",
+        offerMethod: "handoff",
+        method: "handoff",
+        interrupt: true,
+        startedAtMs: 10_000,
+        updatedAtMs: 12_000,
+      },
+    });
+    expect(snap.sessions.find((s) => s.id === "m1/native/claude:failed")?.headlessMove).toEqual({
+      phase: "failed",
+      method: "resume",
+      problem: "end_unconfirmed",
+      detail: "pane did not exit",
+      oldRunning: false,
+      handoffUnconfirmed: true,
+    });
+    expect(snap.sessions.find((s) => s.id === "m1/native/claude:old")?.headlessMove).toEqual({
+      phase: "succeeded",
+      method: "resume",
+      replacement: "m1/runtime/claude:new",
+    });
+    expect(snap.sessions.find((s) => s.id === "m1/runtime/claude:new")?.headlessMove).toEqual({
+      movedFrom: "m1/native/claude:old",
+    });
+    expect(snap.sessions.find((s) => s.id === "m1/native/claude:lonely")?.headlessMove).toBeUndefined();
   });
 });

@@ -36,6 +36,7 @@ import {
   type HostProblemInput,
   type LauncherOption,
   type ModelOption,
+  type MoveToHeadlessOptions,
   type PluginChangeResult,
   type Resolution,
   type SaveLedgerNoteInput,
@@ -87,6 +88,7 @@ import {
   ListModelsSchema,
   MarkSeenSchema,
   MoveCardSchema,
+  MoveToHeadlessSchema,
   NudgeSessionSchema,
   PersonaSchema,
   QueueActionKind,
@@ -202,6 +204,7 @@ export const CAPABILITIES = [
   "add_project",
   "remove_project",
   "trouble",
+  "headless_move",
 ];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
@@ -493,7 +496,7 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false };
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false, headlessMove: false };
   private role: ViewDeviceRole = "readonly";
   private serverVersion?: string;
   private firelinkUpdate?: FirelinkUpdateView;
@@ -562,6 +565,7 @@ export class HubTransport implements Transport {
           titles: welcome.capabilities.includes("titles"),
           briefs: welcome.capabilities.includes("briefs"),
           trouble: welcome.capabilities.includes("trouble"),
+          headlessMove: welcome.capabilities.includes("headless_move"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -1259,6 +1263,30 @@ export class HubTransport implements Transport {
       case: "resolveTrouble",
       value: create(ResolveTroubleSchema, { session: refOf(sessionId), taskState: mapped }),
     });
+  }
+
+  /** Moves a running terminal session to the headless runtime (MoveToHeadless, protocol §5.11). */
+  async moveToHeadless(sessionId: string, options?: MoveToHeadlessOptions): Promise<void> {
+    const maybe = "可能已经开始切到无头了，先看看会话状态";
+    try {
+      const reply = await this.link.callOnline({
+        case: "moveToHeadless",
+        value: create(MoveToHeadlessSchema, {
+          session: refOf(sessionId),
+          interrupt: Boolean(options?.interrupt),
+          cancel: Boolean(options?.cancel),
+        }),
+      });
+      if (reply.body.case !== "ok") throw new MaybeDoneError(maybe);
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError(maybe, { cause: error });
+      if (error.code === "disconnected" || error.code === "timeout") {
+        throw new Error(reasonOf(error), { cause: error });
+      }
+      if (error.message.trim()) throw new Error(error.message.trim(), { cause: error });
+      throw new Error(reasonOf(error), { cause: error });
+    }
   }
 
   markSeen(sessionId: string): void {

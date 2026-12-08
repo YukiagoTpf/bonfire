@@ -106,9 +106,11 @@ export function ConversationScreen({
   safeTop = false,
   safeBottom = false,
   defaultContextOpen = false,
+  defaultHeadlessMoveOpen = false,
   composerStopping,
   onBack,
   onOpenSession,
+  onReplaceSession,
   onOpenWorker,
   onOpenProject,
   onProjectRemoved,
@@ -122,9 +124,11 @@ export function ConversationScreen({
   safeTop?: boolean;
   safeBottom?: boolean;
   defaultContextOpen?: boolean;
+  defaultHeadlessMoveOpen?: boolean;
   composerStopping?: boolean;
   onBack?: () => void;
   onOpenSession: OpenSession;
+  onReplaceSession?: OpenSession;
   onOpenWorker: (workerId: string) => void;
   onOpenProject: (projectId: string, tab?: ProjectSegment) => void;
   onProjectRemoved?: (projectId: string) => void;
@@ -209,6 +213,7 @@ export function ConversationScreen({
         onBack={onBack}
         backLabel={backLabel}
         onOpenSession={onOpenSession}
+        onReplaceSession={onReplaceSession ?? onOpenSession}
         onOpenWorker={onOpenWorker}
         onOpenProject={(id) => onOpenProject(id)}
         showProjectButton={!canInspect}
@@ -217,6 +222,7 @@ export function ConversationScreen({
         safeTop={safeTop}
         safeBottom={safeBottom}
         defaultContextOpen={defaultContextOpen}
+        defaultHeadlessMoveOpen={defaultHeadlessMoveOpen}
         composerStopping={composerStopping}
         endedComposer={startSmith}
         scrollToQuestion={scrollToQuestion}
@@ -375,6 +381,8 @@ export function WorkerScreen({
   safeBottom = false,
   onBack,
   onOpenLeader,
+  onOpenSession,
+  onReplaceSession,
 }: {
   workerId: string;
   backLabel?: string;
@@ -382,6 +390,8 @@ export function WorkerScreen({
   safeBottom?: boolean;
   onBack: () => void;
   onOpenLeader?: () => void;
+  onOpenSession?: OpenSession;
+  onReplaceSession?: OpenSession;
 }) {
   const hub = useHub();
   const worker = sessionById(hub, workerId);
@@ -408,6 +418,8 @@ export function WorkerScreen({
       onBack={onBack}
       backLabel={resolvedBack}
       onOpenLeader={onOpenLeader ?? onBack}
+      onOpenSession={onOpenSession}
+      onReplaceSession={onReplaceSession}
       safeTop={safeTop}
       safeBottom={safeBottom}
     />

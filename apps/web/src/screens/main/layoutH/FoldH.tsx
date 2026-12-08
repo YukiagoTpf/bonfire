@@ -383,8 +383,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           asks={asks}
           scrollToQuestion={detail.jumpSeq}
           defaultContextOpen={initial?.contextOpen}
+          defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
           composerStopping={initial?.composerStopping}
           onOpenSession={(id) => openSession(id)}
+          onReplaceSession={replaceWithSmith}
           onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: leaderLabel })}
           onOpenProject={(id, tab) => openProjectPage(id, tab)}
           onProjectRemoved={handleProjectRemoved}
@@ -466,6 +468,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                     backLabel={rightOverlay.backLabel}
                     onBack={() => setRightOverlay(null)}
                     onOpenLeader={() => setRightOverlay(null)}
+                    onOpenSession={(id) => openSession(id)}
+                    onReplaceSession={(id) =>
+                      setRightOverlay((current) => (current === rightOverlay ? { ...rightOverlay, id } : current))
+                    }
                   />
                 ),
               }
@@ -478,9 +484,11 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                       backLabel={rightOverlay.backLabel}
                       asks={asks}
                       defaultContextOpen={initial?.contextOpen}
+                      defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
                       composerStopping={initial?.composerStopping}
                       onBack={() => setRightOverlay(null)}
                       onOpenSession={(id) => openSession(id)}
+                      onReplaceSession={(id) => setRightOverlay((current) => (current === rightOverlay ? { ...rightOverlay, id } : current))}
                       onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: rightOverlay.backLabel })}
                       onOpenProject={(id, tab) => openProjectPage(id, tab)}
                       onDispatch={(pid) => openDispatch(pid)}

@@ -430,9 +430,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 safeTop
                 safeBottom
                 defaultContextOpen={initial?.contextOpen}
+                defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
                 composerStopping={initial?.composerStopping}
                 onBack={popToHere}
                 onOpenSession={(id) => openSession(id, { backLabel: workerBack })}
+                onReplaceSession={(id) => replaceWithSmith(id, sessionBack)}
                 onOpenWorker={(workerId) => push({ kind: "worker", id: workerId, backLabel: workerBack })}
                 onOpenProject={openProjectDetail}
                 onProjectRemoved={handleProjectRemoved}
@@ -453,6 +455,10 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 safeBottom
                 onBack={popToHere}
                 onOpenLeader={popToHere}
+                onOpenSession={(id) => openSession(id, { backLabel: frame.backLabel })}
+                onReplaceSession={(id) =>
+                  setStack((cur) => cur.map((item) => (item === frame ? { kind: "worker", id, backLabel: frame.backLabel } : item)))
+                }
               />
             ),
           };

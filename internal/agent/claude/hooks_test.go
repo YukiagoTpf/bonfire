@@ -95,6 +95,50 @@ func TestQuestionInteractionAndAnswer(t *testing.T) {
 	}
 }
 
+func TestPreviewHookAnnotations(t *testing.T) {
+	const payload = `{"session_id":"s1","transcript_path":"/home/me/project/s1.jsonl","cwd":"/home/me/project",
+		"hook_event_name":"PreToolUse","permission_mode":"default","tool_name":"AskUserQuestion","tool_use_id":"toolu_preview",
+		"tool_input":{"questions":[{"question":"Pick a layout","header":"Layout","multiSelect":false,
+			"options":[{"label":"One","description":"First","preview":"one\n   first"},{"label":"Two","description":"Second","preview":"two\n   second"}]}]}}`
+	in := decode(t, payload)
+	for _, note := range []string{"", "  use the compact spacing\n  "} {
+		out, err := in.EncodeResolution(&pb.Resolution{Decision: &pb.Resolution_Answers{Answers: &pb.Answers{
+			Answers: []*pb.Answer{answer("Pick a layout", note, "Two")},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := output(t, out)["updatedInput"].(map[string]any)
+		annotations, _ := u["annotations"].(map[string]any)
+		a, _ := annotations["Pick a layout"].(map[string]any)
+		notes, _ := a["notes"].(string)
+		if u["answers"].(map[string]any)["Pick a layout"] != "Two" || a["preview"] != "two\n   second" || notes != strings.TrimSpace(note) {
+			t.Errorf("note %q: output %s", note, out)
+		}
+	}
+}
+
+func TestPreviewMultiSelectCardAndHook(t *testing.T) {
+	const payload = `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_use_id":"toolu_multi",
+		"tool_input":{"questions":[{"question":"Pick layouts","header":"Layouts","multiSelect":true,
+			"options":[{"label":"One","description":"First","preview":"one"},{"label":"Two","description":"Second","preview":"two"}]}]}}`
+	in := decode(t, payload)
+	q := in.Interaction(ref, "a1").GetQuestion().GetQuestions()[0]
+	if !q.MultiSelect || q.Options[0].Description != "First" || q.Options[0].Preview != "" || q.Options[1].Preview != "" {
+		t.Errorf("multi-select card %v", q)
+	}
+	out, err := in.EncodeResolution(&pb.Resolution{Decision: &pb.Resolution_Answers{Answers: &pb.Answers{
+		Answers: []*pb.Answer{answer("Pick layouts", "also three", "One", "Two")},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := output(t, out)["updatedInput"].(map[string]any)
+	if u["annotations"] != nil || u["answers"].(map[string]any)["Pick layouts"] != "One, Two, also three" {
+		t.Errorf("multi-select output %s", out)
+	}
+}
+
 func TestPlanApproveSetsMode(t *testing.T) {
 	in := decode(t, planInput)
 	it := in.Interaction(ref, "a1")

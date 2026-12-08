@@ -222,6 +222,33 @@ func TestQuestionFormPreviewNote(t *testing.T) {
 	}
 }
 
+func TestQuestionFormPreviewLabelMismatch(t *testing.T) {
+	r := newFormRig(t, 4, "form_single")
+	r.dlg.scan(r.ctx)
+	ix := openedIx(r.up)
+	if ix.GetQuestion() == nil {
+		t.Fatalf("no question card: %v", ix)
+	}
+	r.host.onKeys = func(_ string, keys []string) {
+		if slices.Equal(keys, []string{"down"}) {
+			s := strings.ReplaceAll(screenOf(t, "form_single_down"), "页面底部一栏", "标签已变更")
+			r.host.setScreen("w1:p1", s)
+		}
+	}
+	res := &pb.Resolution{Decision: &pb.Resolution_Answers{Answers: &pb.Answers{Answers: []*pb.Answer{
+		{Question: "插件的信息放哪？", Selected: []string{"页面底部一栏"}},
+	}}}}
+	for range 2 {
+		handled, err := r.dlg.Resolve(r.ctx, ix.Id, res)
+		if !handled || refusalOf(err) != pb.Refusal_REFUSAL_NOT_CONFIRMED || !strings.Contains(err.Error(), "标签已变更") || !r.dlg.Pending(ix.Id) {
+			t.Fatalf("mismatched label: handled %v, err %v, pending %v, sent %v", handled, err, r.dlg.Pending(ix.Id), r.host.sentLog())
+		}
+		if got := r.host.sentLog(); !slices.Equal(got, []string{"keys w1:p1 down"}) {
+			t.Fatalf("sent %v", got)
+		}
+	}
+}
+
 // Anything unexpected: nothing more is pressed, never Esc, and the card
 // stays for another try.
 func TestQuestionFormRefuses(t *testing.T) {

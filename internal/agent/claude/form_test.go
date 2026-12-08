@@ -22,11 +22,7 @@ import (
 
 func readFormFixture(t *testing.T, name string) *form {
 	t.Helper()
-	lines := screen.Parse(screenFixture(t, name, "ansi"))
-	texts := make([]string, len(lines))
-	for i, l := range lines {
-		texts[i] = strings.TrimRight(l.Text(), "  ")
-	}
+	lines, texts := screenRows(screenFixture(t, name, "ansi"))
 	return readForm(lines, texts, findInputBox(texts))
 }
 

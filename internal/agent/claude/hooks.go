@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/danger"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -156,14 +158,41 @@ func (in *HookInput) EncodeResolution(r *pb.Resolution) ([]byte, error) {
 			return nil, err
 		}
 		answers := map[string]string{}
+		annotations := map[string]questionAnnotation{}
+		questions := make(map[string]*pb.Question)
+		for _, q := range askQuestions(in.ToolInput).GetQuestions() {
+			questions[q.GetQuestion()] = q
+		}
 		for _, a := range d.Answers.GetAnswers() {
-			parts := append([]string(nil), a.GetSelected()...)
-			if t := strings.TrimSpace(a.GetText()); t != "" {
-				parts = append(parts, t)
+			question := a.GetQuestion()
+			note := strings.TrimSpace(a.GetText())
+			if q := questions[question]; hasPreviews(q) {
+				labels := a.GetSelected()
+				if len(labels) == 0 {
+					return nil, errWordsAlone(q)
+				}
+				i := slices.IndexFunc(q.GetOptions(), func(o *pb.QuestionOption) bool { return o.GetLabel() == labels[0] })
+				if len(labels) != 1 || i < 0 {
+					return nil, fmt.Errorf("%w: %q takes one of its options", agent.ErrNoSuchOption, question)
+				}
+				answers[question] = labels[0]
+				preview := q.GetOptions()[i].GetPreview()
+				if preview != "" || note != "" {
+					annotations[question] = questionAnnotation{Preview: preview, Notes: note}
+				}
+				continue
 			}
-			answers[a.GetQuestion()] = strings.Join(parts, ", ")
+			parts := append([]string(nil), a.GetSelected()...)
+			if note != "" {
+				parts = append(parts, note)
+			}
+			answers[question] = strings.Join(parts, ", ")
 		}
 		input["answers"] = answers
+		delete(input, "annotations")
+		if len(annotations) > 0 {
+			input["annotations"] = annotations
+		}
 		return json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName":      EventPreToolUse,
 			"permissionDecision": "allow",
@@ -197,6 +226,12 @@ func (in *HookInput) EncodeResolution(r *pb.Resolution) ([]byte, error) {
 		return permissionOutput(dec)
 	}
 	return nil, fmt.Errorf("unsupported resolution %T", r.GetDecision())
+}
+
+// Claude Code includes these separately from answers in the tool result.
+type questionAnnotation struct {
+	Preview string `json:"preview,omitempty"`
+	Notes   string `json:"notes,omitempty"`
 }
 
 func permissionOutput(decision map[string]any) ([]byte, error) {

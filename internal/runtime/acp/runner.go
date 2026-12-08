@@ -2936,7 +2936,8 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 		var pr promptResult
 		_ = json.Unmarshal(msg.Result, &pr)
 		usage := r.flavor.ExtractPromptUsage(r, pr)
-		r.settleTurn(mapStopReason(pr.StopReason), usage, nil)
+		status, apiErr := mapStopReason(pr.StopReason)
+		r.settleTurn(status, usage, apiErr)
 		return
 	}
 
@@ -4313,16 +4314,22 @@ func (r *acpRunner) stopWatchdogLocked() {
 	}
 }
 
-func mapStopReason(stopReason string) runtime.TurnStatus {
+func mapStopReason(stopReason string) (runtime.TurnStatus, *runtime.APIError) {
 	switch strings.ToLower(stopReason) {
 	case "cancelled", "canceled":
-		return runtime.TurnCancelled
+		return runtime.TurnCancelled, nil
 	case "interrupted":
-		return runtime.TurnInterrupted
+		return runtime.TurnInterrupted, nil
+	case "refusal":
+		return runtime.TurnFailed, &runtime.APIError{Kind: "other", Message: "The agent refused the request."}
+	case "max_tokens":
+		return runtime.TurnFailed, &runtime.APIError{Kind: "other", Message: "The agent reached its output token limit."}
+	case "max_turn_requests":
+		return runtime.TurnFailed, &runtime.APIError{Kind: "other", Message: "The agent reached its request limit for the turn."}
 	case "error", "failed", "rate_limit":
-		return runtime.TurnFailed
+		return runtime.TurnFailed, nil
 	default:
-		return runtime.TurnCompleted
+		return runtime.TurnCompleted, nil
 	}
 }
 

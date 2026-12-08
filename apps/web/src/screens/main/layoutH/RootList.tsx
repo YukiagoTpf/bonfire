@@ -271,8 +271,8 @@ export function RootList({
           data-machine-toggle={group.key}
           aria-expanded={expanded}
           aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${expanded ? "收起" : "展开"}`}
-          onClick={() => machineExpansion.toggle(group.key)}
-          className="flex min-h-ctl-sm items-center gap-2 px-1 text-left text-xs font-medium text-secondary outline-none select-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
+          className="flex min-h-ctl-row items-center gap-2 px-1 text-left text-xs font-medium text-secondary outline-none select-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         >
           <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", expanded && "rotate-90")}>
             <ForwardIcon className="size-3" />

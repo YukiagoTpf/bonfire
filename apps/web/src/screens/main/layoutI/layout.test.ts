@@ -215,6 +215,7 @@ describe("layout I: machine-first groups", () => {
     const list = machineGroupList(baseSnapshot(), "m-2");
     expect(list.filter((g) => g.online)[0]?.machineId).toBe("m-2");
     expect(list.find((g) => g.key === "m-2/native")?.local).toBe(true);
+    expect(list.find((g) => g.key === "m-2/wsl:Ubuntu")?.local).toBe(false);
   });
 
   it("sorts offline machines last and marks them offline for dimming", () => {

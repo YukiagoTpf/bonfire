@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 
 import {
+  isLocalMachineTarget,
   locationForTarget,
   machineTargets,
   RUNTIME_DISABLED_MESSAGE,
@@ -50,9 +51,10 @@ export default function NewSessionForm({
   initialError?: string;
   initialErrorDetail?: string;
 }) {
-  const targets = machineTargets(envs, machines, { includePlugins: false, includeOfflineMachines: true });
+  const targets = machineTargets(envs, machines, { includePlugins: true, includeOfflineMachines: true });
   const initial = targetByKey(targets, initialEnvKey)
     ?? locations.map((location) => targets.find((target) => locationForTarget([location], target))).find(Boolean)
+    ?? targets.find((target) => isLocalMachineTarget(target, machineId))
     ?? targets.find((target) => target.kind === "machine" && target.machineId === machineId)
     ?? targets.find((target) => !target.blocked)
     ?? targets[0];
@@ -106,7 +108,7 @@ export default function NewSessionForm({
     const baseLabel = item.kind === "plugin"
       ? `${item.machineName} · ${item.env?.name || item.env?.envId}`
       : item.wsl ? `${item.machineName} · WSL (${item.wsl})` : item.machineName;
-    const label = item.machineId === machineId ? `本机 · ${baseLabel}` : baseLabel;
+    const label = isLocalMachineTarget(item, machineId) ? `本机 · ${baseLabel}` : baseLabel;
     const detail = [
       item.kind === "plugin" ? "插件" : "",
       item.blocked === "offline" ? "离线" : "",

@@ -289,7 +289,7 @@ export function RepoSidebar({
           data-machine-toggle={group.key}
           aria-expanded={isExpanded}
           aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${isExpanded ? "收起" : "展开"}`}
-          onClick={() => machineExpansion.toggle(group.key)}
+          onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
           className="mx-2 mt-1 flex min-h-ctl-sm items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>

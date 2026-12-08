@@ -4,6 +4,10 @@ import type { EnvView, HubSnapshot, MachineView, ProjectLocationView, SessionVie
 export const RUNTIME_DISABLED_MESSAGE =
   "这台电脑还没有启用无界面运行时。请在 ~/.bonfire/config.toml 的 [runtime] 中设置 enabled = true，然后重启 bonfire；不会改用 herdr 开会话。";
 
+/** Shown when the selected project location has a runtime that is offline. */
+export const RUNTIME_OFFLINE_MESSAGE =
+  "这台电脑的运行时现在不在线，等它上线后再开 Keeper；不会改用 herdr。";
+
 export interface MachineScope {
   /** Stable filesystem scope: `<machineId>/native` or `<machineId>/wsl:<distro>`. */
   key: string;
@@ -21,11 +25,17 @@ export interface MachineTarget extends MachineScope {
   /** Every env belonging to this target, used to resolve old saved selections. */
   envKeys: string[];
   online: boolean;
-  blocked?: "offline" | "runtime-missing";
+  blocked?: "offline" | "runtime-missing" | "folders-unsupported";
 }
 
 export function envKey(env: Pick<EnvView, "machineId" | "envId">): string {
   return `${env.machineId}/${env.envId}`;
+}
+
+/** Live plugins report their own host name; `plugin` is only the sleeping placeholder. */
+export function isPluginEnv(env: Pick<EnvView, "envId" | "hostKind">): boolean {
+  return env.envId.startsWith("plugin:")
+    || Boolean(env.hostKind && env.hostKind !== "herdr" && env.hostKind !== "runtime");
 }
 
 /** WSL environments are separate filesystems and therefore separate machine rows. */
@@ -97,7 +107,7 @@ export function scopeForSession(hub: HubSnapshot, session: SessionView): Machine
     const location = cwdMatch ?? (locations.length === 1 ? locations[0] : undefined);
     if (location) envId = location.envId;
     else {
-      const machineEnvs = hub.envs.filter((e) => e.machineId === machineId && e.hostKind !== "plugin");
+      const machineEnvs = hub.envs.filter((e) => e.machineId === machineId && !isPluginEnv(e));
       const wslEnvs = machineEnvs.filter((e) => wslDistro(e.envId));
       if (wslEnvs.length > 0 && wslEnvs.length === machineEnvs.length) envId = wslEnvs[0]?.envId;
     }
@@ -119,7 +129,7 @@ export function machineScopeLabel(scope: Pick<MachineScope, "machineName" | "wsl
 
 function compareRuntime(a: EnvView, b: EnvView): number {
   return Number(b.online) - Number(a.online)
-    || Number(a.envId === "runtime") - Number(b.envId === "runtime")
+    || Number(b.envId === "runtime") - Number(a.envId === "runtime")
     || a.envId.localeCompare(b.envId);
 }
 
@@ -162,8 +172,8 @@ export function machineTargets(
   const plugins: MachineTarget[] = [];
   for (const env of envs) {
     const machine = machines.find((m) => m.id === env.machineId);
-    const online = env.online || Boolean(machine?.online);
-    if (env.hostKind === "plugin") {
+    if (!options.includeOfflineMachines && !env.online) continue;
+    if (isPluginEnv(env)) {
       if (options.includePlugins) {
         plugins.push({
           ...scopeForEnv(env),
@@ -171,12 +181,13 @@ export function machineTargets(
           kind: "plugin",
           env,
           envKeys: [envKey(env)],
-          online,
-          ...(online ? {} : { blocked: "offline" }),
+          online: env.online,
+          ...(env.online ? {} : { blocked: "offline" }),
         });
       }
       continue;
     }
+    const online = env.online || Boolean(machine?.online);
     const scope = scopeForEnv(env);
     scope.machineName = env.machineName || machine?.name || env.machineId;
     const entry = ensure(scope, online);
@@ -207,7 +218,7 @@ export function machineTargets(
 
 export function targetByKey(targets: readonly MachineTarget[], key: string | undefined): MachineTarget | undefined {
   if (!key) return undefined;
-  return targets.find((target) => target.key === key || target.envKeys.includes(key));
+  return targets.find((target) => target.key === key || target.key === `machine:${key}` || target.envKeys.includes(key));
 }
 
 export function locationForTarget(

@@ -498,7 +498,7 @@ export function machineGroupsOf(
       label,
       ...(scope.wsl ? { wsl: scope.wsl } : {}),
       online,
-      local: Boolean(localMachineId && scope.machineId === localMachineId),
+      local: Boolean(localMachineId && !scope.wsl && scope.machineId === localMachineId),
       repos: [],
       solo: [],
       projectCount: 0,

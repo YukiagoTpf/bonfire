@@ -27,9 +27,9 @@ export function useMachineExpansion(spaceId?: string) {
   if (stored.spaceId !== id) setStored({ spaceId: id, overrides: readOverrides(id) });
   const overrides = stored.spaceId === id ? stored.overrides : readOverrides(id);
 
-  const toggle = useCallback((key: string) => {
+  const toggle = useCallback((key: string, fallback: boolean) => {
     setStored((current) => {
-      const next = { ...current.overrides, [key]: !current.overrides[key] };
+      const next = { ...current.overrides, [key]: !(current.overrides[key] ?? fallback) };
       try {
         window.localStorage.setItem(machineExpansionStorageKey(current.spaceId), JSON.stringify(next));
       } catch {

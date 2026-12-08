@@ -65,7 +65,7 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
   const [selectedEnvKey, setSelectedEnvKey] = useState<string>(() => {
     if (current) return envKeyOf(current);
     const saved = readPref(ENV_KEY);
-    const local = envs.filter((env) => env.machineId === localMachine);
+    const local = envs.filter((env) => env.machineId === localMachine && !wslDistro(env.envId));
     if (local.length) return envKeyOf(local.find((env) => envKeyOf(env) === saved) ?? local[0]!);
     if (saved && envs.some((e) => envKeyOf(e) === saved)) return saved;
     const first = envs[0];
@@ -172,7 +172,7 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
               const label = wsl ? `${env.machineName} · WSL (${wsl})` : env.machineName;
               return {
                 value: envKeyOf(env),
-                label: `${label}${env.machineId === localMachine ? " · 本机" : ""}`,
+                label: `${label}${env.machineId === localMachine && !wsl ? " · 本机" : ""}`,
               };
             })}
           />

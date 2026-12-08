@@ -15,6 +15,7 @@ import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { Menu } from "@/ui/Menu";
 import { TooltipProvider } from "@/ui/Tooltip";
 
+import { TerminalDockProvider } from "../terminal/TerminalOverlay";
 import { SessionPane, SmithPane } from "../main/layoutI/Panes";
 import { SendBox } from "../main/layoutI/SendBox";
 import { treeReposOf } from "../main/layoutI/model";
@@ -26,6 +27,12 @@ function makeSnapshot(patch?: (snap: HubSnapshot) => void): HubSnapshot {
   const snap = SCENARIOS.default.snapshot();
   patch?.(snap);
   return snap;
+}
+
+/** The aria-labels of the buttons in a pane's first <header>, in order. */
+function headerButtons(html: string): string[] {
+  const header = html.match(/<header[\s\S]*?<\/header>/u)?.[0] ?? "";
+  return [...header.matchAll(/<button[^>]*aria-label="([^"]*)"/gu)].map((m) => m[1]!);
 }
 
 function makeTransport(patch?: (snap: HubSnapshot) => void, fake?: Scenario["fake"]) {
@@ -154,6 +161,30 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
     expect(menuItems.join(" ")).not.toContain("压缩上下文");
     expect(menuItems.join(" ")).not.toContain("插话");
     expect(menuItems.join(" ")).toContain("回到 Keeper");
+  });
+
+  it("puts 打开终端 in the Layout I pane headers right before the inspector toggle, never on a row of its own", () => {
+    const transport = makeTransport(undefined, { terminalSessionIds: ["claude:k-acme"] });
+    const snap = transport.getSnapshot();
+    const repo = treeReposOf(snap).find((r) => r.project === "acme-api")!;
+    const leader = snap.sessions.find((s) => s.id === "claude:l-login")!;
+    for (const pane of [
+      <SmithPane key="smith" repo={repo} inspector={false} onInspector={() => {}} onOpen={() => {}} />,
+      <SessionPane key="leader" session={leader} onWorker={() => {}} onOpen={() => {}} onInspector={() => {}} />,
+    ]) {
+      const html = renderToStaticMarkup(
+        <TransportProvider transport={transport}>
+          <LiveRegionProvider>
+            <TerminalDockProvider>{pane}</TerminalDockProvider>
+          </LiveRegionProvider>
+        </TransportProvider>,
+      );
+      const labels = headerButtons(html);
+      const at = labels.indexOf("打开终端");
+      expect(at).toBeGreaterThan(-1);
+      expect(labels[at + 1]).toMatch(/检视/u);
+      expect(html.match(/aria-label="打开终端"/gu)).toHaveLength(1);
+    }
   });
 
   it("removes 压缩上下文 from useSessionMenuActions, omits disabled 已结束, and hides empty menu", async () => {

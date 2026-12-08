@@ -253,7 +253,6 @@ function SessionPaneBody({
             </div>
           </div>
         </div>
-        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         {hasMenu ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {showBackToSmith && projectKey ? (
@@ -275,6 +274,7 @@ function SessionPaneBody({
             ) : null}
           </Menu>
         ) : null}
+        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         {onInspector ? (
           <IconButton
             icon={InspectorIcon}
@@ -390,17 +390,7 @@ function SessionPaneBody({
  * - Body: full-width Keeper conversation (InlineLeader shows single event lines, no LeaderBoard beside it).
  * - Without a running Keeper: show the start composer below the last conversation or empty state.
  */
-export function SmithPane({
-  repo,
-  smithId,
-  onSelectSmith,
-  inspector,
-  onInspector,
-  onOpen,
-  onOpenProject,
-  defaultContextOpen = false,
-  composerStopping,
-}: {
+interface SmithPaneProps {
   repo: Repo;
   smithId?: string;
   onSelectSmith?: (id: string) => void;
@@ -410,7 +400,35 @@ export function SmithPane({
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
   composerStopping?: boolean;
-}) {
+}
+
+/** The Keeper shown in a project's pane: the chosen one, else the first running, else the last ended. */
+function activeSmithOf(repo: Repo, smithId?: string): Session | undefined {
+  const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
+  return (smithId ? smithList.find((s) => s.id === smithId) : undefined) ?? smithList[0] ?? repo.lastSmith;
+}
+
+export function SmithPane(props: SmithPaneProps) {
+  // The dock wraps the header too, so its 「打开终端」 sits in the header like a session pane's (no extra row).
+  const activeSmith = activeSmithOf(props.repo, props.smithId);
+  return (
+    <TerminalDock key={activeSmith?.id ?? "none"} sessionId={activeSmith?.id}>
+      <SmithPaneBody {...props} />
+    </TerminalDock>
+  );
+}
+
+function SmithPaneBody({
+  repo,
+  smithId,
+  onSelectSmith,
+  inspector,
+  onInspector,
+  onOpen,
+  onOpenProject,
+  defaultContextOpen = false,
+  composerStopping,
+}: SmithPaneProps) {
   const hub = useHub();
   const transport = useTransport();
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -419,7 +437,7 @@ export function SmithPane({
   const { edge, onScrollCapture } = useScrollEdgeKey(`smith:${repo.key}:${smithId ?? ""}`);
 
   const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
-  const activeSmith = (smithId ? smithList.find((s) => s.id === smithId) : undefined) ?? smithList[0] ?? repo.lastSmith;
+  const activeSmith = activeSmithOf(repo, smithId);
   const projectId = repo.projectId ?? repo.project;
   const terminal = useTerminalActions(activeSmith, (tone, text) => setTerminalNotice({ tone, text }));
   const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
@@ -495,7 +513,6 @@ export function SmithPane({
             )}
           </div>
         </div>
-        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         {activeSmith && smithHasMenu ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
@@ -507,6 +524,7 @@ export function SmithPane({
             ) : null}
           </Menu>
         ) : null}
+        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         <IconButton
           icon={InspectorIcon}
           size="sm"
@@ -534,21 +552,20 @@ export function SmithPane({
       ) : null}
       <div className="min-h-0 flex-1" onScrollCapture={onScrollCapture}>
         {activeSmith ? (
-          <TerminalDock key={activeSmith.id} sessionId={activeSmith.id}>
-            <SessionView
-              key={activeSmith.id}
-              sessionId={activeSmith.id}
-              header={false}
-              showConnection={false}
-              teamTab={false}
-              compactControls="auto"
-              defaultContextOpen={defaultContextOpen}
-              composerStopping={composerStopping}
-              endedComposer={activeSmith.ended ? <StartSmithComposer projectId={projectId} machineKey={repo.machineKey} /> : undefined}
-              onOpenSession={onOpen}
-              onOpenProject={onOpenProject}
-            />
-          </TerminalDock>
+          <SessionView
+            key={activeSmith.id}
+            sessionId={activeSmith.id}
+            header={false}
+            showTerminalStrip={false}
+            showConnection={false}
+            teamTab={false}
+            compactControls="auto"
+            defaultContextOpen={defaultContextOpen}
+            composerStopping={composerStopping}
+            endedComposer={activeSmith.ended ? <StartSmithComposer projectId={projectId} machineKey={repo.machineKey} /> : undefined}
+            onOpenSession={onOpen}
+            onOpenProject={onOpenProject}
+          />
         ) : (
           <NoSmith project={repo.project} projectId={projectId} machineKey={repo.machineKey} onSessionCreated={onOpen} />
         )}

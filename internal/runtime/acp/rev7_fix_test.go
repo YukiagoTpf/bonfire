@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,7 +186,7 @@ func TestRev7AgyLoadReplayedToolUpdateNotLive(t *testing.T) {
 	}
 	tr := runtimetest.NewReplayTransport(
 		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"initialize"}`},
-		runtimetest.RecordingEntry{Dir: "in", Line: agyInitResp},
+		runtimetest.RecordingEntry{Dir: "in", Line: strings.Replace(agyInitResp, `"resume":{},`, "", 1)},
 		runtimetest.RecordingEntry{Dir: "out", Line: `{"method":"session/load"}`},
 		upd(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"A"}}`),
 		upd(`{"sessionUpdate":"tool_call_update","toolCallId":"old-tool","status":"completed","title":"ls"}`),

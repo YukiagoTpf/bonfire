@@ -96,8 +96,8 @@ func TestRev5Y4GrokLocalInterruptTrailingAdapted(t *testing.T) {
 
 // ---- new round-5 repros ----
 
-// R2: Agy advertises loadSession:true; Open(ResumeNativeID) prefers session/load (it
-// restores the transcript the model sees); the resumed turn gets a fresh random TurnID.
+// Prefer Agy's advertised resume method without live replay. The resumed turn
+// still gets a fresh random TurnID.
 func TestRev5AgyResumeTurnIDNotHistoryAligned(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -124,9 +124,8 @@ func TestRev5AgyResumeTurnIDNotHistoryAligned(t *testing.T) {
 	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
 	for _, ev := range evs {
 		if ts, ok := ev.(runtime.TurnStartedEvent); ok {
-			t.Logf("resume method used: session/load=%v; TurnID=%q anchor=%q", strings.Contains(writes, "session/load"), ts.TurnID, ts.NativeAnchor)
-			if !strings.Contains(writes, "session/load") {
-				t.Errorf("resume did not use session/load: %s", writes)
+			if !strings.Contains(writes, "session/resume") || strings.Contains(writes, "session/load") {
+				t.Errorf("resume did not use session/resume: %s", writes)
 			}
 			if !strings.HasPrefix(ts.TurnID, "t_") {
 				t.Errorf("resumed Agy turn TurnID=%q, want a random t_ id", ts.TurnID)

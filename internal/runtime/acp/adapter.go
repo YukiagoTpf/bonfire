@@ -665,6 +665,10 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 	// Checkpoints written before contract v4 may say IdleRelease=true; no ACP flavor
 	// may release an idle process now, whatever the stored caps say.
 	caps.IdleRelease = caps.IdleRelease && a.Caps().IdleRelease
+	if a.Kind() == runtime.KindAgy {
+		// Native question mapping is a client capability, independent of the handshake.
+		caps.Questions = a.Caps().Questions
+	}
 	if a.opts.watchdogOverride != nil {
 		caps.WatchdogTimeout = *a.opts.watchdogOverride
 	}

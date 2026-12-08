@@ -140,6 +140,28 @@ func TestAgyQuestionCancelClosesAsCancelledDuringWrite(t *testing.T) {
 	}
 }
 
+func TestAgyAttachWithOldQuestionCapability(t *testing.T) {
+	tr := handshakeEntries(agyInitResp, agyNewResp)
+	r, ctx := openAgyQuestionTest(t, tr)
+	state := r.State()
+	var persisted adapterState
+	if err := json.Unmarshal(state.AdapterState, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	persisted.EffectiveCaps.Questions = false
+	state.AdapterState, _ = json.Marshal(persisted)
+	rev6StopRunner(tr, r)
+	attachedTransport := tr.ResumeFrom(state.LastSeq)
+	attached, err := NewAgyAdapter().Attach(ctx, runtimetest.NewFakeHost(t), attachedTransport, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rev6StopRunner(attachedTransport, attached) })
+	if !attached.Caps().Questions {
+		t.Fatal("runner attached with question support disabled")
+	}
+}
+
 func openAgyQuestionTest(t *testing.T, tr *runtimetest.ReplayTransport) (runtime.Runner, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -174,8 +174,8 @@ func TestAgyFixtureReplayElicitationAndDiffAndBgCmd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// 1. Replay sanitized Agy elicitation form fixture (05-question-elicit.jsonl).
-	t.Run("elicitation_form_fixture", func(t *testing.T) {
+	// 1. Replay the recorded Agy ask_question elicitation (05-question-elicit.jsonl).
+	t.Run("elicitation_question_fixture", func(t *testing.T) {
 		tr := loadFixtureTransport(t, "agy/05-question-elicit.jsonl")
 		ad := NewAgyAdapter(WithInterruptConfirmTimeout(50 * time.Millisecond))
 		host := runtimetest.NewFakeHost(t)
@@ -197,17 +197,17 @@ func TestAgyFixtureReplayElicitationAndDiffAndBgCmd(t *testing.T) {
 		}
 		evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
 			ix, ok := ev.(runtime.InteractionOpenedEvent)
-			return ok && ix.Kind == runtime.InteractionForm
+			return ok && ix.Kind == runtime.InteractionQuestion
 		})
 		opened := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
-		if opened.Form == nil || len(opened.Form.RequestedSchema) == 0 {
-			t.Fatalf("expected FormReq with RequestedSchema, got %+v", opened)
+		if len(opened.Questions) != 1 || !opened.Questions[0].AllowCustom {
+			t.Fatalf("expected one question with a custom answer, got %+v", opened)
 		}
 		if err := r.Respond(ctx, opened.ID, runtime.Resolution{
-			Kind: runtime.InteractionForm,
-			Form: &runtime.FormDecision{Action: runtime.FormAccept, Content: map[string]any{"q1": "1"}},
+			Kind:    runtime.InteractionQuestion,
+			Answers: []runtime.QuestionAnswer{{QuestionID: "q1", Selected: []string{"1"}}},
 		}); err != nil {
-			t.Fatalf("Respond(FormAccept): %v", err)
+			t.Fatalf("Respond(Question): %v", err)
 		}
 		rest := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
 			_, ok := ev.(runtime.TurnEndedEvent)

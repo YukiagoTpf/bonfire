@@ -1,0 +1,112 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
+)
+
+func TestAgyAskQuestionReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []runtime.QuestionAnswer
+		want    string
+	}{
+		{"picks", []runtime.QuestionAnswer{
+			{QuestionID: "q1", Selected: []string{"2"}},
+			{QuestionID: "q2", Selected: []string{"1", "3"}},
+			{QuestionID: "q10", Selected: []string{"1"}},
+		}, `{"action":"accept","content":{"q1":"2","q2":["1","3"],"q10":"1"}}`},
+		{"text", []runtime.QuestionAnswer{
+			{QuestionID: "q1", Text: "Canary"},
+			{QuestionID: "q2", Selected: []string{"1", "3"}, Text: "Integration checks"},
+		}, `{"action":"accept","content":{"q1_other":"Canary","q2":["1","3"],"q2_other":"Integration checks"}}`},
+		{"text-only-multi", []runtime.QuestionAnswer{
+			{QuestionID: "q2", Text: "Integration checks"},
+		}, `{"action":"accept","content":{"q2_other":"Integration checks"}}`},
+		{"cancel", nil, `{"action":"cancel"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := tc.name
+			if fixture == "text-only-multi" {
+				fixture = "text"
+			}
+			tr := loadFixtureTransport(t, "agy/21-question-"+fixture+".jsonl")
+			r, ctx := openAgyQuestionTest(t, tr)
+			opened := receiveAgyInteraction(t, ctx, r)
+			ids := make([]string, 0, len(opened.Questions))
+			for _, q := range opened.Questions {
+				ids = append(ids, q.ID)
+			}
+			if opened.Kind != runtime.InteractionQuestion || !slices.Equal(ids, []string{"q1", "q2", "q10"}) {
+				t.Fatalf("got %s with question IDs %v, want question card with q1, q2, q10", opened.Kind, ids)
+			}
+			q := opened.Questions[1]
+			if !q.MultiSelect || !q.AllowCustom || q.Question != "Which checks?" ||
+				q.Options[2].Value != "3" || q.Options[2].Label != "Smoke tests" ||
+				opened.Questions[2].AllowCustom || opened.Questions[0].MultiSelect {
+				t.Fatalf("unexpected questions: %+v", opened.Questions)
+			}
+			if err := r.Respond(ctx, opened.ID, runtime.Resolution{
+				Kind: runtime.InteractionQuestion, Answers: tc.answers, Cancel: tc.answers == nil,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			assertAgyReply(t, tr, `"request-1"`, tc.want)
+		})
+	}
+}
+
+func openAgyQuestionTest(t *testing.T, tr *runtimetest.ReplayTransport) (runtime.Runner, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "agy-question-fixture"}, nil
+	}
+	r, err := NewAgyAdapter(WithInterruptConfirmTimeout(100*time.Millisecond)).Open(ctx, host, runtime.OpenReq{
+		SessionKey: "agy-question", Cwd: "/home/me/project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rev6StopRunner(tr, r) })
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "Ask a question", When: runtime.WhenNowIfIdle}); err != nil {
+		t.Fatal(err)
+	}
+	return r, ctx
+}
+
+func receiveAgyInteraction(t *testing.T, ctx context.Context, r runtime.Runner) runtime.InteractionOpenedEvent {
+	t.Helper()
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		_, ok := ev.(runtime.InteractionOpenedEvent)
+		return ok
+	})
+	return evs[len(evs)-1].(runtime.InteractionOpenedEvent)
+}
+
+func assertAgyReply(t *testing.T, tr *runtimetest.ReplayTransport, id, want string) {
+	t.Helper()
+	for _, line := range tr.WriteLines() {
+		var msg rpcMessage
+		if json.Unmarshal([]byte(line), &msg) != nil || strings.TrimSpace(string(msg.ID)) != id || msg.Method != "" {
+			continue
+		}
+		var gotValue, wantValue any
+		if json.Unmarshal(msg.Result, &gotValue) != nil || json.Unmarshal([]byte(want), &wantValue) != nil ||
+			!reflect.DeepEqual(gotValue, wantValue) {
+			t.Fatalf("response = %s, want %s", msg.Result, want)
+		}
+		return
+	}
+	t.Fatalf("no response for %s", id)
+}

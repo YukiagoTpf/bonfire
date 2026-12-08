@@ -81,17 +81,18 @@ func (s openToolState) updateEvent(m runtime.EventMeta) runtime.ToolUpdatedEvent
 }
 
 type pendingInteraction struct {
-	ID              string                         `json:"id"`
-	RPCID           json.RawMessage                `json:"rpc_id"`
-	Kind            runtime.InteractionKind        `json:"kind"`
-	ToolUseID       string                         `json:"tool_use_id,omitempty"`
-	NativeKey       string                         `json:"native_key"`
-	SessionID       string                         `json:"session_id,omitempty"`
-	TurnID          string                         `json:"turn_id,omitempty"`
-	SurvivesTurnEnd bool                           `json:"survives_turn_end,omitempty"`
-	OptionIDs       []string                       `json:"option_ids,omitempty"`
-	QuestionTexts   map[string]string              `json:"question_texts,omitempty"`
-	Opened          runtime.InteractionOpenedEvent `json:"opened"`
+	ID                  string                         `json:"id"`
+	RPCID               json.RawMessage                `json:"rpc_id"`
+	Kind                runtime.InteractionKind        `json:"kind"`
+	ToolUseID           string                         `json:"tool_use_id,omitempty"`
+	NativeKey           string                         `json:"native_key"`
+	SessionID           string                         `json:"session_id,omitempty"`
+	TurnID              string                         `json:"turn_id,omitempty"`
+	SurvivesTurnEnd     bool                           `json:"survives_turn_end,omitempty"`
+	OptionIDs           []string                       `json:"option_ids,omitempty"`
+	QuestionTexts       map[string]string              `json:"question_texts,omitempty"`
+	RequiredQuestionIDs []string                       `json:"required_question_ids,omitempty"`
+	Opened              runtime.InteractionOpenedEvent `json:"opened"`
 }
 
 // trackedQueueItem is an entry seen in Grok's own prompt queue (agent-generated

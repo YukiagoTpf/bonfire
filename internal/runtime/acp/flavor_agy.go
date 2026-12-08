@@ -60,7 +60,7 @@ func (f *agyFlavor) StaticCaps() runtime.Caps {
 		StreamToolOutput:     false, // agy sends output once on completion
 		PromptSuggestion:     false,
 		Approval:             true,
-		Questions:            false, // uses standard JSON Schema Forms via elicitation/create
+		Questions:            true,
 		Forms:                true,
 		PlanReview:           false,
 		PlanFollowUp:         false,

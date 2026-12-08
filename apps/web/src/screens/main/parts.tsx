@@ -13,6 +13,7 @@ import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
 
 import type { PluginsInitial } from "../plugins/PluginsPage";
+import type { StartPageSeed } from "./start/StartPage";
 
 // Pieces both forms of the main screen use (layout H under 1100 px, layout I from 1100).
 
@@ -147,4 +148,6 @@ export interface Place {
   headlessMoveSheet?: boolean;
   /** Preview helper: lock the composer stop button in busy stopping state. */
   composerStopping?: boolean;
+  /** Open the unified start page (开始页), optionally prefilled with a seed. */
+  start?: StartPageSeed | true;
 }

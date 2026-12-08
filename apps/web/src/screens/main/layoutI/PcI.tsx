@@ -4,7 +4,7 @@ import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { canOpenNewSession, projectById, projectKeepers, sessionById } from "@/model/selectors";
+import { canOpenNewSession, projectKeepers, sessionById } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { ProjectView, SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
@@ -12,7 +12,6 @@ import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { CloseIcon, ComputerIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { Sheet } from "@/ui/Sheet";
 import { useToast } from "@/ui/Toast";
 
 import { BoardPage } from "../../board/BoardPage";
@@ -25,9 +24,9 @@ import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { ManagePage } from "../ManagePage";
 import { AddProjectSheet } from "../AddProjectSheet";
-import NewSessionForm from "../NewSessionForm";
 import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
+import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { IInspector } from "./Inspector";
 import { keyAction } from "./keys";
 import { asks as asksUser, repoOfSession, soloSessionsOf, treeReposOf } from "./model";
@@ -55,6 +54,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const givenRepo = given && given.role !== "super" && given.role !== "solo" ? repoOfSession(hub, repos, given.id) : undefined;
 
   const [view, setView] = useState<View>(() => {
+    if (initial?.start) return { kind: "start", seed: initial.start === true ? undefined : initial.start };
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
     if (initial?.board) return { kind: "board", id: initial.board, sessionId: initial.session };
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
@@ -100,7 +100,6 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [palette, setPalette] = useState(false);
   const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
   const [dispatching, setDispatching] = useState<{ project?: string } | null>(null);
-  const [launching, setLaunching] = useState(false);
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [pendingOpen, setPendingOpen] = useState<string>();
@@ -213,11 +212,20 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     }
   };
 
+  const openStart = (seed?: StartPageSeed) => {
+    setInspector(false);
+    setView({ kind: "start", seed });
+  };
+
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
+    setAddingProject(false);
+    if (view.kind === "start") {
+      setView({ kind: "start", seed: { ...view.seed, projectId } });
+      return;
+    }
     const latest = transport.getSnapshot();
     const smith = projectKeepers(latest, projectId)[0];
-    setAddingProject(false);
     goProject(projectId, smith?.id);
   };
 
@@ -236,6 +244,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       session: view.kind === "project" ? activeSmith?.id : view.kind === "board" ? view.sessionId : view.kind === "session" ? focusedSession?.id : undefined,
       board: view.kind === "board" ? view.id : undefined,
       project: view.kind === "project" && inspector ? activeRepo?.projectId : undefined,
+      ...(view.kind === "start" ? { start: view.seed ?? true } : {}),
     },
     initial,
     onPlace,
@@ -247,6 +256,18 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     const action = keyAction(e);
     if (!action) return;
     if (document.querySelector("[role=dialog], dialog[open], [role=menu]") && action.kind !== "palette") return;
+    if (action.kind === "new-start") {
+      const target = e.target;
+      const inEditable =
+        target instanceof HTMLInputElement
+        || target instanceof HTMLTextAreaElement
+        || target instanceof HTMLSelectElement
+        || (target instanceof HTMLElement && target.isContentEditable);
+      if (inEditable) return;
+      e.preventDefault();
+      openStart({ projectId: activeRepo?.projectId ?? activeRepo?.key });
+      return;
+    }
     e.preventDefault();
     switch (action.kind) {
       case "fire-keeper":
@@ -362,6 +383,15 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         </div>
       </TerminalDock>
     );
+  } else if (view.kind === "start") {
+    main = (
+      <StartPage
+        layout="desktop"
+        seed={view.seed}
+        onStarted={openSession}
+        onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
+      />
+    );
   } else if (view.kind === "settings") {
     main = (
       <ManagePage
@@ -375,6 +405,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         initialPlugins={initial?.plugins ?? (openPlugins ? true : undefined)}
         initialAddSpace={initial?.addSpaceSheet}
         onOpenBoard={(id) => setView({ kind: "board", id })}
+        onStartMachine={(machineId) => openStart({ machineId })}
       />
     );
   } else if (view.kind === "board") {
@@ -485,7 +516,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           onToggleProject={(key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))}
           onView={onView}
           onJumpAsk={(item) => jumpToQuestion(item.session.id)}
-          onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+          onNewSession={canLaunch ? () => openStart({ projectId: activeRepo?.projectId ?? activeRepo?.key }) : undefined}
+          onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
           onAddProject={canAdd ? () => setAddingProject(true) : undefined}
           onProjectRemoved={handleProjectRemoved}
         />
@@ -534,6 +566,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
             onProjectRemoved={handleProjectRemoved}
             onOpenBoard={(id) => setView({ kind: "board", id })}
             onDispatch={(project) => setDispatching({ project })}
+            onNewSession={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
             onClose={() => setInspector(false)}
             initialProjectTab={initial?.projectTab}
             initialProjectConflictNoteId={initial?.projectConflictNoteId}
@@ -548,6 +581,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         soloSessions={soloSessions}
         onRepo={(key) => goProject(key)}
         onProjectPage={(key) => goProject(key, undefined, true)}
+        onStart={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
         onBoard={(id) => setView({ kind: "board", id })}
         onSession={openSession}
         onFireKeeper={() => setView({ kind: "fire-keeper" })}
@@ -560,26 +594,6 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onOpen={openSession}
         project={dispatching?.project}
       />
-      {canLaunch ? (
-        <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
-          {launching ? (
-            <NewSessionForm
-              envs={hub.envs}
-              machines={hub.machines}
-              machineId={localMachine}
-              initialEnvKey={activeRepo?.machineKey}
-              locations={projectById(hub, activeRepo?.projectId)?.locations}
-              transport={transport}
-              close={() => setLaunching(false)}
-              closeLabel="取消"
-              opened={(id) => {
-                setLaunching(false);
-                openSession(id);
-              }}
-            />
-          ) : null}
-        </Sheet>
-      ) : null}
       {canAdd ? (
         <AddProjectSheet
           open={addingProject}

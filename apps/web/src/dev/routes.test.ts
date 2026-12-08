@@ -84,7 +84,7 @@ describe("dev/preview/review routing", () => {
       widths: ["402", "816", "1440"],
     });
 
-    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "pages", "render", "desktop", "android", "motion"]);
+    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "start", "pages", "render", "desktop", "android", "motion"]);
     for (const section of REVIEW_SECTIONS) {
       expect(section.items.length).toBeGreaterThan(0);
       for (const item of section.items) {
@@ -112,5 +112,12 @@ describe("dev/preview/review routing", () => {
     expect(Object.keys(GALLERY.android?.states ?? {})).toEqual(states);
     expect(REVIEW_SECTIONS.find((section) => section.id === "android")?.items.map((item) => item.state)).toEqual(states);
     for (const state of states) expect(readReviewQuery(`?screen=android&state=${state}`)).toMatchObject({ screen: "android", state });
+  });
+
+  it("exposes all start-page previews in the gallery and static review", () => {
+    const states = ["leader-worktree", "session", "pick-project", "leader-running", "starting"];
+    expect(Object.keys(GALLERY.start?.states ?? {})).toEqual(states);
+    expect(REVIEW_SECTIONS.find((section) => section.id === "start")?.items.map((item) => item.state)).toEqual(states);
+    for (const state of states) expect(readReviewQuery(`?screen=start&state=${state}`)).toMatchObject({ screen: "start", state });
   });
 });

@@ -17,6 +17,8 @@ import {
   type SaveLedgerNoteInput,
   type SendOptions,
   type SessionOption,
+  type StartLeaderInput,
+  type StartSessionInput,
   type Transport,
   type UploadedFile,
 } from "@/model/transport";
@@ -67,6 +69,8 @@ import type {
   ToolCall,
   TurnView,
 } from "@/model/types";
+import { agentName } from "@/model/words";
+import { firstSentenceTitle } from "@/screens/main/start/worktreeSlug";
 import { formatPluginError, HUB_PLUGIN_KEY, isHubPluginTarget, wipeBytes } from "@/net/pluginData";
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
@@ -889,11 +893,99 @@ export class FakeTransport implements Transport {
     return keeper.id;
   }
 
-  async startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
+  async startSession(input: StartSessionInput): Promise<SessionView> {
     await this.ensureHerdr(input.machineId, input.envId, 200, "连不上 Firelink，再点一次");
     const tail = input.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || "新会话";
-    const project = this.state.projects.find((p) => p.name === tail);
-    return this.createSession(input, "solo", { title: "新会话", project: project?.name ?? tail, projectId: project?.id ?? "" });
+    const project = this.state.projects.find((p) => p.id === input.projectId || p.name === tail);
+    const title = input.prompt ? firstSentenceTitle(input.prompt, "新会话") : "新会话";
+    const created = this.createSession(
+      { ...input, cwd: input.worktree?.dir || input.cwd },
+      "solo",
+      {
+        title,
+        project: project?.name ?? tail,
+        projectId: project?.id ?? "",
+        model: input.model,
+        effort: input.effort,
+        permissionMode: input.permissionMode,
+      },
+    );
+    if (input.prompt) {
+      this.beginStartingTurn(created.id, created.agent, input.prompt, Boolean(input.worktree), input.worktree?.branch);
+    }
+    return this.session(created.id) ?? created;
+  }
+
+  async startLeader(input: StartLeaderInput): Promise<SessionView> {
+    await this.ensureHerdr(input.machineId, input.envId, 120, "连不上 Firelink，再点一次");
+    const tail = input.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || "新任务";
+    const project = this.state.projects.find((p) => p.id === input.projectId || p.name === tail);
+    const projectId = project?.id ?? input.projectId ?? "";
+    const projectName = project?.name ?? tail;
+    const keeper = this.state.sessions.find((s) => s.role === "keeper" && !s.ended && (s.projectId === projectId || s.project === projectName));
+    const title = input.title || (input.prompt ? firstSentenceTitle(input.prompt, `${projectName} 任务`) : `${projectName} 任务`);
+    const created = this.createSession(
+      { ...input, cwd: input.worktree?.dir || input.cwd },
+      "leader",
+      {
+        title,
+        project: projectName,
+        projectId,
+        parentId: keeper?.id,
+        model: input.model,
+        effort: input.effort,
+        permissionMode: input.permissionMode,
+      },
+    );
+    if (input.prompt) {
+      this.beginStartingTurn(created.id, created.agent, input.prompt, Boolean(input.worktree), input.worktree?.branch);
+    }
+    return this.session(created.id) ?? created;
+  }
+
+  private beginStartingTurn(
+    sessionId: string,
+    agent: SessionView["agent"],
+    prompt: string,
+    withWorktree: boolean,
+    branch?: string,
+  ) {
+    const startText = `正在启动 ${agentName(agent)}…`;
+    const worktreeText = "正在建 worktree…";
+    const firstStep = withWorktree ? worktreeText : startText;
+    this.update(sessionId, (s, d) => {
+      s.attention = "working";
+      s.activity = firstStep;
+      s.turnStartedAt = this.state.now;
+      s.updatedAt = this.state.now;
+      if (s.role === "leader") {
+        s.brief = {
+          goal: s.title,
+          now: withWorktree && branch ? `正在建 worktree（${branch}）…` : firstStep,
+        };
+      }
+      d.turns.push({
+        id: this.id("turn"),
+        cause: "you",
+        prompt,
+        startedAt: this.state.now,
+        state: "running",
+        blocks: [],
+      });
+    });
+
+    if (withWorktree) {
+      this.later(900, () => {
+        this.update(sessionId, (s) => {
+          if (s.attention !== "working") return;
+          s.activity = startText;
+          if (s.brief) s.brief.now = startText;
+        });
+      });
+      this.later(1900, () => this.streamInto(sessionId, REPLY));
+    } else {
+      this.later(1000, () => this.streamInto(sessionId, REPLY));
+    }
   }
 
   // --- L3 ledger, projects, Fire Keeper & handoffs ----------------------
@@ -1268,7 +1360,7 @@ export class FakeTransport implements Transport {
   async listLaunchers(_machineId: string, _envId: string): Promise<LauncherOption[]> {
     if (!this.state.hub.caps.fireKeeperSwap && !this.options.instantLaunchers && !this.options.startHostProblem) await this.pause(100);
     if (this.options.failActions) throw new Error("连不上 Firelink，再点一次");
-    return structuredClone(DEFAULT_LAUNCHERS);
+    return structuredClone(this.options.launchers ?? DEFAULT_LAUNCHERS);
   }
 
   async swapFireKeeper(input: import("@/model/types").FireKeeperSwapRequest): Promise<void> {
@@ -1312,25 +1404,46 @@ export class FakeTransport implements Transport {
   private createSession(
     input: { machineId: string; envId: string; launcher: string; cwd?: string },
     role: SessionView["role"],
-    named: { title: string; project: string; projectId: string; machine?: string },
+    named: {
+      title: string;
+      project: string;
+      projectId: string;
+      machine?: string;
+      parentId?: string;
+      model?: string;
+      effort?: string;
+      permissionMode?: string;
+    },
     suggestions: string[] = [],
   ): SessionView {
     const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
     const machine = named.machine ?? env?.machineName ?? this.state.machines.find((m) => m.id === input.machineId)?.name ?? "my-mac";
-    const agent = input.launcher.startsWith("codex") ? "codex" : input.launcher.startsWith("grok") ? "grok" : "claude";
+    const lowerLauncher = input.launcher.toLowerCase();
+    const agent = lowerLauncher.startsWith("codex")
+      ? "codex"
+      : lowerLauncher.startsWith("agy")
+        ? "agy"
+        : lowerLauncher.startsWith("grok")
+          ? "grok"
+          : "claude";
     const id = `${input.machineId}/${input.envId}/${agent}:${role}-${this.state.sessions.length}`;
     const created: SessionView = {
       id,
       title: named.title,
       project: named.project,
       projectId: named.projectId,
+      ...(named.parentId ? { parentId: named.parentId } : {}),
       machine,
+      machineId: input.machineId,
+      envId: input.envId,
       cwd: input.cwd,
       agent,
       launcher: input.launcher,
       role,
       attention: "quiet",
-      model: MODELS[agent].models[0] ?? "",
+      model: named.model || MODELS[agent].models[0] || "",
+      ...(named.effort ? { effort: named.effort } : MODELS[agent].efforts[0] ? { effort: MODELS[agent].efforts[0] } : {}),
+      ...(named.permissionMode ? { permissionMode: named.permissionMode } : CAPS[agent].permissionModes[0] ? { permissionMode: CAPS[agent].permissionModes[0] } : {}),
       models: MODELS[agent].models,
       efforts: MODELS[agent].efforts,
       startedAt: this.state.now,

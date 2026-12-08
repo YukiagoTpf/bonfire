@@ -9,7 +9,7 @@ import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { BackButton } from "@/ui/BackButton";
-import { ForwardIcon, LedgerIcon, MoreIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
+import { AddIcon, ForwardIcon, LedgerIcon, MoreIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
 import { Menu } from "@/ui/Menu";
@@ -22,6 +22,7 @@ import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type Project
 import type { ProjectSegment } from "../../project/ProjectPage";
 import type { Repo } from "../layoutI/model";
 import { ConnectionLine, type OpenSession } from "../parts";
+import type { StartRole } from "../start/startPrefs";
 import { LeaderRow, SmithRow, type AskControls } from "./rows";
 import "./safeArea.css";
 import { useScreenScroll } from "./useScreenScroll";
@@ -48,6 +49,7 @@ export function ProjectScreen({
   onOpenNoSmith,
   onOpenProjectTab,
   onOpenBoard,
+  onStartProject,
   onProjectRemoved,
 }: {
   repo: Repo;
@@ -61,6 +63,7 @@ export function ProjectScreen({
   onOpenNoSmith: (repo: Repo) => void;
   onOpenProjectTab: (tab: ProjectSegment) => void;
   onOpenBoard?: (boardId: string) => void;
+  onStartProject?: (projectId: string, role?: StartRole) => void;
   onProjectRemoved?: (projectId: string) => void;
 }) {
   const hub = useHub();
@@ -105,10 +108,20 @@ export function ProjectScreen({
           >
             {repo.project}
           </span>
+          {onStartProject ? (
+            <IconButton
+              icon={AddIcon}
+              size="sm"
+              variant="ghost"
+              label={`在 ${repo.project} 里开始`}
+              onClick={() => onStartProject(projectId)}
+            />
+          ) : null}
           {canonical ? (
             <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${repo.project} 的更多操作`} noTooltip />}>
               <ProjectMenuItems
                 project={canonical}
+                onStart={onStartProject ? (role) => onStartProject(canonical.id, role) : undefined}
                 onRename={() => setSheet("rename")}
                 onRemove={() => setSheet("remove")}
               />

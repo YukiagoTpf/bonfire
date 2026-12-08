@@ -71,6 +71,7 @@ export function RoutePage({
   onOpenBoard,
   onDispatch,
   onOpenMachine,
+  onStartMachine,
   onBack,
   backLabel,
   short,
@@ -82,6 +83,7 @@ export function RoutePage({
   onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
   onOpenMachine?: (name: string) => void;
+  onStartMachine?: (machineId: string) => void;
   onBack: () => void;
   backLabel?: string;
   short: boolean;
@@ -109,7 +111,7 @@ export function RoutePage({
       );
       break;
     case "machine":
-      body = <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onOpenBoard={onOpenBoard} onBack={onBack} backLabel={backLabel} short={short} />;
+      body = <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onOpenBoard={onOpenBoard} onStartMachine={onStartMachine} onBack={onBack} backLabel={backLabel} short={short} />;
       break;
     case "solo":
       body = <SoloPage asks={asks} onOpen={onOpen} onBack={onBack} backLabel={backLabel} short={short} />;
@@ -123,6 +125,7 @@ export function RoutePage({
           initialPlugins={route.plugins}
           initialAddSpace={route.addSpaceSheet}
           onOpenMachine={onOpenMachine}
+          onStartMachine={onStartMachine}
         />
       );
       break;

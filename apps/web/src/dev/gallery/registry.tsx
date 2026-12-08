@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { LocalMachine } from "@/model/localMachine";
 import { PortOpenerContext, type PortOpener } from "@/model/ports";
 import type { TerminalStatus } from "@/model/terminal";
 import type { InviteTarget, PairRequestView } from "@/model/types";
@@ -29,6 +30,7 @@ import {
   QUESTION_PREVIEW_SESSION_ID,
 } from "../fixtures/questionPreview";
 import { RENDER_SCENARIOS } from "../fixtures/render";
+import { START_SCENARIO, START_STARTING_LEADER_ID, START_STARTING_SCENARIO } from "../fixtures/start";
 import {
   SAMPLE_HUB_PLUGIN_APPROVAL,
   SAMPLE_INSTALL_APPROVAL,
@@ -178,6 +180,16 @@ function placeState(title: string, name: ScenarioName, initial: Place): GalleryS
   ));
 }
 
+function startState(title: string, scenario: Scenario, initial: Place): GalleryState {
+  return showcase(title, () => (
+    <LocalMachine value={{ spaceId: "demo-start", machineId: "m-1" }}>
+      <Demo scenario={scenario}>
+        <MainScreen initial={initial} />
+      </Demo>
+    </LocalMachine>
+  ));
+}
+
 /** The terminal button in the header (no row of its own): the Keeper, the Fire Keeper and a Leader all have a terminal here. */
 function terminalHeaderState(title: string, initial: Place): GalleryState {
   const base = SCENARIOS.default;
@@ -240,6 +252,49 @@ export const GALLERY: Record<string, GalleryScreen> = {
   main: {
     title: "主界面",
     states: Object.fromEntries((Object.keys(SCENARIOS) as ScenarioName[]).map((name) => [name, mainState(name)])),
+  },
+  start: {
+    title: "开始页",
+    states: {
+      "leader-worktree": startState("Leader + 新开 worktree（带首条消息与分支 slug）", START_SCENARIO, {
+        page: "agents",
+        start: {
+          projectId: "web-shop",
+          role: "leader",
+          initialWorktree: true,
+          initialDraft: "给结账页加上优惠券输入和校验，支持满减和过期提示",
+        },
+      }),
+      session: startState("普通会话（worktree 关闭）", START_SCENARIO, {
+        page: "agents",
+        start: {
+          projectId: "web-shop",
+          role: "session",
+          initialWorktree: false,
+        },
+      }),
+      "pick-project": startState("电脑·项目选择器展开（最近、机器分组、搜索、添加文件夹）", START_SCENARIO, {
+        page: "agents",
+        start: {
+          projectId: "web-shop",
+          role: "leader",
+          initialWorktree: true,
+          openProjectPicker: true,
+        },
+      }),
+      "leader-running": startState("主目录已有 Leader 在跑（提醒行 + 开 worktree）", START_SCENARIO, {
+        page: "agents",
+        start: {
+          projectId: "acme-api",
+          role: "leader",
+          initialWorktree: false,
+        },
+      }),
+      starting: startState("发送后：正在建 worktree 并启动 Leader", START_STARTING_SCENARIO, {
+        page: "agents",
+        session: START_STARTING_LEADER_ID,
+      }),
+    },
   },
   session: {
     title: "会话页",

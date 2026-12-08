@@ -95,6 +95,32 @@ export interface AddProjectInput {
   dir: string;
 }
 
+/** Optional git worktree setup chosen on the start page (phase-1 mockup). */
+export interface StartWorktreeInput {
+  branch: string;
+  baseBranch?: string;
+  dir?: string;
+}
+
+/** Input to start a plain session (StartSession without a role). */
+export interface StartSessionInput {
+  machineId: string;
+  envId: string;
+  launcher: string;
+  cwd: string;
+  projectId?: string;
+  prompt?: string;
+  model?: string;
+  effort?: string;
+  permissionMode?: string;
+  worktree?: StartWorktreeInput;
+}
+
+/** Input to start a user-driven Leader under a project's Keeper (phase-1 mockup). */
+export interface StartLeaderInput extends StartSessionInput {
+  title?: string;
+}
+
 export interface SendOptions {
   /** Message ID of the original attempt when retrying an unsure send. */
   retryOf?: string;
@@ -208,7 +234,9 @@ export interface Transport {
   /** Lists launchers configured on an environment (ListLaunchers). */
   listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]>;
   /** Starts a plain session (owner only, StartSession without a role): 「新建会话」. Throws MaybeDoneError when the reply was lost. */
-  startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView>;
+  startSession(input: StartSessionInput): Promise<SessionView>;
+  /** Starts a user-driven Leader under a project's Keeper (phase-1 mockup, stubbed in FakeTransport only). */
+  startLeader?(input: StartLeaderInput): Promise<SessionView>;
   /** Starts the hub's Fire Keeper session (owner only, StartSession{role: FIRE_KEEPER}). Throws ConflictError if already running/starting. */
   startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView>;
   swapFireKeeper(input: import("./types").FireKeeperSwapRequest): Promise<void>;

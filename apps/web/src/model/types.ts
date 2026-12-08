@@ -566,6 +566,14 @@ export interface ProjectView {
   dirs: string[];
   /** Most recently updated session's repo avatar URL (`/v1/blobs/{id}?session=...`), if any. */
   repoAvatar?: string;
+  /** Optional git metadata for the start page (phase-1 mockup; falls back to `Boolean(remote)`). */
+  git?: boolean;
+  /** Current git branch name when known (e.g. `main`). */
+  branch?: string;
+  /** Known branches offered as worktree base branch choices. */
+  branches?: string[];
+  /** Optional hint that worktree defaults OFF for large repos (phase-1 fixture). */
+  defaultWorktreeOff?: boolean;
   createdAt: number;
   pinned?: boolean;
   rev: number;

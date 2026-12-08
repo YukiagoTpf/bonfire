@@ -220,7 +220,8 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 ### 5.1 控件目录、审阅总览与动效
 
 - **原语目录**（`/dev/gallery/primitives/<状态>`）：`agent`、`buttons`、`notices`、`rows`、`truncated`、`avatars`、`controls`、`fields`、`composer`、`markdown`、`loading`、`surfaces`。按钮、表单和表面等页面并列展示可用的款式和状态，包括部分静态悬停、聚焦、按下、禁用及执行结果预览。
-- **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：分为「控件」「卡片」「页面（按布局）」「桌面端」「动效」。顶部可切换浅色、深色与宽度预设。默认并排展示 402、816、1440 三种宽度，可直接跳进完整 gallery。
+- **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：分为「控件」「卡片」「开始页」「页面（按布局）」「桌面端」「动效」。顶部可切换浅色、深色与宽度预设。默认并排展示 402、816、1440 三种宽度，可直接跳进完整 gallery。
+- **开始页**（`start/*`）：`start/leader-worktree`（Leader + 新开 worktree 带分支 slug）、`start/session`（普通会话）、`start/pick-project`（电脑·项目选择器展开）、`start/leader-running`（主目录已有 Leader 在跑提醒行）、`start/starting`（发送后正在建 worktree / 启动中）。
 - **桌面端**（`desktop/*`）：登录各状态、「添加 Firelink」和已配对、未配对的「本机」面板，标题栏的「重启更新」提示（`desktop/update`、`desktop/update-windows`）。macOS 和 Windows 标题栏的系统按钮由审阅页模拟，其余复用桌面组件。登录与本机操作走审阅专用假 bridge。动效页另有登录状态切换、批准后打开空间和桌面面板开合。
 - **双空间场景**：`desktop/spaces` 展示个人空间与公司空间的待答红点。`desktop/spaces-relay` 展示经个人空间中转。`desktop/spaces-offline` 展示公司空间不可达时的缓存提示。
 - **动效**（`src/dev/gallery/motion.tsx`，`motion/all`、`motion/reduced`）：展示第 3.3 节的工具类、时长和曲线，也演示消息、卡片、空间切换、桌面登录和「本机」面板。旧横带和胶囊作为独立组件示例保留。支持逐项重播、0.25× 慢放和减弱动态效果。

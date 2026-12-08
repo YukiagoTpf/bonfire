@@ -185,7 +185,7 @@ function TurnBody({
           ),
         )}
         {changes.files.length > 0 ? <TurnChangesCard changes={changes} /> : null}
-        <TurnEnd turn={turn} live={live} now={now} />
+        <TurnEnd turn={turn} session={session} live={live} now={now} />
         {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
       </article>
     );
@@ -203,7 +203,7 @@ function TurnBody({
         if (block.kind === "subagent") return <SubagentStep key={block.id} block={block} />;
         return renderOutside(block);
       })}
-      <TurnEnd turn={turn} live={live} now={now} />
+      <TurnEnd turn={turn} session={session} live={live} now={now} />
       {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
     </article>
   );
@@ -302,13 +302,13 @@ const turnTotal = (ms: number) => (ms >= 60_000 ? `这一轮 ${duration(ms)}` : 
  * text, the step's time by the second and, past a minute, the turn's. Interrupted:
  * when, muted; the user stopped it, so it is not an error (5.5).
  */
-function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: number }) {
+function TurnEnd({ turn, session, live, now }: { turn: TurnView; session?: SessionView; live: boolean; now: number }) {
   const cwd = useSessionCwd();
   if (turn.state === "interrupted") {
     return <p className="text-xs text-tertiary tabular-nums">已中断 · {clock(turn.endedAt ?? turn.startedAt)}</p>;
   }
   if (turn.state !== "running" || !live) return null;
-  const activity = currentActivity(turn);
+  const activity = turn.blocks.length === 0 && session?.activity ? { verb: session.activity } : currentActivity(turn);
   const subject = activity.subject ? relativeToCwd(activity.subject, cwd) : undefined;
   return (
     <p className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">

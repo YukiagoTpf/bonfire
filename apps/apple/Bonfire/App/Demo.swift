@@ -21,7 +21,7 @@ enum DemoFleet {
                 $0.name = "Runtime"
                 $0.hostKind = "runtime"
                 $0.status = .online
-                $0.caps = ["ledger", "fire_keeper_swap", "start", "send", "interrupt", "end",
+                $0.caps = ["ledger", "fire_keeper_swap", "headless_move", "start", "send", "interrupt", "end",
                            "options", "files", "folders", "commands"]
             }
         }

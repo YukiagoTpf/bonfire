@@ -28,7 +28,7 @@ import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController } from "..
 import { useSessionMenuActions } from "../../session/SessionActions";
 import { useSessionAttachments } from "../../session/SessionAttachments";
 import { CompactionStatus, useSessionCompact } from "../../session/SessionCompaction";
-import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
+import { BackgroundTasks, QueuedList, WorktreeContextLine } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
 import { SessionCwdProvider } from "../../session/ToolCalls";
@@ -339,6 +339,7 @@ function SessionPaneBody({
         className={hasPinnedAsk ? "min-h-0 flex-initial overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}
       >
         <div className={hasPinnedAsk ? "mx-auto flex max-w-180 flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4"}>
+          <WorktreeContextLine worktree={session.worktree} />
           <BriefHead session={session} />
           <MovedFromLine session={session} onOpenSession={onOpen} />
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />

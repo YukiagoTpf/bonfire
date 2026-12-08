@@ -178,6 +178,14 @@ export interface SessionView {
   parentId?: string;
   /** What it is doing right now, while working: 「正在跑 npm test」. */
   activity?: string;
+  /** True while creating a worktree or booting the agent before the first turn starts producing output (Phase 1 view-only). */
+  starting?: boolean;
+  /** Worktree branch context when started in a dedicated worktree (Phase 1 view-only). */
+  worktree?: {
+    branch: string;
+    baseBranch?: string;
+    dir: string;
+  };
   /** The directory it runs in (proto SessionSummary.cwd); tells two checkouts of one project apart. */
   cwd?: string;
   startedAt: number;

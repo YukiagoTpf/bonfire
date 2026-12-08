@@ -232,9 +232,11 @@ export const START_STARTING_SCENARIO: Scenario = {
       role: "leader",
       parentId: keeper?.id,
       attention: "working",
-      brief: {
-        goal: "给结账页加上优惠券输入和校验",
-        now: "正在建 worktree（checkout-coupon-validate，基于 main）…",
+      starting: true,
+      worktree: {
+        branch: "checkout-coupon-validate",
+        baseBranch: "main",
+        dir: "/home/me/web-shop/.bonfire/worktrees/checkout-coupon-validate",
       },
       activity: "正在建 worktree…",
       startedAt: snap.now,

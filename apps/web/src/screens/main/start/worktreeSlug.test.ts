@@ -19,11 +19,18 @@ describe("worktreeSlug", () => {
     expect(worktreeSlug("优化 WebSocket 重连退避，加 3 秒超时", { now: FIXED_NOW })).toBe("perf-websocket-reconnect");
   });
 
-  it("falls back to role plus date for empty or pure prose Chinese messages", () => {
-    expect(worktreeSlug("", { role: "leader", now: FIXED_NOW })).toBe("leader-20261124");
-    expect(worktreeSlug("   \n  ", { role: "session", now: FIXED_NOW })).toBe("session-20261124");
-    expect(worktreeSlug("把今天下午讨论的想法顺一遍", { role: "leader", now: FIXED_NOW })).toBe("leader-20261124");
-    expect(worktreeSlug("把今天下午讨论的想法顺一遍", { role: "session", now: FIXED_NOW })).toBe("session-20261124");
+  it("falls back to role-MMDD-4hex for empty or pure prose Chinese messages", () => {
+    const emptyLeader = worktreeSlug("", { role: "leader", now: FIXED_NOW });
+    const blankSession = worktreeSlug("   \n  ", { role: "session", now: FIXED_NOW });
+    const proseLeader = worktreeSlug("把今天下午讨论的想法顺一遍", { role: "leader", now: FIXED_NOW });
+    const proseSession = worktreeSlug("把今天下午讨论的想法顺一遍", { role: "session", now: FIXED_NOW });
+    expect(emptyLeader).toMatch(/^leader-1124-[0-9a-f]{4}$/u);
+    expect(blankSession).toMatch(/^session-1124-[0-9a-f]{4}$/u);
+    expect(proseLeader).toMatch(/^leader-1124-[0-9a-f]{4}$/u);
+    expect(proseSession).toMatch(/^session-1124-[0-9a-f]{4}$/u);
+    // Deterministic for the same message and distinct from a different message.
+    expect(worktreeSlug("把今天下午讨论的想法顺一遍", { role: "leader", now: FIXED_NOW })).toBe(proseLeader);
+    expect(worktreeSlug("另外一件纯中文的事情", { role: "leader", now: FIXED_NOW })).not.toBe(proseLeader);
   });
 
   it("uses only the first non-empty line", () => {

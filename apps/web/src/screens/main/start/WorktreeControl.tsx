@@ -63,11 +63,12 @@ export function WorktreeControl({
             type="button"
             disabled
             data-start-worktree-pill=""
-            aria-label="新开 worktree，不可用：不是 git 仓库"
-            className="inline-flex h-ctl-sm shrink-0 cursor-not-allowed items-center gap-1 rounded-full px-2 text-sm text-secondary whitespace-nowrap opacity-45 select-none"
+            data-worktree-state="disabled"
+            aria-label="主目录，不可新开 worktree：不是 git 仓库"
+            className="inline-flex h-ctl-sm shrink-0 cursor-not-allowed items-center gap-1 rounded-full px-2 text-sm text-tertiary whitespace-nowrap opacity-45 select-none"
           >
             <BranchIcon aria-hidden className="size-3.5 shrink-0" />
-            <span>新开 worktree</span>
+            <span>主目录</span>
           </button>
         </span>
       </Tooltip>
@@ -78,27 +79,31 @@ export function WorktreeControl({
     <button
       type="button"
       data-start-worktree-pill=""
+      data-worktree-state={enabled ? "on" : "off"}
+      aria-pressed={enabled}
       aria-label={
         enabled
           ? `新开 worktree 已开启，分支 ${effectiveBranch}，基于 ${baseBranch}`
-          : "新开 worktree，当前关闭"
+          : "主目录，未开启 worktree"
       }
       className={cn(
-        "relative inline-flex h-ctl-sm max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-sm whitespace-nowrap outline-none select-none transition-colors duration-fast ease-out press focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg",
+        "relative inline-flex h-ctl-sm max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-sm whitespace-nowrap outline-none select-none transition-colors duration-fast ease-out press focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
         enabled
-          ? "bg-control text-text hover:bg-control-hover data-[popup-open]:bg-selected"
-          : "text-secondary hover:bg-hover hover:text-text data-[popup-open]:bg-selected data-[popup-open]:text-text",
+          ? "bg-selected text-text ring-1 ring-inset ring-border-strong/55 hover:bg-control-hover data-[popup-open]:bg-selected"
+          : "text-tertiary hover:bg-hover hover:text-secondary data-[popup-open]:bg-selected data-[popup-open]:text-text",
       )}
     >
-      <BranchIcon aria-hidden className="size-3.5 shrink-0" />
-      <span className="shrink-0">新开 worktree</span>
+      <BranchIcon aria-hidden className={cn("size-3.5 shrink-0", enabled ? "text-ink" : "text-tertiary")} />
       {enabled ? (
         <>
+          <span className="shrink-0 font-medium">新开 worktree</span>
           <span aria-hidden className="shrink-0 text-tertiary">·</span>
-          <span className="min-w-0 truncate font-mono text-xs text-secondary">{effectiveBranch}</span>
+          <span className="min-w-0 truncate font-mono text-xs text-text">{effectiveBranch}</span>
         </>
-      ) : null}
-      <ExpandIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+      ) : (
+        <span className="shrink-0">主目录</span>
+      )}
+      <ExpandIcon aria-hidden className={cn("size-3.5 shrink-0", enabled ? "text-secondary" : "text-tertiary")} />
     </button>
   );
 

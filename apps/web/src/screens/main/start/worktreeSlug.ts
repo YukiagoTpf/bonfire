@@ -32,10 +32,14 @@ const EN_STOPWORDS = new Set([
 ]);
 
 /**
- * Small curated glossary for turning common Chinese engineering phrases into
- * concise ASCII branch tokens when the first message has no Latin keywords.
- * Longer phrases come first so e.g. 「登录超时」 matches as 「login」「timeout」
- * rather than being shadowed by a single character.
+ * Mockup-only Chinese-to-English glossary used in Phase 1 so pure-Chinese demo
+ * prompts (e.g. 「给结账页加上优惠券输入和校验」 -> `checkout-coupon-validate`)
+ * produce readable branch previews.
+ *
+ * IMPORTANT (Phase 2 production rule): the real implementation must NOT depend
+ * on a fixed Chinese word list. When the first message contains no ASCII words,
+ * it should fall back directly to `<role>-<MMDD>-<4 hex>` (e.g.
+ * `leader-1124-a3f9`) and keep the branch name editable in the popover.
  */
 const ZH_GLOSSARY: ReadonlyArray<readonly [string, string]> = [
   ["开始页", "start-page"],
@@ -126,12 +130,22 @@ interface PositionedToken {
   token: string;
 }
 
-function formatDateStamp(nowMs: number): string {
+function formatMonthDay(nowMs: number): string {
   const date = new Date(nowMs);
-  const year = String(date.getFullYear());
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
-  return `${year}${month}${day}`;
+  return `${month}${day}`;
+}
+
+/** Deterministic 4-hex suffix (FNV-1a 16-bit folded) for non-ASCII fallback slugs. */
+function shortHexHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const folded = ((hash >>> 16) ^ (hash & 0xffff)) & 0xffff;
+  return folded.toString(16).padStart(4, "0");
 }
 
 /**
@@ -170,26 +184,32 @@ export function sanitizeBranchName(raw: string): string {
 /**
  * Derives a short ASCII worktree branch slug from the first message.
  *
- * Rule:
+ * Rule (Phase 1 mockup):
  * 1. Inspect the first non-empty line of the message.
- * 2. Collect ASCII alphanumeric words (skipping short English stopwords) and
- *    matched Chinese engineering keywords from `ZH_GLOSSARY` in source order
- *    without overlapping spans.
+ * 2. Collect ASCII alphanumeric words (skipping short English stopwords) and,
+ *    for the Phase 1 mockup only, matched Chinese phrases from `ZH_GLOSSARY`
+ *    in source order without overlapping spans.
  * 3. Deduplicate tokens, keep up to 3 tokens, join with `-`, and cap at 28
  *    ASCII characters.
- * 4. If no ASCII words or glossary terms match (empty input or pure prose
- *    Chinese), fall back to `<role>-<YYYYMMDD>` (e.g. `leader-20261124`).
+ * 4. If nothing matches (empty input or unmatched Chinese prose), fall back to
+ *    `<role>-<MMDD>-<4 hex>` (e.g. `leader-1124-9c4e`).
+ *
+ * Phase 2 production rule: drop `ZH_GLOSSARY` so branch naming never depends on
+ * a fixed Chinese word list — extract ASCII words when present, otherwise fall
+ * back directly to `<role>-<MMDD>-<4 hex>`, keeping the field editable in the
+ * worktree popover.
  */
 export function worktreeSlug(
   firstMessage: string,
   options: { role?: StartRole; now?: number } = {},
 ): string {
   const role = options.role ?? "leader";
-  const fallback = `${role}-${formatDateStamp(options.now ?? Date.now())}`;
   const line = firstMessage
     .split(/\r?\n/u)
     .map((part) => part.trim())
     .find((part) => part.length > 0);
+  const stamp = formatMonthDay(options.now ?? Date.now());
+  const fallback = `${role}-${stamp}-${shortHexHash(line ?? `${role}:${stamp}`)}`;
   if (!line) return fallback;
 
   const found: PositionedToken[] = [];

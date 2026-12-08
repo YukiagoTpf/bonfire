@@ -911,7 +911,7 @@ export class FakeTransport implements Transport {
       },
     );
     if (input.prompt) {
-      this.beginStartingTurn(created.id, created.agent, input.prompt, Boolean(input.worktree), input.worktree?.branch);
+      this.beginStartingTurn(created.id, created.agent, input.prompt, input.worktree);
     }
     return this.session(created.id) ?? created;
   }
@@ -938,7 +938,7 @@ export class FakeTransport implements Transport {
       },
     );
     if (input.prompt) {
-      this.beginStartingTurn(created.id, created.agent, input.prompt, Boolean(input.worktree), input.worktree?.branch);
+      this.beginStartingTurn(created.id, created.agent, input.prompt, input.worktree);
     }
     return this.session(created.id) ?? created;
   }
@@ -947,23 +947,21 @@ export class FakeTransport implements Transport {
     sessionId: string,
     agent: SessionView["agent"],
     prompt: string,
-    withWorktree: boolean,
-    branch?: string,
+    worktree?: StartSessionInput["worktree"],
   ) {
+    const withWorktree = Boolean(worktree);
     const startText = `正在启动 ${agentName(agent)}…`;
     const worktreeText = "正在建 worktree…";
     const firstStep = withWorktree ? worktreeText : startText;
     this.update(sessionId, (s, d) => {
       s.attention = "working";
+      s.starting = true;
       s.activity = firstStep;
+      s.worktree = worktree
+        ? { branch: worktree.branch, baseBranch: worktree.baseBranch, dir: worktree.dir ?? s.cwd ?? "" }
+        : undefined;
       s.turnStartedAt = this.state.now;
       s.updatedAt = this.state.now;
-      if (s.role === "leader") {
-        s.brief = {
-          goal: s.title,
-          now: withWorktree && branch ? `正在建 worktree（${branch}）…` : firstStep,
-        };
-      }
       d.turns.push({
         id: this.id("turn"),
         cause: "you",
@@ -979,7 +977,6 @@ export class FakeTransport implements Transport {
         this.update(sessionId, (s) => {
           if (s.attention !== "working") return;
           s.activity = startText;
-          if (s.brief) s.brief.now = startText;
         });
       });
       this.later(1900, () => this.streamInto(sessionId, REPLY));
@@ -1940,6 +1937,10 @@ export class FakeTransport implements Transport {
 
         this.update(sessionId, (s, d, next) => {
           const turn = this.running(d)!;
+          if (s.starting) {
+            s.starting = false;
+            s.activity = undefined;
+          }
           next.now = now;
           this.appendStreamChunk(turn, chunk, previous, now, Math.floor(elapsedMs / 1000));
           s.updatedAt = now;

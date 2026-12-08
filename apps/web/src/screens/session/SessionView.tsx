@@ -46,7 +46,7 @@ import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierT
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
 import { useSessionMenuActions } from "./SessionActions";
 import { CompactionStatus, useSessionCompact } from "./SessionCompaction";
-import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
+import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, WorktreeContextLine, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
 import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController, type HeadlessMoveController } from "./HeadlessMoveNotice";
@@ -302,6 +302,7 @@ export function SessionView({
           <div className={showPinnedAsk ? "mx-auto flex w-full max-w-chat flex-col gap-4 px-4 pt-4 pb-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6"}>
             {intro}
             {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
+            <WorktreeContextLine worktree={session.worktree} />
             <BriefLines session={session} onOpenSession={onOpenSession} />
             <MovedFromLine session={session} onOpenSession={onOpenSession} />
             <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />

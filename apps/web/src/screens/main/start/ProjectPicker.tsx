@@ -5,7 +5,7 @@ import { ProjectAvatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
-import { AddIcon, BranchIcon, ComputerIcon, DoneIcon, ExpandIcon, ProjectIcon, SearchIcon } from "@/ui/icons";
+import { AddIcon, ComputerIcon, DoneIcon, ExpandIcon, ProjectIcon, SearchIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { Popover } from "@/ui/Popover";
 import { ScrollArea } from "@/ui/ScrollArea";
@@ -63,6 +63,7 @@ export function ProjectPicker({
   onOpenChange,
   onSelect,
   onAddFolder,
+  canBrowseLocal = false,
   variant = "pill",
   presentation = "popover",
   side = "bottom",
@@ -74,12 +75,15 @@ export function ProjectPicker({
   onOpenChange: (open: boolean) => void;
   onSelect: (target: StartProjectTarget) => void;
   onAddFolder?: () => void;
+  /** Desktop local machine only: shows a light 「浏览…」 button next to 「添加文件夹…」. */
+  canBrowseLocal?: boolean;
   /** "pill": desktop pill bar; "row": stacked Layout H picker row. */
   variant?: "pill" | "row";
   presentation?: "popover" | "sheet";
   side?: "top" | "bottom";
 }) {
   const [query, setQuery] = useState("");
+  const [browseNote, setBrowseNote] = useState(false);
   const q = query.trim().toLowerCase();
 
   const recentTargets = useMemo(() => {
@@ -116,7 +120,13 @@ export function ProjectPicker({
   const choose = (item: StartProjectTarget) => {
     onSelect(item);
     setQuery("");
+    setBrowseNote(false);
     onOpenChange(false);
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) setBrowseNote(false);
+    onOpenChange(next);
   };
 
   const renderRow = (item: StartProjectTarget, keyPrefix: string, showMachine: boolean) => {
@@ -202,24 +212,42 @@ export function ProjectPicker({
           )}
         </div>
       </ScrollArea>
-      {onAddFolder ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              onOpenChange(false);
-              onAddFolder();
-            }}
-          >
-            <AddIcon aria-hidden className="size-4" />
-            添加文件夹…
-          </Button>
-          <span className="flex items-center gap-1 text-xs text-tertiary">
-            <BranchIcon aria-hidden className="size-3.5" />
-            支持浏览目录
-          </span>
+      {onAddFolder || canBrowseLocal ? (
+        <div className="flex flex-col gap-1 border-t border-border pt-2">
+          <div className="flex items-center justify-between gap-2">
+            {onAddFolder ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  handleOpenChange(false);
+                  onAddFolder();
+                }}
+              >
+                <AddIcon aria-hidden className="size-4" />
+                添加文件夹…
+              </Button>
+            ) : <span />}
+            {canBrowseLocal ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-start-browse-folder=""
+                onClick={() => {
+                  // Desktop app calls window.bonfireDesktop.pickFolder(); Phase 1 mockup keeps it a safe no-op with a quiet dev note.
+                  setBrowseNote(true);
+                }}
+              >
+                <ProjectIcon aria-hidden className="size-4" />
+                浏览…
+              </Button>
+            ) : null}
+          </div>
+          {browseNote ? (
+            <p className="px-2 text-xs text-tertiary">桌面端会打开系统文件夹选择器（原型占位）</p>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -275,7 +303,7 @@ export function ProjectPicker({
         {triggerButton}
         <Sheet
           open={open}
-          onOpenChange={onOpenChange}
+          onOpenChange={handleOpenChange}
           title="电脑与项目"
           layout="fill"
           initialFocus={(_, panel) => panel}
@@ -289,7 +317,7 @@ export function ProjectPicker({
   return (
     <Popover
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       side={side}
       align="start"
       tooltip={selected && variant === "pill" ? `${selected.machineLabel} · ${selected.projectName}（${formatHomePath(selected.dir, "/home/me")}）` : undefined}

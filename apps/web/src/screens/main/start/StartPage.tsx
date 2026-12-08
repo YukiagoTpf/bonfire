@@ -534,6 +534,14 @@ function StartPageInner({
   ) : null;
 
   const noticeSlot = errorNotice ?? warningNotice;
+  const hasContent = effectiveDraft.trim().length > 0 || attachments.length > 0;
+  const startSendBlocked = !target?.online
+    ? `${target?.machineLabel ?? "电脑"}不在线`
+    : !hasContent
+      ? role === "leader"
+        ? "说说要做的事，或添加图片/文件"
+        : "输入首条消息，或添加图片/文件"
+      : undefined;
 
   const composerNode = (
     <Composer
@@ -543,6 +551,7 @@ function StartPageInner({
       onSend={handleSend}
       placeholder={placeholder}
       sendLabel={sendLabel}
+      sendBlocked={startSendBlocked}
       sending={sending}
       showPicker
       attachments={attachments}
@@ -573,6 +582,7 @@ function StartPageInner({
                 onOpenChange={setPickerOpen}
                 onSelect={handleSelectProject}
                 onAddFolder={onOpenAddProject}
+                canBrowseLocal={Boolean(localMachine)}
                 variant="pill"
                 presentation="popover"
                 side="bottom"
@@ -684,7 +694,7 @@ function StartPageInner({
           </Menu>
         </div>
 
-        <div data-start-pill-row="" className="flex flex-wrap items-center gap-1.5">
+        <div data-start-pill-row="" className={cn("flex flex-wrap items-center", isPhone ? "gap-1" : "gap-1.5")}>
           {modelPill}
           {effortPill}
           {permissionsPill}

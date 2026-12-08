@@ -1560,4 +1560,4 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | [Ovis](https://github.com/devswha/ovis) | MIT | Claude 输入框草稿的判断规则 |
 | herdrup | Apache-2.0 | 终端尺寸礼让：手机进后台后把尺寸还给桌面 |
 | [tailcat](https://github.com/tailscale/tailcat) | BSD-3-Clause | hub 串联的隧道（第 11.2 节）。作为单独的程序运行，仓库里没有它的代码 |
-| Heeler、Collie、Moshi、Happy | — | 产品对照 |
+| Heeler、Moshi、Happy | — | 产品对照 |

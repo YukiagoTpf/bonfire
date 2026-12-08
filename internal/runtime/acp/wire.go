@@ -219,6 +219,30 @@ type configOptionValue struct {
 	Description string `json:"description,omitempty"`
 }
 
+func (o *configOption) UnmarshalJSON(data []byte) error {
+	type plainOption configOption
+	var wire struct {
+		*plainOption
+		Options []struct {
+			configOptionValue
+			Options []configOptionValue `json:"options"`
+		} `json:"options"`
+	}
+	wire.plainOption = (*plainOption)(o)
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	o.Options = nil
+	for _, entry := range wire.Options {
+		if entry.Value != "" {
+			o.Options = append(o.Options, entry.configOptionValue)
+		} else {
+			o.Options = append(o.Options, entry.Options...)
+		}
+	}
+	return nil
+}
+
 type configOptionResponse struct {
 	ConfigOptions []configOption `json:"configOptions"`
 }

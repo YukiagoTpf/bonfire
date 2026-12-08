@@ -831,7 +831,7 @@ func (r *acpRunner) ingestSetupMetadata(initRes initResult, sessRes sessionSetup
 			}
 		}
 	}
-	if sessRes.Modes != nil && sessRes.Modes.CurrentModeID != "" {
+	if r.currentMode == "" && sessRes.Modes != nil && sessRes.Modes.CurrentModeID != "" {
 		r.currentMode = sessRes.Modes.CurrentModeID
 	}
 	ms := sessRes.Models
@@ -887,6 +887,7 @@ func (r *acpRunner) ingestSetupMetadata(initRes initResult, sessRes sessionSetup
 		}
 		r.models = models
 	}
+	r.refreshAgyConfigModelsLocked()
 	if initRes.Meta != nil && len(r.commands) == 0 {
 		if rawCmds, ok := initRes.Meta["availableCommands"]; ok {
 			if b, err := json.Marshal(rawCmds); err == nil {
@@ -1689,7 +1690,13 @@ func (r *acpRunner) callConfigOption(ctx context.Context, configID, value string
 func (r *acpRunner) Models(_ context.Context) ([]runtime.Model, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]runtime.Model(nil), r.models...), nil
+	models := slices.Clone(r.models)
+	if r.flavor.Kind() == runtime.KindAgy {
+		for i := range models {
+			models[i].Current = models[i].ID == r.currentModel
+		}
+	}
+	return models, nil
 }
 
 func (r *acpRunner) Commands(_ context.Context) ([]runtime.Command, error) {
@@ -3448,6 +3455,33 @@ func (r *acpRunner) applyConfigOptions(opts []configOption) {
 		case "mode":
 			r.currentMode = opt.CurrentValue
 		}
+	}
+	r.refreshAgyConfigModelsLocked()
+}
+
+func (r *acpRunner) refreshAgyConfigModelsLocked() {
+	if r.flavor.Kind() != runtime.KindAgy {
+		return
+	}
+	for _, cfg := range r.configOptions {
+		if cfg.Category != "model" || len(cfg.Options) == 0 {
+			continue
+		}
+		models := make([]runtime.Model, 0, len(cfg.Options))
+		for _, option := range cfg.Options {
+			if option.Value != "" {
+				models = append(models, runtime.Model{
+					ID:            option.Value,
+					Label:         firstToolValue(option.Name, option.Value),
+					Description:   option.Description,
+					SupportsImage: r.caps.Images,
+				})
+			}
+		}
+		if len(models) > 0 {
+			r.models = models
+		}
+		return
 	}
 }
 

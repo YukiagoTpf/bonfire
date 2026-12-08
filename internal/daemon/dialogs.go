@@ -494,9 +494,15 @@ func (d *ScreenDialogs) Resolve(ctx context.Context, id string, res *pb.Resoluti
 	}
 	if p := res.GetPermission(); p != nil && !p.GetAllow() && strings.TrimSpace(p.GetMessage()) != "" && st.Dialog.Approval != nil && st.Dialog.Approval.AllowRejectMessage {
 		if denial, ok := ad.(agent.PermissionDenial); ok {
-			return true, d.finishScreenAnswer(ctx, sid, cur, func() error {
-				return denial.DenyWithReason(ctx, paneDriver{d.env.host, paneID}, st.Dialog, p.GetMessage())
+			var next string
+			err := d.finishScreenAnswer(ctx, sid, cur, func() (err error) {
+				next, err = denial.DenyWithReason(ctx, paneDriver{d.env.host, paneID}, st.Dialog, p.GetMessage())
+				return err
 			})
+			if err == nil && next != "" {
+				d.tell(ctx, cur.ix.GetSession(), paneID, ad, next)
+			}
+			return true, err
 		}
 	}
 	keys, text, then, err := dialogKeys(st.Dialog, res)

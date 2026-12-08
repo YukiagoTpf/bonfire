@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,66 +14,104 @@ import (
 
 const amendDenialLabel = "No, and tell Antigravity CLI what to do differently"
 
-func (*Adapter) DenyWithReason(ctx context.Context, d agent.TypingDriver, expected *screen.Dialog, reason string) error {
+var errDenialScreenTimeout = fmt.Errorf("%w: the command denial screen did not change as expected", agent.ErrNotConfirmed)
+
+func (*Adapter) DenyWithReason(ctx context.Context, d agent.TypingDriver, expected *screen.Dialog, reason string) (string, error) {
 	text := answerLine(reason)
 	if text == "" || len(reason) > maxAnswerBytes || strings.IndexFunc(text, unicode.IsControl) >= 0 {
-		return fmt.Errorf("%w: invalid denial reason", agent.ErrNoSuchOption)
+		return "", fmt.Errorf("%w: invalid denial reason", agent.ErrNoSuchOption)
 	}
 	ansi, err := d.Screen(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	current := ParseScreen(ansi).Dialog
 	if current == nil || current.Rev != expected.Rev || current.Approval == nil || !current.Approval.AllowRejectMessage {
-		return fmt.Errorf("%w: the command approval changed", agent.ErrNotConfirmed)
+		return "", fmt.Errorf("%w: the command approval changed", agent.ErrNotConfirmed)
 	}
 	keys, err := current.MoveTo(current.Approval.Deny)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if len(keys) > 0 {
-		if err := d.Keys(ctx, keys...); err != nil {
-			return err
+	cursor := current.Cursor
+	for _, key := range keys {
+		if err := d.Keys(ctx, key); err != nil {
+			return "", err
 		}
+		cursor++ // The denial is the last row.
 		if err := waitDenialScreen(ctx, d, func(ansi string) (bool, error) {
-			dialog := ParseScreen(ansi).Dialog
-			return dialog != nil && dialog.Rev == expected.Rev && dialog.Cursor == len(dialog.Options)-1, nil
+			return approvalAt(ansi, current, cursor), nil
 		}); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := d.Keys(ctx, "tab"); err != nil {
-		return err
+		return "", err
 	}
-	if err := waitDenialScreen(ctx, d, func(ansi string) (bool, error) {
+	unchanged := true
+	err = waitDenialScreen(ctx, d, func(ansi string) (bool, error) {
 		draft, ok := denialEditor(ansi, current)
-		if ok && draft != "" {
+		if !ok {
+			unchanged = unchanged && approvalAt(ansi, current, cursor)
+		} else if draft != "" {
 			return false, screen.ErrTyping
 		}
 		return ok, nil
-	}); err != nil {
-		return err
+	})
+	var nextMessage string
+	switch {
+	case err == nil:
+		if err := typeDenialReason(ctx, d, current, text); err != nil {
+			return "", err
+		}
+	case errors.Is(err, errDenialScreenTimeout) && unchanged:
+		// Tab was ignored. Check the original denial row once more before Enter.
+		ansi, err := d.Screen(ctx)
+		if err != nil {
+			return "", err
+		}
+		if !approvalAt(ansi, current, cursor) {
+			return "", fmt.Errorf("%w: the command approval changed", agent.ErrNotConfirmed)
+		}
+		nextMessage = strings.TrimSpace(reason)
+	default:
+		return "", err
 	}
+	if err := d.Keys(ctx, "enter"); err != nil {
+		return "", err
+	}
+	if err := waitDenialScreen(ctx, d, func(ansi string) (bool, error) {
+		st, _, empty := parseScreen(ansi)
+		return st.InputVisible || empty || st.Dialog != nil && st.Dialog.Rev != current.Rev, nil
+	}); err != nil {
+		return "", err
+	}
+	return nextMessage, nil
+}
+
+func approvalAt(ansi string, expected *screen.Dialog, cursor int) bool {
+	dialog := ParseScreen(ansi).Dialog
+	return dialog != nil && dialog.Rev == expected.Rev && dialog.Cursor == cursor
+}
+
+func typeDenialReason(ctx context.Context, d agent.TypingDriver, dialog *screen.Dialog, text string) error {
 	if err := d.Type(ctx, text); err != nil {
 		return err
 	}
-	if err := waitDenialScreen(ctx, d, func(ansi string) (bool, error) {
-		draft, ok := denialEditor(ansi, current)
+	return waitDenialScreen(ctx, d, func(ansi string) (bool, error) {
+		draft, ok := denialEditor(ansi, dialog)
 		if ok && !strings.HasPrefix(text, draft) {
 			return false, screen.ErrTyping
 		}
 		return ok && draft == text, nil
-	}); err != nil {
-		return err
-	}
-	return d.Keys(ctx, "enter")
+	})
 }
 
-func waitDenialScreen(ctx context.Context, d agent.TypingDriver, ready func(string) (bool, error)) error {
-	ctx, cancel := context.WithTimeout(ctx, agent.ScreenWait)
+func waitDenialScreen(ctx context.Context, d agent.Driver, ready func(string) (bool, error)) error {
+	wait, cancel := context.WithTimeout(ctx, agent.ScreenWait)
 	defer cancel()
-	for {
-		ansi, err := d.Screen(ctx)
+	for wait.Err() == nil {
+		ansi, err := d.Screen(wait)
 		if err != nil {
 			return err
 		}
@@ -81,11 +120,14 @@ func waitDenialScreen(ctx context.Context, d agent.TypingDriver, ready func(stri
 			return err
 		}
 		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%w: the command denial editor did not change as expected", agent.ErrNotConfirmed)
+		case <-wait.Done():
 		case <-time.After(agent.ScreenPoll):
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errDenialScreenTimeout
 }
 
 // Restore the deny row and footer in the captured editor so the ordinary

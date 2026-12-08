@@ -10,7 +10,8 @@ import (
 // PermissionDenial is implemented by an agent that accepts a reason in
 // its own command approval dialog.
 type PermissionDenial interface {
-	DenyWithReason(ctx context.Context, d TypingDriver, dialog *screen.Dialog, reason string) error
+	// After confirming the denial, returns any reason still to be sent as a message.
+	DenyWithReason(ctx context.Context, d TypingDriver, dialog *screen.Dialog, reason string) (nextMessage string, err error)
 }
 
 // QuestionForms is implemented by agents whose question tool, when no hook

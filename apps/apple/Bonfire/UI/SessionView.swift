@@ -295,8 +295,12 @@ struct SessionView: View {
                     }
                 }
                 ForEach(cards, id: \.id) { ix in
-                    InteractionPanel(ix: ix, agent: summary?.agent ?? "") {
-                        await answerCard(hubs, hub: hub.id, interaction: ix.id, $0)
+                    InteractionPanel(
+                        ix: ix,
+                        agent: summary?.agent ?? "",
+                        onOpenTerminal: canOpenTerminal ? { terminal = true } : nil
+                    ) {
+                        await answerCardResult(hubs, hub: hub.id, interaction: ix.id, $0)
                     }
                     .id(ix.id)
                     .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity.combined(with: .scale(scale: 0.95))))

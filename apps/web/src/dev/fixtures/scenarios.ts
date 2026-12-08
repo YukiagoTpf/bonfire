@@ -73,6 +73,8 @@ export interface Scenario {
     removeProjectError?: "not_found" | "forbidden" | "disconnected" | "timeout" | "internal";
     /** Simulated sendMessage delivery result in dev/test scenarios. */
     sendOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "pending";
+    /** Simulated respond(answer) outcome in dev/test scenarios. */
+    respondOutcome?: "ok" | "not_confirmed";
     /** Simulated delay in ms before FakeTransport.send settles (default 150). */
     sendDelayMs?: number;
     /** Outcome used when retrying (`retryOf` set); falls back to `sendOutcome`. */

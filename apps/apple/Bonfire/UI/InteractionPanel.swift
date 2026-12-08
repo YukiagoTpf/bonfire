@@ -1,15 +1,237 @@
 import SwiftUI
 
+/// Layout mode for a question whose options carry previews (docs/ui-guidelines.md 8.7, 3.5).
+enum QuestionPreviewLayout: Equatable {
+    /// Regular width (iPad / wide window): option list left, single preview pane right.
+    case sideBySide
+    /// Compact width (iPhone / narrow split / accessibility type): single preview below the list,
+    /// collapsed by default behind 「看预览」.
+    case stackedCollapsed
+
+    static let sideBySideMinWidth: CGFloat = 560
+
+    static func resolve(
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        availableWidth: CGFloat? = nil,
+        isAccessibilitySize: Bool = false
+    ) -> QuestionPreviewLayout {
+        guard !isAccessibilitySize, horizontalSizeClass == .regular else {
+            return .stackedCollapsed
+        }
+        if let availableWidth, availableWidth < sideBySideMinWidth {
+            return .stackedCollapsed
+        }
+        return .sideBySide
+    }
+}
+
+/// Pure state machine for `QuestionsForm`: option ordering, preview selection,
+/// pick-vs-submit rules, optional note handling, and resolution building
+/// (docs/protocol.md §7.4, docs/ui-guidelines.md 8.12).
+struct QuestionFormState: Equatable {
+    enum PickOutcome: Equatable {
+        case none
+        case submit
+        case advance
+    }
+
+    let questions: [Bonfire_V1_Question]
+    var picked: [[String]]
+    var texts: [String]
+    var writing: [Bool]
+    /// Pointer-hovered original option index per question (iPad).
+    var hovered: [Int?]
+    /// Last picked/toggled original option index per question.
+    var peeked: [Int?]
+    /// Compact-width preview disclosure state per question (collapsed by default).
+    var previewExpanded: [Bool]
+    /// Current question index; `questions.count` is the multi-question summary page.
+    var page: Int = 0
+    var forward: Bool = true
+
+    init(questions: [Bonfire_V1_Question]) {
+        self.questions = questions
+        self.picked = questions.map { _ in [] }
+        self.texts = questions.map { _ in "" }
+        self.writing = questions.map { _ in false }
+        self.hovered = questions.map { _ in nil }
+        self.peeked = questions.map { _ in nil }
+        self.previewExpanded = questions.map { _ in false }
+    }
+
+    static func hasPreviews(_ q: Bonfire_V1_Question) -> Bool {
+        q.options.contains { !$0.preview.isEmpty }
+    }
+
+    /// Preview questions accept no standalone free-text answer: words go with
+    /// the picked option as an optional note (docs/protocol.md §7.4).
+    static func notesOnly(_ q: Bonfire_V1_Question) -> Bool {
+        hasPreviews(q)
+    }
+
+    /// Recommended options come first; answers still carry the original label.
+    static func orderedIndices(for q: Bonfire_V1_Question) -> [Int] {
+        q.options.indices.filter { isRecommended(q.options[$0].label) }
+            + q.options.indices.filter { !isRecommended(q.options[$0].label) }
+    }
+
+    /// Option label with "(Recommended)" stripped for display beside the 「推荐」 tag
+    /// or inside preview captions.
+    static func cleanOptionTitle(_ label: String) -> String {
+        isRecommended(label) ? String(displayLabel(label).dropLast(4)) : label
+    }
+
+    var paged: Bool { questions.count > 1 }
+
+    /// One single-choice question without previews: a tap answers it immediately.
+    var oneTap: Bool {
+        questions.count == 1 && !questions[0].multiSelect && !Self.hasPreviews(questions[0])
+    }
+
+    func isAnswered(_ i: Int) -> Bool {
+        guard questions.indices.contains(i) else { return false }
+        if Self.notesOnly(questions[i]) {
+            return !picked[i].isEmpty
+        }
+        return !picked[i].isEmpty || !texts[i].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var canSubmitAll: Bool {
+        questions.indices.allSatisfy(isAnswered)
+    }
+
+    /// Original option index whose preview is shown for question `i`:
+    /// pointer hover -> picked / last toggled -> first in display order.
+    func previewOptionIndex(for i: Int) -> Int? {
+        guard questions.indices.contains(i) else { return nil }
+        let q = questions[i]
+        guard !q.options.isEmpty else { return nil }
+        if let h = hovered[i], q.options.indices.contains(h) { return h }
+        if let p = peeked[i], q.options.indices.contains(p) { return p }
+        return Self.orderedIndices(for: q).first
+    }
+
+    /// Explicit action button title for the current page, or nil when one-tap hides it.
+    var actionLabel: String? {
+        guard !questions.isEmpty else { return nil }
+        if !paged {
+            let q = questions[0]
+            if Self.hasPreviews(q) {
+                return q.multiSelect ? "提交回答" : "就选这个"
+            }
+            if !oneTap || !texts[0].isEmpty {
+                return "提交回答"
+            }
+            return nil
+        } else if page < questions.count {
+            return page == questions.count - 1 ? "看一下再提交" : "继续"
+        } else {
+            return "提交回答"
+        }
+    }
+
+    var actionEnabled: Bool {
+        guard !questions.isEmpty else { return false }
+        if !paged {
+            return isAnswered(0)
+        } else if page < questions.count {
+            return isAnswered(page)
+        } else {
+            return canSubmitAll
+        }
+    }
+
+    func noteRowLabel(for i: Int) -> String {
+        guard questions.indices.contains(i) else { return "其他回答…" }
+        return Self.notesOnly(questions[i]) ? "加备注…" : "其他回答…"
+    }
+
+    func noteFieldPlaceholder(for i: Int) -> String {
+        guard questions.indices.contains(i) else { return "自己写答案" }
+        return Self.notesOnly(questions[i]) ? "加备注…" : "自己写答案"
+    }
+
+    /// Handles tapping an option at `displayIndex` (index into `orderedIndices(for:)`).
+    /// Preview options never auto-submit or auto-advance on pick.
+    @discardableResult
+    mutating func pick(questionIndex i: Int, displayIndex k: Int) -> PickOutcome {
+        guard questions.indices.contains(i) else { return .none }
+        let q = questions[i]
+        let order = Self.orderedIndices(for: q)
+        guard order.indices.contains(k) else { return .none }
+        let orig = order[k]
+        let label = q.options[orig].label
+        let previews = Self.hasPreviews(q)
+
+        if q.multiSelect {
+            if let at = picked[i].firstIndex(of: label) {
+                picked[i].remove(at: at)
+                if let last = picked[i].last, let lastIdx = q.options.firstIndex(where: { $0.label == last }) {
+                    peeked[i] = lastIdx
+                } else {
+                    peeked[i] = orig
+                }
+            } else {
+                picked[i].append(label)
+                peeked[i] = orig
+            }
+            return .none
+        }
+
+        picked[i] = [label]
+        peeked[i] = orig
+        guard !previews, texts[i].isEmpty else { return .none }
+        if oneTap { return .submit }
+        if paged { return .advance }
+        return .none
+    }
+
+    mutating func setHover(questionIndex i: Int, originalIndex: Int?, hovering: Bool) {
+        guard hovered.indices.contains(i) else { return }
+        if hovering {
+            hovered[i] = originalIndex
+        } else if hovered[i] == originalIndex {
+            hovered[i] = nil
+        }
+    }
+
+    mutating func togglePreview(for i: Int) {
+        guard previewExpanded.indices.contains(i) else { return }
+        previewExpanded[i].toggle()
+    }
+
+    mutating func go(_ p: Int) {
+        forward = p > page
+        page = p
+    }
+
+    func buildResolution() -> Resolution {
+        .with {
+            $0.answers = .with {
+                $0.answers = questions.enumerated().map { i, q in
+                    .with {
+                        $0.question = q.question
+                        if !q.id.isEmpty { $0.questionID = q.id }
+                        $0.selected = picked[i]
+                        $0.text = texts[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A card answered in full on the session page: several questions, multiple
 /// choice and own answers, plan feedback, typed dialog answers
 /// (docs/protocol.md §7).
 struct InteractionPanel: View {
     let ix: Interaction
     let agent: String
-    let onAnswer: (Resolution) async -> String?
+    var onOpenTerminal: (() -> Void)? = nil
+    let onAnswer: (Resolution) async -> CardAnswerFailure?
 
     @State private var busy = false
-    @State private var error: String?
+    @State private var failure: CardAnswerFailure?
     @State private var answered = 0
     @State private var failed = 0
 
@@ -19,8 +241,17 @@ struct InteractionPanel: View {
                 CardIconTile(ix: ix, size: 28)
                 Text(cardTitle(ix, agent: agent)).font(.headline)
             }
+            if let failure {
+                CardFailureBanner(
+                    failure: failure,
+                    onOpenTerminal: failure.offerTerminal ? onOpenTerminal : nil
+                )
+                .transition(.blurReplace)
+            }
             switch ix.content {
-            case .question(let q): QuestionsForm(questions: q.questions, busy: busy, submit: answer)
+            case .question(let q):
+                QuestionsForm(questions: q.questions, busy: busy, submit: answer)
+                    .id(ix.id)
             case .plan(let p): PlanForm(plan: p.planMarkdown, busy: busy, submit: answer)
             case .permission(let p): PermissionForm(request: p, via: ix.via, busy: busy, submit: answer)
             case .dialog(let d): DialogForm(dialog: d, busy: busy, submit: answer)
@@ -42,45 +273,113 @@ struct InteractionPanel: View {
                 Button("交给电脑处理") { answer(.with { $0.handBack = .init() }) }
                     .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).disabled(busy)
             }
-            if let error {
-                NoticeLine(kind: .error, text: error).font(.footnote)
-                    .transition(.blurReplace)
-            }
         }
         .padding(16)
         .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(StateTone.needsYou.dot.opacity(0.3)) }
-        .animation(.snappy, value: error)
+        .animation(.snappy, value: failure)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
     }
 
     private func answer(_ r: Resolution) {
         busy = true
-        error = nil
+        failure = nil
         Task {
-            error = await onAnswer(r)
-            if error == nil { answered += 1 } else { failed += 1 }
+            let result = await onAnswer(r)
+            failure = result
+            if result == nil {
+                answered += 1
+            } else {
+                failed += 1
+                if let msg = result?.message {
+                    AccessibilityNotification.Announcement("出错：\(msg)").post()
+                }
+            }
             busy = false
         }
     }
 }
 
-/// Choices in one rounded box, each behind a numbered circle as in the
-/// terminal; a picked one shows a check. "(Recommended)" becomes a small tag,
-/// while the answer keeps the original words. An option with a preview
-/// shows it under its row when it is the one previewing.
+/// Top-of-card failure banner shown right where the user is looking, with a
+/// 「看终端」 button on NOT_CONFIRMED refusals when the session has a terminal
+/// (docs/ui-guidelines.md 1.6, 1.7, 3.5, 4.6, 5.7, 5.10).
+private struct CardFailureBanner: View {
+    let failure: CardAnswerFailure
+    let onOpenTerminal: (() -> Void)?
+
+    var body: some View {
+        Group {
+            if let onOpenTerminal {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 10) {
+                        labelView
+                        Spacer(minLength: 4)
+                        terminalButton(onOpenTerminal)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        labelView
+                        terminalButton(onOpenTerminal)
+                    }
+                }
+            } else {
+                labelView
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color(uiColor: .separator).opacity(0.45))
+        }
+    }
+
+    private var labelView: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.danger)
+                .accessibilityHidden(true)
+            Text(failure.message)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("出错：\(failure.message)")
+    }
+
+    private func terminalButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("看终端")
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint(.primary)
+        .accessibilityLabel("看终端")
+    }
+}
+
+/// Choices in one rounded box, each behind a numbered circle (single choice) or
+/// rounded checkbox (multi-select). "(Recommended)" becomes a small muted tag
+/// while the answer keeps the original words (docs/ui-guidelines.md 8.12).
 private struct OptionBox<Footer: View>: View {
-    struct Option { let label: String; var detail = ""; var preview = "" }
+    struct Option { let label: String; var detail = "" }
 
     let options: [Option]
     var picked: Set<Int> = []
-    /// The option whose preview shows.
-    var previewing: Int?
+    /// Display index currently shown in a sibling preview pane (subtle highlight).
+    var highlighted: Int?
+    var multiSelect = false
     let enabled: Bool
     /// Rows a thumb hits easily: for questions taken one at a time.
     var tall = false
     let onPick: (Int) -> Void
+    var onHover: ((Int, Bool) -> Void)?
     @ViewBuilder var footer: Footer
 
     var body: some View {
@@ -89,25 +388,15 @@ private struct OptionBox<Footer: View>: View {
                 if i > 0 { Divider().padding(.leading, 48) }
                 Button { onPick(i) } label: {
                     HStack(spacing: 12) {
-                        ZStack {
-                            Circle().fill(picked.contains(i) ? Color.ink : Color(uiColor: .tertiarySystemFill))
-                            if picked.contains(i) {
-                                Image(systemName: "checkmark").font(.caption.weight(.bold))
-                                    .foregroundStyle(Color(uiColor: .systemBackground))
-                                    .transition(.scale.combined(with: .opacity))
-                            } else {
-                                Text("\(i + 1)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(width: 24, height: 24)
+                        indicator(index: i, isPicked: picked.contains(i))
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(isRecommended(o.label) ? String(displayLabel(o.label).dropLast(4)) : o.label)
+                                Text(QuestionFormState.cleanOptionTitle(o.label))
                                     .font(.subheadline).foregroundStyle(.primary)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if isRecommended(o.label) {
-                                    Tag("推荐", color: Color(uiColor: .systemBackground), fill: .ink)
+                                    Tag("推荐")
                                 }
                             }
                             if !o.detail.isEmpty {
@@ -118,29 +407,54 @@ private struct OptionBox<Footer: View>: View {
                             }
                         }
                         Spacer(minLength: 0)
-                        if !o.preview.isEmpty && previewing != i {
-                            Image(systemName: "eye").font(.caption).foregroundStyle(.tertiary)
-                                .accessibilityLabel("有预览")
-                        }
                     }
                     .padding(.horizontal, 12).padding(.vertical, tall ? 14 : 10)
                     .frame(minHeight: tall ? 52 : 44)
+                    .background(highlighted == i ? Color.primary.opacity(0.05) : Color.clear)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
+                .onHover { hovering in onHover?(i, hovering) }
                 .accessibilityAddTraits(picked.contains(i) ? .isSelected : [])
-                if previewing == i && !o.preview.isEmpty {
-                    PreviewBox(text: o.preview)
-                        .padding(.leading, 48).padding(.trailing, 12).padding(.bottom, 12)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
             }
             footer
         }
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
+        .clipShape(.rect(cornerRadius: 14))
         .animation(.snappy, value: picked)
-        .animation(.snappy, value: previewing)
+    }
+
+    @ViewBuilder
+    private func indicator(index i: Int, isPicked: Bool) -> some View {
+        if multiSelect {
+            ZStack {
+                if isPicked {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.ink)
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color(uiColor: .systemBackground))
+                        .transition(.scale.combined(with: .opacity))
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color(uiColor: .tertiaryLabel), lineWidth: 1.5)
+                }
+            }
+            .frame(width: 22, height: 22)
+        } else {
+            ZStack {
+                Circle().fill(isPicked ? Color.ink : Color(uiColor: .tertiarySystemFill))
+                if isPicked {
+                    Image(systemName: "checkmark").font(.caption.weight(.bold))
+                        .foregroundStyle(Color(uiColor: .systemBackground))
+                        .transition(.scale.combined(with: .opacity))
+                } else {
+                    Text("\(i + 1)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 24, height: 24)
+        }
     }
 }
 
@@ -150,110 +464,199 @@ extension OptionBox where Footer == EmptyView {
     }
 }
 
-/// What choosing an option looks like, as the agent drew it: monospace,
-/// each line kept whole, scrolled sideways when wider than the card.
-private struct PreviewBox: View {
+/// Monospace preview body: no wrap, no truncation, scrolls both ways inside a
+/// bounded height; shows muted 「这个选项没有预览」 when empty.
+private struct PreviewScrollContent: View {
     let text: String
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+
+    @State private var measuredHeight: CGFloat = 140
 
     var body: some View {
-        ScrollView(.horizontal) {
-            Text(text).font(.mono).foregroundStyle(.primary)
-                .fixedSize(horizontal: true, vertical: true)
-                .padding(10)
+        if text.isEmpty {
+            Text("这个选项没有预览")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .center)
+                .padding(12)
+        } else {
+            ScrollView([.horizontal, .vertical]) {
+                Text(text)
+                    .font(.mono)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(12)
+                    .frame(minWidth: 1, alignment: .topLeading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                        if h > 0 { measuredHeight = h }
+                    }
+            }
+            .scrollIndicators(.automatic)
+            .frame(height: min(max(measuredHeight, minHeight), maxHeight))
+            .accessibilityHint("预览")
         }
-        .scrollIndicators(.automatic)
-        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 10))
-        // The preview's own text is what VoiceOver reads; that it is one, after.
-        .accessibilityHint("预览")
     }
 }
 
-/// A question whose options come with previews takes no answer of its own
-/// words: words go with the chosen option as a note (docs/protocol.md §7.4).
-private func notesOnly(_ q: Bonfire_V1_Question) -> Bool {
-    !q.multiSelect && hasPreviews(q)
+/// Side-by-side preview pane for regular-width windows (iPad / wide split).
+private struct QuestionPreviewPane: View {
+    let optionTitle: String
+    let preview: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("预览")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                if !optionTitle.isEmpty {
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                    Text(optionTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            Divider()
+            PreviewScrollContent(text: preview, minHeight: 140, maxHeight: 300)
+        }
+        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color(uiColor: .separator).opacity(0.35))
+        }
+    }
 }
 
-private func hasPreviews(_ q: Bonfire_V1_Question) -> Bool {
-    q.options.contains { !$0.preview.isEmpty }
+/// Compact-width single preview row below the option list, collapsed by default
+/// behind 「看预览」; expanded it scrolls inside itself (never all options at once).
+private struct CompactPreviewDisclosure: View {
+    let optionTitle: String
+    let preview: String
+    let expanded: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: 8) {
+                    Text("看预览")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .fixedSize()
+                    if !optionTitle.isEmpty {
+                        Text(optionTitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(optionTitle.isEmpty ? "看预览" : "看预览，\(optionTitle)")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+
+            if expanded {
+                Divider()
+                PreviewScrollContent(text: preview, minHeight: 64, maxHeight: 240)
+                    .transition(.opacity)
+            }
+        }
+        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color(uiColor: .separator).opacity(0.35))
+        }
+        .animation(.snappy, value: expanded)
+    }
 }
 
-/// Questions one at a time (docs/ui-polish.md U4): a pick on a single
-/// choice moves on, "继续" or a swipe otherwise; after the last, a summary
-/// to check and submit. One single-choice question is answered by a tap.
-/// Options with previews show the picked one's under it, and a pick waits
-/// for "继续": the previews are there to compare (F17).
+/// Questions one at a time (docs/ui-polish.md U4, docs/ui-guidelines.md 8.12):
+/// a pick on a single choice without previews moves on (or answers when alone);
+/// with previews, a pick only picks and the explicit button answers.
 private struct QuestionsForm: View {
     let questions: [Bonfire_V1_Question]
     let busy: Bool
     let submit: (Resolution) -> Void
 
-    @State private var picked: [[String]] = []
-    @State private var texts: [String] = []
-    @State private var writing: [Bool] = []
-    /// Per question, the option (index into its options) whose preview shows.
-    @State private var peek: [Int?] = []
-    /// The question showing; questions.count is the summary.
-    @State private var page = 0
-    @State private var forward = true
+    @State private var form: QuestionFormState
+    @State private var availableWidth: CGFloat?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// One single-choice question: a tap answers it.
-    private var oneTap: Bool { questions.count == 1 && !questions[0].multiSelect && !hasPreviews(questions[0]) }
-    private var paged: Bool { questions.count > 1 }
+    init(questions: [Bonfire_V1_Question], busy: Bool, submit: @escaping (Resolution) -> Void) {
+        self.questions = questions
+        self.busy = busy
+        self.submit = submit
+        _form = State(initialValue: QuestionFormState(questions: questions))
+    }
 
-    private func answered(_ i: Int) -> Bool {
-        if notesOnly(questions[i]) { return !picked[i].isEmpty }
-        return !picked[i].isEmpty || !texts[i].trimmingCharacters(in: .whitespaces).isEmpty
+    private var previewLayout: QuestionPreviewLayout {
+        QuestionPreviewLayout.resolve(
+            horizontalSizeClass: sizeClass,
+            availableWidth: availableWidth,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if picked.count == questions.count {
-                if paged { progress }
+            if form.picked.count == questions.count {
+                if form.paged { progress }
                 Group {
-                    if page < questions.count {
-                        question(page, questions[page])
+                    if form.page < questions.count {
+                        question(form.page, questions[form.page])
                     } else {
                         summary
                     }
                 }
-                .id(page)
-                .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-                                        removal: .opacity))
+                .id(form.page)
+                .transition(.asymmetric(
+                    insertion: .move(edge: form.forward ? .trailing : .leading).combined(with: .opacity),
+                    removal: .opacity
+                ))
                 actions
             }
         }
-        .animation(.snappy, value: page)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+            if w > 0 { availableWidth = w }
+        }
+        .animation(.snappy, value: form.page)
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
-            guard paged, abs(v.translation.width) > abs(v.translation.height) else { return }
-            if v.translation.width < -60, page < questions.count, answered(page) { go(page + 1) }
-            if v.translation.width > 60, page > 0 { go(page - 1) }
+            guard form.paged, abs(v.translation.width) > abs(v.translation.height) else { return }
+            if v.translation.width < -60, form.page < questions.count, form.isAnswered(form.page) { form.go(form.page + 1) }
+            if v.translation.width > 60, form.page > 0 { form.go(form.page - 1) }
         })
-        .onAppear {
-            picked = questions.map { _ in [] }
-            texts = questions.map { _ in "" }
-            writing = questions.map { _ in false }
-            // As in the terminal, the first option's preview shows at once.
-            peek = questions.map { q in q.options.firstIndex { !$0.preview.isEmpty } }
-        }
-    }
-
-    private func go(_ p: Int) {
-        forward = p > page
-        page = p
     }
 
     private var progress: some View {
         HStack(spacing: 8) {
-            if page > 0 {
-                Button("上一题", systemImage: "chevron.left") { go(page - 1) }
+            if form.page > 0 {
+                Button("上一题", systemImage: "chevron.left") { form.go(form.page - 1) }
                     .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).disabled(busy)
                     .frame(width: 44, height: 44).contentShape(.rect)
                     .padding(.vertical, -12).padding(.leading, -14)
             }
             // "1/3 · 骨架": where in the questions, and what this one is about.
-            Text(page < questions.count ? progressLabel(page) : "看一下再提交")
+            Text(form.page < questions.count ? progressLabel(form.page) : "看一下再提交")
                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 .lineLimit(1)
                 .contentTransition(.numericText())
@@ -261,25 +664,31 @@ private struct QuestionsForm: View {
             HStack(spacing: 4) {
                 ForEach(0...questions.count, id: \.self) { i in
                     Capsule()
-                        .fill(i <= page ? Color.ink : Color(uiColor: .tertiarySystemFill))
-                        .frame(width: i == page ? 16 : 6, height: 6)
+                        .fill(i <= form.page ? Color.ink : Color(uiColor: .tertiarySystemFill))
+                        .frame(width: i == form.page ? 16 : 6, height: 6)
                 }
             }
         }
     }
 
     @ViewBuilder private var actions: some View {
-        if !paged {
-            if !oneTap || !texts[0].isEmpty {
-                Button("提交回答") { submit(resolution()) }
-                    .answerStyle(primary: false).disabled(!answered(0) || busy)
+        if let label = form.actionLabel {
+            let isSubmit = !form.paged || form.page >= questions.count
+            Button {
+                if isSubmit {
+                    submit(form.buildResolution())
+                } else {
+                    form.go(form.page + 1)
+                }
+            } label: {
+                Text(label)
+                    .lineLimit(1)
+                    .opacity(busy && isSubmit ? 0 : 1)
+                    .overlay { if busy && isSubmit { ProgressView().controlSize(.small) } }
             }
-        } else if page < questions.count {
-            Button(page == questions.count - 1 ? "看一下再提交" : "继续") { go(page + 1) }
-                .answerStyle(primary: false).disabled(!answered(page) || busy)
-        } else {
-            Button("提交回答") { submit(resolution()) }
-                .answerStyle(primary: false).disabled(!questions.indices.allSatisfy(answered) || busy)
+            .answerStyle(primary: false)
+            .disabled(!form.actionEnabled || busy)
+            .accessibilityLabel(label)
         }
     }
 
@@ -288,7 +697,7 @@ private struct QuestionsForm: View {
         VStack(spacing: 0) {
             ForEach(Array(questions.enumerated()), id: \.offset) { i, q in
                 if i > 0 { Divider().padding(.leading, 12) }
-                Button { go(i) } label: {
+                Button { form.go(i) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(q.header.isEmpty ? q.question : q.header)
@@ -308,7 +717,7 @@ private struct QuestionsForm: View {
     }
 
     private func answerText(_ i: Int) -> String {
-        (picked[i].map(displayLabel) + [texts[i].trimmingCharacters(in: .whitespaces)].filter { !$0.isEmpty })
+        (form.picked[i].map(displayLabel) + [form.texts[i].trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty })
             .joined(separator: "、")
     }
 
@@ -318,62 +727,89 @@ private struct QuestionsForm: View {
     }
 
     @ViewBuilder private func question(_ i: Int, _ q: Bonfire_V1_Question) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let order = QuestionFormState.orderedIndices(for: q)
+        let previews = QuestionFormState.hasPreviews(q)
+        let previewOrig = previews ? form.previewOptionIndex(for: i) : nil
+        let previewDisplay = previewOrig.flatMap { order.firstIndex(of: $0) }
+        let previewOption = previewOrig.map { q.options[$0] }
+        let previewTitle = previewOption.map { QuestionFormState.cleanOptionTitle($0.label) } ?? ""
+        let previewText = previewOption?.preview ?? ""
+
+        VStack(alignment: .leading, spacing: 10) {
             // Several questions carry the header in the progress line.
-            if !q.header.isEmpty && !paged { Text(q.header).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
+            if !q.header.isEmpty && !form.paged {
+                Text(q.header).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
             Text(q.question).font(.body).fixedSize(horizontal: false, vertical: true)
-            // The recommended one first; the answer keeps the words, not the place.
-            let order = q.options.indices.filter { isRecommended(q.options[$0].label) }
-                + q.options.indices.filter { !isRecommended(q.options[$0].label) }
-            let chosen = Set(order.indices.filter { picked[i].contains(q.options[order[$0]].label) })
-            let previews = hasPreviews(q)
-            OptionBox(options: order.map { .init(label: q.options[$0].label, detail: q.options[$0].description_p, preview: q.options[$0].preview) },
-                      picked: chosen, previewing: peek[i].flatMap { order.firstIndex(of: $0) },
-                      enabled: !busy, tall: true) { k in
-                let label = q.options[order[k]].label
-                if !q.options[order[k]].preview.isEmpty { peek[i] = order[k] }
-                if q.multiSelect {
-                    if let at = picked[i].firstIndex(of: label) { picked[i].remove(at: at) } else { picked[i].append(label) }
-                } else {
-                    picked[i] = [label]
-                    // With previews a pick shows its preview and waits; so does one with words.
-                    guard !previews, texts[i].isEmpty else { return }
-                    if oneTap {
-                        submit(resolution())
-                    } else if paged {
-                        // Let the check show, then move on.
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(250))
-                            if page == i { go(i + 1) }
-                        }
-                    }
+
+            if previews && previewLayout == .sideBySide {
+                HStack(alignment: .top, spacing: 12) {
+                    optionList(i, q, order: order, highlighted: previewDisplay)
+                        .frame(maxWidth: .infinity)
+                    QuestionPreviewPane(optionTitle: previewTitle, preview: previewText)
+                        .frame(maxWidth: .infinity)
                 }
-            } footer: {
-                Divider().padding(.leading, 48)
-                // "Something else": a row that turns into a field. With
-                // previews the words are a note on the chosen option.
-                if writing[i] {
-                    TextField(notesOnly(q) ? "备注，跟着选的那项一起发" : "自己写答案", text: $texts[i], axis: .vertical)
-                        .font(.subheadline).padding(.horizontal, 12).padding(.vertical, 12)
-                } else {
-                    Button { withAnimation(.snappy) { writing[i] = true } } label: {
-                        Text(notesOnly(q) ? "加一句备注…" : "其他回答…").font(.subheadline).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 48).padding(.vertical, 12)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).disabled(busy)
+            } else {
+                optionList(i, q, order: order, highlighted: nil)
+                if previews {
+                    CompactPreviewDisclosure(
+                        optionTitle: previewTitle,
+                        preview: previewText,
+                        expanded: form.previewExpanded[i],
+                        onToggle: { form.togglePreview(for: i) }
+                    )
                 }
             }
         }
     }
 
-    private func resolution() -> Resolution {
-        .with {
-            $0.answers = .with {
-                $0.answers = questions.enumerated().map { i, q in
-                    .with { $0.question = q.question; $0.selected = picked[i]; $0.text = texts[i] }
+    private func optionList(_ i: Int, _ q: Bonfire_V1_Question, order: [Int], highlighted: Int?) -> some View {
+        let chosen = Set(order.indices.filter { form.picked[i].contains(q.options[order[$0]].label) })
+        let previews = QuestionFormState.hasPreviews(q)
+        return OptionBox(
+            options: order.map { .init(label: q.options[$0].label, detail: q.options[$0].description_p) },
+            picked: chosen,
+            highlighted: highlighted,
+            multiSelect: q.multiSelect,
+            enabled: !busy,
+            tall: true,
+            onPick: { k in
+                let outcome = form.pick(questionIndex: i, displayIndex: k)
+                switch outcome {
+                case .none:
+                    break
+                case .submit:
+                    submit(form.buildResolution())
+                case .advance:
+                    // Let the check show, then move on.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        if form.page == i { form.go(i + 1) }
+                    }
                 }
+            },
+            onHover: previews ? { k, hovering in
+                form.setHover(questionIndex: i, originalIndex: order[k], hovering: hovering)
+            } : nil
+        ) {
+            Divider().padding(.leading, 48)
+            // "Something else": a row that turns into a field. With previews
+            // the words are an optional note sent with the pick (protocol §7.4).
+            if form.writing[i] {
+                TextField(form.noteFieldPlaceholder(for: i), text: $form.texts[i], axis: .vertical)
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 44)
+            } else {
+                Button { withAnimation(.snappy) { form.writing[i] = true } } label: {
+                    Text(form.noteRowLabel(for: i))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.leading, 48).padding(.trailing, 12)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain).disabled(busy)
             }
         }
     }

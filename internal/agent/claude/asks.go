@@ -44,6 +44,10 @@ func askQuestions(input json.RawMessage) *pb.Questions {
 	for _, x := range q.Questions {
 		pq := &pb.Question{Header: x.Header, Question: x.Question, MultiSelect: x.MultiSelect}
 		for _, o := range x.Options {
+			// Claude's multi-select layout only shows labels and descriptions.
+			if x.MultiSelect {
+				o.Preview = ""
+			}
 			pq.Options = append(pq.Options, &pb.QuestionOption{Label: o.Label, Description: o.Description, Preview: o.Preview})
 		}
 		qs.Questions = append(qs.Questions, pq)

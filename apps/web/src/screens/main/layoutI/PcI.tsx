@@ -10,15 +10,16 @@ import type { ProjectView, SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { CloseIcon } from "@/ui/icons";
+import { CloseIcon, ComputerIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Sheet } from "@/ui/Sheet";
+import { useToast } from "@/ui/Toast";
 
 import { BoardPage } from "../../board/BoardPage";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { SessionView } from "../../session/SessionView";
 import { PairRequestCards } from "../PairRequests";
-import { TerminalDock } from "../../terminal/TerminalOverlay";
+import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { DispatchSheet } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
@@ -326,21 +327,24 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       go: smithRepo ? () => goProject(smithRepo.key) : canDispatch ? () => setDispatching({}) : undefined,
     };
     const activeSuper = hub.sessions.find((session) => session.role === "super" && isLiveOrUserTroubled(hub, session));
+    // The dock wraps the header too, so the terminal buttons sit in it (no extra row under it).
     main = (
-      <div className="flex h-full min-h-0 flex-col">
-        <header
-          className={cn(
-            "flex h-11 shrink-0 items-center gap-2 border-b bg-bg px-4 transition-colors duration-fast ease-out",
-            fkEdge.edge ? "border-border" : "border-transparent",
-          )}
-        >
-          <FireKeeperAvatar size="xs" />
-          <h1 className="text-base font-medium text-text">{NAMES.superAgent}</h1>
-          {line ? <span className="min-w-0 truncate text-sm text-secondary tabular-nums">· {line}</span> : null}
-        </header>
-        <div className="min-h-0 flex-1" onScrollCapture={fkEdge.onScrollCapture}>
-          <TerminalDock sessionId={activeSuper?.id}>
+      <TerminalDock sessionId={activeSuper?.id}>
+        <div className="flex h-full min-h-0 flex-col">
+          <header
+            className={cn(
+              "flex h-11 shrink-0 items-center gap-2 border-b bg-bg pr-2 pl-4 transition-colors duration-fast ease-out",
+              fkEdge.edge ? "border-border" : "border-transparent",
+            )}
+          >
+            <FireKeeperAvatar size="xs" />
+            <h1 className="shrink-0 text-base font-medium text-text">{NAMES.superAgent}</h1>
+            {line ? <span className="min-w-0 flex-1 truncate text-sm text-secondary tabular-nums">· {line}</span> : <span className="flex-1" />}
+            <FireKeeperTerminalButtons session={activeSuper} />
+          </header>
+          <div className="min-h-0 flex-1" onScrollCapture={fkEdge.onScrollCapture}>
             <FireKeeperPage
+              terminalInHeader
               newChat={false}
               onDismissNewChat={() => undefined}
               onOpen={openSession}
@@ -354,9 +358,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               }}
               showConnection={false}
             />
-          </TerminalDock>
+          </div>
         </div>
-      </div>
+      </TerminalDock>
     );
   } else if (view.kind === "settings") {
     main = (
@@ -585,5 +589,21 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Layout I's Fire Keeper header: 「打开终端」 and 「回到电脑」 beside its name, as
+ * on a session pane's header, instead of a row of their own under it. Inside
+ * the page's terminal dock; what they report comes up as a toast.
+ */
+function FireKeeperTerminalButtons({ session }: { session?: Session }) {
+  const toast = useToast();
+  const terminal = useTerminalActions(session, (tone, text) => (tone === "error" ? toast.error(text) : toast.done(text)));
+  return (
+    <>
+      {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+      {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
+    </>
   );
 }

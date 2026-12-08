@@ -50,6 +50,7 @@ export function FireKeeperPage({
   onBack,
   backLabel = "Bonfire",
   showHeader = false,
+  terminalInHeader = false,
   safeTop = false,
   safeBottom = false,
 }: {
@@ -69,6 +70,8 @@ export function FireKeeperPage({
   backLabel?: string;
   /** Show compact nav bar header even without back button (Fold right pane). */
   showHeader?: boolean;
+  /** The host's own header carries 「打开终端」 and 「回到电脑」 (layout I), so no strip under it. */
+  terminalInHeader?: boolean;
   safeTop?: boolean;
   safeBottom?: boolean;
 }) {
@@ -188,7 +191,7 @@ export function FireKeeperPage({
             key={running.id}
             sessionId={running.id}
             header={false}
-            showTerminalStrip={!withHeader}
+            showTerminalStrip={!withHeader && !terminalInHeader}
             showConnection={false}
             compactControls="auto"
             teamTab={false}

@@ -1,0 +1,26 @@
+{
+  "questions": [
+    {
+      "header": "独行位置",
+      "multiSelect": true,
+      "options": [
+        {
+          "description": "每台电脑底下一行「独行 · 3」，样子和项目行一样（带图标、同样缩进），点开展开会话。一眼看出它属于这台电脑，不会和电脑标题混。",
+          "label": "留在电脑下，样子改成一行 (Recommended)",
+          "preview": "∨ 本机 · my-mac      8 个项目\n    bonfire\n    notes\n    …\n    ○ 独行                3  ›\n∨ my-pc              4 个项目\n    blog\n    …"
+        },
+        {
+          "description": "独行和电脑平级，放在所有电脑下面；各台电脑的独行会话放在一起，每行写是哪台电脑。",
+          "label": "独行提到顶层",
+          "preview": "∨ 本机 · my-mac      8 个项目\n    bonfire\n    …\n∨ my-pc              4 个项目\n    blog\n    …\n∨ 独行                  3\n    整理周报   my-mac\n    写博客草稿…          my-mac"
+        },
+        {
+          "description": "结构不动，只把「独行」小标题往里缩，和项目名对齐，看起来是电脑的下一级。",
+          "label": "只改缩进",
+          "preview": "∨ 本机 · my-mac      8 个项目\n    bonfire\n    …\n    独行\n      整理周报\n      写博客草稿…"
+        }
+      ],
+      "question": "现在「独行」是每台电脑自己的一组（这台电脑上、不属于任何项目的会话），但小标题和「本机 · my-mac」一样顺着左边排、又没有箭头，看起来像和电脑平级。你想要哪种？"
+    }
+  ]
+}

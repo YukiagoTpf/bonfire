@@ -91,6 +91,14 @@ func TestQuestionFormHookTakesOver(t *testing.T) {
 			if r.dlg.Pending(screen.Id) || !r.ix.Pending(hook.Id) || len(r.up.snapshot()) != 3 {
 				t.Fatal("the hook must be the only pending card")
 			}
+			// A reply to the old card must never reach the terminal.
+			q := hook.GetQuestion().GetQuestions()[0]
+			res := &pb.Resolution{Decision: &pb.Resolution_Answers{Answers: &pb.Answers{Answers: []*pb.Answer{
+				{Question: q.Question, Selected: []string{q.Options[0].Label}},
+			}}}}
+			if handled, err := r.dlg.Resolve(r.ctx, screen.Id, res); handled || err != nil || len(r.host.sentLog()) != 0 {
+				t.Fatalf("stale screen reply: handled %v, err %v, terminal writes %v", handled, err, r.host.sentLog())
+			}
 		})
 	}
 }

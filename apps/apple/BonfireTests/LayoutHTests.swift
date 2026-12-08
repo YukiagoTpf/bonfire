@@ -843,4 +843,107 @@ struct LayoutHTests {
         )
         #expect(visible.map(\.name) == ["zeta", "alpha", "beta"])
     }
+
+    @Test func soloGroupAggregatesStateAskCountAndVoiceOverLabel() {
+        let ask1 = item(session("a1", .needsYou, attention: .waitingOnYou))
+        let ask2 = item(session("a2", .needsYou, attention: .waitingOnYou))
+        var errRaw = session("e1", .idle, attention: .quiet)
+        errRaw.team = .with { $0.workers = 1; $0.failed = 1 }
+        let err = item(errRaw)
+        let working = item(session("w1", .working, attention: .running))
+        let unseen = item(session("u1", .unread, attention: .new))
+        let idle = item(session("i1", .idle, attention: .quiet))
+        var endedRaw = session("d1", .idle, attention: .archived)
+        endedRaw.doneAtMs = 50
+        let ended = item(endedRaw)
+        let staleAsk = HubSession(hubId: "home", session: session("sa", .needsYou, attention: .waitingOnYou), machine: "my-mac", stale: true)
+
+        // Priority: asks > error > working > unseen > idle (ended/stale -> idle).
+        let withAsks = HSoloGroup(sessions: [idle, working, err, ask1, ask2])
+        #expect(withAsks.count == 5)
+        #expect(withAsks.askingCount == 2)
+        #expect(withAsks.state == .asks)
+        #expect(withAsks.accessibilityLabel == "独行，5 个会话，2 件等你")
+        // Collapsed with asks: 「N 等你」 replaces total count, followed by .asks mark.
+        #expect(withAsks.trailingText(expanded: false) == ("2 等你", true))
+        #expect(withAsks.trailingMark(expanded: false) == .asks)
+        // Expanded: total count returns, no mark.
+        #expect(withAsks.trailingText(expanded: true) == ("5", false))
+        #expect(withAsks.trailingMark(expanded: true) == nil)
+
+        let withError = HSoloGroup(sessions: [idle, unseen, working, err])
+        #expect(withError.count == 4)
+        #expect(withError.askingCount == 0)
+        #expect(withError.state == .error)
+        #expect(withError.accessibilityLabel == "独行，4 个会话，出错了")
+        #expect(withError.trailingText(expanded: false) == ("4", false))
+        #expect(withError.trailingMark(expanded: false) == .error)
+        #expect(withError.trailingMark(expanded: true) == nil)
+
+        let withWorking = HSoloGroup(sessions: [idle, unseen, working])
+        #expect(withWorking.state == .working)
+        #expect(withWorking.accessibilityLabel == "独行，3 个会话，工作中")
+        #expect(withWorking.trailingText(expanded: false) == ("3", false))
+        #expect(withWorking.trailingMark(expanded: false) == .working)
+
+        let withUnseen = HSoloGroup(sessions: [idle, unseen])
+        #expect(withUnseen.state == .unseen)
+        #expect(withUnseen.accessibilityLabel == "独行，2 个会话，做完了，还没看")
+        #expect(withUnseen.trailingText(expanded: false) == ("2", false))
+        #expect(withUnseen.trailingMark(expanded: false) == .unseen)
+
+        let onlyQuiet = HSoloGroup(sessions: [idle, ended, staleAsk])
+        #expect(onlyQuiet.count == 3)
+        #expect(onlyQuiet.askingCount == 0)
+        #expect(onlyQuiet.state == .idle)
+        #expect(onlyQuiet.accessibilityLabel == "独行，3 个会话")
+        #expect(onlyQuiet.trailingText(expanded: false) == ("3", false))
+        #expect(onlyQuiet.trailingMark(expanded: false) == nil)
+    }
+
+    @Test func soloGroupExpansionIdSelectionMatchingAndPersistence() {
+        let groupId = "hub-a|m1|native"
+        let soloId = HSoloGroup.expansionId(for: groupId)
+        #expect(soloId == "solo:hub-a|m1|native")
+
+        let s1 = item(session("s1", .idle))
+        let s2 = item(session("s2", .working, attention: .running))
+        let solo = [s1, s2]
+
+        #expect(HSoloGroup.containsSession(solo, hubId: s1.hubId, key: s1.session.ref.key))
+        #expect(!HSoloGroup.containsSession(solo, hubId: "other-hub", key: s1.session.ref.key))
+        #expect(!HSoloGroup.containsSession(solo, hubId: s1.hubId, key: "missing"))
+
+        #expect(HPadDestination.session(hubId: s2.hubId, key: s2.session.ref.key).matchesSolo(solo))
+        #expect(!HPadDestination.ask(hubId: s2.hubId, key: s2.session.ref.key).matchesSolo(solo))
+        #expect(!HPadDestination.fireKeeper.matchesSolo(solo))
+
+        let suiteName = "bonfire.solo-group.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = MachineGroupExpansion(defaults: defaults)
+        // Collapsed by default, independent from the parent machine group's key.
+        #expect(store.isExpanded(groupId, defaultExpanded: true) == true)
+        #expect(store.isExpanded(soloId, defaultExpanded: false) == false)
+
+        // iPad: when selected destination is a solo session and no override exists, expand by default.
+        let selectedDefault = HPadDestination.session(hubId: s1.hubId, key: s1.session.ref.key).matchesSolo(solo)
+        #expect(selectedDefault == true)
+        #expect(store.isExpanded(soloId, defaultExpanded: selectedDefault) == true)
+
+        // Manual collapse stores an override that wins even while that solo session stays selected.
+        store.toggle(soloId, defaultExpanded: selectedDefault)
+        #expect(store.isExpanded(soloId, defaultExpanded: selectedDefault) == false)
+
+        let reopened = MachineGroupExpansion(defaults: defaults)
+        #expect(reopened.isExpanded(soloId, defaultExpanded: selectedDefault) == false)
+        // Parent machine group key was untouched.
+        #expect(reopened.isExpanded(groupId, defaultExpanded: true) == true)
+
+        // Indentation matches project avatar size + spacing on both platforms.
+        #expect(HSoloGroupRow.Style.phoneList.childIndent == 48)
+        #expect(HSoloGroupRow.Style.padSidebar.childIndent == 38)
+    }
 }

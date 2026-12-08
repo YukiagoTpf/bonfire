@@ -332,6 +332,137 @@ struct HProjectListRow: View {
     }
 }
 
+/// One computer's loose solo sessions collapsed into a single project-like row
+/// in Layout H (iPhone Agents list and iPad sidebar; ui-guidelines 1.9, 4.3, 7.6, 10.2).
+struct HSoloGroupRow: View {
+    enum Style {
+        case phoneList
+        case padSidebar
+
+        /// Matches the project avatar size in the same list:
+        /// `HProjectListRow` uses 36 pt; `HPadShell` sidebar uses `ProjectFace(..., size: 28)`.
+        var avatarSize: CGFloat {
+            switch self {
+            case .phoneList: 36
+            case .padSidebar: 28
+            }
+        }
+
+        /// Matches the horizontal spacing of project rows in the same list.
+        var spacing: CGFloat {
+            switch self {
+            case .phoneList: 12
+            case .padSidebar: 10
+            }
+        }
+
+        /// Matches the `HStateMark` size on project rows in the same list.
+        var markSize: CGFloat {
+            switch self {
+            case .phoneList: 10
+            case .padSidebar: 9
+            }
+        }
+
+        /// Leading inset for expanded child solo rows so their content starts
+        /// at the 「独行」 title's x (avatar width + spacing; ui-guidelines 7.6).
+        var childIndent: CGFloat { avatarSize + spacing }
+
+        var verticalPadding: CGFloat {
+            switch self {
+            case .phoneList: 2
+            case .padSidebar: 0
+            }
+        }
+    }
+
+    let summary: HSoloGroup
+    let expanded: Bool
+    let style: Style
+    let toggle: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let shape = RowShape(size)
+        let emphasizeUnseen = !expanded && summary.state == .unseen
+        Button(action: toggle) {
+            HStack(spacing: style.spacing) {
+                tile
+                if shape == .stacked {
+                    VStack(alignment: .leading, spacing: 2) {
+                        title(emphasizeUnseen: emphasizeUnseen)
+                        HStack(spacing: 6) {
+                            trailingSummary
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    chevron
+                } else {
+                    title(emphasizeUnseen: emphasizeUnseen)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        trailingSummary
+                        chevron
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.vertical, style.verticalPadding)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary.accessibilityLabel)
+        .accessibilityValue(expanded ? "已展开" : "已收起")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Neutral rounded tile with `circle.dashed` (never a folder: ui-guidelines 1.9).
+    private var tile: some View {
+        RoundedRectangle(cornerRadius: style.avatarSize * 0.28, style: .continuous)
+            .fill(Color(uiColor: .secondarySystemFill))
+            .overlay {
+                Image(systemName: "circle.dashed")
+                    .font(.system(size: style.avatarSize * 0.48, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: style.avatarSize, height: style.avatarSize)
+            .accessibilityHidden(true)
+    }
+
+    private func title(emphasizeUnseen: Bool) -> some View {
+        Text("独行")
+            .font(.body.weight(emphasizeUnseen ? .semibold : .regular))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+    }
+
+    /// Order: [count or 「N 等你」] [mark] (mark only when collapsed and non-idle).
+    @ViewBuilder
+    private var trailingSummary: some View {
+        let badge = summary.trailingText(expanded: expanded)
+        Text(badge.text)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(badge.isWaiting ? StateTone.needsYou.text : Color.secondary)
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityHidden(true)
+        if let mark = summary.trailingMark(expanded: expanded) {
+            HStateMark(kind: mark, size: style.markSize)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .accessibilityHidden(true)
+    }
+}
+
 /// A Smith's row: the project's face, 「acme-api Smith」 and where it runs
 /// when there are more; then its state, or what it asks beside a red ring.
 /// The row opens its conversation, or with an ask the question under

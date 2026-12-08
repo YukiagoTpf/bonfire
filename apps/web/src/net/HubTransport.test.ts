@@ -58,6 +58,8 @@ import {
   HandoffState,
   HostProblemKind,
   HostProblemSchema,
+  InteractionSchema,
+  InteractionState,
   ItemSchema,
   LauncherSchema,
   Refusal,
@@ -71,7 +73,15 @@ import {
 } from "@/protocol/bonfire/v1/types_pb";
 
 import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
-import { ConflictError, HostUnavailableError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError, failureText } from "@/model/transport";
+import {
+  ConflictError,
+  HostUnavailableError,
+  HubPluginDecideLostError,
+  InteractionUnconfirmedError,
+  MaybeDoneError,
+  PluginApprovalExpiredError,
+  failureText,
+} from "@/model/transport";
 
 import { CAPABILITIES, HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
@@ -519,6 +529,66 @@ describe("HubTransport", () => {
     });
     const err2 = await notConfirmed.catch((err: unknown) => err);
     expect(err2).toMatchObject({ name: "SendUnconfirmedError", reason: "not_confirmed" });
+  });
+
+  it("maps Refusal.NOT_CONFIRMED on question answer to InteractionUnconfirmedError and sends picked label + note text", async () => {
+    const { t, last } = setup();
+    await online(last());
+    last().push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, {
+        rev: 6n,
+        interactions: [
+          create(InteractionSchema, {
+            id: "ix-q1",
+            session: ref("claude:a"),
+            state: InteractionState.PENDING,
+            content: {
+              case: "question",
+              value: {
+                questions: [
+                  {
+                    id: "q1",
+                    question: "选哪种排法？",
+                    options: [
+                      { label: "留在电脑下 (Recommended)", preview: "my-mac\n  bonfire" },
+                      { label: "独行提到顶层", preview: "独行" },
+                    ],
+                  },
+                ],
+              },
+            },
+          }),
+        ],
+      }),
+    });
+    await flush();
+
+    const p = t.respond(KEY, "ix-q1", {
+      kind: "answer",
+      text: "留在电脑下、先保留图标",
+      answers: [{ picked: ["留在电脑下"], own: "先保留图标" }],
+    });
+    await flush();
+    const req = last().requests("resolveInteraction")[0]!;
+    expect(req.body.value).toMatchObject({
+      interactionId: "ix-q1",
+      resolution: {
+        decision: {
+          case: "answers",
+          value: {
+            answers: [{ questionId: "q1", selected: ["留在电脑下 (Recommended)"], text: "先保留图标" }],
+          },
+        },
+      },
+    });
+    last().replyError(req.id, "refused", "screen did not confirm", {
+      detail: { case: "refusal", value: create(SendRefusalSchema, { delivery: Delivery.NONE, refusal: Refusal.NOT_CONFIRMED }) },
+    });
+    const err = await p.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(InteractionUnconfirmedError);
+    expect((err as Error).message).toBe("没答上，去终端看看");
+    expect(failureText("没回答成", err)).toBe("没答上，去终端看看");
   });
 
   it("lists models only on demand via ListModels, never on watch, and maps descriptions and relaunch", async () => {

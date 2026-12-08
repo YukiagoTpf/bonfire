@@ -7,7 +7,7 @@ import { leaderStatus } from "@/model/leaderStatus";
 import { retryOutgoingMessage, useOutgoingMessages } from "@/model/outgoingMessages";
 import { projectById, sessionById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
-import type { SessionView as Session, TurnView } from "@/model/types";
+import type { HubSnapshot, SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
 import { failureText, putBack } from "@/model/transport";
@@ -41,7 +41,7 @@ import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { NoSmith, StartSmithComposer } from "../StartSmithComposer";
 import { MOD } from "./keys";
 import { sessionState, type Repo } from "./model";
-import { PinnedAsk } from "./PinnedAsk";
+import { PinnedAsk, pinnedItems } from "./PinnedAsk";
 import { SendBox, type SendBoxHandle } from "./SendBox";
 import { STATE_WORDS } from "./StateMark";
 
@@ -190,6 +190,7 @@ function SessionPaneBody({
   useWatch(session.id);
   const working = session.attention === "working";
   const isLeader = session.role === "leader";
+  const hasPinnedAsk = pinnedItems(hub, session).length > 0;
   const projectKey = sessionProjectKey(hub, session);
   const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? session.project;
   const canOpenProject = Boolean(onOpenProject && projectKey && projectById(hub, projectKey));
@@ -268,7 +269,6 @@ function SessionPaneBody({
             </div>
           </div>
         </div>
-        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         {hasMenu ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {showBackToSmith && projectKey ? (
@@ -290,6 +290,7 @@ function SessionPaneBody({
             ) : null}
           </Menu>
         ) : null}
+        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         {onInspector ? (
           <IconButton
             icon={InspectorIcon}
@@ -330,8 +331,14 @@ function SessionPaneBody({
           </div>
         </div>
       ) : null}
-      <div ref={scroller} onScroll={onScroll} onScrollCapture={onScrollCapture} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-180 flex-col gap-3 px-4 py-4">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onScrollCapture={onScrollCapture}
+        data-session-scroller=""
+        className={hasPinnedAsk ? "min-h-0 flex-initial overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}
+      >
+        <div className={hasPinnedAsk ? "mx-auto flex max-w-180 flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4"}>
           <BriefHead session={session} />
           <MovedFromLine session={session} onOpenSession={onOpen} />
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
@@ -360,9 +367,24 @@ function SessionPaneBody({
           />
         </div>
       </div>
-      <div className="relative shrink-0 bg-bg">
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-        <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+      {hasPinnedAsk ? (
+        <div className="relative shrink-0 bg-bg">
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+          <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+          <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-1 pb-2">
+            <SessionCwdProvider cwd={session.cwd}>
+              <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
+            </SessionCwdProvider>
+          </div>
+        </div>
+      ) : null}
+      <div className={hasPinnedAsk ? "relative mt-auto shrink-0 bg-bg" : "relative shrink-0 bg-bg"}>
+        {!hasPinnedAsk ? (
+          <>
+            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+            <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+          </>
+        ) : null}
         <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
           {terminalNotice ? <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice> : null}
           {notice ? (
@@ -370,9 +392,6 @@ function SessionPaneBody({
               {notice.text}
             </Notice>
           ) : null}
-          <SessionCwdProvider cwd={session.cwd}>
-            <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
-          </SessionCwdProvider>
           <SessionTroubleNotice session={session} />
           {session.ended ? (
             hasUserTrouble(hub, session) && session.trouble?.kind === "interrupted" ? null : (
@@ -412,19 +431,7 @@ function SessionPaneBody({
  * - Body: full-width Keeper conversation (InlineLeader shows single event lines, no LeaderBoard beside it).
  * - Without a running Keeper: show the start composer below the last conversation or empty state.
  */
-export function SmithPane({
-  repo,
-  smithId,
-  onSelectSmith,
-  inspector,
-  onInspector,
-  onOpen,
-  onReplaceSession,
-  onOpenProject,
-  defaultContextOpen = false,
-  defaultHeadlessMoveOpen = false,
-  composerStopping,
-}: {
+interface SmithPaneProps {
   repo: Repo;
   smithId?: string;
   onSelectSmith?: (id: string) => void;
@@ -436,7 +443,42 @@ export function SmithPane({
   defaultContextOpen?: boolean;
   defaultHeadlessMoveOpen?: boolean;
   composerStopping?: boolean;
-}) {
+}
+
+/**
+ * The Keeper shown in a project's pane: the chosen one (also an ended one no longer listed, such as a Keeper
+ * moved to headless, opened from 「从终端切过来 ›」), else the first running, else the last ended.
+ */
+function activeSmithOf(hub: HubSnapshot, repo: Repo, smithId?: string): Session | undefined {
+  const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
+  const chosen = smithId ? (smithList.find((s) => s.id === smithId) ?? sessionById(hub, smithId)) : undefined;
+  return chosen ?? smithList[0] ?? repo.lastSmith;
+}
+
+export function SmithPane(props: SmithPaneProps) {
+  const hub = useHub();
+  // The dock wraps the header too, so its 「打开终端」 sits in the header like a session pane's (no extra row).
+  const activeSmith = activeSmithOf(hub, props.repo, props.smithId);
+  return (
+    <TerminalDock key={activeSmith?.id ?? "none"} sessionId={activeSmith?.id}>
+      <SmithPaneBody {...props} />
+    </TerminalDock>
+  );
+}
+
+function SmithPaneBody({
+  repo,
+  smithId,
+  onSelectSmith,
+  inspector,
+  onInspector,
+  onOpen,
+  onReplaceSession,
+  onOpenProject,
+  defaultContextOpen = false,
+  defaultHeadlessMoveOpen = false,
+  composerStopping,
+}: SmithPaneProps) {
   const hub = useHub();
   const transport = useTransport();
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -445,8 +487,7 @@ export function SmithPane({
   const { edge, onScrollCapture } = useScrollEdgeKey(`smith:${repo.key}:${smithId ?? ""}`);
 
   const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
-  const explicitSmith = smithId ? (smithList.find((s) => s.id === smithId) ?? sessionById(hub, smithId)) : undefined;
-  const activeSmith = explicitSmith ?? smithList[0] ?? repo.lastSmith;
+  const activeSmith = activeSmithOf(hub, repo, smithId);
   const projectId = repo.projectId ?? repo.project;
   const terminal = useTerminalActions(activeSmith, (tone, text) => setTerminalNotice({ tone, text }));
   const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
@@ -523,7 +564,6 @@ export function SmithPane({
             )}
           </div>
         </div>
-        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         {activeSmith && smithHasMenu ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
@@ -535,6 +575,7 @@ export function SmithPane({
             ) : null}
           </Menu>
         ) : null}
+        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         <IconButton
           icon={InspectorIcon}
           size="sm"
@@ -562,23 +603,22 @@ export function SmithPane({
       ) : null}
       <div className="min-h-0 flex-1" onScrollCapture={onScrollCapture}>
         {activeSmith ? (
-          <TerminalDock key={activeSmith.id} sessionId={activeSmith.id}>
-            <SessionView
-              key={activeSmith.id}
-              sessionId={activeSmith.id}
-              header={false}
-              showConnection={false}
-              teamTab={false}
-              compactControls="auto"
-              defaultContextOpen={defaultContextOpen}
-              headlessMoveController={headlessMove}
-              composerStopping={composerStopping}
-              endedComposer={activeSmith.ended && smithList.length === 0 ? <StartSmithComposer projectId={projectId} machineKey={repo.machineKey} /> : undefined}
-              onOpenSession={onOpen}
-              onReplaceSession={onReplaceSession ?? onOpen}
-              onOpenProject={onOpenProject}
-            />
-          </TerminalDock>
+          <SessionView
+            key={activeSmith.id}
+            sessionId={activeSmith.id}
+            header={false}
+            showTerminalStrip={false}
+            showConnection={false}
+            teamTab={false}
+            compactControls="auto"
+            defaultContextOpen={defaultContextOpen}
+            headlessMoveController={headlessMove}
+            composerStopping={composerStopping}
+            endedComposer={activeSmith.ended && smithList.length === 0 ? <StartSmithComposer projectId={projectId} machineKey={repo.machineKey} /> : undefined}
+            onOpenSession={onOpen}
+            onReplaceSession={onReplaceSession ?? onOpen}
+            onOpenProject={onOpenProject}
+          />
         ) : (
           <NoSmith project={repo.project} projectId={projectId} machineKey={repo.machineKey} onSessionCreated={onOpen} />
         )}

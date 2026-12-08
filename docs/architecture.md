@@ -225,7 +225,7 @@ type Adapter interface {
 | 启动时指定会话 id | `--session-id` | 不能。有 hook 的话从 SessionStart 拿；第一版没有 hook，先用临时 id，对话记录出现后改名（第 6.1 节） | `--session-id` |
 | 权限：允许、拒绝 | PermissionRequest hook | 读屏和按键 | Pi 本身没有权限确认；用户装的拦截扩展弹的框，靠读屏和按键答 |
 | 权限：本会话总是允许 | 能（`updatedPermissions` 里加规则） | 按对话框里对应的选项 | — |
-| 回答提问 | 能（PreToolUse 匹配 AskUserQuestion，用 `updatedInput.answers` 作答） | 不能，靠按键 | 没有内置的提问工具 |
+| 回答提问 | 能（PreToolUse 匹配 AskUserQuestion，用 `updatedInput.answers` 作答，预览和备注放在 `updatedInput.annotations`） | 不能，靠按键 | 没有内置的提问工具 |
 | 计划审批 | 能（ExitPlanMode 走 PermissionRequest，批准时带 `setMode`） | 不能，靠按键 | — |
 | 远程等回答时，终端对话框还在不在 | 权限和计划审批：**在**，两边同时等，先答者生效。<br>提问：**不在**，终端只显示「running PreToolUse hook」 | 没有 hook，对话框一直在终端里 | 第一版没有扩展，对话框一直在终端里。以后加扩展的话，扩展能弹原生对话框的同时等远程回答（实测可行），远程先答时用 `AbortSignal` 收起对话框 |
 | 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 对话记录里 assistant 消息的 `stopReason` 不是 `toolUse`。被打断记成 `error`，错误信息带 "aborted"（1.4.0） |
@@ -1569,4 +1569,4 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | [Ovis](https://github.com/devswha/ovis) | MIT | Claude 输入框草稿的判断规则 |
 | herdrup | Apache-2.0 | 终端尺寸礼让：手机进后台后把尺寸还给桌面 |
 | [tailcat](https://github.com/tailscale/tailcat) | BSD-3-Clause | hub 串联的隧道（第 11.2 节）。作为单独的程序运行，仓库里没有它的代码 |
-| Heeler、Collie、Moshi、Happy | — | 产品对照 |
+| Heeler、Moshi、Happy | — | 产品对照 |

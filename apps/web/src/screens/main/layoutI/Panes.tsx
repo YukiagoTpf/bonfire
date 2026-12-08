@@ -5,7 +5,7 @@ import { useHub, useTransport, useWatch } from "@/model/hub";
 import { agoFor, duration, modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
 import { retryOutgoingMessage, useOutgoingMessages } from "@/model/outgoingMessages";
-import { projectById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
+import { projectById, sessionById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
@@ -24,6 +24,7 @@ import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Tooltip } from "@/ui/Tooltip";
 
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "../../session/EarlierTurns";
+import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController } from "../../session/HeadlessMoveNotice";
 import { useSessionMenuActions } from "../../session/SessionActions";
 import { useSessionAttachments } from "../../session/SessionAttachments";
 import { CompactionStatus, useSessionCompact } from "../../session/SessionCompaction";
@@ -79,11 +80,15 @@ export function SessionPane(props: {
   onWorker: (id: string | undefined) => void;
   onWorkerFocus?: (inWorker: boolean) => void;
   onOpen: (id: string) => void;
+  /** Replace the current route in-place when a headless move succeeds. */
+  onReplaceSession?: (id: string) => void;
   /** Clicking the project crumb in a Leader header opens its Keeper chat. */
   onOpenSmith?: (projectKey: string) => void;
   onOpenProject?: (projectId: string) => void;
   /** Preview helper: start with the context popover expanded. */
   defaultContextOpen?: boolean;
+  /** Preview helper: start with the 「切到无头」 confirm sheet open. */
+  defaultHeadlessMoveOpen?: boolean;
   /** Preview helper: lock the composer stop button in its busy stopping state. */
   composerStopping?: boolean;
 }) {
@@ -119,7 +124,12 @@ export function SessionPane(props: {
           onPointerDownCapture={() => props.onWorkerFocus?.(true)}
         >
           <TerminalDock key={shownWorker.id} sessionId={shownWorker.id}>
-            <WorkerPane worker={shownWorker} onClose={() => props.onWorker(undefined)} />
+            <WorkerPane
+              worker={shownWorker}
+              onClose={() => props.onWorker(undefined)}
+              onOpenSession={props.onOpen}
+              onReplaceSession={(id) => props.onWorker(id)}
+            />
           </TerminalDock>
         </div>
       ) : null}
@@ -134,9 +144,11 @@ function SessionPaneBody({
   onInspector,
   onWorker,
   onOpen,
+  onReplaceSession,
   onOpenSmith,
   onOpenProject,
   defaultContextOpen = false,
+  defaultHeadlessMoveOpen = false,
   composerStopping,
   workers,
 }: {
@@ -146,9 +158,11 @@ function SessionPaneBody({
   onInspector?: () => void;
   onWorker: (id: string | undefined) => void;
   onOpen: (id: string) => void;
+  onReplaceSession?: (id: string) => void;
   onOpenSmith?: (projectKey: string) => void;
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
+  defaultHeadlessMoveOpen?: boolean;
   composerStopping?: boolean;
   workers: Session[];
 }) {
@@ -189,7 +203,8 @@ function SessionPaneBody({
       },
     });
   };
-  const sessionMenu = useSessionMenuActions(hub.hub, session, setNotice);
+  const headlessMove = useHeadlessMoveController(session, { defaultConfirmOpen: defaultHeadlessMoveOpen });
+  const sessionMenu = useSessionMenuActions(hub.hub, session, setNotice, { onHeadlessMove: headlessMove.openConfirm });
   const showBackToSmith = Boolean(isLeader && projectKey && onOpenSmith);
   const hasMenu = Boolean(showBackToSmith || canOpenProject || terminal.focus || sessionMenu.hasItems || !session.ended);
   const hasBgTasks = sessionHasBackgroundTasks(session, detail.background);
@@ -298,6 +313,12 @@ function SessionPaneBody({
         ) : null}
       </header>
       {sessionMenu.sheet}
+      <HeadlessMoveNotice
+        session={session}
+        controller={headlessMove}
+        onOpenSession={onOpen}
+        onReplaceSession={onReplaceSession ?? onOpen}
+      />
       {workers.length ? (
         <div className="shrink-0 px-4 pt-3 pb-1">
           <div className="mx-auto max-w-180">
@@ -312,6 +333,7 @@ function SessionPaneBody({
       <div ref={scroller} onScroll={onScroll} onScrollCapture={onScrollCapture} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-180 flex-col gap-3 px-4 py-4">
           <BriefHead session={session} />
+          <MovedFromLine session={session} onOpenSession={onOpen} />
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
           <Timeline
             turns={withoutPending(compaction.turns)}
@@ -397,8 +419,10 @@ export function SmithPane({
   inspector,
   onInspector,
   onOpen,
+  onReplaceSession,
   onOpenProject,
   defaultContextOpen = false,
+  defaultHeadlessMoveOpen = false,
   composerStopping,
 }: {
   repo: Repo;
@@ -407,8 +431,10 @@ export function SmithPane({
   inspector: boolean;
   onInspector: () => void;
   onOpen: (id: string) => void;
+  onReplaceSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
+  defaultHeadlessMoveOpen?: boolean;
   composerStopping?: boolean;
 }) {
   const hub = useHub();
@@ -419,13 +445,15 @@ export function SmithPane({
   const { edge, onScrollCapture } = useScrollEdgeKey(`smith:${repo.key}:${smithId ?? ""}`);
 
   const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
-  const activeSmith = (smithId ? smithList.find((s) => s.id === smithId) : undefined) ?? smithList[0] ?? repo.lastSmith;
+  const explicitSmith = smithId ? (smithList.find((s) => s.id === smithId) ?? sessionById(hub, smithId)) : undefined;
+  const activeSmith = explicitSmith ?? smithList[0] ?? repo.lastSmith;
   const projectId = repo.projectId ?? repo.project;
   const terminal = useTerminalActions(activeSmith, (tone, text) => setTerminalNotice({ tone, text }));
   const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
   const name = NAMES.keeper(repo.project);
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
-  const sessionMenu = useSessionMenuActions(hub.hub, activeSmith, setNotice);
+  const headlessMove = useHeadlessMoveController(activeSmith, { defaultConfirmOpen: defaultHeadlessMoveOpen });
+  const sessionMenu = useSessionMenuActions(hub.hub, activeSmith, setNotice, { onHeadlessMove: headlessMove.openConfirm });
   const smithHasMenu = Boolean(activeSmith && (terminal.focus || sessionMenu.hasItems || !activeSmith.ended));
   const hasBgTasks = Boolean(activeSmith && sessionHasBackgroundTasks(activeSmith, hub.details[activeSmith.id]?.background ?? []));
 
@@ -543,9 +571,11 @@ export function SmithPane({
               teamTab={false}
               compactControls="auto"
               defaultContextOpen={defaultContextOpen}
+              headlessMoveController={headlessMove}
               composerStopping={composerStopping}
-              endedComposer={activeSmith.ended ? <StartSmithComposer projectId={projectId} machineKey={repo.machineKey} /> : undefined}
+              endedComposer={activeSmith.ended && smithList.length === 0 ? <StartSmithComposer projectId={projectId} machineKey={repo.machineKey} /> : undefined}
               onOpenSession={onOpen}
+              onReplaceSession={onReplaceSession ?? onOpen}
               onOpenProject={onOpenProject}
             />
           </TerminalDock>

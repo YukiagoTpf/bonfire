@@ -1,16 +1,18 @@
 import { useState } from "react";
 
-import { useTransport } from "@/model/hub";
+import { useHub, useTransport } from "@/model/hub";
 import { cleanSessionTitle, sessionActions } from "@/model/sessionActions";
 import { failureText, MaybeDoneError } from "@/model/transport";
 import type { HubSnapshot, SessionView } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { Field } from "@/ui/Field";
-import { ArchiveIcon, MuteIcon, RenameIcon, UnarchiveIcon, UnmuteIcon } from "@/ui/icons";
+import { ArchiveIcon, MoveToHeadlessIcon, MuteIcon, RenameIcon, UnarchiveIcon, UnmuteIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
+
+import { HeadlessMoveConfirmSheet, type HeadlessMovePendingAction } from "./HeadlessMoveNotice";
 
 type SessionNotify = (notice: { tone: NoticeTone; text: string }) => void;
 
@@ -46,18 +48,42 @@ export function useSessionMenuActions(
   hub: HubSnapshot["hub"],
   session: SessionView | undefined,
   notify: SessionNotify,
+  options?: { onHeadlessMove?: () => void },
 ) {
+  const snapshot = useHub();
   const { transport, disabled, run } = useSessionActionTask(hub, session, notify);
   const [renameId, setRenameId] = useState<string>();
+  const [headlessId, setHeadlessId] = useState<string>();
+  const [headlessPending, setHeadlessPending] = useState<HeadlessMovePendingAction>(null);
   if (!session) return { items: null, hasItems: false, sheet: null };
   const { id, muted, archived } = session;
   const actions = sessionActions(hub, session);
-  const hasItems = Boolean(actions.rename || actions.organize);
+  const hasItems = Boolean(actions.rename || actions.organize || actions.moveToHeadless);
+  const openHeadlessMove = options?.onHeadlessMove ?? (() => setHeadlessId(id));
+
+  const submitStandaloneHeadlessMove = async (interrupt: boolean) => {
+    if (headlessPending !== null) return;
+    setHeadlessPending(interrupt ? "interrupt" : "start");
+    try {
+      await transport.moveToHeadless(id, interrupt ? { interrupt: true } : {});
+      setHeadlessId(undefined);
+    } catch (error) {
+      setHeadlessId(undefined);
+      notify({ tone: "error", text: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setHeadlessPending(null);
+    }
+  };
 
   return {
     hasItems,
     items: hasItems ? (
       <>
+        {actions.moveToHeadless ? (
+          <MenuItem icon={MoveToHeadlessIcon} disabled={disabled} onSelect={openHeadlessMove}>
+            切到无头
+          </MenuItem>
+        ) : null}
         {actions.rename ? <MenuItem icon={RenameIcon} disabled={disabled} onSelect={() => setRenameId(id)}>改名字</MenuItem> : null}
         {actions.organize ? (
           <>
@@ -79,7 +105,23 @@ export function useSessionMenuActions(
         ) : null}
       </>
     ) : null,
-    sheet: renameId === id && actions.rename ? <SessionTitleSheet key={id} session={session} onClose={() => setRenameId(undefined)} /> : null,
+    sheet: (
+      <>
+        {renameId === id && actions.rename ? <SessionTitleSheet key={id} session={session} onClose={() => setRenameId(undefined)} /> : null}
+        {!options?.onHeadlessMove && headlessId === id && actions.moveToHeadless ? (
+          <HeadlessMoveConfirmSheet
+            open
+            onOpenChange={(open) => {
+              if (!open && headlessPending === null) setHeadlessId(undefined);
+            }}
+            session={session}
+            detail={snapshot.details[id]}
+            pendingAction={headlessPending}
+            onSubmit={submitStandaloneHeadlessMove}
+          />
+        ) : null}
+      </>
+    ),
   };
 }
 

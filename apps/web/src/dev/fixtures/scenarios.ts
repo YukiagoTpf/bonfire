@@ -5,6 +5,12 @@ import type { AgentKind, EnvHostState, HubPluginToolApprovalView, HubSnapshot, P
 
 import { NOW, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM, baseSnapshot, minutesAgo, todoList } from "./base";
 import {
+  headlessMoveCompletedSnapshot,
+  headlessMoveFailedSnapshot,
+  headlessMoveOfferSnapshot,
+  headlessMovePhaseSnapshot,
+} from "./headlessMove";
+import {
   troubleBatchInterruptedSnapshot,
   troubleInterruptedSnapshot,
   troubleLegacyHubSnapshot,
@@ -1195,6 +1201,42 @@ export const SCENARIOS = {
         { sessionId: "claude:l-login", text: "帮我把登录校验的边界情况再测一遍", status: "maybe" },
       ],
     },
+  },
+  "headless-offer": {
+    title: "切到无头 · 终端会话可切（Keeper / 忙 Leader / 独行）",
+    snapshot: headlessMoveOfferSnapshot,
+  },
+  "headless-waiting": {
+    title: "切到无头 · 等待本轮结束（可中断后切换 / 取消）",
+    snapshot: () => headlessMovePhaseSnapshot("waiting"),
+  },
+  "headless-handoff": {
+    title: "切到无头 · 写交接（4 步）",
+    snapshot: () => headlessMovePhaseSnapshot("handoff"),
+  },
+  "headless-ending": {
+    title: "切到无头 · 结束旧的（3 步）",
+    snapshot: () => headlessMovePhaseSnapshot("ending"),
+  },
+  "headless-starting": {
+    title: "切到无头 · 启动新的（3 步）",
+    snapshot: () => headlessMovePhaseSnapshot("starting"),
+  },
+  "headless-unknown": {
+    title: "切到无头 · 结果不明",
+    snapshot: () => headlessMovePhaseSnapshot("unknown"),
+  },
+  "headless-failed-running": {
+    title: "切到无头 · 失败（旧会话照旧在跑，可再试）",
+    snapshot: () => headlessMoveFailedSnapshot(true),
+  },
+  "headless-failed-ended": {
+    title: "切到无头 · 失败（旧会话已结束，可以恢复）",
+    snapshot: () => headlessMoveFailedSnapshot(false),
+  },
+  "headless-completed": {
+    title: "切到无头 · 已切完（旧会话链接 / 新会话来源）",
+    snapshot: headlessMoveCompletedSnapshot,
   },
 } satisfies Record<string, Scenario>;
 

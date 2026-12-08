@@ -15,6 +15,8 @@ import {
   Attention as PAttention,
   EnvStatus,
   HandoffState as PHandoffState,
+  HeadlessMoveMethod as PHeadlessMoveMethod,
+  HeadlessMovePhase as PHeadlessMovePhase,
   HostStatus,
   InteractionState,
   InteractionVia,
@@ -69,6 +71,9 @@ import type {
   FolderListView,
   HandoffState,
   HandoffView,
+  HeadlessMoveMethod,
+  HeadlessMovePhase,
+  HeadlessMoveView,
   HubCapabilities,
   HubPluginToolApprovalView,
   HubSnapshot,
@@ -320,6 +325,52 @@ function troubleOf(s: SessionSummary): TroubleView | undefined {
   };
 }
 
+const HEADLESS_MOVE_METHOD: Partial<Record<PHeadlessMoveMethod, HeadlessMoveMethod>> = {
+  [PHeadlessMoveMethod.RESUME]: "resume",
+  [PHeadlessMoveMethod.HANDOFF]: "handoff",
+};
+
+const HEADLESS_MOVE_PHASE: Partial<Record<PHeadlessMovePhase, HeadlessMovePhase>> = {
+  [PHeadlessMovePhase.WAITING]: "waiting",
+  [PHeadlessMovePhase.HANDOFF]: "handoff",
+  [PHeadlessMovePhase.ENDING]: "ending",
+  [PHeadlessMovePhase.STARTING]: "starting",
+  [PHeadlessMovePhase.SUCCEEDED]: "succeeded",
+  [PHeadlessMovePhase.FAILED]: "failed",
+  [PHeadlessMovePhase.UNKNOWN]: "unknown",
+};
+
+function headlessMoveOf(s: SessionSummary): HeadlessMoveView | undefined {
+  const hm = s.headlessMove;
+  if (!hm) return undefined;
+  const targetEnvId = hm.targetEnvId.trim() || undefined;
+  const offerMethod = HEADLESS_MOVE_METHOD[hm.offerMethod];
+  const phase = HEADLESS_MOVE_PHASE[hm.phase];
+  const method = HEADLESS_MOVE_METHOD[hm.method];
+  const problem = hm.problem.trim() || undefined;
+  const detail = hm.detail.trim() || undefined;
+  const replacement = hm.replacement?.sessionId ? sessionKey(hm.replacement) : undefined;
+  const movedFrom = hm.movedFrom?.sessionId ? sessionKey(hm.movedFrom) : undefined;
+  const startedAtMs = ms(hm.startedAtMs) || undefined;
+  const updatedAtMs = ms(hm.updatedAtMs) || undefined;
+  if (!targetEnvId && !phase && !problem && !replacement && !movedFrom) return undefined;
+  return {
+    ...(targetEnvId ? { targetEnvId } : {}),
+    ...(offerMethod ? { offerMethod } : {}),
+    ...(phase ? { phase } : {}),
+    ...(method ? { method } : {}),
+    ...(hm.interrupt ? { interrupt: true } : {}),
+    ...(problem ? { problem } : {}),
+    ...(detail ? { detail } : {}),
+    ...(phase === "failed" || hm.oldRunning ? { oldRunning: hm.oldRunning } : {}),
+    ...(replacement ? { replacement } : {}),
+    ...(hm.handoffUnconfirmed ? { handoffUnconfirmed: true } : {}),
+    ...(startedAtMs ? { startedAtMs } : {}),
+    ...(updatedAtMs ? { updatedAtMs } : {}),
+    ...(movedFrom ? { movedFrom } : {}),
+  };
+}
+
 function briefOf(s: SessionSummary): Brief | undefined {
   const b = s.brief;
   if (!b) return undefined;
@@ -416,6 +467,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
   const activity = s.state === SessionState.WORKING ? activityLine(s) : undefined;
   const canonicalProject = s.projectId ? fleet.projects.get(s.projectId) : undefined;
   const trouble = troubleOf(s);
+  const headlessMove = headlessMoveOf(s);
   const project = ledgerCap
     ? (canonicalProject?.name || (s.projectId ? projectOf(s) : ""))
     : projectOf(s);
@@ -470,8 +522,10 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     muted: s.muted,
     archived: s.archivedAtMs > 0n,
     working: s.state === SessionState.WORKING,
+    ...(s.hostStatus === HostStatus.WORKING || s.hostStatus === HostStatus.BLOCKED ? { hostBusy: true } : {}),
     compacting: s.compacting,
     ...(trouble ? { trouble } : {}),
+    ...(headlessMove ? { headlessMove } : {}),
     workers: team && s.role === SessionRole.LEADER ? { total: team.workers, working: team.working, waiting: team.waiting, failed: team.failed } : undefined,
     todos: s.todos.length ? s.todos.map((t) => ({ text: t.text, status: TODO[t.status] ?? "pending", ...(t.id ? { id: t.id } : {}) })) : undefined,
     editedFiles: s.editedFiles || undefined,
@@ -1230,6 +1284,7 @@ const DEFAULT_CAPS: HubCapabilities = {
   addProject: false,
   removeProject: false,
   trouble: false,
+  headlessMove: false,
 };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {

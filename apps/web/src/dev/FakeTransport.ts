@@ -10,6 +10,7 @@ import {
   type BrowseFoldersInput,
   type LauncherOption,
   type ModelOption,
+  type MoveToHeadlessOptions,
   type PluginChangeResult,
   type Resolution,
   type SaveLedgerNoteInput,
@@ -164,6 +165,7 @@ export class FakeTransport implements Transport {
   private readonly options: NonNullable<Scenario["fake"]>;
   private readonly earlierPages = new Map<string, TurnView[][]>();
   private readonly conflictOnce = new Set<string>();
+  private readonly headlessMoveRuns = new Map<string, number>();
   private readonly archivedProjects = new Map<string, { project: ProjectView; sessionIds: Set<string> }>();
   private readonly pluginPending = new Map<
     string,
@@ -697,6 +699,158 @@ export class FakeTransport implements Transport {
           task.rev += 1;
         }
       }
+    });
+  }
+
+  async moveToHeadless(sessionId: string, options?: MoveToHeadlessOptions): Promise<void> {
+    await this.pause(150);
+    if (!this.state.hub.connected) throw new Error("连不上 Firelink，再点一次");
+    if (this.state.hub.role !== "owner" || !this.state.hub.caps.headlessMove) {
+      throw new Error("这台设备不能切到无头");
+    }
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const current = this.session(sessionId);
+    if (!current) throw new Error("会话已经不在了");
+
+    if (options?.cancel) {
+      if (current.headlessMove?.phase !== "waiting") {
+        throw new Error("已经开始切换，现在不能取消");
+      }
+      this.headlessMoveRuns.set(sessionId, (this.headlessMoveRuns.get(sessionId) ?? 0) + 1);
+      const offerMethod = current.headlessMove.offerMethod ?? current.headlessMove.method ?? "resume";
+      this.update(sessionId, (s) => {
+        s.headlessMove = { targetEnvId: "runtime", offerMethod };
+      });
+      return;
+    }
+
+    if (options?.interrupt && current.headlessMove?.phase === "waiting") {
+      const runId = (this.headlessMoveRuns.get(sessionId) ?? 0) + 1;
+      this.headlessMoveRuns.set(sessionId, runId);
+      const method = current.headlessMove.method ?? current.headlessMove.offerMethod ?? "resume";
+      this.update(sessionId, (s, detail, next) => {
+        s.working = false;
+        s.hostBusy = false;
+        if (s.attention === "working") s.attention = "quiet";
+        for (const t of detail.turns) {
+          if (t.state === "running") {
+            t.state = "interrupted";
+            t.endedAt = next.now;
+          }
+        }
+        s.headlessMove = {
+          ...s.headlessMove,
+          phase: "waiting",
+          method,
+          interrupt: true,
+          updatedAtMs: next.now,
+        };
+      });
+      void this.walkHeadlessMove(sessionId, runId, method, true);
+      return;
+    }
+
+    const targetEnvId = current.headlessMove?.targetEnvId;
+    if (!targetEnvId) throw new Error("这个会话现在不能切到无头");
+    const method = current.headlessMove?.offerMethod ?? "resume";
+    const runId = (this.headlessMoveRuns.get(sessionId) ?? 0) + 1;
+    this.headlessMoveRuns.set(sessionId, runId);
+    const interrupt = Boolean(options?.interrupt);
+    this.update(sessionId, (s, detail, next) => {
+      if (interrupt) {
+        s.working = false;
+        s.hostBusy = false;
+        if (s.attention === "working") s.attention = "quiet";
+        for (const t of detail.turns) {
+          if (t.state === "running") {
+            t.state = "interrupted";
+            t.endedAt = next.now;
+          }
+        }
+      }
+      s.headlessMove = {
+        phase: "waiting",
+        offerMethod: method,
+        method,
+        ...(interrupt ? { interrupt: true } : {}),
+        startedAtMs: next.now,
+        updatedAtMs: next.now,
+      };
+    });
+    void this.walkHeadlessMove(sessionId, runId, method, interrupt);
+  }
+
+  private async walkHeadlessMove(
+    sessionId: string,
+    runId: number,
+    method: "resume" | "handoff",
+    interrupted: boolean,
+  ): Promise<void> {
+    const stillActive = () => this.headlessMoveRuns.get(sessionId) === runId;
+    const waitMs = interrupted ? 500 : 1200;
+    const steps: Array<{ phase: "handoff" | "ending" | "starting"; delay: number }> = [
+      ...(method === "handoff" ? [{ phase: "handoff" as const, delay: waitMs }] : []),
+      { phase: "ending", delay: method === "handoff" ? 600 : waitMs },
+      { phase: "starting", delay: 600 },
+    ];
+    for (const step of steps) {
+      await this.pause(step.delay);
+      if (!stillActive()) return;
+      this.update(sessionId, (s, _d, next) => {
+        if (step.phase === "ending") {
+          s.working = false;
+          s.hostBusy = false;
+          if (s.attention === "working") s.attention = "quiet";
+        }
+        s.headlessMove = {
+          ...s.headlessMove,
+          phase: step.phase,
+          method,
+          updatedAtMs: next.now,
+        };
+      });
+    }
+    await this.pause(600);
+    if (!stillActive()) return;
+    this.mutate((next) => {
+      const old = next.sessions.find((s) => s.id === sessionId);
+      if (!old) return;
+      const tail = old.id.includes("/") ? old.id.slice(old.id.lastIndexOf("/") + 1) : old.id;
+      const machineId = old.machineId ?? "m-1";
+      const replacementId = `${machineId}/runtime/${tail}-hl-${++this.seq}`;
+      const replacement: SessionView = {
+        ...structuredClone(old),
+        id: replacementId,
+        machineId,
+        envId: "runtime",
+        ended: false,
+        working: false,
+        hostBusy: false,
+        attention: "quiet",
+        updatedAt: next.now,
+        headlessMove: { movedFrom: old.id },
+      };
+      old.ended = true;
+      old.working = false;
+      old.hostBusy = false;
+      old.attention = "quiet";
+      old.updatedAt = next.now;
+      old.headlessMove = {
+        ...old.headlessMove,
+        phase: "succeeded",
+        method,
+        replacement: replacementId,
+        updatedAtMs: next.now,
+      };
+      for (const s of next.sessions) {
+        if (s.parentId === old.id) s.parentId = replacementId;
+      }
+      for (const t of next.tasks) {
+        if (t.leaderSessionId === old.id) t.leaderSessionId = replacementId;
+      }
+      next.sessions.push(replacement);
+      const detail = next.details[old.id];
+      next.details[replacementId] = detail ? structuredClone(detail) : { turns: [], queued: [], background: [] };
     });
   }
 

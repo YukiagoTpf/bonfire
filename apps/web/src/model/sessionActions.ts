@@ -1,3 +1,4 @@
+import { hasHeadlessMoveOffer } from "./headlessMove";
 import type { HubSnapshot, SessionView } from "./types";
 
 export function sessionActions(hub: HubSnapshot["hub"], session: SessionView) {
@@ -7,6 +8,7 @@ export function sessionActions(hub: HubSnapshot["hub"], session: SessionView) {
     organize: write && hub.caps.briefs === true && session.role !== "worker",
     compact: write && session.caps.compact && !session.ended,
     compactBusy: (session.working ?? session.attention === "working") || session.compacting === true,
+    moveToHeadless: hasHeadlessMoveOffer(hub, session),
   };
 }
 

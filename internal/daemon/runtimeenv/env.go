@@ -1740,13 +1740,7 @@ func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor u
 	// surviving buffered items so hub replaces cleanly instead of silently gapping.
 	if ad != nil && ad.Caps().ReadNativeHistory && ref.NativeID != "" {
 		if batch, err := ad.ReadHistory(ctx, e.storeHost(launcher), ref, hist, ""); err == nil && batch != nil && len(batch.Events) > 0 {
-			now := e.now()
-			var full []*pb.Item
-			for _, ev := range batch.Events {
-				if it := translateCanonicalItem(ev, e.files, now); it != nil {
-					full = append(full, it)
-				}
-			}
+			full, _ := e.translateHistory(ref.Agent, batch.Events)
 			if len(full) > 0 {
 				origHist := hist
 				if batch.HistoryID != "" {

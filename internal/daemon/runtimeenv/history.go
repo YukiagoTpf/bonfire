@@ -224,14 +224,11 @@ func (e *Env) setNativeCursor(s *rtSession, batch *runtime.HistoryBatch) {
 	s.urgentPersist = true
 }
 
-// ingestHistory reports a transcript batch as items and records its turns:
-// appended, or replacing everything when rewrite is set (ItemsReport.
-// Rewritten, turns.jsonl rewritten).
-func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.HistoryBatch, rewrite bool) {
+// translateHistory gives initial imports and replays the same turn boundaries
+// and prompt echo handling.
+func (e *Env) translateHistory(kind runtime.Kind, events []runtime.Event) (items []*pb.Item, turns []recordedTurn) {
 	now := e.now()
-	var items []*pb.Item
-	var turns []recordedTurn
-	echo := newEchoGate(sessionKind(s))
+	echo := newEchoGate(kind)
 	appendMsg := func(m *runtime.MessageEvent) {
 		if m == nil {
 			return
@@ -240,7 +237,7 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 			items = append(items, it)
 		}
 	}
-	for _, ev := range batch.Events {
+	for _, ev := range events {
 		if m, ok := ev.(runtime.MessageEvent); ok {
 			drop, leftover := echo.message(m)
 			appendMsg(leftover)
@@ -272,6 +269,14 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 		}
 	}
 	appendMsg(echo.takeEarly())
+	return items, turns
+}
+
+// ingestHistory reports a transcript batch as items and records its turns:
+// appended, or replacing everything when rewrite is set (ItemsReport.
+// Rewritten, turns.jsonl rewritten).
+func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.HistoryBatch, rewrite bool) {
+	items, turns := e.translateHistory(sessionKind(s), batch.Events)
 
 	var running *pb.Item
 	s.turnsMu.Lock()

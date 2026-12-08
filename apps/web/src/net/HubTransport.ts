@@ -10,7 +10,7 @@ import {
   mapAddProjectHubError,
   mapBrowseFoldersHubError,
 } from "@/model/addProject";
-import { RUNTIME_DISABLED_MESSAGE, machineScopeKey, runtimeForScope } from "@/model/machine";
+import { RUNTIME_DISABLED_MESSAGE, isWslHostEnvId, machineScopeKey, runtimeForScope } from "@/model/machine";
 import { mapRemoveProjectHubError, REMOVE_PROJECT_MAYBE } from "@/model/removeProject";
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
@@ -1012,7 +1012,7 @@ export class HubTransport implements Transport {
     const ref = session?.ref;
     if (!ref || session.hostStatus === HostStatus.NOT_RUNNING) return NO_TERMINAL;
     const env = this.fleet.envs.get(`${ref.machineId}/${ref.envId}`);
-    const herdr = env?.hostKind ? env.hostKind === "herdr" : ref.envId === "native" || ref.envId.startsWith("wsl:");
+    const herdr = env?.hostKind ? env.hostKind === "herdr" : ref.envId === "native" || isWslHostEnvId(ref.envId);
     if (!herdr || ref.envId === "runtime") return NO_TERMINAL;
     const owner = this.role === "owner";
     return { mirror: this.caps.terminal, control: this.caps.terminal && owner, focus: owner };

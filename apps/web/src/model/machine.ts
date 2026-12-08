@@ -38,10 +38,19 @@ export function isPluginEnv(env: Pick<EnvView, "envId" | "hostKind">): boolean {
     || Boolean(env.hostKind && env.hostKind !== "herdr" && env.hostKind !== "runtime");
 }
 
-/** WSL environments are separate filesystems and therefore separate machine rows. */
+/**
+ * WSL environments are separate filesystems and therefore separate machine rows.
+ * The distro's headless runtime is `wsl:<distro>:<runtime id>` and shares the
+ * distro's filesystem; distro names contain neither ":" nor "/".
+ */
 export function wslDistro(envId: string | undefined): string | undefined {
   if (!envId?.startsWith("wsl:")) return undefined;
-  return envId.slice(4).split("/", 1)[0] || undefined;
+  return envId.slice(4).split(/[:/]/u, 1)[0] || undefined;
+}
+
+/** The distro's own (herdr) environment, not its runtime beside it. */
+export function isWslHostEnvId(envId: string): boolean {
+  return /^wsl:[^:/]+$/u.test(envId);
 }
 
 export function machineScopeKey(machineId: string, envId: string | undefined): string {

@@ -1,5 +1,5 @@
 import { homeSessions } from "@/model/boards";
-import { machineScopeKey, scopeForLocation, scopeForSession, type MachineScope } from "@/model/machine";
+import { machineScopeKey, scopeForLocation, scopeForSession, wslDistro, type MachineScope } from "@/model/machine";
 import { sessionProjectKey, workersOf } from "@/model/selectors";
 import { runsOnMachine } from "@/model/localMachine";
 import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
@@ -476,11 +476,16 @@ export function machineGroupsOf(
   localMachineId?: string,
 ): MachineGroup[] {
   const groups = new Map<string, MachineGroup>();
-  const multipleWsl = new Map<string, number>();
+  // Distinct distros per machine: a distro's herdr env and its runtime count once.
+  const distros = new Map<string, Set<string>>();
   for (const env of hub.envs) {
-    if (!env.envId.startsWith("wsl:")) continue;
-    multipleWsl.set(env.machineId, (multipleWsl.get(env.machineId) ?? 0) + 1);
+    const distro = wslDistro(env.envId);
+    if (!distro) continue;
+    const seen = distros.get(env.machineId) ?? new Set<string>();
+    seen.add(distro);
+    distros.set(env.machineId, seen);
   }
+  const multipleWsl = new Map([...distros].map(([machineId, seen]) => [machineId, seen.size]));
 
   const ensure = (scope: MachineScope): MachineGroup => {
     const existing = groups.get(scope.key);

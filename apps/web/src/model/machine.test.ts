@@ -4,6 +4,7 @@ import { baseSnapshot } from "@/dev/fixtures/base";
 
 import {
   isPluginEnv,
+  isWslHostEnvId,
   machineScopeKey,
   machineTargets,
   RUNTIME_DISABLED_MESSAGE,
@@ -39,6 +40,22 @@ describe("machine launch targets", () => {
     expect(targets[1]?.blocked).toBe("runtime-missing");
     expect(wslDistro("wsl:Ubuntu")).toBe("Ubuntu");
     expect(wslDistro("runtime")).toBeUndefined();
+  });
+
+  it("puts a distro's runtime in the distro's filesystem, not a new machine", () => {
+    const envs = [
+      env({ machineId: "m-1", envId: "native", hostKind: "herdr" }),
+      env({ machineId: "m-1", envId: "runtime", hostKind: "runtime" }),
+      env({ machineId: "m-1", envId: "wsl:Ubuntu", hostKind: "herdr" }),
+      env({ machineId: "m-1", envId: "wsl:Ubuntu:runtime", hostKind: "runtime" }),
+    ];
+    const targets = machineTargets(envs);
+    expect(targets.map((t) => t.key)).toEqual(["machine:m-1/native", "machine:m-1/wsl:Ubuntu"]);
+    expect(targets[1]?.env?.envId).toBe("wsl:Ubuntu:runtime");
+    expect(targets[1]?.blocked).toBeUndefined();
+    expect(wslDistro("wsl:Ubuntu:runtime")).toBe("Ubuntu");
+    expect(isWslHostEnvId("wsl:Ubuntu")).toBe(true);
+    expect(isWslHostEnvId("wsl:Ubuntu:runtime")).toBe(false);
   });
 
   it("never selects herdr as the runtime fallback", () => {

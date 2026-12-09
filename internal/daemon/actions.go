@@ -45,6 +45,10 @@ type Actions struct {
 
 	mu   sync.Mutex
 	sent map[sentKey]sentMsg
+	// Recent distinct screen samples, guarded by mu (send_screen.go).
+	screenWarnings map[screenWarning]time.Time
+	// Set by the stack before serving requests.
+	pendingCard func(sessionID string) bool
 	// One writer at a time per session: a message must not land in a
 	// picker another request has open.
 	typing map[string]*sync.Mutex
@@ -155,11 +159,16 @@ func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (str
 }
 
 func (a *Actions) readScreen(ctx context.Context, paneID string, ad agent.Adapter) (*screen.State, error) {
+	st, _, err := a.readScreenWithText(ctx, paneID, ad)
+	return st, err
+}
+
+func (a *Actions) readScreenWithText(ctx context.Context, paneID string, ad agent.Adapter) (*screen.State, string, error) {
 	r, err := a.env.host.Read(ctx, herdr.ReadRequest{PaneID: paneID, Source: herdr.SourceVisible, Format: herdr.FormatANSI})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return ad.ParseScreen(r.Text), nil
+	return ad.ParseScreen(r.Text), r.Text, nil
 }
 
 // SendMessage types a message into the agent's prompt box and submits it,
@@ -242,12 +251,13 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage, attempt *s
 	} else {
 		check.typed.id = m.GetClientMsgId()
 	}
-	st, err := a.promptBox(ctx, paneID, ad)
+	st, ansi, err := a.promptBox(ctx, paneID, ad)
 	if err != nil {
 		return err
 	}
+	check.unrecognized = st == nil
 	enterOnly := false
-	if st.Draft != "" {
+	if st != nil && st.Draft != "" {
 		if retry {
 			if !check.retryDraft(st.Draft) {
 				return draftRefusal(st)
@@ -266,23 +276,43 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage, attempt *s
 	if err := check.begin(ctx, retry); err != nil {
 		return err
 	}
+	if check.unrecognized {
+		if a.terminalInteractionPending(check.sid, check.before) {
+			return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
+		}
+		if !m.GetSendAnyway() {
+			return a.unrecognizedScreen(paneID, ad.Kind(), ansi)
+		}
+	}
 	if retry {
 		found, complete := check.inTranscript(ctx)
-		if found || st.Draft == "" && check.before == herdr.StatusWorking {
+		if found || st != nil && st.Draft == "" && check.before == herdr.StatusWorking {
 			check.accept()
 			check.input.remember(check.typed)
 			return nil
 		}
-		if !complete || st.Draft == "" && !canRetype(check.before) {
+		if !complete || !enterOnly && !canRetype(check.before) {
 			return deliveryRefusal(pb.Refusal_REFUSAL_NOT_CONFIRMED, "")
 		}
 	}
 	attempt.receipt = check.typed.promptReceipt
 	check.input.remember(check.typed)
 	a.env.touch(sid)
+	var blocked func() bool
+	if check.unrecognized {
+		a.log.Info("sending anyway", "agent", ad.Kind(), "pane", paneID, "rows", screenLogRows(ansi))
+		if len(paste) != 0 {
+			// Image pastes and an image-only Enter bypass herdr's agent.prompt
+			// guard. Check again after each pause for the agent to read an image.
+			blocked = func() bool { return a.terminalInteractionPending(check.sid, check.status(ctx)) }
+		}
+	}
 	pasted := false
 	if !enterOnly {
-		pasted, err = a.pasteImages(ctx, paneID, paste)
+		pasted, err = a.pasteImages(ctx, paneID, paste, blocked)
+	}
+	if err == nil && blocked != nil && blocked() {
+		err = refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog appeared")
 	}
 	if err == nil {
 		if enterOnly || strings.TrimSpace(text) == "" {
@@ -292,7 +322,7 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage, attempt *s
 		}
 	}
 	if err != nil {
-		if herdr.IsCode(err, "agent_blocked") && !pasted {
+		if !pasted && (herdr.IsCode(err, "agent_blocked") || typedNothing(err)) {
 			check.input.forget(check.typed)
 			return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog appeared")
 		}
@@ -336,8 +366,11 @@ func splitSentFiles(ad agent.Adapter, files []sentFile) (paste, rest []sentFile)
 	return paste, rest
 }
 
-func (a *Actions) pasteImages(ctx context.Context, paneID string, files []sentFile) (bool, error) {
+func (a *Actions) pasteImages(ctx context.Context, paneID string, files []sentFile, blocked func() bool) (bool, error) {
 	for i, f := range files {
+		if blocked != nil && blocked() {
+			return i > 0, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog appeared")
+		}
 		if err := a.env.host.SendInput(ctx, paneID, f.path, nil); err != nil {
 			return i > 0, err
 		}

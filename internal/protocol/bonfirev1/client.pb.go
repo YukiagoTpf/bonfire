@@ -2155,7 +2155,11 @@ type SendMessage struct {
 	// the agent -> yes without typing; still in the prompt box -> Enter only;
 	// gone without trace -> typed again (docs/protocol.md §8.1). The retry
 	// has its own client_msg_id.
-	RetryOf       string `protobuf:"bytes,8,opt,name=retry_of,json=retryOf,proto3" json:"retry_of,omitempty"`
+	RetryOf string `protobuf:"bytes,8,opt,name=retry_of,json=retryOf,proto3" json:"retry_of,omitempty"`
+	// The user chose to send even though the terminal screen was not recognized
+	// (SendRefusal.screen_unrecognized). Known interactions still block sending.
+	// Ignored by headless runtimes (docs/protocol.md §8.1).
+	SendAnyway    bool `protobuf:"varint,9,opt,name=send_anyway,json=sendAnyway,proto3" json:"send_anyway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2244,6 +2248,13 @@ func (x *SendMessage) GetRetryOf() string {
 		return x.RetryOf
 	}
 	return ""
+}
+
+func (x *SendMessage) GetSendAnyway() bool {
+	if x != nil {
+		return x.SendAnyway
+	}
+	return false
 }
 
 // A file an answer names (an image, a video, a PDF), fetched from the
@@ -6270,7 +6281,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x06cancel\x18\x03 \x01(\bR\x06cancel\"5\n" +
 	"\vImageUpload\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xba\x02\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xdb\x02\n" +
 	"\vSendMessage\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12/\n" +
@@ -6280,7 +6291,9 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"clearDraft\x128\n" +
 	"\vattachments\x18\x06 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\x12\x1a\n" +
 	"\bdelivery\x18\a \x01(\tR\bdelivery\x12\x19\n" +
-	"\bretry_of\x18\b \x01(\tR\aretryOf\"Q\n" +
+	"\bretry_of\x18\b \x01(\tR\aretryOf\x12\x1f\n" +
+	"\vsend_anyway\x18\t \x01(\bR\n" +
+	"sendAnyway\"Q\n" +
 	"\tFetchFile\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\">\n" +

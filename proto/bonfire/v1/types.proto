@@ -1345,6 +1345,9 @@ message SendRefusal {
   string draft = 3;
   // Set only when the draft is a single line that can be cleared safely.
   string clearable = 4;
+  // REFUSAL_DIALOG_OPEN with delivery NONE: no dialog or input box was
+  // recognized. The user may choose to resend with SendMessage.send_anyway.
+  bool screen_unrecognized = 5;
 }
 
 message AlreadyResolved {

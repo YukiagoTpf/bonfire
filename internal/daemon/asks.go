@@ -70,6 +70,13 @@ func (c *AskCards) Pending(id string) bool {
 	return false
 }
 
+func (c *AskCards) pendingForSession(sid string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.sessions[sid]
+	return s != nil && len(s.open) != 0
+}
+
 // SetUplink switches the hub connection and re-announces open cards.
 func (c *AskCards) SetUplink(ctx context.Context, up Uplink) {
 	c.mu.Lock()
@@ -364,9 +371,12 @@ func (a *Actions) sendAnswer(ctx context.Context, sid, text string) error {
 	if err != nil {
 		return err
 	}
-	st, err := a.promptBox(ctx, paneID, ad)
+	st, _, err := a.promptBox(ctx, paneID, ad)
 	if err != nil {
 		return err
+	}
+	if st == nil {
+		return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "the prompt box is not on screen")
 	}
 	if st.Draft != "" {
 		return draftRefusal(st)

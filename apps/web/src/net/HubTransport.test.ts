@@ -83,7 +83,10 @@ import {
   InteractionUnconfirmedError,
   MaybeDoneError,
   PluginApprovalExpiredError,
+  SCREEN_UNRECOGNIZED_MESSAGE,
+  ScreenUnrecognizedError,
   failureText,
+  putBack,
 } from "@/model/transport";
 
 import { CAPABILITIES, HubTransport } from "./HubTransport";
@@ -532,6 +535,56 @@ describe("HubTransport", () => {
     });
     const err2 = await notConfirmed.catch((err: unknown) => err);
     expect(err2).toMatchObject({ name: "SendUnconfirmedError", reason: "not_confirmed" });
+  });
+
+  it("maps DIALOG_OPEN + screenUnrecognized to ScreenUnrecognizedError, sends sendAnyway, and leaves plain DIALOG_OPEN unchanged", async () => {
+    const { t, last } = setup();
+    await online(last());
+
+    const unrecognized = t.send(KEY, "continue", undefined, "m-u1");
+    await flush();
+    const req1 = last().requests("sendMessage")[0]!;
+    expect(req1.body.value).toMatchObject({ clientMsgId: "m-u1", sendAnyway: false });
+    last().replyError(req1.id, "refused", "screen unrecognized", {
+      detail: {
+        case: "refusal",
+        value: create(SendRefusalSchema, {
+          delivery: Delivery.NONE,
+          refusal: Refusal.DIALOG_OPEN,
+          screenUnrecognized: true,
+        }),
+      },
+    });
+    const err1 = await unrecognized.catch((err: unknown) => err);
+    expect(err1).toBeInstanceOf(ScreenUnrecognizedError);
+    expect(err1).not.toBeInstanceOf(MaybeDoneError);
+    expect(putBack(err1)).toBe(true);
+    expect(failureText("没发出去", err1)).toBe(SCREEN_UNRECOGNIZED_MESSAGE);
+
+    const anyway = t.send(KEY, "continue", undefined, "m-u2", [], { sendAnyway: true });
+    await flush();
+    const req2 = last().requests("sendMessage")[1]!;
+    expect(req2.body.value).toMatchObject({ clientMsgId: "m-u2", sendAnyway: true });
+    last().reply(req2.id, { case: "sendResult", value: create(SendResultSchema, { delivery: Delivery.YES }) });
+    await expect(anyway).resolves.toBeUndefined();
+
+    const plainDialog = t.send(KEY, "blocked", undefined, "m-u3");
+    await flush();
+    const req3 = last().requests("sendMessage")[2]!;
+    last().replyError(req3.id, "refused", "dialog open", {
+      detail: {
+        case: "refusal",
+        value: create(SendRefusalSchema, {
+          delivery: Delivery.NONE,
+          refusal: Refusal.DIALOG_OPEN,
+          screenUnrecognized: false,
+        }),
+      },
+    });
+    const err3 = await plainDialog.catch((err: unknown) => err);
+    expect(err3).toBeInstanceOf(Error);
+    expect(err3).not.toBeInstanceOf(ScreenUnrecognizedError);
+    expect(failureText("没发出去", err3)).toBe("没发出去：终端里有对话框挡着，先处理它");
   });
 
   it("maps Refusal.NOT_CONFIRMED on question answer to InteractionUnconfirmedError and sends picked label + note text", async () => {

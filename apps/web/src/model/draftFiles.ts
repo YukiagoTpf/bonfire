@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import { attachmentKind, blobUrl } from "./attachments";
 import { prepareDraftFile } from "./draftImage";
 import { DraftId } from "./messageId";
-import { putBack, type Transport, type UploadedFile } from "./transport";
+import { putBack, type SendOptions, type Transport, type UploadedFile } from "./transport";
 import type { AttachmentView, Delivery } from "./types";
 
 export interface DraftSendStart {
@@ -143,7 +143,7 @@ export class DraftFiles {
   }
 
   /** Starts a send and exposes its message id and attachment metadata synchronously. */
-  startSend(transport: Transport, sessionId: string, text: string, delivery?: Delivery): DraftSendStart | undefined {
+  startSend(transport: Transport, sessionId: string, text: string, delivery?: Delivery, options?: SendOptions): DraftSendStart | undefined {
     const { files, sending } = this.snapshot;
     if (attachmentSendBlock(files, sending) || (!text && !files.length)) return undefined;
     const uploaded = files.flatMap(({ uploaded: item }) => item ? [item] : []);
@@ -157,13 +157,18 @@ export class DraftFiles {
         ...(url ? { url } : {}),
       };
     });
+    if (options?.sendAnyway) this.messageId.sent();
     const messageId = this.messageId.for(text, uploaded.map(({ blobId }) => blobId));
     const clear = () => {
       this.messageId.sent(messageId);
       this.removeFiles(new Set(files.map((file) => file.id)));
     };
     if (files.length) this.update({ ...this.snapshot, sending: true });
-    const promise = transport.send(sessionId, text, delivery, messageId, uploaded.length ? uploaded : undefined).then(
+    const attachmentsArg = uploaded.length ? uploaded : undefined;
+    const sendPromise = options
+      ? transport.send(sessionId, text, delivery, messageId, attachmentsArg, options)
+      : transport.send(sessionId, text, delivery, messageId, attachmentsArg);
+    const promise = sendPromise.then(
       clear,
       (error: unknown) => {
         if (!putBack(error)) clear();
@@ -176,8 +181,8 @@ export class DraftFiles {
   }
 
   /** Send this snapshot. New files may still be added while waiting for the reply. */
-  send(transport: Transport, sessionId: string, text: string, delivery?: Delivery): Promise<void> | undefined {
-    return this.startSend(transport, sessionId, text, delivery)?.promise;
+  send(transport: Transport, sessionId: string, text: string, delivery?: Delivery, options?: SendOptions): Promise<void> | undefined {
+    return this.startSend(transport, sessionId, text, delivery, options)?.promise;
   }
 }
 

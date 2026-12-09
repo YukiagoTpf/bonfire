@@ -5,6 +5,8 @@ import {
   InteractionUnconfirmedError,
   MaybeDoneError,
   PluginApprovalExpiredError,
+  SCREEN_UNRECOGNIZED_MESSAGE,
+  ScreenUnrecognizedError,
   SendUnconfirmedError,
   hostProblemMessage,
   type AddProjectInput,
@@ -431,7 +433,11 @@ export class FakeTransport implements Transport {
   }
 
   async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments: UploadedFile[] = [], options?: SendOptions): Promise<void> {
-    const outcome = options?.retryOf && this.options.retryOutcome ? this.options.retryOutcome : (this.options.sendOutcome ?? "yes");
+    const outcome = options?.sendAnyway
+      ? (this.options.sendAnywayOutcome ?? (this.options.sendOutcome === "screen_unrecognized" ? "yes" : (this.options.sendOutcome ?? "yes")))
+      : options?.retryOf && this.options.retryOutcome
+        ? this.options.retryOutcome
+        : (this.options.sendOutcome ?? "yes");
     if (outcome === "pending") {
       await new Promise<void>(() => undefined);
     }
@@ -449,6 +455,7 @@ export class FakeTransport implements Transport {
     if (outcome === "not_submitted") throw new SendUnconfirmedError("可能没发出去", "not_submitted", text);
     if (outcome === "not_confirmed") throw new SendUnconfirmedError("可能没发出去", "not_confirmed");
     if (outcome === "unknown") throw new MaybeDoneError("可能已经发出去了，先看看对话里有没有，再决定要不要重发");
+    if (outcome === "screen_unrecognized") throw new ScreenUnrecognizedError(SCREEN_UNRECOGNIZED_MESSAGE);
     if (outcome === "none") throw new Error("终端里有对话框挡着，先处理它");
     // Only now does it count as typed: a refused one may be sent again under its id.
     if (messageId) this.sentIds.add(messageId);

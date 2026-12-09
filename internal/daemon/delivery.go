@@ -253,6 +253,9 @@ type deliveryCheck struct {
 	before     string
 	interrupts uint64
 	knownDraft string
+	// When typing on an unrecognized screen, require independent evidence
+	// of delivery and never press a follow-up Enter.
+	unrecognized bool
 }
 
 func (a *Actions) deliveryCheck(sid, pane string, ad agent.Adapter, transcript, text string, paste []sentFile) *deliveryCheck {
@@ -309,17 +312,18 @@ func (c *deliveryCheck) status(ctx context.Context) string {
 
 func canRetype(status string) bool { return status == herdr.StatusIdle || status == herdr.StatusDone }
 
-func (a *Actions) promptBox(ctx context.Context, pane string, ad agent.Adapter) (*screen.State, error) {
-	st, err := a.readScreen(ctx, pane, ad)
+// A nil box and nil error mean neither a dialog nor a prompt was recognized.
+func (a *Actions) promptBox(ctx context.Context, pane string, ad agent.Adapter) (*screen.State, string, error) {
+	st, ansi, err := a.readScreenWithText(ctx, pane, ad)
 	switch {
 	case err != nil:
-		return nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen")
+		return nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen")
 	case st.Dialog != nil:
-		return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
+		return nil, "", refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
 	case !st.InputVisible:
-		return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "the prompt box is not on screen")
+		return nil, ansi, nil
 	}
-	return st, nil
+	return st, "", nil
 }
 
 func (c *deliveryCheck) begin(ctx context.Context, retry bool) error {
@@ -380,13 +384,16 @@ func (c *deliveryCheck) observe(ctx context.Context, freshPath string) (draft st
 	if !c.refreshLog(freshPath) {
 		return "", false, false
 	}
-	st, err := c.a.readScreen(ctx, c.pane, c.ad)
+	var st *screen.State
+	if !c.unrecognized {
+		st, _ = c.a.readScreen(ctx, c.pane, c.ad)
+	}
 	status := c.status(ctx)
 	found, complete := c.inTranscript(ctx)
 	if found || (canRetype(c.before) || c.before == herdr.StatusBlocked) && status == herdr.StatusWorking {
 		return "", true, false
 	}
-	if err != nil || st.Dialog != nil || !st.InputVisible {
+	if st == nil || st.Dialog != nil || !st.InputVisible {
 		return "", false, false
 	}
 	if !stillTyped(st.Draft, c.typed.text) {

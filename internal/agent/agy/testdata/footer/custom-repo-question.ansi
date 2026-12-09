@@ -1,0 +1,40 @@
+
+[0m[38;5;7m▸ Thought for 9s, 720 tokens[0m
+
+  Enamel bright as a winter berry on the stove.
+  A black curved handle cool beneath a morning palm.
+  Cold tap water drumming on its hollow steel floor.
+  A small brass knob crowning the snug circular lid.
+  Blue gas flames ringing its soot-darkened base.
+  Tiny silver bubbles clinging to the warming wall.
+  A faint shiver trembling through its painted side.
+  One clear drop beading on the curved spout lip.
+  A white plume leaping from the whistling tip.
+  Window light stretching across its glossy red belly.
+  A bright steaming arc pouring into a stoneware mug.
+  Thin mist fading above the cooling scarlet dome.
+
+[0m[38;5;8m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;5;4m> No files and no shell commands. Call the ask_question tool once with exactly two questions, then stop. Question 1 is[0m
+[0m[1m[38;5;4m  single choice: Pick a color. Options: Red, Green, Blue. Question 2 is multi-select: Pick fruits. Options: Apple,[0m
+[0m[1m[38;5;4m  Banana, Cherry.[0m
+
+[0m[38;5;7m▸ Thought for 5s, 214 tokens[0m
+[0m[38;5;7m  Constraints dictate querying preferences directly without utilizing external utilities or execution environments...[0m
+
+[0m[1m[38;5;3m?[0m Pick a color.
+[0m[1m[38;5;3m?[0m Pick fruits.
+
+[0m[1m[38;5;3mQuestion[0m
+[0m[38;5;8m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+
+[0m[1mQuestion 1/2: Pick a color.[0m
+
+[0m[38;5;12m> 1. Red[0m
+  2. Green
+  3. Blue
+  4. Write-in...
+
+  [0m[1m[38;5;12m↑/↓[0m[38;5;8m Navigate · [0m[1m[38;5;12m→[0m[38;5;8m Next · [0m[1m[38;5;12menter[0m[38;5;8m Select · [0m[1m[38;5;12mesc[0m[38;5;8m Skip[0m
+[0m[38;2;166;227;161m[48;2;42;69;48m 󰊢 main[0m[38;2;249;226;175m[48;2;42;69;48m ~1 ?1 [0m[38;2;203;166;247m[48;2;69;55;94m 󱙺 Gemini 4 Neon[0m[38;2;166;173;200m[48;2;69;55;94m · high        [0m[38;2;137;180;250m[48;2;40;58;90m 󰍛 ctx [0m[38;2;166;227;161m[48;2;40;58;90m▏            1%[0m[38;2;166;173;200m[48;2;40;58;90m 9k/1M  [0m[38;2;137;220;235m[48;2;30;72;80m 󰒓 working [0m
+[0m[38;2;205;214;244m[48;2;42;44;58m 󰀄 ULTRA      [0m[38;2;250;179;135m[48;2;74;48;32m 󱎫 5h  [0m[38;2;166;227;161m[48;2;74;48;32m██▋         26%[0m[38;2;166;173;200m[48;2;74;48;32m 󰑐 1h56m [0m[38;2;137;180;250m[48;2;26;42;80m 󰃭 7d  [0m[38;2;249;226;175m[48;2;26;42;80m██████      60%[0m[38;2;166;173;200m[48;2;26;42;80m 󰑐 4d8h [0m[38;2;137;220;235m[48;2;30;72;80m 󰓅 74 tok/s [0m

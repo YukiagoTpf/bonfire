@@ -133,28 +133,30 @@ func waitDenialScreen(ctx context.Context, d agent.Driver, ready func(string) (b
 // Restore the deny row and footer in the captured editor so the ordinary
 // approval parser can verify the entire prompt and its original revision.
 func denialEditor(ansi string, original *screen.Dialog) (string, bool) {
-	if len(ansi) > maxScreenBytes {
+	_, lines := screenTail(ansi)
+	frame := lastRule(lines)
+	if frame < 1 || lines[frame-1] != "Command" {
 		return "", false
 	}
-	rows := screen.Parse(ansi)
-	lines := make([]string, len(rows))
-	for i, row := range rows {
-		lines[i] = strings.TrimSpace(row.Text())
+	body := lines[frame+1:]
+	start := firstStatusStart(body)
+	end := len(body)
+	for end > start && body[end-1] != "enter Submit" {
+		end--
 	}
-	title, body, width := lastPanel(lines)
-	body = nonempty(body)
-	if len(body) > 0 && strings.HasPrefix(body[len(body)-1], "󰀄 ") {
-		body = body[:len(body)-1]
+	if end == 0 || body[end-1] != "enter Submit" {
+		return "", false
 	}
+	body = nonempty(body[:end-1])
 	n := len(body)
 	deny := "> " + original.Approval.Deny + ". "
-	if title != "Command" || n < 4 || body[n-4] != deny+amendDenialLabel || body[n-2] != "enter Submit" {
+	if n < 2 || body[n-2] != deny+amendDenialLabel {
 		return "", false
 	}
-	draft, ok := strings.CutPrefix(body[n-3], ">")
+	draft, ok := strings.CutPrefix(body[n-1], ">")
 	if !ok || (draft != "" && !strings.HasPrefix(draft, " ")) {
 		return "", false
 	}
-	base := permissionDialog(title, append(body[:n-4], deny+"No, cancel", commandFooter), width)
+	base := permissionDialog("Command", append(body[:n-2], deny+"No, cancel", commandFooter), screen.Width(lines[frame]))
 	return strings.TrimSpace(draft), base != nil && base.Rev == original.Rev
 }

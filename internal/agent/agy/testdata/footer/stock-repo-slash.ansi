@@ -1,0 +1,40 @@
+  Thick white steam rising toward the ceiling.
+  A clear arc pouring into a waiting mug.
+  Warm crimson metal cooling on the tiled counter.
+
+[0m[38;5;8m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;5;4m> No files and no shell commands. Call the ask_question tool once with exactly two questions, then stop. Question 1 is[0m
+[0m[1m[38;5;4m  single choice: Pick a color. Options: Red, Green, Blue. Question 2 is multi-select: Pick fruits. Options: Apple,[0m
+[0m[1m[38;5;4m  Banana, Cherry.[0m
+
+[0m[38;5;7m▸ Thought for 4s, 316 tokens[0m
+[0m[38;5;7m  Constraint parameters require invoking a single question-asking interface with precisely two predefined queries,...[0m
+
+[0m[1m[38;5;3m?[0m Pick a color.
+[0m[38;5;7m(skipped)[0m
+[0m[1m[38;5;3m?[0m Pick fruits.
+[0m[38;5;7m(skipped)[0m
+
+  Done — both questions were skipped.
+
+[0m[38;5;8m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;5;4m> Do not create or edit files. Run exactly this command and nothing else: printf hello[0m
+
+[0m[38;5;1m●[0m [0m[1m[38;5;3mRan[0m [0m[38;5;7m(printf hello)[0m [0m[38;5;7mfailed[0m [0m[38;5;7m(ctrl+o to expand)[0m
+
+[0m[1m[38;5;4mCommand[0m
+[0m[1m[38;5;4m  ⎿  [0m[38;5;7mUser declined the tool call[0m
+
+[0m[38;5;8m  ⎿  Interrupted · What should Antigravity CLI do instead?[0m
+[0m[38;5;8m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;5;12m>[0m /
+[0m[38;5;8m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;5;12m> /add-dir           [0m  [0m[2mAdd a directory to the workspace[0m
+  /agents              [0m[2mList available custom agents[0m
+  /artifact            [0m[2mView and review artifacts[0m
+  /btw                 [0m[2mAsk a side question without interrupting the current task[0m
+  /changelog           [0m[2mShow release notes and changes[0m
+[0m[2m   ↓ 47 more[0m
+
+  [0m[1m[38;5;12m↑/↓[0m[38;5;8m Navigate · [0m[1m[38;5;12menter[0m[38;5;8m Select · [0m[1m[38;5;12mtab[0m[38;5;8m Complete[0m
+[0m[38;5;8mesc to cancel[0m                                                                                      [0m[2mGemini 4 Neon · high[0m

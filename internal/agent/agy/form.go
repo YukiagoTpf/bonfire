@@ -124,15 +124,15 @@ func (f *questionForm) finishEditor(lines []string) *questionForm {
 	want := "enter Submit · esc Back"
 	last := f.total > 1 && f.step == f.total-1
 	footer := len(lines)
-	for i, line := range lines {
-		if !strings.HasPrefix(line, "enter Submit") {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !strings.HasPrefix(lines[i], "enter Submit") {
 			continue
 		}
 		shown := strings.Join(lines[i:], " ")
 		if screen.SameWords(shown, want) || last && screen.SameWords(shown, "enter Submit All · esc Back") {
 			footer = i
-			break
 		}
+		break
 	}
 	if footer == len(lines) || f.cursor != len(f.rows)-1 {
 		return nil

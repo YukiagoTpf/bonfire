@@ -397,6 +397,10 @@ message SendMessage {
   // gone without trace -> typed again (docs/protocol.md §8.1). The retry
   // has its own client_msg_id.
   string retry_of = 8;
+  // The user chose to send even though the terminal screen was not recognized
+  // (SendRefusal.screen_unrecognized). Known interactions still block sending.
+  // Ignored by headless runtimes (docs/protocol.md §8.1).
+  bool send_anyway = 9;
 }
 
 // A file an answer names (an image, a video, a PDF), fetched from the

@@ -409,6 +409,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "delivery-unsure": sessionState("发消息：可能没发出去（重发 + 看终端）", "delivery-unsure", "claude:l-login"),
       "delivery-retrying": sessionState("发消息：正在重发（按钮转圈防连点）", "delivery-retrying", "claude:l-login"),
       "delivery-maybe": sessionState("发消息：可能已经发出去了（先看看对话里有没有 + 看终端）", "delivery-maybe", "claude:l-login"),
+      "delivery-unrecognized": sessionState("发消息：认不出终端画面（看终端 + 仍然发送）", "delivery-unrecognized", "claude:l-login"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
       "terminal-keeper": terminalHeaderState("顶栏里的「打开终端」：Keeper", { page: "agents", session: "claude:k-acme" }),

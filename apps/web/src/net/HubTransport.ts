@@ -29,6 +29,8 @@ import {
   InteractionUnconfirmedError,
   MaybeDoneError,
   PluginApprovalExpiredError,
+  SCREEN_UNRECOGNIZED_MESSAGE,
+  ScreenUnrecognizedError,
   SendUnconfirmedError,
   hostProblemMessage,
   type AddProjectInput,
@@ -467,7 +469,13 @@ async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
   try {
     return await p;
   } catch (e) {
-    if (e instanceof SendUnconfirmedError || e instanceof InteractionUnconfirmedError) throw e;
+    if (
+      e instanceof SendUnconfirmedError ||
+      e instanceof InteractionUnconfirmedError ||
+      e instanceof ScreenUnrecognizedError
+    ) {
+      throw e;
+    }
     const said = reasonOf(e, maybe);
     // Typed halfway (a refusal with delivery unknown) is a maybe too: the words may be in the agent's box.
     const typedHalfway = e instanceof HubError && e.detail?.detail.case === "refusal" && e.detail.detail.value.delivery === PDelivery.UNKNOWN;
@@ -1074,6 +1082,7 @@ export class HubTransport implements Transport {
           clientMsgId: messageId ?? crypto.randomUUID(),
           delivery: busy && delivery ? delivery : "",
           retryOf: options?.retryOf ?? "",
+          sendAnyway: Boolean(options?.sendAnyway),
         }),
       })
       .catch((e: unknown) => {
@@ -1087,6 +1096,14 @@ export class HubTransport implements Transport {
               refusal.draft || undefined,
               { cause: e },
             );
+          }
+          if (
+            refusal.refusal === Refusal.DIALOG_OPEN &&
+            refusal.screenUnrecognized &&
+            refusal.delivery !== PDelivery.UNKNOWN &&
+            !e.inFlight
+          ) {
+            throw new ScreenUnrecognizedError(SCREEN_UNRECOGNIZED_MESSAGE, { cause: e });
           }
         }
         throw e;

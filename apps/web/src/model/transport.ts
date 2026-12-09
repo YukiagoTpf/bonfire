@@ -145,6 +145,8 @@ export interface StartLeaderInput extends StartSessionInput {
 export interface SendOptions {
   /** Message ID of the original attempt when retrying an unsure send. */
   retryOf?: string;
+  /** User chose 「仍然发送」 after a `dialog_open` + `screen_unrecognized` refusal. */
+  sendAnyway?: boolean;
 }
 
 export interface MoveToHeadlessOptions {
@@ -375,6 +377,17 @@ export class SendUnconfirmedError extends MaybeDoneError {
   }
 }
 
+export const SCREEN_UNRECOGNIZED_MESSAGE = "没发出去：认不出终端现在的画面，可能有菜单或对话框开着";
+
+/**
+ * Send was refused with `REFUSAL_DIALOG_OPEN` and `screen_unrecognized=true`
+ * (delivery NONE, nothing typed; docs/protocol.md §8.1). The composer restores
+ * the draft and offers 「看终端」 (when available) and 「仍然发送」.
+ */
+export class ScreenUnrecognizedError extends Error {
+  override name = "ScreenUnrecognizedError";
+}
+
 /**
  * Answering a question card failed with `Refusal.NOT_CONFIRMED` (docs/protocol.md §7.4):
  * the screen did not confirm the keystrokes, so the card stays answerable and shows
@@ -441,7 +454,14 @@ export class HostUnavailableError extends Error {
 
 /** What to say under an action that failed: 「没发出去：<why>」, or a self-contained error's own words. */
 export function failureText(what: string, e: unknown, after = ""): string {
-  if (e instanceof MaybeDoneError || e instanceof HostUnavailableError || e instanceof InteractionUnconfirmedError) return e.message;
+  if (
+    e instanceof MaybeDoneError ||
+    e instanceof HostUnavailableError ||
+    e instanceof InteractionUnconfirmedError ||
+    e instanceof ScreenUnrecognizedError
+  ) {
+    return e.message;
+  }
   return `${what}：${e instanceof Error ? e.message : String(e)}${after}`;
 }
 

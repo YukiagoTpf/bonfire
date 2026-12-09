@@ -80,13 +80,15 @@ export interface Scenario {
     /** Simulated error code for removeProject in scenarios/tests. */
     removeProjectError?: "not_found" | "forbidden" | "disconnected" | "timeout" | "internal";
     /** Simulated sendMessage delivery result in dev/test scenarios. */
-    sendOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "pending";
+    sendOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "screen_unrecognized" | "pending";
     /** Simulated respond(answer) outcome in dev/test scenarios. */
     respondOutcome?: "ok" | "not_confirmed";
     /** Simulated delay in ms before FakeTransport.send settles (default 150). */
     sendDelayMs?: number;
     /** Outcome used when retrying (`retryOf` set); falls back to `sendOutcome`. */
-    retryOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "pending";
+    retryOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "screen_unrecognized" | "pending";
+    /** Outcome used when resending with `sendAnyway`; defaults to `"yes"` after `"screen_unrecognized"`. */
+    sendAnywayOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "screen_unrecognized" | "pending";
     /** Static outgoing bubbles seeded at mount for paused-clock gallery/review states. */
     seedOutgoing?: Array<{
       sessionId: string;
@@ -1210,6 +1212,14 @@ export const SCENARIOS = {
       seedOutgoing: [
         { sessionId: "claude:l-login", text: "帮我把登录校验的边界情况再测一遍", status: "maybe" },
       ],
+    },
+  },
+  "delivery-unrecognized": {
+    title: "发消息 · 认不出终端画面（看终端 + 仍然发送）",
+    snapshot: () => deliveryShowcaseSnapshot(),
+    fake: {
+      sendOutcome: "screen_unrecognized",
+      sendAnywayOutcome: "yes",
     },
   },
   "headless-offer": {

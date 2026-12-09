@@ -1,12 +1,24 @@
 package agy
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
 
-const maxScreenBytes = 256 << 10
+const (
+	maxScreenBytes = 256 << 10
+	maxScreenRows  = 256
+	maxStatusRows  = 3
+	trustHint      = "↑/↓ Navigate · enter Confirm"
+)
+
+var (
+	selectionRow = regexp.MustCompile(`^(?:[>›❯](?:\s|$)|[0-9]+[.)](?:\s|$)|\[[ xX]\](?:\s|$))`)
+	menuHint     = regexp.MustCompile(`(?i)(?:^keyboard:|^navigate$|^↑/↓\s+navigate\b|\benter\s+(?:select|confirm|submit)\b|\besc\s+(?:(?:go\s+)?back|skip)\b)`)
+	initializing = regexp.MustCompile(`(?i)\binitializing\b`)
+)
 
 // ParseScreen recognizes Agy dialogs and the terminal editor.
 // Unknown overlays leave the editor unavailable.
@@ -20,63 +32,49 @@ func ParseScreen(ansi string) *screen.State {
 // gate still requires its original ANSI signature.
 func parseScreen(ansi string) (st *screen.State, form *questionForm, emptyPrompt bool) {
 	st = &screen.State{}
-	if len(ansi) > maxScreenBytes {
-		return st, nil, false
-	}
-	rows := screen.Parse(ansi)
-	lines := make([]string, len(rows))
-	for i, row := range rows {
-		lines[i] = strings.TrimSpace(row.Text())
-	}
-	end := len(lines)
-	for end > 0 && lines[end-1] == "" {
-		end--
-	}
-	if end > 0 && strings.HasPrefix(lines[end-1], "󰀄 ") {
-		end--
-	}
-	if end == 0 {
-		return st, nil, false
-	}
-	footer := lines[end-1]
-	stock := stockStatusLine(rows[end-1])
-	if !stock && (!strings.HasPrefix(footer, "󰝰 ") || !strings.Contains(footer, "󱙺 ")) {
-		return st, nil, false
-	}
-	if panel, body, width := lastPanel(lines[:end-1]); panel != "" {
-		switch panel {
-		case "Question":
-			if f := parseQuestionForm(body, width); f != nil {
-				st.Dialog = f.dialog()
-				return st, f, false
-			}
-		default:
-			st.Dialog = permissionDialog(panel, body, width)
+	rows, lines := screenTail(ansi)
+	statusStart := firstStatusStart(lines)
+	for end := len(lines); end > 0 && end >= statusStart; end-- {
+		if lines[end-1] == trustHint {
+			st.Dialog = trustDialog(lines[:end])
 			if st.Dialog != nil {
 				return st, nil, false
 			}
 		}
 	}
-	st.Dialog = trustDialog(lines[:end-1])
-	if st.Dialog != nil {
+
+	frame := lastRule(lines)
+	if frame < 1 {
 		return st, nil, false
 	}
-	if strings.Contains(footer, " · initializing") || end < 4 || !screen.IsRule(lines[end-2]) {
+	switch title := lines[frame-1]; title {
+	case "Question", "Command", "Create file", "Pending edit":
+		st.Dialog, form = parsePanel(title, lines[frame+1:], screen.Width(lines[frame]))
+		return st, form, false
+	}
+	if frame+1 < statusStart {
 		return st, nil, false
 	}
+	footer := lines[frame+1:]
+	for _, line := range footer {
+		if initializing.MatchString(line) {
+			return st, nil, false
+		}
+	}
+
 	// Agy draws one row between the rules on an empty editor. If more
 	// rows are present, input may be wrapped or a picker may be open.
-	if !screen.IsRule(lines[end-4]) {
+	if frame < 2 || !screen.IsRule(lines[frame-2]) {
 		return st, nil, false
 	}
-	row := rows[end-3]
+	row := rows[frame-1]
 	raw := row.Text()
 	emptyPrompt = raw == ">"
 	if len(row.Spans) == 0 || row.Spans[0].Bold {
 		return st, nil, emptyPrompt
 	}
 	fg := row.Spans[0].FG
-	if fg != "38;2;138;180;248" && !(stock && fg == "38;5;12") {
+	if fg != "38;2;138;180;248" && fg != "38;5;12" {
 		return st, nil, emptyPrompt
 	}
 	if raw != ">" && !strings.HasPrefix(raw, "> ") {
@@ -94,47 +92,79 @@ func parseScreen(ansi string) (st *screen.State, form *questionForm, emptyPrompt
 	if st.Draft != "" {
 		st.DraftLines = 1
 	}
-	if _, mode, ok := strings.Cut(footer, "󰒓 "); ok {
-		switch name, _, _ := strings.Cut(mode, " · "); name {
-		case "auto", "plan", "accept-edits":
-			st.PermissionMode = name
-		}
-	}
+	st.PermissionMode = statusPermissionMode(footer)
 	return st, nil, emptyPrompt
 }
 
-// The stock status line has a muted shortcut on the left and a dimmed
-// model on the right. The custom status line uses the project/model icons.
-func stockStatusLine(row screen.Line) bool {
-	if len(row.Spans) != 2 {
-		return false
+func screenTail(ansi string) ([]screen.Line, []string) {
+	if len(ansi) > maxScreenBytes {
+		return nil, nil
 	}
-	hint, model := row.Spans[0], row.Spans[1]
-	if hint.FG != "38;5;8" || !strings.HasSuffix(hint.Text, "  ") || !model.Dim || strings.TrimSpace(model.Text) == "" {
-		return false
+	rows := screen.Parse(ansi)
+	// Parse SGR from the beginning because the style can carry across rows.
+	rows = rows[max(0, len(rows)-maxScreenRows):]
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		lines[i] = strings.TrimSpace(row.Text())
 	}
-	switch strings.TrimSpace(hint.Text) {
-	case "? for shortcuts", "esc to cancel":
-		return true
-	default:
-		return false
+	end := len(lines)
+	for end > 0 && lines[end-1] == "" {
+		end--
 	}
+	return rows[:end], lines[:end]
 }
 
-// lastPanel takes only the framed panel at the bottom, below history.
-// A resumed editor has its own rule below any panel left in scrollback.
-func lastPanel(lines []string) (string, []string, int) {
-	for i := len(lines) - 1; i > 0; i-- {
-		if !screen.IsRule(lines[i]) {
+// firstStatusStart is the earliest boundary for a trailing status line.
+// Keep menu and picker controls in the body, even on short overlays.
+func firstStatusStart(lines []string) int {
+	start := len(lines)
+	for start > max(0, len(lines)-maxStatusRows) {
+		line := lines[start-1]
+		if screen.IsRule(line) || selectionRow.MatchString(line) || menuHint.MatchString(line) {
+			break
+		}
+		start--
+	}
+	return start
+}
+
+func statusPermissionMode(footer []string) string {
+	for _, line := range footer {
+		_, mode, ok := strings.Cut(line, "󰒓 ")
+		if !ok {
 			continue
 		}
-		switch lines[i-1] {
-		case "Question", "Command", "Create file", "Pending edit":
-			return lines[i-1], lines[i+1:], screen.Width(lines[i])
+		name, _, _ := strings.Cut(strings.TrimSpace(mode), " ")
+		switch name {
+		case "auto", "plan", "accept-edits":
+			return name
 		}
-		break
 	}
-	return "", nil, 0
+	return ""
+}
+
+// A resumed editor has its own rule below any panel left in scrollback.
+func lastRule(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if screen.IsRule(lines[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+func parsePanel(title string, body []string, width int) (*screen.Dialog, *questionForm) {
+	start := firstStatusStart(body)
+	for end := start; end <= len(body); end++ {
+		if title == "Question" {
+			if f := parseQuestionForm(body[:end], width); f != nil {
+				return f.dialog(), f
+			}
+		} else if d := permissionDialog(title, body[:end], width); d != nil {
+			return d, nil
+		}
+	}
+	return nil, nil
 }
 
 func trustDialog(lines []string) *screen.Dialog {
@@ -146,8 +176,7 @@ func trustDialog(lines []string) *screen.Dialog {
 	}
 	const question = "Do you trust the contents of this project?"
 	const detail = "Antigravity CLI requires permission to read, edit, and execute files here."
-	if len(tail) != 7 || tail[0] != "↑/↓ Navigate · enter Confirm" ||
-		tail[3] != detail || tail[4] != question || tail[6] != "Accessing workspace:" {
+	if len(tail) != 7 || tail[3] != detail || tail[4] != question || tail[6] != "Accessing workspace:" {
 		return nil
 	}
 	yes, yesSelected := strings.CutPrefix(tail[2], "> ")

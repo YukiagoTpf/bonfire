@@ -66,9 +66,9 @@ func TestStockStatusLine(t *testing.T) {
 		if s := ParseScreen(frame + footer("? for shortcuts")); !s.InputVisible || s.Draft != "" {
 			t.Fatalf("expected empty composer, got %+v", s)
 		}
-		for _, status := range []string{"? for shortcuts", footer("choose a model"), "? for shortcuts   Gemini 4 Neon · high"} {
-			if s := ParseScreen(frame + status); s.InputVisible {
-				t.Fatalf("unexpected composer for %q: %+v", status, s)
+		for _, status := range []string{"? for shortcuts", "? for shortcuts   Gemini 4 Neon · high", "status ok"} {
+			if s := ParseScreen(frame + status); !s.InputVisible || s.Draft != "" {
+				t.Fatalf("expected empty composer for %q, got %+v", status, s)
 			}
 		}
 	})

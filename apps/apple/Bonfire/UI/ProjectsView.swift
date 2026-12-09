@@ -138,6 +138,7 @@ struct ProjectsView: View {
             .contextMenu {
                 ProjectMenu(
                     project: p,
+                    canStartLeader: hubs.hub(p.hubId ?? "")?.hasUserLeaders == true,
                     canRemove: hubs.canRemoveProject(p),
                     isRemoving: removingProjectId == p.projectId
                 ) {
@@ -262,10 +263,11 @@ struct FoldRow: View {
     }
 }
 
-/// A long press on a project: pin it, start a session in it, or remove it (owner + cap).
+/// A long press on a project: pin it, start a Leader or session in it, or remove it (owner + cap).
 struct ProjectMenu: View {
     let project: Project
     var fleet: Fleet? = nil
+    var canStartLeader: Bool = false
     var canRemove: Bool = false
     var isRemoving: Bool = false
     var onRemove: (() -> Void)? = nil
@@ -278,6 +280,13 @@ struct ProjectMenu: View {
             withAnimation(.smooth) { pins.toggle(project.name) }
         }
         if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
+            if canStartLeader {
+                Button("开 Leader", systemImage: "person.3") {
+                    var leaderSeed = seed
+                    leaderSeed.role = .leader
+                    new(leaderSeed)
+                }
+            }
             Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
         }
         if let dir = project.directories.first {
@@ -492,10 +501,14 @@ func newSessionSeed(_ p: Project, fleet: Fleet? = nil) -> NewSessionSeed? {
         return NewSessionSeed(hubId: chosen.hubId, machineId: chosen.machineId, envId: envId, cwd: cwd,
                               launcher: s.launcher, agent: s.agent,
                               workspace: ws == p.name ? ws : "",
-                              locationCwds: locationCwds)
+                              locationCwds: locationCwds,
+                              projectId: p.projectId ?? "",
+                              projectName: p.name)
     }
     return NewSessionSeed(hubId: chosen.hubId, machineId: chosen.machineId, envId: envId, cwd: cwd,
-                          locationCwds: locationCwds)
+                          locationCwds: locationCwds,
+                          projectId: p.projectId ?? "",
+                          projectName: p.name)
 }
 
 /// A project's page (docs/layout.md §3.3, §11.4): where it runs, its
@@ -687,7 +700,12 @@ struct ProjectPage: View {
                 Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
                     withAnimation(.smooth) { pins.toggle(name) }
                 }
-                Menu("\(projectTitle(name)) 的更多操作", systemImage: "ellipsis.circle") { ProjectMenu(project: project) }
+                Menu("\(projectTitle(name)) 的更多操作", systemImage: "ellipsis.circle") {
+                    ProjectMenu(
+                        project: project,
+                        canStartLeader: hubs.hub(project.hubId ?? "")?.hasUserLeaders == true
+                    )
+                }
             }
         }
     }

@@ -219,10 +219,35 @@ struct RootView: View {
         }
         #if DEBUG
         .onAppear {
-            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_ADD_PROJECT"] == "1",
+            let env = ProcessInfo.processInfo.environment
+            if env["BONFIRE_DEMO_ADD_PROJECT"] == "1",
                sheet == nil,
                hubs.canAddProject(in: hubs.activeHub?.id) {
                 sheet = .addProject(hubId: hubs.activeHub?.id)
+            } else if env["BONFIRE_DEMO_NEW_SESSION"] == "1",
+                      sheet == nil,
+                      let h = hubs.activeHub {
+                sheet = .newSession(NewSessionSeed(
+                    hubId: h.id,
+                    machineId: "my-mac",
+                    envId: "runtime",
+                    cwd: "/home/me/bonfire",
+                    launcher: "claude",
+                    agent: "claude",
+                    projectId: "proj-bonfire",
+                    projectName: "bonfire"
+                ))
+            }
+            if let openKey = env["BONFIRE_DEMO_OPEN_SESSION"],
+               !openKey.isEmpty,
+               let h = hubs.activeHub {
+                let targetHub = h.id
+                if AppLayout.current == .h {
+                    spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: openKey, openAtAsk: true))
+                } else {
+                    tab = .now
+                    navs(.now).show(.session(hub: targetHub, key: openKey, openAtAsk: true))
+                }
             }
         }
         #endif

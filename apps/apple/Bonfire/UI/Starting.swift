@@ -49,7 +49,9 @@ final class Starting {
         }
         let ref: SessionRef
         do {
-            let r = try await hub.link.call(.with { $0.startSession = request }, timeout: .seconds(90))
+            // Worktree creation can take up to 120s on large repos (docs/protocol.md §11.10).
+            let timeout: Duration = request.hasWorktree ? .seconds(130) : .seconds(90)
+            let r = try await hub.link.call(.with { $0.startSession = request }, timeout: timeout)
             guard case .sessionSummary(let s) = r.body else {
                 error = "没启动起来，回到上一页再试一次"
                 return nil

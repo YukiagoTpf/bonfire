@@ -135,6 +135,7 @@ type SessionRecord struct {
 	Title               string                           `json:"title,omitempty"`
 	WorkspaceName       string                           `json:"workspace_name,omitempty"`
 	Repo                string                           `json:"repo,omitempty"`
+	Worktree            *sessionWorktree                 `json:"worktree,omitempty"`
 	Sleeping            bool                             `json:"sleeping,omitempty"`
 	Closed              bool                             `json:"closed,omitempty"`
 	Faulted             bool                             `json:"faulted,omitempty"`
@@ -476,14 +477,21 @@ func removeSessionRecord(stateDir, sessionKey string) error {
 	if stateDir == "" || sessionKey == "" {
 		return nil
 	}
-	_ = os.Remove(sessionTurnsPath(stateDir, sessionKey))
-	_ = os.Remove(sessionQueuePath(stateDir, sessionKey))
-	_ = os.RemoveAll(sessionToolsPath(stateDir, sessionKey))
+	removeSessionSidecars(stateDir, sessionKey)
 	err := os.Remove(sessionRecordPath(stateDir, sessionKey))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err
+}
+
+func removeSessionSidecars(stateDir, sessionKey string) {
+	if stateDir == "" || sessionKey == "" {
+		return
+	}
+	_ = os.Remove(sessionTurnsPath(stateDir, sessionKey))
+	_ = os.Remove(sessionQueuePath(stateDir, sessionKey))
+	_ = os.RemoveAll(sessionToolsPath(stateDir, sessionKey))
 }
 
 // loadSessionRecords loads all persisted SessionRecord files under stateDir,

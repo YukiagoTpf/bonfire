@@ -215,6 +215,8 @@ describe("session delivery status integration", () => {
       expect(host.querySelector("[data-outgoing-status]")).toBeNull();
       expect(host.querySelector("textarea")?.value).toBe("草稿没发出去");
       expect(host.textContent).toContain("没发出去：终端里有对话框挡着");
+      expect([...host.querySelectorAll("button")].some((b) => b.textContent === "仍然发送")).toBe(false);
+      expect([...host.querySelectorAll("button")].some((b) => b.textContent === "看终端")).toBe(false);
       expect(outgoingMessagesFor(transport, "claude:l-login").getSnapshot()).toEqual([]);
     } finally {
       transport.dispose();
@@ -312,6 +314,250 @@ describe("session delivery status integration", () => {
       expect(host.textContent).toContain("可能没发出去");
       expect(host.textContent).toContain("重发");
       expect(host.textContent).not.toContain("看终端");
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("SessionView shows 看终端 and 仍然发送 on screen_unrecognized refusal and resends restored text with sendAnyway", async () => {
+    vi.useFakeTimers();
+    const transport = new FakeTransport({
+      title: "screen unrecognized",
+      snapshot: idleSnapshot,
+      fake: { sendOutcome: "screen_unrecognized", sendDelayMs: 50 },
+    });
+    const sendSpy = vi.spyOn(transport, "send");
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TransportProvider transport={transport}>
+              <LiveRegionProvider>
+                <TerminalOverlay>
+                  <SessionView sessionId="claude:l-login" />
+                </TerminalOverlay>
+              </LiveRegionProvider>
+            </TransportProvider>
+          </TooltipProvider>,
+        );
+      });
+
+      await act(async () => {
+        typeText("继续跑登录回归测试");
+      });
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('button[aria-label="发送消息"]')!.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      expect(host.querySelector("[data-outgoing-status]")).toBeNull();
+      expect(host.querySelector("textarea")?.value).toBe("继续跑登录回归测试");
+      expect(host.textContent).toContain("没发出去：认不出终端现在的画面，可能有菜单或对话框开着");
+      const termBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "看终端");
+      const anywayBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "仍然发送");
+      expect(termBtn).toBeTruthy();
+      expect(anywayBtn).toBeTruthy();
+
+      await act(async () => {
+        anywayBtn!.click();
+      });
+      expect(sendSpy).toHaveBeenCalledTimes(2);
+      expect(sendSpy.mock.calls[1]?.[1]).toBe("继续跑登录回归测试");
+      expect(sendSpy.mock.calls[1]?.[5]).toEqual({ sendAnyway: true });
+      expect(sendSpy.mock.calls[1]?.[3]).not.toBe(sendSpy.mock.calls[0]?.[3]);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(host.textContent).not.toContain("认不出终端现在的画面");
+      expect(host.textContent).toContain("继续跑登录回归测试");
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("SessionView omits 看终端 without terminal access and does not loop 仍然发送 when sendAnyway is refused again", async () => {
+    vi.useFakeTimers();
+    const transport = new FakeTransport({
+      title: "screen unrecognized no terminal or loop",
+      snapshot: () => {
+        const snap = SCENARIOS.default.snapshot();
+        const s = snap.sessions.find((x) => x.id === "claude:super")!;
+        s.attention = "quiet";
+        delete s.activity;
+        return snap;
+      },
+      fake: { sendOutcome: "screen_unrecognized", sendAnywayOutcome: "none", sendDelayMs: 50 },
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TransportProvider transport={transport}>
+              <LiveRegionProvider>
+                <TerminalOverlay>
+                  <SessionView sessionId="claude:super" chat />
+                </TerminalOverlay>
+              </LiveRegionProvider>
+            </TransportProvider>
+          </TooltipProvider>,
+        );
+      });
+
+      await act(async () => {
+        typeText("老版本测试");
+      });
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('button[aria-label="发送消息"]')!.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect([...host.querySelectorAll("button")].some((b) => b.textContent === "看终端")).toBe(false);
+      const anywayBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "仍然发送");
+      expect(anywayBtn).toBeTruthy();
+
+      // Old daemon ignores send_anyway and refuses with plain dialog_open -> plain error, no 仍然发送 button.
+      await act(async () => {
+        anywayBtn!.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(host.textContent).toContain("没发出去：终端里有对话框挡着，先处理它");
+      expect([...host.querySelectorAll("button")].some((b) => b.textContent === "仍然发送")).toBe(false);
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("SessionPane (Layout I SendBox) shows 看终端 and 仍然发送 on screen_unrecognized and resends with sendAnyway", async () => {
+    vi.useFakeTimers();
+    const transport = new FakeTransport({
+      title: "pane screen unrecognized",
+      snapshot: idleSnapshot,
+      fake: { sendOutcome: "screen_unrecognized", sendDelayMs: 50 },
+    });
+    const sendSpy = vi.spyOn(transport, "send");
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TransportProvider transport={transport}>
+              <LiveRegionProvider>
+                <TerminalOverlay>
+                  <PaneHarness />
+                </TerminalOverlay>
+              </LiveRegionProvider>
+            </TransportProvider>
+          </TooltipProvider>,
+        );
+      });
+
+      await act(async () => {
+        typeText("分栏仍然发送测试");
+      });
+      const sendBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.getAttribute("aria-label")?.startsWith("发给「"),
+      );
+      await act(async () => {
+        sendBtn!.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      expect(host.querySelector("textarea")?.value).toBe("分栏仍然发送测试");
+      expect(host.textContent).toContain("没发出去：认不出终端现在的画面，可能有菜单或对话框开着");
+      expect([...host.querySelectorAll("button")].some((b) => b.textContent === "看终端")).toBe(true);
+      const anywayBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "仍然发送");
+      expect(anywayBtn).toBeTruthy();
+
+      await act(async () => {
+        anywayBtn!.click();
+      });
+      expect(sendSpy).toHaveBeenCalledTimes(2);
+      expect(sendSpy.mock.calls[1]?.[1]).toBe("分栏仍然发送测试");
+      expect(sendSpy.mock.calls[1]?.[5]).toEqual({ sendAnyway: true });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(host.textContent).not.toContain("认不出终端现在的画面");
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("SessionView does not loop 仍然发送 if sendAnyway returns screen_unrecognized again and keeps attachments on resend", async () => {
+    vi.useFakeTimers();
+    const transport = new FakeTransport({
+      title: "screen unrecognized repeat + attachment",
+      snapshot: idleSnapshot,
+      fake: { sendOutcome: "screen_unrecognized", sendAnywayOutcome: "screen_unrecognized", sendDelayMs: 50 },
+    });
+    const sendSpy = vi.spyOn(transport, "send");
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TransportProvider transport={transport}>
+              <LiveRegionProvider>
+                <TerminalOverlay>
+                  <SessionView sessionId="claude:l-login" />
+                </TerminalOverlay>
+              </LiveRegionProvider>
+            </TransportProvider>
+          </TooltipProvider>,
+        );
+      });
+
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(input).toBeTruthy();
+      const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+      Object.defineProperty(input!, "files", { value: [file], configurable: true });
+      await act(async () => {
+        input!.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      // Wait for FakeTransport.upload (300ms).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350);
+      });
+
+      await act(async () => {
+        typeText("带附件重发");
+      });
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('button[aria-label="发送消息"]')!.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      expect(host.querySelector("textarea")?.value).toBe("带附件重发");
+      expect(host.textContent).toContain("notes.txt");
+      const anywayBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "仍然发送");
+      expect(anywayBtn).toBeTruthy();
+
+      await act(async () => {
+        anywayBtn!.click();
+      });
+      expect(sendSpy).toHaveBeenCalledTimes(2);
+      expect(sendSpy.mock.calls[1]?.[1]).toBe("带附件重发");
+      expect(sendSpy.mock.calls[1]?.[4]?.[0]?.name).toBe("notes.txt");
+      expect(sendSpy.mock.calls[1]?.[5]).toEqual({ sendAnyway: true });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      // Refused again on sendAnyway: message is shown, draft restored, no second 仍然发送 button.
+      expect(host.textContent).toContain("没发出去：认不出终端现在的画面，可能有菜单或对话框开着");
+      expect([...host.querySelectorAll("button")].some((b) => b.textContent === "仍然发送")).toBe(false);
     } finally {
       transport.dispose();
       vi.useRealTimers();

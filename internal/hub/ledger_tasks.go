@@ -50,12 +50,13 @@ func (h *Hub) writeTaskLocked(t *pb.Task, text, event string, objects ...proto.M
 func (h *Hub) createTaskLocked(s *pb.SessionSummary, goal string) error {
 	leader := sessionKey(s.Ref)
 	if h.findTaskLocked(leader) != nil {
-		return nil
+		return h.publishWithLocked([]proto.Message{s}, nil, nil)
 	}
 	now := h.now().UnixMilli()
 	t := &pb.Task{
 		Id: ledgerID(), ProjectId: s.ProjectId, LeaderSessionId: leader, Goal: clipTo(strings.TrimSpace(goal), 4000), Dir: s.Cwd,
 		State: pb.TaskState_TASK_STATE_PLANNING, CreatedAtMs: now, UpdatedAtMs: now, Acceptance: &pb.TaskAcceptance{},
+		Branch: s.GetWorktree().GetBranch(),
 	}
 	return h.writeTaskLocked(t, "新任务："+t.Goal, "created", s)
 }
@@ -93,11 +94,19 @@ func (h *Hub) taskAfterReportLocked(s *pb.SessionSummary) {
 	if old == nil {
 		return
 	}
-	if old.ProjectId == "" && s.ProjectId != "" {
+	projectKnown := old.ProjectId == "" && s.ProjectId != ""
+	branch := s.GetWorktree().GetBranch()
+	if projectKnown || (branch != "" && old.Branch != branch) {
 		t := proto.CloneOf(old)
-		t.ProjectId = s.ProjectId
-		if err := h.writeTaskLocked(t, "新任务："+t.Goal, "created"); err != nil {
-			h.log.Error("assigning task project failed", "err", err)
+		text := ""
+		if projectKnown {
+			t.ProjectId = s.ProjectId
+			text = "新任务：" + t.Goal
+		}
+		t.Branch = orElse(branch, t.Branch)
+		t.UpdatedAtMs = h.now().UnixMilli()
+		if err := h.writeTaskLocked(t, text, "created"); err != nil {
+			h.log.Error("updating task project or branch failed", "err", err)
 			return
 		}
 		old = t

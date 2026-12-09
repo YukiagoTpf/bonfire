@@ -106,11 +106,16 @@ func (h *Hub) findMemberLocked(caller, name string) (*session, error) {
 	if name == "" {
 		return nil, invalidf("which session?")
 	}
-	team := h.descendantsLocked(caller)
+	var team []*session
+	for _, s := range h.sessions {
+		if h.descendantLocked(caller, s) || h.keeperSeesUserLeaderLocked(caller, s.sum) {
+			team = append(team, s)
+		}
+	}
 	match := func(f func(s *pb.SessionSummary) bool) []*session {
 		var out []*session
-		for _, k := range team {
-			if s := h.sessions[k]; f(s.sum) {
+		for _, s := range team {
+			if f(s.sum) {
 				out = append(out, s)
 			}
 		}
@@ -225,19 +230,9 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 	ref := &pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: got.Ref.SessionId}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	skey := sessionKey(ref)
-	s := h.sessions[skey]
-	if s == nil {
-		// Not reported yet: start from what the machine said.
-		s = h.sessionLocked(ref)
-		s.sum = proto.Clone(got).(*pb.SessionSummary)
-		s.sum.Ref = ref
-		// Reports that do not have it yet leave it be for a while.
-		s.teamStarted = h.now()
-	}
+	s := h.startedSessionLocked(m, got)
 	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
-	s.sum.Cwd = orElse(s.sum.Cwd, m.Cwd)
-	s.sum.ProjectId = h.deepestLocked(ref.MachineId, ref.EnvId, s.sum.Cwd)
+	s.sum.ProjectId = h.deepestLocked(ref.MachineId, ref.EnvId, projectDirForSession(s.sum))
 	if m.Role == fireKeeperRole {
 		s.sum.ProjectId = ""
 	}
@@ -252,6 +247,26 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 	return s, nil
 }
 
+func (h *Hub) startedSessionLocked(m *pb.StartSession, got *pb.SessionSummary) *session {
+	ref := &pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: got.Ref.SessionId}
+	s := h.sessions[sessionKey(ref)]
+	if s == nil {
+		// Not reported yet: start from what the machine said.
+		s = h.sessionLocked(ref)
+		s.sum = proto.CloneOf(got)
+		s.sum.Ref = ref
+		// Reports that do not have it yet leave it be for a while.
+		s.teamStarted = h.now()
+	}
+	s.sum.Cwd = orElse(s.sum.Cwd, m.Cwd)
+	reported := s.sum.Worktree
+	if reported == nil {
+		reported = got.Worktree
+	}
+	applyWorktreeReport(s.sum, reported)
+	return s
+}
+
 // resumedPlaceLocked gives a StartSession from an app that resumes a team
 // member (resume_agent_session_id) the member's place, from what the hub
 // holds for that session on the same machine and filesystem. The app may not set
@@ -264,18 +279,18 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 // one its leader runs in now, none when the leader does not run (the
 // daemon then opens it in a tab of its own). The parent the hub records
 // stays as it is.
-func (h *Hub) resumedPlaceLocked(m *pb.StartSession) {
+func (h *Hub) resumedPlaceLocked(m *pb.StartSession) *session {
 	id := m.GetResumeAgentSessionId()
 	if !validID(id) {
-		return
+		return nil
 	}
 	// The member may still be recorded on the herdr environment the start
 	// was routed away from: it is the same filesystem.
 	s := h.sessionOnFilesLocked(m.MachineId, m.EnvId, id)
-	if s == nil || s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || s.sum.Role == fireKeeperRole {
-		return
+	if s != nil && s.sum.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Role != fireKeeperRole {
+		h.sessionStartPlaceLocked(m, s.sum)
 	}
-	h.sessionStartPlaceLocked(m, s.sum)
+	return s
 }
 
 func (h *Hub) sessionStartPlaceLocked(m *pb.StartSession, s *pb.SessionSummary) {
@@ -311,10 +326,7 @@ func (h *Hub) teamSpawn(caller string, op *pb.TeamSpawn) (*pb.TeamReply, error) 
 		h.mu.Unlock()
 		return nil, err
 	}
-	title := clipTitle(op.Title, teamTitleMax)
-	if title == "" {
-		title = clipTitle(strings.SplitN(strings.TrimSpace(op.Prompt), "\n", 2)[0], teamTitleMax)
-	}
+	title := teamTaskTitle(op.Title, op.Prompt)
 	m := &pb.StartSession{
 		MachineId: mid, EnvId: env, Cwd: orElse(op.Cwd, c.sum.Cwd), Launcher: orElse(op.Launcher, c.sum.Launcher),
 		Prompt: op.Prompt, Workspace: c.sum.WorkspaceName,
@@ -361,7 +373,10 @@ func (h *Hub) teamSend(caller string, op *pb.TeamSend) (*pb.TeamReply, error) {
 	s, err := h.findMemberLocked(caller, op.Session)
 	var ref *pb.SessionRef
 	if err == nil {
-		ref = cloneRef(s.sum.Ref)
+		err = h.teamControlLocked(caller, s)
+		if err == nil {
+			ref = cloneRef(s.sum.Ref)
+		}
 	}
 	h.mu.Unlock()
 	if err != nil {
@@ -391,9 +406,12 @@ func (h *Hub) replyAbout(ref *pb.SessionRef, format string) (*pb.TeamReply, erro
 func (h *Hub) membersLocked(caller string, names []string) ([]*session, error) {
 	var out []*session
 	if len(names) == 0 {
-		for _, k := range h.childrenLocked(caller) {
-			out = append(out, h.sessions[k])
+		for _, s := range h.sessions {
+			if sessionKey(s.sum.Parent) == caller || h.keeperSeesUserLeaderLocked(caller, s.sum) {
+				out = append(out, s)
+			}
 		}
+		slices.SortFunc(out, func(a, b *session) int { return cmp.Compare(sessionKey(a.sum.Ref), sessionKey(b.sum.Ref)) })
 		return out, nil
 	}
 	for _, n := range names {
@@ -406,6 +424,12 @@ func (h *Hub) membersLocked(caller string, names []string) ([]*session, error) {
 	return out, nil
 }
 
+func (h *Hub) keeperSeesUserLeaderLocked(caller string, leader *pb.SessionSummary) bool {
+	k := h.sessions[caller]
+	return leader.UserDriven && k != nil && k.sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER &&
+		leader.ProjectId != "" && k.sum.ProjectId == leader.ProjectId && h.sameFilesLocked(k.sum.Ref, leader.Ref)
+}
+
 func (h *Hub) teamStatus(caller string, op *pb.TeamStatus) (*pb.TeamReply, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -415,7 +439,11 @@ func (h *Hub) teamStatus(caller string, op *pb.TeamStatus) (*pb.TeamReply, error
 	}
 	r := &pb.TeamReply{}
 	for _, s := range ss {
-		r.Members = append(r.Members, h.memberLocked(s))
+		m := h.memberLocked(s)
+		if s.sum.UserDriven {
+			m.Title += " (driven by the user)"
+		}
+		r.Members = append(r.Members, m)
 	}
 	if len(ss) == 0 {
 		r.Message = "no team members yet"

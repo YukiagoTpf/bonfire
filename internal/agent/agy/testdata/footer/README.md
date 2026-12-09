@@ -1,6 +1,6 @@
 # agy status-line fixtures
 
-Sanitized visible screens from Antigravity CLI 1.5.26 (`herdr pane read --source visible --format ansi --raw`). Every file is that version.
+The table lists 24 sanitized visible screens from Antigravity CLI 1.5.26 (`herdr pane read --source visible --format ansi --raw`). The directory also includes `real-idle-branch-2row.ansi`, the original bug reproduction with a branch-first status line and `auto` mode.
 
 The banner cwd is `/home/me/project`, `/home/me/project-wt`, or `/home/me/plain`. ANSI colour codes are unchanged. A shorter path may shift a column. Rule lines are the original bytes.
 
@@ -13,7 +13,7 @@ The profile used four status lines:
 | one-line | One plain line, `status ok`. |
 | stock | No `statusLine` setting. One row: a hint on the left, the model on the right. |
 
-None of these screens show a permission mode of `auto`, `plan`, or `accept-edits`. A busy custom row shows `working` or `tool_use` in the mode cell. `custom-repo-working` was saved while the body said `Generating...`; that frame's mode cell is empty.
+The screens in the table have no permission mode of `auto`, `plan`, or `accept-edits`. A busy custom row shows `working` or `tool_use` in the mode cell. `custom-repo-working` was saved while the body said `Generating...`. That frame's mode cell is empty.
 
 `?` on an empty box opened the keyboard-shortcut overlay and covered the status line. `/` opened the command picker. `/model` opened the model overlay.
 

@@ -10,19 +10,14 @@ import (
 
 const footerFixtureDir = "testdata/footer"
 
-// footerCase is what the visible screen shows. Expectations are not taken
-// from ParseScreen. A git-first status line, a line with no icons, a
-// one-line script, and a stock line whose hint is blank are rejected
-// before dialogs are read. A folder-icon line can pass that gate and
-// still miss an empty composer drawn in colour 38;5;12, which is accepted
-// only on the stock status line. Many rows fail until the parser accepts
-// those footers.
+// footerCase records the expected state from the visible screen.
 type footerCase struct {
 	name       string
 	kind       string // "", "form", or "approval"
 	input      bool
 	checkDraft bool
 	draft      string
+	mode       string
 	text       string // question text, or the command on an approval card
 }
 
@@ -46,6 +41,7 @@ func TestFooterFixtures(t *testing.T) {
 		{name: "one-line-repo-idle", input: true, checkDraft: true},
 		{name: "one-line-repo-question", kind: "form", text: "Pick a color"},
 		{name: "one-line-repo-permission", kind: "approval", text: "printf hello"},
+		{name: "real-idle-branch-2row", input: true, checkDraft: true, mode: "auto"},
 		{name: "stock-repo-idle", input: true, checkDraft: true},
 		{name: "stock-repo-draft", input: true, checkDraft: true, draft: "draft line"},
 		{name: "stock-repo-working", input: true, checkDraft: true},
@@ -62,10 +58,8 @@ func TestFooterFixtures(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := ParseScreen(string(raw))
-			// None of these status lines show auto, plan, or accept-edits.
-			// working and tool_use are agent states, not permission modes.
-			if s.PermissionMode != "" {
-				t.Errorf("PermissionMode = %q, want empty", s.PermissionMode)
+			if s.PermissionMode != tt.mode {
+				t.Errorf("PermissionMode = %q, want %q", s.PermissionMode, tt.mode)
 			}
 			switch tt.kind {
 			case "":

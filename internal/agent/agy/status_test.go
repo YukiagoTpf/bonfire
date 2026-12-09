@@ -60,6 +60,17 @@ func TestExistingScreenFixtures(t *testing.T) {
 		{"ask/four-q2.ansi", result{dialog: "Question 2/4"}},
 		{"ask/four-q3.ansi", result{dialog: "Question 3/4"}},
 		{"ask/four-q4.ansi", result{dialog: "Question 4/4"}},
+		{"footer/custom-repo-idle.ansi footer/custom-repo-working.ansi footer/custom-repo-wt-idle.ansi" +
+			" footer/custom-plain-idle.ansi footer/custom-plain-repo-idle.ansi footer/one-line-repo-idle.ansi" +
+			" footer/stock-repo-idle.ansi footer/stock-repo-working.ansi", result{input: true, empty: true}},
+		{"footer/real-idle-branch-2row.ansi", result{input: true, empty: true, mode: "auto"}},
+		{"footer/custom-repo-draft.ansi footer/stock-repo-draft.ansi", result{input: true, draft: "draft line"}},
+		{"footer/custom-repo-draft-wrap.ansi footer/custom-repo-model.ansi footer/custom-repo-question-mark.ansi" +
+			" footer/custom-repo-slash.ansi footer/stock-repo-slash.ansi", result{}},
+		{"footer/custom-repo-question.ansi footer/custom-plain-question.ansi footer/one-line-repo-question.ansi" +
+			" footer/stock-repo-question.ansi", result{dialog: "Question 1/2"}},
+		{"footer/custom-repo-permission.ansi footer/custom-plain-permission.ansi footer/custom-plain-repo-permission.ansi" +
+			" footer/one-line-repo-permission.ansi footer/stock-repo-permission.ansi", result{dialog: "Command"}},
 	} {
 		for _, path := range strings.Fields(tc.paths) {
 			covered = append(covered, filepath.FromSlash("testdata/"+path))
@@ -81,7 +92,7 @@ func TestExistingScreenFixtures(t *testing.T) {
 		}
 	}
 	var fixtures []string
-	for _, pattern := range []string{"testdata/*.ansi", "testdata/screens/*.ansi.txt", "testdata/ask/*.ansi"} {
+	for _, pattern := range []string{"testdata/*.ansi", "testdata/screens/*.ansi.txt", "testdata/ask/*.ansi", "testdata/footer/*.ansi"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil {
 			t.Fatal(err)

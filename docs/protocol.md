@@ -139,6 +139,8 @@ message Error {
 | `add_project` | 客户端和 daemon 握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。支持的环境在 `EnvInfo.caps` 中列出 `folders`（第 5.9 节） |
 | `remove_project` | 客户端握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。没有这一项时客户端不显示「移除项目」（第 5.9 节） |
 | `folders` | herdr 和运行时环境，含在线 WSL | 此环境接受 `BrowseFolders`、`CheckFolder`。插件环境省略此项 |
+| `user_leaders` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`） | 用户开的 Leader 和客户端开会话时的 worktree：`StartSession.role = LEADER`、`StartSession.worktree`、`SessionSummary.user_driven`、`.worktree`，接 `ResolveWorktree`（第 5.12 节）。没有这一项时客户端不显示「Leader」和「新开 worktree」 |
+| `worktrees` | 运行时环境（`EnvInfo.caps`） | 此环境接受 `StartSession.worktree` 和 `RemoveWorktree`（第 5.12 节）。没有这一项时客户端不显示「新开 worktree」，hub 也不转 |
 | `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
 | `fire_keeper_swap` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`）、daemon（运行时的 `EnvInfo.caps`） | 更换 Fire Keeper 的启动配置和查看进度（第 5.9 节） |
 | `headless_move` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`）、daemon（运行时的 `EnvInfo.caps`） | 把终端会话切到无头运行时：`MoveToHeadless` 和 `SessionSummary.headless_move`（第 5.11 节） |
@@ -900,6 +902,59 @@ hub 在会话报告、环境更新（同一台电脑的所有环境）和 daemon
 - 进度：`WAITING` 等这一轮结束；`HANDOFF` 写交接；`ENDING` 结束旧的；`STARTING` 启动新的；`SUCCEEDED` 完成；`FAILED` 没切成和原因；`UNKNOWN` 结果不明。
 - 老客户端不认 `headless_move`，看到的是旧会话结束、新会话出现。
 
+### 5.12 用户开的 Leader 和 worktree
+
+2026-12-09 加，hub 能力 `user_leaders`，运行时环境能力 `worktrees`。用户在开始页（`layout.md` 第 12.11 节）直接在项目上开 Leader，自己指挥；客户端开会话（Leader 或普通会话）时可以让 daemon 先建一个 git worktree。
+
+**开 Leader**：`StartSession{role: LEADER, task_title, worktree, prompt, …}`。
+
+- 只有 owner，且双方报了 `user_leaders`。不满足时 hub 照旧清掉 `role`；客户端只在 `Welcome` 有这一项时显示「Leader」。别的角色照旧清掉。
+- `task_title` 可空，hub 用首条消息第一行，截到 12 个字。
+- 上级：这个项目在同一台电脑、同一文件系统上在跑的 Keeper（第 5.9 节）；没有就没有上级，以后开的 Keeper 也不接管它。
+- 项目按 cwd 归（`ledger.md` 第 2.3 节）。worktree 在仓库里，归到同一个项目。hub 用项目名作工作区名。
+- hub 给它建任务（`Task.branch` 是 worktree 的分支），记一条流水；摘要 `user_driven = true`。
+- 首条消息是用户的话，照常显示，不算队伍的话（不静音）。
+- 和别的 Leader 一样能 `bonfire team spawn` 开 Worker。
+
+**谁指挥**（`user_driven`）：
+
+| 事 | Keeper 开的 Leader | 用户开的 Leader |
+| --- | --- | --- |
+| 它的 `bonfire team escalate` | 给 Keeper | 直接给用户 |
+| Worker 的卡，Leader 超时没答 | 再给 Keeper | 直接给用户 |
+| 卡住的第一步（第 5.10 节） | 告诉 Keeper | 直接算用户的 |
+| Keeper 的 `team status` | 列出 | 列出，标明用户在指挥 |
+| Keeper 的 `team wait` | 它的卡片、轮次结束会叫醒 Keeper | 不叫醒 |
+| Keeper 对它 `send`、`answer`、`stop` | 可以 | 回 `forbidden` |
+
+Leader 自己的卡片本来就直接给用户，不变。
+
+**建 worktree**：`StartSession.worktree{branch, base}`，带不带 `role` 都行。
+
+- 只转给 `EnvInfo.caps` 列了 `worktrees` 的环境；否则 hub 回 `unsupported`，不在主目录里开。
+- daemon 在启动 agent 之前按顺序做，任一步失败就回错误、不留半成品、不在主目录里开：
+  1. cwd 要在 git 仓库里（`git rev-parse --show-toplevel`），否则 `invalid`。
+  2. `.bonfire/worktrees/` 要被忽略：`git check-ignore` 不认时，往 `<git common dir>/info/exclude` 加一行 `/.bonfire/worktrees/`。不改 `.gitignore`。
+  3. 分支名：空就起 `leader-<MMDD>-<4 位十六进制>`（普通会话用 `session-`）；`git check-ref-format --branch` 不过回 `invalid`；同名分支或目录已有时加 `-2`、`-3`。目录名是分支名把 `/` 换成 `-`。
+  4. `base` 空时用当前分支（游离 HEAD 时用它的提交）；`git rev-parse --verify <base>^{commit}` 不过回 `invalid`。
+  5. `git worktree add -b <branch> <repo>/.bonfire/worktrees/<name> <base>`。
+  6. agent 的 cwd 是 worktree 里和原 cwd 一样的相对位置。
+- daemon 在会话报告里带 `worktree{dir, branch, base, repo_root, state: ACTIVE}`，重启后仍记得。hub 照抄进摘要。
+- 所有 git 命令都不弹窗口（Windows 上 `HideWindow`）。
+
+**结束以后**：
+
+- 会话报 `not_running`（Leader 也包括 `bonfire team done` 后结束），worktree 还是 `ACTIVE`：hub 改成 `ASK`。`ASK` 算「需要你」，不推送。会话恢复后回到 `ACTIVE`。
+- 客户端在这个会话上显示一张卡：「worktree 留着还是删掉？」，写分支名和路径，按钮「留着」「删掉」。
+- `ResolveWorktree{session, action, force}` → `WorktreeResult`。只有 owner，且双方报了 `user_leaders`；会话还在跑回 `busy`。
+  - `KEEP`：hub 改成 `KEPT`，回 `done`。之后会话页仍有「删掉 worktree」。
+  - `DELETE`：hub 发 `RemoveWorktree{env_id, dir, branch, base, force}` 给那台电脑（离线回 `env_offline`），应答原样回给客户端。
+- daemon 删之前先数：未提交的文件（`git status --porcelain` 的行数）、`base` 没有的提交（`git rev-list --count <base>..<branch>`）。有一个不为 0 且没带 `force`：什么都不动，回 `done = false` 和这两个数。
+- 客户端照这两个数问一次，比如「有 3 个文件没提交、2 个提交没合进 main，删掉就没了」，用户确认后才带 `force` 再发。不自动带 `force`。
+- 删：`git worktree remove`（`force` 时加 `--force`）；分支已合进 `base` 时 `git branch -d`，`force` 时 `git branch -D`；没合进又没 `force` 时分支留着，`branch_kept = true`。worktree 目录已经不在了算删成。
+- daemon 只删自己建的、记录里有的、在 `.bonfire/worktrees/` 下的 worktree，别的回 `forbidden`。删完报 `REMOVED`。
+- 老客户端不认这些字段：Leader 显示成普通 Leader，worktree 卡不出现。
+
 ## 6. `session/<id>`：轮次和条目
 
 ### 6.1 三种数据
@@ -1519,7 +1574,7 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
 | `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title, worktree}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转，只有一个例外：报了 `user_leaders` 的 owner 可以发 `role = LEADER` 和 `task_title`（第 5.12 节）；`worktree` 见第 5.12 节；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
@@ -2043,7 +2098,8 @@ hub 推「做完了」之前问一下那台电脑（`architecture.md` 第 9.1 �
 
 | 请求 | hub 等多久 |
 | --- | --- |
-| `StartSession` | 30 秒 |
+| `StartSession` | 30 秒；带 `worktree` 时 120 秒（大仓库检出慢，第 5.12 节） |
+| `RemoveWorktree` | 60 秒 |
 | `Rewind` | 90 秒（一次一个键地找那句话，第 6.6 节） |
 | `BrowseFolders`、`CheckFolder` | 15 秒。目标环境须在线并声明 `folders`，daemon 须声明 `add_project`。环境离线回 `env_offline`，缺能力回 `unsupported` |
 | 其它（发消息、按键、设置、各种列表、排队操作、停后台任务……） | 15 秒 |

@@ -78,6 +78,11 @@ const (
 	// it in EnvInfo.caps when it answers StartSession.validate_headless_move
 	// and StartSession.agent.
 	CapHeadlessMove = "headless_move"
+	// Leaders the user starts and drives from an app, and worktrees for
+	// app starts (docs/protocol.md §5.12): StartSession.role LEADER and
+	// .worktree from owners, SessionSummary.user_driven and .worktree,
+	// ResolveWorktree. The hub announces it to owners that announced it.
+	CapUserLeaders = "user_leaders"
 )
 
 // What clients may do in an environment whose host is not herdr: a
@@ -100,6 +105,9 @@ const (
 	// BrowseFolders and CheckFolder (docs/ledger.md §2). Listed by herdr
 	// and runtime environments too, unlike the caps above.
 	EnvCapFolders = "folders"
+	// StartSession.worktree and RemoveWorktree (docs/protocol.md §5.12).
+	// Listed by runtime environments whose daemon makes worktrees.
+	EnvCapWorktrees = "worktrees"
 )
 
 // CapBoard is what a plugin announces in DaemonHello.capabilities when it

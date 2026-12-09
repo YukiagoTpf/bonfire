@@ -494,8 +494,11 @@ type Task struct {
 	CreatedAtMs     int64           `protobuf:"varint,8,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
 	UpdatedAtMs     int64           `protobuf:"varint,9,opt,name=updated_at_ms,json=updatedAtMs,proto3" json:"updated_at_ms,omitempty"`
 	Rev             uint64          `protobuf:"varint,10,opt,name=rev,proto3" json:"rev,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The leader's worktree branch when it started in one (docs/ledger.md
+	// §3); empty: the main checkout.
+	Branch        string `protobuf:"bytes,11,opt,name=branch,proto3" json:"branch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Task) Reset() {
@@ -596,6 +599,13 @@ func (x *Task) GetRev() uint64 {
 		return x.Rev
 	}
 	return 0
+}
+
+func (x *Task) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
 }
 
 type TaskAcceptance struct {
@@ -3023,7 +3033,7 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x10\n" +
-	"\x03dir\x18\x03 \x01(\tR\x03dir\"\xca\x02\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\"\xe2\x02\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -3038,7 +3048,8 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\rcreated_at_ms\x18\b \x01(\x03R\vcreatedAtMs\x12\"\n" +
 	"\rupdated_at_ms\x18\t \x01(\x03R\vupdatedAtMs\x12\x10\n" +
 	"\x03rev\x18\n" +
-	" \x01(\x04R\x03rev\"\x93\x01\n" +
+	" \x01(\x04R\x03rev\x12\x16\n" +
+	"\x06branch\x18\v \x01(\tR\x06branch\"\x93\x01\n" +
 	"\x0eTaskAcceptance\x125\n" +
 	"\bcriteria\x18\x01 \x03(\v2\x19.bonfire.v1.TaskCriterionR\bcriteria\x12\x14\n" +
 	"\x05tools\x18\x02 \x03(\tR\x05tools\x124\n" +

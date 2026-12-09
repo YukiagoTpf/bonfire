@@ -7697,9 +7697,12 @@ type SendRefusal struct {
 	// REFUSAL_INPUT_DRAFT: the text in the input box.
 	Draft string `protobuf:"bytes,3,opt,name=draft,proto3" json:"draft,omitempty"`
 	// Set only when the draft is a single line that can be cleared safely.
-	Clearable     string `protobuf:"bytes,4,opt,name=clearable,proto3" json:"clearable,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Clearable string `protobuf:"bytes,4,opt,name=clearable,proto3" json:"clearable,omitempty"`
+	// REFUSAL_DIALOG_OPEN with delivery NONE: no dialog or input box was
+	// recognized. The user may choose to resend with SendMessage.send_anyway.
+	ScreenUnrecognized bool `protobuf:"varint,5,opt,name=screen_unrecognized,json=screenUnrecognized,proto3" json:"screen_unrecognized,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *SendRefusal) Reset() {
@@ -7758,6 +7761,13 @@ func (x *SendRefusal) GetClearable() string {
 		return x.Clearable
 	}
 	return ""
+}
+
+func (x *SendRefusal) GetScreenUnrecognized() bool {
+	if x != nil {
+		return x.ScreenUnrecognized
+	}
+	return false
 }
 
 type AlreadyResolved struct {
@@ -8780,12 +8790,13 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x04form\x18\x06 \x01(\v2\x18.bonfire.v1.FormDecisionH\x00R\x04form\x12\x16\n" +
 	"\x06cancel\x18\a \x01(\bR\x06cancelB\n" +
 	"\n" +
-	"\bdecision\"\xa2\x01\n" +
+	"\bdecision\"\xd3\x01\n" +
 	"\vSendRefusal\x12-\n" +
 	"\arefusal\x18\x01 \x01(\x0e2\x13.bonfire.v1.RefusalR\arefusal\x120\n" +
 	"\bdelivery\x18\x02 \x01(\x0e2\x14.bonfire.v1.DeliveryR\bdelivery\x12\x14\n" +
 	"\x05draft\x18\x03 \x01(\tR\x05draft\x12\x1c\n" +
-	"\tclearable\x18\x04 \x01(\tR\tclearable\"\x82\x01\n" +
+	"\tclearable\x18\x04 \x01(\tR\tclearable\x12/\n" +
+	"\x13screen_unrecognized\x18\x05 \x01(\bR\x12screenUnrecognized\"\x82\x01\n" +
 	"\x0fAlreadyResolved\x127\n" +
 	"\vresolved_by\x18\x01 \x01(\v2\x16.bonfire.v1.ResolvedByR\n" +
 	"resolvedBy\x126\n" +

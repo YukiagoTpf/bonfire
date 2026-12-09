@@ -1407,7 +1407,7 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 
 ### 8.1 发消息
 
-请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery, retry_of}`。
+请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery, retry_of, send_anyway}`。
 
 - `delivery`（无界面运行时用）：指定干活时的投递方式——`now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话，需 `AgentCaps.steer`）、`after_turn`（进 daemon 本地队列，等本轮结束后开新轮）。忙时留空（含老客户端）对所有 agent 统一默认按 `after_turn` 处理；空闲时留空或 `now_if_idle` 立即开新轮。
 
@@ -1419,7 +1419,7 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
   - 已经送达的重发，直接回成功。
   - 被拒的（什么都没打）忘掉，可以再发。
   - `unknown`（打字途中出错，或按回车后没有确认送达）两边都记着。hub 重启后忘了，客户端重发同一个 `client_msg_id`，daemon 照样回原来的错，不再打一遍。
-- 同一个会话的消息，hub 按到达顺序一条条交给 daemon。
+- 同一个会话的消息，hub 按到达顺序原样交给 daemon。
 - 客户端先把消息显示出来，标成「发送中」，等应答。
 
 应答：成功是 `SendResult{delivery: yes}`；没成功回错误 `refused`，`detail` 里的 `SendRefusal` 带 `delivery`、`refusal`。`delivery` 的值：
@@ -1438,7 +1438,7 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 
 | 值 | 什么时候 | 附带 |
 | --- | --- | --- |
-| `dialog_open` | 有对话框占着键盘 | |
+| `dialog_open` | 有对话框或待回答的卡片，或终端画面里既没识别到对话框，也没识别到输入框 | 只有无法识别画面且没有已知交互挡住时，带 `screen_unrecognized: true`，`delivery` 为 `none` |
 | `input_draft` | 输入框里有电脑上没发出去的字 | `draft`（草稿内容）；`clearable`：草稿只有一行、可以安全清掉时才有 |
 | `pane_changed` | 窗格里换了程序，或者换了会话 | |
 | `session_offline` | agent 不在运行 | 客户端可以提示「恢复会话再发」 |
@@ -1465,6 +1465,8 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 4. 结果照上面按 `client_msg_id` 记 10 分钟。
 5. 对话记录里出现这条用户消息时，daemon 给那个条目填上 `Item.client_msg_id`（原来那条的；重发成功的也填原来那条），App 用它把自己先画的气泡换成对话记录里的，不重复显示。认不出的（电脑上打的、过了 10 分钟）不填，App 按文字对。
 
+在无法识别的画面上「仍然发送」时，只用对话记录或 agent 从空闲转为工作中确认送达。超时回 `not_confirmed`、`delivery: unknown` 和 `in_flight`。核对期间不补回车。
+
 App 收到 `not_submitted`、`not_confirmed` 时，在气泡下写「可能没发出去」，给「重发」和「看终端」。只有 `unknown` 没有原因的（老 daemon、打到一半出错）只给「看终端」。
 
 重发：新的 `client_msg_id`，`retry_of` 填原来那条的。daemon 先看，不会打第二遍已经到了的消息：
@@ -1474,16 +1476,24 @@ App 收到 `not_submitted`、`not_confirmed` 时，在气泡下写「可能没�
 | 对话记录里已经有（原来那条打字之后），或者 agent 已经在工作、输入框空 | 什么都不按，回 `yes` |
 | 输入框里还是这段字 | 只按回车，再照上面核对 |
 | 输入框空、agent 空闲、对话记录里没有 | 重新打一遍，再核对 |
-| 有对话框、输入框不见了 | 什么都不按，回 `dialog_open` |
+| 识别到对话框 | 什么都不按，回 `dialog_open` |
+| 画面无法识别 | 回 `dialog_open`，符合条件时带 `screen_unrecognized`。用户确认仍然发送后，对话记录能查全、agent 空闲且没有送达证据才重打 |
 | 输入框里是别的字 | 照常回 `input_draft` |
 
 - `retry_of` 那条 daemon 已经忘了（重启过、超过 10 分钟）：按对话记录里最近 10 分钟的用户消息去重，其余照上表。
 - 对话记录读不全、又没有其他送达证据时，回 `not_confirmed`。只剩折叠粘贴或图片编号时，必须能和原请求留下的草稿对上才按回车。
 - 老 daemon 不认 `retry_of`，但老 daemon 也不回 `not_submitted`、`not_confirmed`，App 不会给它「重发」。
-- 无界面运行时（第 6 节）在运行时接管请求后回 `yes`。立即发送按适配器的应答或 holder 接管输入确认，`after_turn` 在本地队列落盘后确认。依赖 holder 接管输入的适配器遇到不支持 `input_result` 的旧 holder 时，只能确认写入了连接。
+- 无界面运行时（第 6 节）忽略 `send_anyway`，在运行时接管请求后回 `yes`。立即发送按适配器的应答或 holder 接管输入确认，`after_turn` 在本地队列落盘后确认。依赖 holder 接管输入的适配器遇到不支持 `input_result` 的旧 holder 时，只能确认写入了连接。
 - 队伍里的转达（`bonfire team send`、求助的回答、Keeper 的第一条消息、转交卡）走同一条发送，同样核对。Keeper 的第一条消息没送达只记日志。
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
+
+`send_anyway` 用于终端会话的 `SendMessage`。收到 `screen_unrecognized: true` 后，App 提供「仍然发送」和「看终端」。用户选「仍然发送」时，沿用这次被拒请求的 `client_msg_id` 和原有的 `retry_of`，加上 `send_anyway: true` 再发。
+
+- daemon 重读屏幕。若已识别到输入框，按普通发送流程处理草稿。若画面仍无法识别，且没有已知交互挡住，就按空输入框发送，不清草稿。
+- 识别到对话框、herdr 报 `agent_blocked` 或 daemon 已知该会话有待回答的卡片时，仍回普通 `dialog_open`。
+- daemon 在本机日志里记 agent、窗格和画面末尾最多 8 个非空行，每行最多 160 个字符。同一窗格的相同拒绝画面一分钟内只记一次。实际按未知画面发送时另记一条 `sending anyway`。
+- 老 daemon 忽略 `send_anyway`。画面仍无法识别时，它再次拒绝且不带 `screen_unrecognized`。App 只显示普通拒绝信息，不再提供「仍然发送」，也不自动重试。
 
 Claude 把 Bonfire 刚发的消息退回终端输入框时，daemon 能识别它。下次发送前，daemon 逐步清掉这段草稿，确认输入框已空才发。原消息仍在 Claude 的对话记录里。电脑上输入或改过、匹配不上的草稿仍按 `input_draft` 和 `clear_draft` 处理。无界面运行时没有终端输入框，也没有 `input_draft` 拒绝。
 

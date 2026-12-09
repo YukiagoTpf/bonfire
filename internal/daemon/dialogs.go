@@ -172,6 +172,16 @@ func (d *ScreenDialogs) current(sid string) (*screenIx, bool) {
 	return cur, cur != nil && cur.answering
 }
 
+// Include forms still waiting for a transcript call or a card, and look
+// under publish so a hook replacing a screen card cannot leave a gap.
+func (d *ScreenDialogs) pendingForSession(sid string) bool {
+	fw := d.session(sid)
+	fw.publish.Lock()
+	defer fw.publish.Unlock()
+	cur, _ := d.current(sid)
+	return cur != nil || !fw.since.IsZero() || fw.waiting != "" || d.ix.pendingForSession(sid)
+}
+
 // scanSession reports whether this session's card should remain open.
 func (d *ScreenDialogs) scanSession(ctx context.Context, c dialogCandidate) bool {
 	fw := d.session(c.id)

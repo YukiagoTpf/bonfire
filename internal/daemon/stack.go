@@ -103,6 +103,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.ix.knownLaunch = s.actions.knownLaunch
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
 	s.asks = NewAskCards(s.env, s.actions, log)
+	s.actions.pendingCard = s.pendingCardForSession
 	s.live = NewLiveTails(s.env, log)
 	s.usage = NewUsage(s.env, s.live, adapters, log)
 	s.tunnels = NewTunnels(cfg.Policy.DisablePortForward, log)
@@ -247,6 +248,10 @@ func (s *stack) OwnsInteraction(id string) bool {
 		return true
 	}
 	return false
+}
+
+func (s *stack) pendingCardForSession(sid string) bool {
+	return s.dialogs.pendingForSession(sid) || s.asks.pendingForSession(sid)
 }
 
 // Attach starts reporting to the hub (or the parent daemon), from the

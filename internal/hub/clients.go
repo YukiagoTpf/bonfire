@@ -60,6 +60,7 @@ type clientConn struct {
 	ledger            atomic.Bool
 	addProject        atomic.Bool
 	removeProject     atomic.Bool
+	userLeaders       atomic.Bool
 	fireKeeperSwap    atomic.Bool
 	headlessMove      atomic.Bool
 	spaces            atomic.Bool
@@ -260,6 +261,15 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		return okReply(h.removeProjectLocked(b.RemoveProject.GetProjectId()))
+	case *pb.Envelope_ResolveWorktree:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, forbiddenf("only an owner may resolve a worktree")
+		}
+		if !c.userLeaders.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "user_leaders capability is required")
+		}
+		result, err := h.resolveWorktree(b.ResolveWorktree)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_WorktreeResult{WorktreeResult: result}}, err)
 	case *pb.Envelope_LedgerPage, *pb.Envelope_LedgerNotes, *pb.Envelope_AddLedgerEntry, *pb.Envelope_SaveLedgerNote,
 		*pb.Envelope_RenameProject, *pb.Envelope_MergeProjects, *pb.Envelope_ConfirmHandoff:
 		return c.ledgerRequest(req)
@@ -287,53 +297,7 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not start sessions")
 		}
-		m := b.StartSession
-		if m.GetValidateFireKeeperSwap() {
-			return nil, forbiddenf("only the hub may validate a Fire Keeper swap")
-		}
-		if m.GetValidateHeadlessMove() {
-			return nil, forbiddenf("only the hub may validate a headless move")
-		}
-		m.Agent = ""
-		if m.GetRole() == fireKeeperRole {
-			if !c.supportsLedger() {
-				return nil, ledgerUnsupported()
-			}
-			s, err := h.startFireKeeper(m)
-			return wrap(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: s}}, err)
-		}
-		// Team roles come from the hub's own team requests only
-		// (docs/architecture.md §5.8), never from a device.
-		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
-		h.mu.Lock()
-		// What a client starts runs headless, in the runtime environment
-		// sharing the filesystem of the environment it named.
-		if err := h.routeStartLocked(m); err != nil {
-			h.mu.Unlock()
-			return nil, err
-		}
-		// A session that still runs in a terminal the user opened stays
-		// there: a second agent would write over the same conversation.
-		if s := h.runningElsewhereLocked(m); s != nil {
-			h.mu.Unlock()
-			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: proto.CloneOf(s)}}, nil
-		}
-		if h.resumingMovingSessionLocked(m) {
-			h.mu.Unlock()
-			return nil, protocol.Errorf("conflict", "the session is moving to headless")
-		}
-		// A team member resumed keeps its place, from the hub's word.
-		if h.resumesFireKeeperLocked(m) {
-			h.mu.Unlock()
-			return nil, invalidf("start a new Fire Keeper instead of resuming the old session")
-		}
-		h.resumedPlaceLocked(m)
-		h.mu.Unlock()
-		reply, err := h.forward(m.MachineId, m.EnvId, req, startTimeout)
-		if s := reply.GetSessionSummary(); s != nil && s.Ref != nil {
-			s.Ref.MachineId = m.MachineId
-		}
-		return reply, err
+		return c.startSession(b.StartSession)
 	case *pb.Envelope_SendKeys:
 		return h.forwardSession(b.SendKeys.GetSession(), req)
 	case *pb.Envelope_QueueAction:
@@ -578,6 +542,10 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger, protocol.CapSpaces}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER {
 		caps = append(caps, protocol.CapTrouble)
+		if protocol.HasCap(hello.Capabilities, protocol.CapUserLeaders) {
+			c.userLeaders.Store(true)
+			caps = append(caps, protocol.CapUserLeaders)
+		}
 	}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(caps, protocol.CapLedger) {
 		if protocol.HasCap(hello.Capabilities, protocol.CapAddProject) {
@@ -946,9 +914,14 @@ func (h *Hub) forward(machineID, envID string, req *pb.Envelope, timeout time.Du
 	h.mu.Lock()
 	d := h.daemons[machineID]
 	available := h.canForwardLocked(machineID, envID, req)
+	worktree := req.GetRemoveWorktree() != nil || req.GetStartSession().GetWorktree() != nil
+	supported := !worktree || h.hasWorktreeEnvLocked(machineID, envID)
 	h.mu.Unlock()
 	if d == nil || !available {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
+	}
+	if !supported {
+		return nil, worktreeUnsupported()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -987,7 +960,7 @@ func (h *Hub) canForwardLocked(machineID, envID string, req *pb.Envelope) bool {
 	case *pb.Envelope_StartSession, *pb.Envelope_ListLaunchers,
 		*pb.Envelope_ListCommands, *pb.Envelope_ListFiles, *pb.Envelope_ListChanges,
 		*pb.Envelope_SourceItemsRequest, *pb.Envelope_SourceItemFull, *pb.Envelope_FetchFile,
-		*pb.Envelope_PutFile, *pb.Envelope_ReadBlob, *pb.Envelope_InputIdleRequest:
+		*pb.Envelope_PutFile, *pb.Envelope_ReadBlob, *pb.Envelope_InputIdleRequest, *pb.Envelope_RemoveWorktree:
 		return true
 	case *pb.Envelope_ListModels:
 		return b.ListModels.GetSession() == nil

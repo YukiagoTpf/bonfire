@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -292,8 +293,11 @@ func (p *linkPeer) machineLocked(m *pb.Machine) *pb.LinkMachine {
 }
 
 func envInfo(e *pb.Env) *pb.EnvInfo {
+	caps := slices.DeleteFunc(slices.Clone(e.Caps), func(cap string) bool {
+		return cap == protocol.EnvCapWorktrees
+	})
 	return &pb.EnvInfo{EnvId: e.EnvId, Name: e.Name, Os: e.Os, Arch: e.Arch, Status: e.Status, Error: e.Error,
-		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents, Caps: e.Caps, Setup: e.Setup, Board: e.Board,
+		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents, Caps: caps, Setup: e.Setup, Board: e.Board,
 		FilesEnvId: e.FilesEnvId}
 }
 
@@ -719,6 +723,9 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		m := b.StartSession
 		if m.GetValidateHeadlessMove() {
 			return nil, forbidden("validate a headless move")
+		}
+		if m.GetWorktree() != nil {
+			return nil, worktreeUnsupported()
 		}
 		m.Agent = ""
 		// As from an app: team roles come from this hub's own team

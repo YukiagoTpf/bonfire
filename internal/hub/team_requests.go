@@ -35,7 +35,9 @@ func (h *Hub) teamWait(ctx context.Context, caller string, op *pb.TeamWait) (*pb
 	}
 	var keys []string
 	for _, s := range ss {
-		keys = append(keys, sessionKey(s.sum.Ref))
+		if h.teamControlLocked(caller, s) == nil {
+			keys = append(keys, sessionKey(s.sum.Ref))
+		}
 	}
 	if len(keys) == 0 {
 		h.mu.Unlock()
@@ -78,7 +80,7 @@ func (h *Hub) waitHitsLocked(caller string, keys []string, until pb.TeamWaitUnti
 	var lines []string
 	for _, k := range keys {
 		s := h.sessions[k]
-		if s == nil {
+		if s == nil || h.teamControlLocked(caller, s) != nil {
 			continue
 		}
 		hit := false
@@ -138,9 +140,13 @@ func (h *Hub) teamAnswer(caller string, op *pb.TeamAnswer) (*pb.TeamReply, error
 		return nil, errNotFound("card")
 	}
 	ws := h.sessions[sessionKey(it.ix.Session)]
-	if ws == nil || !h.descendantLocked(caller, ws) {
+	if ws == nil || (!h.descendantLocked(caller, ws) && !h.keeperSeesUserLeaderLocked(caller, ws.sum)) {
 		h.mu.Unlock()
 		return nil, forbiddenf("that card is not from your team")
+	}
+	if err := h.teamControlLocked(caller, ws); err != nil {
+		h.mu.Unlock()
+		return nil, err
 	}
 	// An agent never allows what cannot be undone: the card waits for the
 	// user, who was told of it when it opened (docs/architecture.md §5.8).
@@ -202,7 +208,7 @@ func (h *Hub) teamEscalate(caller string, op *pb.TeamEscalate) (*pb.TeamReply, e
 	h.mu.Lock()
 	c := h.sessions[caller]
 	now := h.now()
-	up := h.liveLocked(c.sum.Parent)
+	up := h.escalationParentLocked(c)
 	name := memberName(c.sum)
 	files := mergeFiles(op.Attachments, h.sharedNowLocked(c, now))
 	if op.InteractionId != "" {
@@ -211,9 +217,14 @@ func (h *Hub) teamEscalate(caller string, op *pb.TeamEscalate) (*pb.TeamReply, e
 			h.mu.Unlock()
 			return nil, errNotFound("open card")
 		}
-		if ws := h.sessions[sessionKey(it.ix.Session)]; ws == nil || !h.descendantLocked(caller, ws) {
+		ws := h.sessions[sessionKey(it.ix.Session)]
+		if ws == nil || !h.descendantLocked(caller, ws) {
 			h.mu.Unlock()
 			return nil, forbiddenf("that card is not from your team")
+		}
+		if err := h.teamControlLocked(caller, ws); err != nil {
+			h.mu.Unlock()
+			return nil, err
 		}
 		if text != "" {
 			text = fmt.Sprintf("%s 求助：%s", name, text)
@@ -450,6 +461,9 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 func (h *Hub) teamStop(caller string, op *pb.TeamStop) (*pb.TeamReply, error) {
 	h.mu.Lock()
 	s, err := h.findMemberLocked(caller, op.Session)
+	if err == nil {
+		err = h.teamControlLocked(caller, s)
+	}
 	if err != nil {
 		h.mu.Unlock()
 		return nil, err

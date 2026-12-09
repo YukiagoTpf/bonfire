@@ -108,6 +108,7 @@ var runtimeEnvCaps = []string{
 	protocol.EnvCapOptions,
 	protocol.EnvCapFiles,
 	protocol.EnvCapFolders,
+	protocol.EnvCapWorktrees,
 	protocol.EnvCapCommands,
 }
 
@@ -179,6 +180,7 @@ type liveTailState struct {
 }
 
 type rtSession struct {
+	worktree       *sessionWorktree
 	key            string
 	id             string // canonical "<agent>:<native_id>" or provisional "<agent>:pending-<uuid>"
 	ref            runtime.SessionRef
@@ -350,6 +352,10 @@ type Env struct {
 	// interleaving (B15).
 	notifyMu sync.Mutex
 
+	// Serializes Git mutations and the ownership transition for ended
+	// worktrees. Never hold it when notifying the hub.
+	worktreeMu sync.Mutex
+
 	mu     sync.Mutex
 	uplink Uplink
 	// started is set once Start has restored every session (R5 #2). Until
@@ -365,11 +371,12 @@ type Env struct {
 	attachCursors    []*pb.ItemCursor
 	reported         []byte
 	pendingContinued []*pb.DaemonSession
-	sessions         map[string]*rtSession // by current SessionID
-	recentFolders    map[string]int64      // ended sessions' directories and last activity, guarded by mu
-	byKey            map[string]*rtSession // by SessionKey
-	activeNative     map[string]string     // "<agent>:<native_id>" -> sessionKey (Rule 3 mutex)
-	tokens           map[string]*rtSession // session token -> session
+	sessions         map[string]*rtSession     // by current SessionID
+	endedWorktrees   map[string]*SessionRecord // by SessionID, guarded by mu
+	recentFolders    map[string]int64          // ended sessions' directories and last activity, guarded by mu
+	byKey            map[string]*rtSession     // by SessionKey
+	activeNative     map[string]string         // "<agent>:<native_id>" -> sessionKey (Rule 3 mutex)
+	tokens           map[string]*rtSession     // session token -> session
 	interactions     map[string]*pendingInteraction
 	closedIx         map[string]time.Time    // recently closed interaction IDs
 	sent             map[string]sentEntry    // client_msg_id -> cached outcome (Rule 6)
@@ -500,6 +507,7 @@ func New(cfg Config) (*Env, error) {
 		adapters:          adapters,
 		launchers:         launchers,
 		sessions:          map[string]*rtSession{},
+		endedWorktrees:    map[string]*SessionRecord{},
 		byKey:             map[string]*rtSession{},
 		activeNative:      map[string]string{},
 		tokens:            map[string]*rtSession{},
@@ -671,6 +679,9 @@ func (e *Env) Start(ctx context.Context) error {
 	byHolder := map[string]*SessionRecord{}
 	byKey := map[string]*SessionRecord{}
 	for _, rec := range records {
+		if rec.Closed && rec.Worktree != nil && rec.State.HolderID == "" {
+			continue
+		}
 		if rec.State.HolderID != "" {
 			byHolder[rec.State.HolderID] = rec
 		}
@@ -836,6 +847,10 @@ func (e *Env) Start(ctx context.Context) error {
 			e.sessions[s.id] = s
 			e.byKey[s.key] = s
 			e.mu.Unlock()
+		} else if rec.Closed && rec.Worktree != nil {
+			e.mu.Lock()
+			e.endedWorktrees[rec.SessionID] = rec
+			e.mu.Unlock()
 		} else if !rec.Closed && scanErr == nil && startCtx.Err() == nil && !scanned[rec.State.HolderID] {
 			// Holder vanished (e.g. machine reboot). Not when Start was cut
 			// short (R6 #1): the loop above may have stopped before this
@@ -862,6 +877,12 @@ func (e *Env) Start(ctx context.Context) error {
 				st.HolderID = ""
 				e.mu.Unlock()
 				e.persistSessionState(s, st)
+			} else if rec.Worktree != nil {
+				s := e.sessionFromRecord(ad, rec)
+				e.mu.Lock()
+				e.rememberEndedWorktreeLocked(s)
+				e.mu.Unlock()
+				e.removeSessionRecordFor(s)
 			} else {
 				_ = removeSessionRecord(e.stateDir, rec.SessionKey)
 			}
@@ -1019,6 +1040,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		cwd:            rec.State.Cwd,
 		workspaceName:  wsName,
 		repo:           rec.Repo,
+		worktree:       rec.Worktree,
 		title:          rec.Title,
 		options:        rec.State.Options,
 		caps:           caps,
@@ -1901,6 +1923,12 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 			return nil, err
 		}
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: sum}}, err)
+	case *pb.Envelope_RemoveWorktree:
+		result, err := e.removeWorktree(ctx, b.RemoveWorktree)
+		if result.GetDone() && err == nil {
+			e.reportSessions(ctx)
+		}
+		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_WorktreeResult{WorktreeResult: result}}, err)
 	case *pb.Envelope_SendMessage:
 		res, err := e.sendMessage(ctx, b.SendMessage)
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: res}}, err)
@@ -2076,6 +2104,9 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑禁止新建会话")
 	}
 	validateMove := m.GetValidateHeadlessMove()
+	if m.GetWorktree() != nil && (m.GetValidateFireKeeperSwap() || validateMove) {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "预检不能新建工作树")
+	}
 	if (m.GetValidateFireKeeperSwap() || validateMove) && e.policy.DisableSend {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑禁止发送消息")
 	}
@@ -2156,10 +2187,15 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	// Rule 3: enforce single-writer mutual exclusion on native session ID.
 	if resumeNative != "" {
 		canonical := runtime.SessionRef{Agent: l.Agent, NativeID: resumeNative}.SessionID()
+		e.worktreeMu.Lock()
 		e.mu.Lock()
 		if existing := e.sessions[canonical]; existing != nil && existing.sleeping {
 			// Wake our own sleeping session cleanly.
 			e.mu.Unlock()
+			e.worktreeMu.Unlock()
+			if m.GetWorktree() != nil {
+				return nil, protocol.Errorf(protocol.CodeInvalid, "恢复休眠会话时不能新建工作树")
+			}
 			existing.sendMu.Lock()
 			defer existing.sendMu.Unlock()
 			if err := e.wakeSessionLocked(ctx, existing, opts); err != nil {
@@ -2169,14 +2205,20 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 		}
 		if _, inUse := e.activeNative[canonical]; inUse {
 			e.mu.Unlock()
+			e.worktreeMu.Unlock()
 			return nil, mapRuntimeErrorLog(e.log, runtime.ErrSessionInUse)
 		}
 		// Reserve the native session ID while Open is in flight to block races.
 		key := "s_" + randomHex(12)
+		prior := e.endedWorktrees[canonical]
+		if prior != nil {
+			key = prior.SessionKey
+		}
 		e.activeNative[canonical] = key
 		e.mu.Unlock()
+		e.worktreeMu.Unlock()
 
-		s, err := e.openNewSession(ctx, ad, l, key, cwd, resumeNative, nil, opts, m)
+		s, err := e.openStartedSession(ctx, ad, l, key, cwd, resumeNative, opts, m, prior)
 		if err != nil {
 			e.mu.Lock()
 			if e.activeNative[canonical] == key {
@@ -2198,7 +2240,7 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	}
 
 	key := "s_" + randomHex(12)
-	s, err := e.openNewSession(ctx, ad, l, key, cwd, "", nil, opts, m)
+	s, err := e.openStartedSession(ctx, ad, l, key, cwd, "", opts, m, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2215,6 +2257,7 @@ func (e *Env) openNewSession(
 	forkFrom *runtime.TurnRef,
 	opts runtime.SessionOptions,
 	m *pb.StartSession,
+	worktree *sessionWorktree,
 ) (*rtSession, error) {
 	e.mu.Lock()
 	if e.shuttingDown {
@@ -2322,12 +2365,16 @@ func (e *Env) openNewSession(
 		e.mu.Unlock()
 	}
 
-	wsName, repo := e.resolveWorkspace(ctx, cwd)
+	workspaceDir := cwd
+	if worktree != nil {
+		workspaceDir = worktree.RepoRoot
+	}
+	wsName, repo := e.resolveWorkspace(ctx, workspaceDir)
 	if m != nil && m.GetWorkspace() != "" {
 		wsName = m.GetWorkspace()
 	}
 	if wsName == "" {
-		wsName = filepath.Base(cwd)
+		wsName = filepath.Base(workspaceDir)
 	}
 
 	histID := sessionKey
@@ -2353,6 +2400,7 @@ func (e *Env) openNewSession(
 		cwd:            cwd,
 		workspaceName:  wsName,
 		repo:           repo,
+		worktree:       worktree,
 		title:          title,
 		options:        opts,
 		caps:           caps,
@@ -2375,6 +2423,31 @@ func (e *Env) openNewSession(
 		echo:           newEchoGate(ref.Agent),
 	}
 
+	// B1: persist initial state at LastSeq 0 without Acking out of band.
+	initState := runtime.RunnerState{
+		Version:   sessionStateVersion,
+		Ref:       ref,
+		HolderID:  holderID,
+		Launcher:  cloneLauncher(l),
+		Cwd:       cwd,
+		Options:   opts,
+		HistoryID: histID,
+	}
+	if worktree != nil {
+		e.worktreeMu.Lock()
+		if err := e.persistSessionStateErr(s, initState); err != nil {
+			e.worktreeMu.Unlock()
+			e.mu.Lock()
+			if e.activeNative[sid] == sessionKey {
+				delete(e.activeNative, sid)
+			}
+			e.mu.Unlock()
+			e.abortUnregisteredRunner(ctx, runner, capturedDT, holderID)
+			e.log.Warn("failed to persist worktree session", "err", err)
+			return nil, protocol.Errorf(protocol.CodeInternal, "无法保存工作树会话")
+		}
+	}
+
 	e.host.bindSessionKey(s.id, s.key)
 	e.mu.Lock()
 	if e.shuttingDown {
@@ -2383,7 +2456,11 @@ func (e *Env) openNewSession(
 		}
 		e.mu.Unlock()
 		e.host.unbindSessionKey(s.id)
-		if capturedDT != nil {
+		if worktree != nil {
+			e.undoWorktreeRegistration(initialID, sessionKey)
+			e.worktreeMu.Unlock()
+			e.abortUnregisteredRunner(ctx, runner, capturedDT, holderID)
+		} else if capturedDT != nil {
 			_ = capturedDT.Detach()
 		}
 		return nil, refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
@@ -2393,22 +2470,15 @@ func (e *Env) openNewSession(
 	e.tokens[s.token] = s
 	e.wg.Add(1)
 	registered = true
-	e.mu.Unlock()
-
-	// B1: persist initial session metadata at LastSeq 0 without calling
-	// runner.State() or Acking out-of-band. LastSeq and Ack advance strictly
-	// from CheckpointEvents processed in-order by consumeEvents.
-	initState := runtime.RunnerState{
-		Version:   sessionStateVersion,
-		Ref:       ref,
-		HolderID:  holderID,
-		Launcher:  cloneLauncher(l),
-		Cwd:       cwd,
-		Options:   opts,
-		HistoryID: histID,
-		LastSeq:   0,
+	if worktree != nil {
+		delete(e.endedWorktrees, initialID)
 	}
-	e.persistSessionState(s, initState)
+	e.mu.Unlock()
+	if worktree != nil {
+		e.worktreeMu.Unlock()
+	} else {
+		e.persistSessionState(s, initState)
+	}
 
 	if resumeNativeID != "" && forkFrom == nil && m != nil {
 		// Importing an existing native session: its history first, before
@@ -3952,7 +4022,7 @@ func (e *Env) forkSession(ctx context.Context, m *pb.ForkSession) (*pb.SessionSu
 		newRef.Agent = ad.Kind()
 	}
 	key := "s_" + randomHex(12)
-	forked, err := e.openNewSession(ctx, ad, l, key, cwd, newRef.NativeID, nil, opts, nil)
+	forked, err := e.openNewSession(ctx, ad, l, key, cwd, newRef.NativeID, nil, opts, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -5336,6 +5406,9 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 		st.LastSeq = finalSeq
 	}
 	offlineWithBuffered := e.uplink == nil && len(s.items) > 0
+	if s.worktree != nil {
+		s.closed = true
+	}
 	if offlineWithBuffered {
 		s.closed = true
 		s.importing = true
@@ -5395,6 +5468,7 @@ func lostTaskLabel(t runtime.BackgroundTask) string {
 
 func (e *Env) removeSessionLocked(s *rtSession) {
 	e.rememberFolderLocked(s)
+	e.rememberEndedWorktreeLocked(s)
 	s.closed = true
 	s.removed = true
 	s.sleeping = false
@@ -5410,10 +5484,18 @@ func (e *Env) removeSessionLocked(s *rtSession) {
 }
 
 func (e *Env) removeSessionRecordFor(s *rtSession) {
+	if s.worktree != nil {
+		e.worktreeMu.Lock()
+		defer e.worktreeMu.Unlock()
+	}
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	s.turnsMu.Lock()
 	defer s.turnsMu.Unlock()
+	if s.worktree != nil {
+		e.saveEndedWorktree(s)
+		return
+	}
 	_ = removeSessionRecord(e.stateDir, s.key)
 }
 
@@ -5602,6 +5684,11 @@ func (e *Env) sessionsReportLocked() (*pb.Envelope, []*pb.DaemonSession) {
 		s := e.sessions[id]
 		r.Sessions = append(r.Sessions, e.daemonSessionLocked(s))
 	}
+	for _, id := range slices.Sorted(maps.Keys(e.endedWorktrees)) {
+		if e.sessions[id] == nil {
+			r.Sessions = append(r.Sessions, endedWorktreeReport(e.endedWorktrees[id]))
+		}
+	}
 	// B8c: include one-shot NOT_RUNNING + ContinuedBy entries for sessions that
 	// transitioned via ContinuedFrom, then clear them once included in a report.
 	continued := e.pendingContinued
@@ -5648,6 +5735,7 @@ func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
 		TeamRole:          s.role,
 		Sleeping:          s.sleeping,
 		BusyDefault:       protocol.BusyDefaultAfterTurn,
+		Worktree:          s.worktree.report(),
 	}
 	if s.monitoredTurn() {
 		ds.StalledSinceMs, ds.StallStep = s.stall.State()
@@ -5694,6 +5782,7 @@ func (e *Env) sessionSummary(s *rtSession) *pb.SessionSummary {
 		Role:              ds.TeamRole,
 		Sleeping:          ds.Sleeping,
 		BusyDefault:       ds.BusyDefault,
+		Worktree:          ds.Worktree,
 	}
 }
 
@@ -5913,6 +6002,7 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		Title:               s.title,
 		WorkspaceName:       s.workspaceName,
 		Repo:                s.repo,
+		Worktree:            s.worktree,
 		Sleeping:            s.sleeping,
 		Closed:              s.closed,
 		Faulted:             faulted,

@@ -437,7 +437,10 @@ extension DemoFleet {
             ]
         }
 
-        return askPreviewSessionTurns(key, now: now) ?? troubleSessionTurns(key, now: now) ?? headlessMoveSessionTurns(key, now: now)
+        return askPreviewSessionTurns(key, now: now)
+            ?? worktreeSessionTurns(key, now: now)
+            ?? troubleSessionTurns(key, now: now)
+            ?? headlessMoveSessionTurns(key, now: now)
     }
 
     static func changes(_ key: String) -> Bonfire_V1_ChangeList {

@@ -1012,6 +1012,89 @@ extension Hub {
         }
     }
 
+    /// Whether this owner device may start user-driven Leaders and resolve worktrees
+    /// (`user_leaders`, docs/protocol.md §5.12).
+    var hasUserLeaders: Bool {
+        guard account.role == "owner" else { return false }
+        #if DEBUG
+        if demo {
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_NO_USER_LEADERS"] == "1" { return false }
+            return demoTeams && !debugOffline
+        }
+        #endif
+        guard case .online(let w) = link.status else { return false }
+        return WelcomeStartRules.canUseUserLeaders(isOnline: true, role: account.role, capabilities: w.capabilities)
+    }
+
+    /// Whether an environment on this hub supports creating worktrees (`worktrees` env cap).
+    func envSupportsWorktrees(machineId: String, envId: String) -> Bool {
+        guard hasUserLeaders, !machineId.isEmpty, !envId.isEmpty else { return false }
+        return WelcomeStartRules.supportsWorktrees(
+            hubHasUserLeaders: hasUserLeaders,
+            env: fleet.envs["\(machineId)/\(envId)"]
+        )
+    }
+
+    /// Keeps or deletes an ended session's worktree (`ResolveWorktree`, docs/protocol.md §5.12).
+    func resolveWorktree(
+        _ ref: SessionRef,
+        action: Bonfire_V1_WorktreeAction,
+        force: Bool = false
+    ) async -> (result: Bonfire_V1_WorktreeResult?, error: String?) {
+        await resolveWorktree(ref, action: action, force: force) { [link] body in
+            try await link.call(body, timeout: .seconds(60))
+        }
+    }
+
+    func resolveWorktree(
+        _ ref: SessionRef,
+        action: Bonfire_V1_WorktreeAction,
+        force: Bool = false,
+        send: (Envelope) async throws -> Envelope
+    ) async -> (result: Bonfire_V1_WorktreeResult?, error: String?) {
+        guard hasUserLeaders else {
+            return (nil, "Firelink 暂不支持处理 worktree")
+        }
+        #if DEBUG
+        if demo {
+            let key = ref.key
+            guard var s = fleet.sessions[key], s.hasWorktree else {
+                return (nil, "会话或 worktree 不在了")
+            }
+            if action == .keep {
+                s.worktree.state = .kept
+                fleet.sessions[key] = s
+                fleet.rev += 1
+                return (.with { $0.done = true }, nil)
+            }
+            if action == .delete {
+                let dirtyDemo = DemoFleet.dirtyWorktreeLoss(for: key)
+                if !force, let dirtyDemo {
+                    return (.with {
+                        $0.done = false
+                        $0.uncommittedFiles = dirtyDemo.uncommitted
+                        $0.unmergedCommits = dirtyDemo.unmerged
+                    }, nil)
+                }
+                s.worktree.state = .removed
+                fleet.sessions[key] = s
+                fleet.rev += 1
+                return (.with { $0.done = true }, nil)
+            }
+            return (nil, "无效的 worktree 操作")
+        }
+        #endif
+        do {
+            let reply = try await send(WorktreeRules.resolveEnvelope(session: ref, action: action, force: force))
+            guard case .worktreeResult(let res) = reply.body else {
+                return (nil, WorktreeRules.errorMessage(HubError(code: "internal", message: "Firelink 没返回结果"), action: action))
+            }
+            return (res, nil)
+        } catch {
+            return (nil, WorktreeRules.errorMessage(error, action: action))
+        }
+    }
+
     /// May add ledger entries and save/confirm/delete notes (owner or limited).
     var canWriteLedger: Bool { hasLedger && (account.role == "owner" || account.role == "limited") }
 

@@ -213,6 +213,9 @@ message Envelope {
     CheckFolder check_folder = 872;
     FolderCheck folder_check = 873;
     RemoveProject remove_project = 874;
+    ResolveWorktree resolve_worktree = 875;
+    RemoveWorktree remove_worktree = 876;
+    WorktreeResult worktree_result = 877;
 
     PluginState plugin_state = 950;
     PluginRequest plugin_request = 951;

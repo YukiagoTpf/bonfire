@@ -352,6 +352,13 @@ struct HProjectPage: View {
                         }
                     }
                     if let new = actions.newSession, let seed {
+                        if resolvedHub?.hasUserLeaders == true {
+                            Button("开 Leader", systemImage: "person.3") {
+                                var leaderSeed = seed
+                                leaderSeed.role = .leader
+                                new(leaderSeed)
+                            }
+                        }
                         Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
                     }
                     if let pins {
@@ -427,7 +434,9 @@ struct HFinishedLeaderRow: View {
 
     var body: some View {
         let shape = RowShape(size)
-        let outcome = item.session.brief.outcome.trimmed.nonEmpty ?? item.nowLine
+        let asksWorktree = item.session.needsWorktreeDecision
+        let markKind: HStateMarkKind = asksWorktree ? .asks : .ended
+        let outcome = asksWorktree ? WorktreeRules.needYouQuestion : (item.session.brief.outcome.trimmed.nonEmpty ?? item.nowLine)
         HStack(alignment: shape == .stacked ? .top : .center, spacing: 12) {
             SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 30)
                 .opacity(0.72)
@@ -441,13 +450,13 @@ struct HFinishedLeaderRow: View {
                     if shape == .inline {
                         Spacer(minLength: 4)
                         HTime(item: item).font(.caption).foregroundStyle(.tertiary)
-                        HStateMark(kind: .ended, size: 9).accessibilityHidden(true)
+                        HStateMark(kind: markKind, size: 9).accessibilityHidden(true)
                     }
                 }
                 if shape == .stacked {
                     HStack(spacing: 6) {
                         HTime(item: item).font(.caption).foregroundStyle(.tertiary)
-                        HStateMark(kind: .ended, size: 9).accessibilityHidden(true)
+                        HStateMark(kind: markKind, size: 9).accessibilityHidden(true)
                     }
                 }
                 if !outcome.isEmpty {
@@ -462,7 +471,7 @@ struct HFinishedLeaderRow: View {
         .padding(.vertical, 2)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([item.goal, HStateMarkKind.ended.label, outcome].filter { !$0.isEmpty }.joined(separator: "，"))
+        .accessibilityLabel([item.goal, markKind.label, outcome].filter { !$0.isEmpty }.joined(separator: "，"))
         .accessibilityAddTraits(.isButton)
     }
 }

@@ -449,11 +449,14 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `keeper` | 「<项目名> Keeper」 | 通常 1 个常驻，目录迁移后可有多个 | 用户跟它说要做什么；它拆成事、开 Leader、汇总、回答 Leader 拿不准的 |
 | `leader` | Leader | 每件事 1 个 | 定计划、开 Worker、验收合并、写简报；做完「熄火」 |
 | `worker` | Worker | 每个 Leader 0–N 个 | 干具体的活。是真的 agent 进程，不是 subagent |
-| 空 | 独行 | 任意 | 用户自己开的会话，照旧 |
+| 空 | 独行 | 任意 | 用户开的普通会话 |
 
 - 每个项目对应一台电脑、一个文件系统里的一个目录（同一文件系统上的环境算同一个地方，`ledger.md` 第 2.1.1 节）。`AskKeeper` 按项目 id 找 Keeper。两个同名项目各有自己的 Keeper。
 - 队伍成员（Keeper、Leader、Worker）都在无界面运行时环境里跑（2026-12-07 用户定，`ledger.md` 第 2.9 节）：从终端里的 Keeper 派出的 Leader 也一样。没有运行时环境的电脑启动失败并说明怎么开。
 - 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
+- owner 可以从开始页开 Leader，首条消息按用户消息显示。hub 把同一项目、同一电脑和文件系统上在跑的 Keeper 记为上级。没有 Keeper 时留空，以后开的 Keeper 也不接管。
+- 用户直接指挥自己开的 Leader。它的求助、Worker 超时未答的卡片和第一档卡住都给用户。Keeper 的 `status` 标出这类 Leader，`wait` 不等它，`send`、`answer`、`stop` 由用户操作。
+- 新开 Leader 或普通会话时可以请支持 `worktrees` 的运行时先建 worktree。会话结束后首页请用户选择保留或删除，不发推送（`protocol.md` 第 5.12 节）。
 - 叫法：命令和协议用英文直白的词；界面用「等你」「求助」「队伍」「解散队伍」「独行」「熄火」（`layout.md` 第 11 节）。
 
 **herdr 布局**（daemon 维护）：
@@ -490,7 +493,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `wait [会话…] [--until done\|needs\|any] [--timeout 秒]` | 一直等到某个下级做完一轮或开了卡片，像等 subagent。默认 `any`、600 秒，最多 600 秒；超时回 `timed_out` |
 | `answer <卡片> <回答…>` | 回答下级的卡片，回答的写法同 `bonfire answer` |
 | `brief [--goal …] [--now …] [--ask …] [--outcome …]` | 写自己的简报 |
-| `escalate "<问题>"`、`escalate --card <卡片>`，可加 `--file <文件>` | 求助：问题交给上级（Leader → Keeper → 用户；Keeper 求助直接给用户）。这一轮 `bonfire share` 过的文件和 `--file` 的跟着问题走，经 Keeper 转一手也带着，卡片上能看能点开 |
+| `escalate "<问题>"`、`escalate --card <卡片>`，可加 `--file <文件>` | 求助交给上级。用户开的 Leader 和 Keeper 直接问用户。这一轮 `bonfire share` 和 `--file` 的文件跟着问题走，经 Keeper 转发时也带着 |
 | `done ["<结果>"]` | Leader 熄火 |
 | `stop <会话>` | 结束一个下级，连同它下面还在跑的 |
 
@@ -516,18 +519,18 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   | Pi | 本来就不问权限，照旧 |
   - 理由：卡片要经 Leader、Keeper 一级级往上转，权限卡多了队伍就停着等；Worker 各在自己的 worktree 里干活，合并前 Leader 还要看一遍。
   - 本机配置 `[team] ask_permissions = true` 改回去：照带来的模式开（继承上级、项目上一个会话的）。
-  - 只管开的那一下。之后在 App 里改模式照常；用户自己开的会话（`role` 空）不受影响。
+  - 只管开的那一下。之后在 App 里改模式照常，普通会话（`role` 空）不受影响。
   - 在 App 里结束再恢复的成员也是：hub 照自己记的把角色填回恢复用的 `StartSession`，daemon 照队伍成员开、摆回原位（`protocol.md` 第 11.12 节「队伍里的位置」）。上级 Leader 不在运行的 Worker 开在自己的页签里。
   - 必须写在启动参数里：Claude 只有带 `--permission-mode bypassPermissions`（或 `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions`）启动的，才能进 bypass，开起来以后 `SetPermissionMode` 切不过去。启动配置自己的命令里带了 `--permission-mode`（比如 `auto`），或 Codex 的 `-a`、`-s`，有要的模式时先去掉，命令行上只留一个。
   - Claude 第一次用 bypass 启动会弹「Bypass Permissions mode」确认框，选之前 agent 停在那里（2.1.308 查过：用户设置、本地设置、`--settings`、托管设置里有 `skipDangerousModePermissionPrompt: true` 就不弹）。daemon 给这种会话换一份 hook 设置 `claude-hooks-bypass.json`（hook 一样，多这一个键），经 `--settings` 只给这个进程，不写用户的 `~/.claude`。
-- 角色和上级只由 hub 按队伍关系定：App、串联来的 hub 发来的 `StartSession` 里的 `role`、`parent_pane_id`、`task_title` hub 清掉再转（`protocol.md` 第 8.3 节）；恢复队伍成员时 hub 按自己的记录填回。
+- hub 按队伍关系设置角色和上级。协商了 `user_leaders` 的 owner 可以从 App 发 `role = LEADER` 和 `task_title`（`protocol.md` 第 5.12、8.3 节）。恢复队伍成员时，hub 按自己的记录填回角色和位置。
   - 队伍开的会话照样走新建会话的检查，所以 `[policy]` 的 `disable_start_session`、`allowed_dirs` 也管它们。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
 
 **Worker 的卡片**（hub 管）：
 
 - 改不回来的权限（`PermissionRequest.destructive`，`protocol.md` 第 7.1 节）不交给 Leader、Keeper，直接给用户、照常推送；Leader 用 `bonfire team answer` 允许它，hub 回 `forbidden`（「only the user can allow this」），拒绝可以。agent 不替人放行改不回来的事（2026-11-29）。
 - Worker 开了别的卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：Leader 在 `wait` 里收到；Leader 空闲着的话，hub 往它的输入框送一句（`SendMessage`，`protocol.md` 第 11.12 节）「Worker <名字> 问：…（bonfire team answer <卡片> …）」。
-- Leader 答了就结束；Leader 求助、或者超过 `escalate_after_minutes`（默认 10 分钟）没人答，转给 Keeper 再到用户，出现在首页「等你」，带「Leader 求助」。
+- Leader 答了就结束。Leader 求助或超过 `escalate_after_minutes`（默认 10 分钟）没人答，转给开它的人。转到用户时出现在首页「等你」，带「Leader 求助」。
   - `escalate_after_minutes` 是 hub 存的首页规则（`AttentionRules`），在 App 的「首页规则」里改，0 是不转；不是本机配置。每一级各算一次时间。
   - 管它的那一级已经不在运行了，卡片马上往上转（`internal/hub/team_cards.go`）。
   - 转到用户的卡片、用户接管了的 Worker 的卡片照常推送。
@@ -545,7 +548,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker，忙着的也结束（直接关窗格）；到了本机上限，`spawn` 报错，Leader 自己求助。
 
-**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、文件系统和所选目录保存项目。会话按工作目录归到最深的项目根。没有匹配项目时归入独行。Git 远端只供显示。队伍开 Leader 时创建任务，终止时收尾，显式失败保留；Leader 在一轮中间没了的，任务记「中断」而不是「已完成」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
+**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、文件系统和所选目录保存项目。会话按工作目录归到最深的项目根。worktree 内的目录按原检出里的相对位置归项目。Git 远端只供显示。Keeper 或用户开 Leader 时创建任务，记录 worktree 的实际分支。Leader 退出时收尾，显式失败保留，在一轮中间退出时记「中断」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
 
 agent 手动记的流水带会话名和会话标识，和轮次摘要用同一来源。
 
@@ -575,6 +578,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 - **Grok 上报项目内的编辑路径时**，实时事件和历史重放都用解析过符号链接的工作目录。同一个文件的多次编辑按同一路径汇总。
 - **健康检查**：`bonfire doctor` 通过各适配器的 `Adapter.Probe` 被动检查安装情况与最低版本要求，不启动 holder、不触发登录或 hook；运行时环境的探测结果独立上报到自身的 `SetupCheck` 与 `AgentInfo.version`，不混入 herdr 环境的 `SetupCheck`。
 - **终端切到无头**：运行时环境声明 `headless_move`（`protocol.md` 第 5.11 节）。预检通过启动和发送策略、工作目录和选项，再按所选启动配置查 agent 的本地记录。Claude 查工作目录对应的对话记录，Codex 按原生 id 查 rollout 文件。预检只读文件，不启动进程。恢复 Keeper 或 Leader 时，和新开队伍会话一样提供角色指南与项目简报。
+- 开始页通过运行时环境的 `worktrees` 能力建 worktree（`protocol.md` 第 5.12 节）。daemon 在主检出下建 worktree，agent 从新检出中的对应子目录启动，默认工作区名取自主检出。会话记录保存工作树归属，结束后保留一份精简记录，供重启后恢复或删除。删除前校验 Git 登记与归属标记，检查未提交文件和未合入基准的提交。基准已消失时，统计其他本地分支与远端跟踪分支都没有的提交。已记录的目录名保留给原会话，避免迟到的删除重试命中新工作树。
 - **事件映射与顺序**：规范 `runtime.Event` 映射为现有 `bonfire.v1` 消息（`ItemsReport`、`SessionsReport`、`LiveTail`、`InteractionOpened`/`InteractionClosed`）。一轮结束时严格**先发 `ItemsReport`（带 `turn_end`）再发 `SessionsReport` 切状态**，防止 hub 误判卡死。可见的原始事件用 `raw:<type>` 提示，正文取事件摘要，JSON 放在 `raw_json`。
 - **兼容老 App**：`EnvInfo.caps` 不声明 `terminal` 与 `focus`；`DaemonSession.workspace_name` 填仓库根名或目录名；`AgentInfo` 同时填结构化 `caps`（`AgentCaps`）与老 `actions`；权限交互同时填动态 `options` 与老 `scopes`/`grants` 并在 `runtimeenv` 维护反查表；交互统一标 `INTERACTION_VIA_RUNTIME`，拒绝 `HandBack`。
 - **进程持有与检查点持久化**：生产路径通过 `ProcessHolderManager` 对接 `bonfire-holder` 与 `internal/holder/client`。适配器不调用 `Transport.Ack`，每帧或连续批次事件发出后发射 `CheckpointEvent`；`runtimeenv` 仅在消费 `CheckpointEvent`、处理完其前所有事件并原子落盘（临时文件 `fsync` + `rename`）**之后**才向 holder 发送 `Ack`（轮边界、交互变化与关闭立刻落盘，流式增量按周期节流并在 `ItemsAck` 后裁剪已确认缓冲）。daemon 退出或更新时先 `Detach()`（绝不关闭 stdin 或杀子进程），排空 `Events()` 至 `CloseDetached` 后落盘最后一个检查点；重启 `Attach` 时丢弃 `Seq <= LastSeq` 重放帧并恢复挂起交互卡片；会话正常退出或崩溃时先 `Ack` 终态序号再 `Detach` 与删记录；启动时自动导入 `completed_unacked` spool 并清理无记录的残留 holder。

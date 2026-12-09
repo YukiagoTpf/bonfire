@@ -357,6 +357,10 @@ public nonisolated struct Bonfire_V1_Task: Sendable {
 
   public var rev: UInt64 = 0
 
+  /// The leader's worktree branch when it started in one (docs/ledger.md
+  /// §3); empty: the main checkout.
+  public var branch: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1308,7 +1312,7 @@ nonisolated extension Bonfire_V1_ProjectLocation: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Task"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}project_id\0\u{1}goal\0\u{1}state\0\u{3}leader_session_id\0\u{1}dir\0\u{1}acceptance\0\u{3}created_at_ms\0\u{3}updated_at_ms\0\u{1}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}project_id\0\u{1}goal\0\u{1}state\0\u{3}leader_session_id\0\u{1}dir\0\u{1}acceptance\0\u{3}created_at_ms\0\u{3}updated_at_ms\0\u{1}rev\0\u{1}branch\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1326,6 +1330,7 @@ nonisolated extension Bonfire_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 8: try { try decoder.decodeSingularInt64Field(value: &self.createdAtMs) }()
       case 9: try { try decoder.decodeSingularInt64Field(value: &self.updatedAtMs) }()
       case 10: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
+      case 11: try { try decoder.decodeSingularStringField(value: &self.branch) }()
       default: break
       }
     }
@@ -1366,6 +1371,9 @@ nonisolated extension Bonfire_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if self.rev != 0 {
       try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 10)
     }
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1380,6 +1388,7 @@ nonisolated extension Bonfire_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.createdAtMs != rhs.createdAtMs {return false}
     if lhs.updatedAtMs != rhs.updatedAtMs {return false}
     if lhs.rev != rhs.rev {return false}
+    if lhs.branch != rhs.branch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

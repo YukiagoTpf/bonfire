@@ -87,6 +87,7 @@ export const ALLOWED_WORDS = new Set(
     "j",
     // L3 ledger & Fire Keeper roles/sources (docs/layout.md §12.7).
     "git",
+    "worktree",
     "owner",
     // P1b machine plugins (docs/layout.md §12.8).
     "mcp",

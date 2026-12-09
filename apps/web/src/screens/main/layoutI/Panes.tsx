@@ -10,7 +10,7 @@ import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { HubSnapshot, SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { ScreenUnrecognizedError, failureText, putBack } from "@/model/transport";
+import { ScreenUnrecognizedError, failureText, putBack, type WorktreeResultView } from "@/model/transport";
 import { useSessionDraft } from "@/model/useSessionDraft";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
@@ -28,13 +28,14 @@ import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController } from "..
 import { useSessionMenuActions } from "../../session/SessionActions";
 import { useSessionAttachments } from "../../session/SessionAttachments";
 import { CompactionStatus, useSessionCompact } from "../../session/SessionCompaction";
-import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
+import { BackgroundTasks, QueuedList, WorktreeContextLine } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
 import { SessionCwdProvider } from "../../session/ToolCalls";
 import { ParentToldNote, SessionTroubleNotice } from "../../session/TroubleNotice";
 import { WorkerDisclosure } from "../../session/WorkerDisclosure";
 import { SessionStateWords, useMarkSeen, WorkerPane } from "../../session/WorkerPane";
+import { WorktreeAskCard } from "../../session/WorktreeCard";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
@@ -89,6 +90,8 @@ export function SessionPane(props: {
   defaultContextOpen?: boolean;
   /** Preview helper: start with the 「切到无头」 confirm sheet open. */
   defaultHeadlessMoveOpen?: boolean;
+  /** Preview helper: start with the worktree force-delete confirm dialog open. */
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   /** Preview helper: lock the composer stop button in its busy stopping state. */
   composerStopping?: boolean;
 }) {
@@ -149,6 +152,7 @@ function SessionPaneBody({
   onOpenProject,
   defaultContextOpen = false,
   defaultHeadlessMoveOpen = false,
+  defaultWorktreeDeleteConfirm,
   composerStopping,
   workers,
 }: {
@@ -163,6 +167,7 @@ function SessionPaneBody({
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
   defaultHeadlessMoveOpen?: boolean;
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   composerStopping?: boolean;
   workers: Session[];
 }) {
@@ -343,6 +348,7 @@ function SessionPaneBody({
         className={hasPinnedAsk ? "min-h-0 flex-initial overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}
       >
         <div className={hasPinnedAsk ? "mx-auto flex max-w-180 flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4"}>
+          <WorktreeContextLine worktree={session.worktree} />
           <BriefHead session={session} />
           <MovedFromLine session={session} onOpenSession={onOpen} />
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
@@ -397,6 +403,7 @@ function SessionPaneBody({
             </Notice>
           ) : null}
           <SessionTroubleNotice session={session} />
+          <WorktreeAskCard session={session} defaultDeleteConfirm={defaultWorktreeDeleteConfirm} />
           {session.ended ? (
             hasUserTrouble(hub, session) && session.trouble?.kind === "interrupted" ? null : (
               <EndedBar session={session} />
@@ -447,6 +454,7 @@ interface SmithPaneProps {
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
   defaultHeadlessMoveOpen?: boolean;
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   composerStopping?: boolean;
 }
 

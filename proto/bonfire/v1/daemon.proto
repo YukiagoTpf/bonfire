@@ -172,6 +172,10 @@ message DaemonSession {
   // or the turn ends.
   int64 stalled_since_ms = 65;
   uint32 stall_step = 66;
+  // The git worktree this daemon made for the session (StartSession.worktree,
+  // docs/protocol.md §5.12): ACTIVE while it is there, REMOVED after
+  // RemoveWorktree. Kept across daemon restarts. Unset: none.
+  SessionWorktree worktree = 67;
 }
 
 // Full list of live sessions in one environment.

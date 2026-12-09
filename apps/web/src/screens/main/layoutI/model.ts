@@ -4,6 +4,7 @@ import { sessionProjectKey, workersOf } from "@/model/selectors";
 import { runsOnMachine } from "@/model/localMachine";
 import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, ProjectView, SessionView as Session } from "@/model/types";
+import { hasWorktreeAsk } from "@/model/worktree";
 
 /** Synthetic sidebar workspace key for ungrouped solo sessions on a `ledger` hub (docs/layout.md §12.7). */
 export const SOLO_REPO_KEY = "__solo__";
@@ -98,9 +99,9 @@ function lastTurnFailed(hub: HubSnapshot, s: Session): boolean {
   return Boolean(last?.blocks.some((b) => b.kind === "notice" && b.tone === "error"));
 }
 
-/** Waiting on the user: its own question, user-facing trouble, or for a Leader one of its Workers'. */
+/** Waiting on the user: its own question, user-facing trouble, worktree ASK, or for a Leader one of its Workers'. */
 export function asks(hub: HubSnapshot, s: Session): boolean {
-  if (hasUserTrouble(hub, s)) return true;
+  if (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s)) return true;
   if (s.ended || s.role === "super") return false;
   if (s.attention === "waiting") return true;
   return s.role === "leader" && workerAsks(hub, s).length > 0;
@@ -108,14 +109,15 @@ export function asks(hub: HubSnapshot, s: Session): boolean {
 
 /**
  * The rule for who asks, shared by layouts H and I: the session to answer
- * for `s`, as the waiting card reads it. `s` when it asks itself or has
- * actionable trouble; for a Leader that does not but whose Worker does,
- * the Leader with that Worker's card as its escalation, so the answer
- * goes to the card where it lives (model/cards answer()) and the red dot
- * is on the Leader's row (Workers have no rows of their own).
+ * for `s`, as the waiting card reads it. `s` when it asks itself, has
+ * actionable trouble, or asks about its ended worktree; for a Leader that does
+ * not but whose Worker does, the Leader with that Worker's card as its
+ * escalation, so the answer goes to the card where it lives (model/cards
+ * answer()) and the red dot is on the Leader's row (Workers have no rows of
+ * their own).
  */
 export function askTarget(hub: HubSnapshot, s: Session): { session: Session; worker?: Session } | undefined {
-  if (hasUserTrouble(hub, s)) return { session: s };
+  if (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s)) return { session: s };
   if (s.ended || s.role === "super" || s.role === "worker") return undefined;
   if (s.attention === "waiting") {
     const from = s.escalation?.card ? hub.sessions.find((x) => x.id === s.escalation?.card?.sessionId && x.role === "worker") : undefined;
@@ -138,7 +140,7 @@ export function askTarget(hub: HubSnapshot, s: Session): { session: Session; wor
 
 /** A session's state; `own`: its own only, without a Worker's question rolled up (a Leader's header says what the Leader itself does). */
 export function sessionState(hub: HubSnapshot, s: Session, own = false): IState {
-  if (own ? (hasUserTrouble(hub, s) || (!s.ended && s.attention === "waiting")) : asks(hub, s)) return "asks";
+  if (own ? (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s) || (!s.ended && s.attention === "waiting")) : asks(hub, s)) return "asks";
   if (s.ended) return "ended";
   if ((s.workers?.failed ?? 0) > 0 || lastTurnFailed(hub, s)) return "error";
   if (s.attention === "working") return "working";
@@ -164,7 +166,9 @@ export function projectTreeState(hub: HubSnapshot, repo: Repo): IState {
 
 /** Things inside a project's tree branch waiting on the user. */
 export function projectTreeAskCount(hub: HubSnapshot, repo: Repo): number {
-  const own = [...repoSmiths(repo), ...repo.leaders].filter((s) => isLiveOrUserTroubled(hub, s) && (hasUserTrouble(hub, s) || s.attention === "waiting")).length;
+  const own = [...repoSmiths(repo), ...repo.leaders].filter(
+    (s) => (isLiveOrUserTroubled(hub, s) && (hasUserTrouble(hub, s) || s.attention === "waiting")) || hasWorktreeAsk(hub, s),
+  ).length;
   const fromWorkers = repo.leaders
     .filter((l) => !l.ended && !hasUserTrouble(hub, l) && l.attention !== "waiting")
     .reduce((n, l) => n + workerAsks(hub, l).length, 0);
@@ -190,7 +194,9 @@ export const soloBranchKey = (groupKey: string): string => `solo:${groupKey}`;
 
 /** Things in the repo to answer, for the screen reader's 「有 2 件要你回答」. */
 export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
-  const own = [...repoSmiths(repo), ...repo.leaders, ...repo.solo].filter((s) => isLiveOrUserTroubled(hub, s) && (hasUserTrouble(hub, s) || s.attention === "waiting")).length;
+  const own = [...repoSmiths(repo), ...repo.leaders, ...repo.solo].filter(
+    (s) => (isLiveOrUserTroubled(hub, s) && (hasUserTrouble(hub, s) || s.attention === "waiting")) || hasWorktreeAsk(hub, s),
+  ).length;
   // A Worker's card that its Leader does not pass up itself still counts once.
   const fromWorkers = repo.leaders
     .filter((l) => !l.ended && !hasUserTrouble(hub, l) && l.attention !== "waiting")

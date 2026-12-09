@@ -233,7 +233,7 @@ func (h *Hub) setProjectActiveLocked(p *pb.Project, active bool) error {
 		if sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole || !active && sum.ProjectId != p.Id {
 			continue
 		}
-		id := h.deepestLocked(sum.Ref.MachineId, sum.Ref.EnvId, sum.Cwd)
+		id := h.deepestLocked(sum.Ref.MachineId, sum.Ref.EnvId, projectDirForSession(sum))
 		if id == sum.ProjectId || active && id != p.Id {
 			continue
 		}

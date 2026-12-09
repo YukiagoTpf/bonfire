@@ -40,11 +40,14 @@ import {
   type MachineGroup,
   type Repo,
 } from "./model";
+import type { StartPageSeed } from "../start/StartPage";
+import type { StartRole } from "../start/startPrefs";
 import { STATE_WORDS, StateMark } from "./StateMark";
 
 /** Which thing the main area shows in layout I. */
 export type View =
   | { kind: "fire-keeper" }
+  | { kind: "start"; seed?: StartPageSeed }
   | { kind: "project"; key: string; smithId?: string }
   | { kind: "session"; id: string }
   | { kind: "board"; id: string; sessionId?: string }
@@ -68,6 +71,7 @@ export function RepoSidebar({
   onView,
   onJumpAsk,
   onNewSession,
+  onStartProject,
   onAddProject,
   onProjectRemoved,
 }: {
@@ -77,6 +81,7 @@ export function RepoSidebar({
   onView: (view: View) => void;
   onJumpAsk?: (item: NeedYouItem) => void;
   onNewSession?: () => void;
+  onStartProject?: (projectId: string, role: StartRole) => void;
   onAddProject?: () => void;
   onProjectRemoved?: (projectId: string) => void;
 }) {
@@ -168,6 +173,7 @@ export function RepoSidebar({
             <ContextMenu trigger={rowButton}>
               <ProjectMenuItems
                 project={canonical}
+                onStart={onStartProject ? (role) => onStartProject(canonical.id, role) : undefined}
                 onRename={() => setMenuTarget({ project: canonical, sheet: "rename" })}
                 onRemove={() => setMenuTarget({ project: canonical, sheet: "remove" })}
               />
@@ -395,7 +401,7 @@ export function RepoSidebar({
             {runningFk && hasSessionDraft(runningFk) ? <DraftMark /> : null}
           </button>
         </Tooltip>
-        {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
+        {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" hint={`${MOD}N`} onClick={onNewSession} /> : null}
       </div>
       <ScrollArea
         aria-label="项目列表"

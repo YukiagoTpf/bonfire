@@ -14,6 +14,7 @@ import {
   putBack,
   type ModelOption,
   type SessionOption,
+  type WorktreeResultView,
 } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
@@ -54,7 +55,7 @@ import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierT
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
 import { useSessionMenuActions } from "./SessionActions";
 import { CompactionStatus, useSessionCompact } from "./SessionCompaction";
-import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
+import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, WorktreeContextLine, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
 import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController, type HeadlessMoveController } from "./HeadlessMoveNotice";
@@ -63,6 +64,7 @@ import { SessionCwdProvider } from "./ToolCalls";
 import { SessionTroubleNotice } from "./TroubleNotice";
 import { WorkerDisclosure } from "./WorkerDisclosure";
 import { WorkerPane } from "./WorkerPane";
+import { WorktreeAskCard } from "./WorktreeCard";
 
 /**
  * The session page: the one the three layouts share (docs/layout.md 11.3).
@@ -88,6 +90,7 @@ export function SessionView({
   endedComposer,
   defaultContextOpen = false,
   defaultHeadlessMoveOpen = false,
+  defaultWorktreeDeleteConfirm,
   headlessMoveController,
   composerStopping,
   shortHeader = false,
@@ -142,6 +145,8 @@ export function SessionView({
   defaultContextOpen?: boolean;
   /** Preview helper: start with the 「切到无头」 confirm sheet open. */
   defaultHeadlessMoveOpen?: boolean;
+  /** Preview helper: start with the worktree force-delete confirm dialog open. */
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   /** Optional shared headless-move controller when the outer layout owns the header menu. */
   headlessMoveController?: HeadlessMoveController;
   /** Preview helper: lock the stop button in its busy stopping state. */
@@ -212,6 +217,7 @@ export function SessionView({
         root.querySelector<HTMLElement>("[data-pending-card]") ??
         root.querySelector<HTMLElement>("[data-pinned-ask]") ??
         root.querySelector<HTMLElement>("[data-trouble-notice]") ??
+        root.querySelector<HTMLElement>("[data-worktree-ask]") ??
         root.querySelector<HTMLElement>("[data-ask-line]");
       if (!target) return;
       target.scrollIntoView?.({ block: "center" });
@@ -314,6 +320,7 @@ export function SessionView({
           <div className={showPinnedAsk ? "mx-auto flex w-full max-w-chat flex-col gap-4 px-4 pt-4 pb-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6"}>
             {intro}
             {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
+            <WorktreeContextLine worktree={session.worktree} />
             <BriefLines session={session} onOpenSession={onOpenSession} />
             <MovedFromLine session={session} onOpenSession={onOpenSession} />
             <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
@@ -384,6 +391,7 @@ export function SessionView({
             className={safeBottom ? "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3 sm:px-6"}
           >
             <SessionTroubleNotice session={session} />
+            <WorktreeAskCard session={session} defaultDeleteConfirm={defaultWorktreeDeleteConfirm} />
             {hideDuplicateResume ? null : (
               <SessionComposer
                 key={session.id}

@@ -30,6 +30,7 @@ import {
   TodoStatus,
   ToolKind as PToolKind,
   TurnState,
+  WorktreeState as PWorktreeState,
   type AgentCaps as PAgentCaps,
   type ApiError,
   type Attachment,
@@ -87,6 +88,7 @@ import type {
   Role,
   SessionDetail,
   SessionView,
+  SessionWorktreeView,
   TaskEvidenceView,
   TaskState,
   TaskView,
@@ -96,6 +98,7 @@ import type {
   TroubleView,
   TurnCause,
   TurnView,
+  WorktreeState,
 } from "@/model/types";
 
 import { sessionKey, type Fleet } from "./fleet";
@@ -340,6 +343,31 @@ const HEADLESS_MOVE_PHASE: Partial<Record<PHeadlessMovePhase, HeadlessMovePhase>
   [PHeadlessMovePhase.UNKNOWN]: "unknown",
 };
 
+const WORKTREE_STATE: Partial<Record<PWorktreeState, WorktreeState>> = {
+  [PWorktreeState.ACTIVE]: "active",
+  [PWorktreeState.ASK]: "ask",
+  [PWorktreeState.KEPT]: "kept",
+  [PWorktreeState.REMOVED]: "removed",
+};
+
+function worktreeOf(s: SessionSummary): SessionWorktreeView | undefined {
+  const wt = s.worktree;
+  if (!wt) return undefined;
+  const dir = wt.dir.trim();
+  const branch = wt.branch.trim();
+  const base = wt.base.trim() || undefined;
+  const repoRoot = wt.repoRoot.trim() || undefined;
+  const state = WORKTREE_STATE[wt.state];
+  if (!dir && !branch && !state) return undefined;
+  return {
+    dir,
+    branch,
+    ...(base ? { base } : {}),
+    ...(repoRoot ? { repoRoot } : {}),
+    state: state ?? "active",
+  };
+}
+
 function headlessMoveOf(s: SessionSummary): HeadlessMoveView | undefined {
   const hm = s.headlessMove;
   if (!hm) return undefined;
@@ -468,6 +496,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
   const canonicalProject = s.projectId ? fleet.projects.get(s.projectId) : undefined;
   const trouble = troubleOf(s);
   const headlessMove = headlessMoveOf(s);
+  const worktree = worktreeOf(s);
   const project = ledgerCap
     ? (canonicalProject?.name || (s.projectId ? projectOf(s) : ""))
     : projectOf(s);
@@ -526,6 +555,8 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     compacting: s.compacting,
     ...(trouble ? { trouble } : {}),
     ...(headlessMove ? { headlessMove } : {}),
+    ...(s.userDriven ? { userDriven: true } : {}),
+    ...(worktree ? { worktree } : {}),
     workers: team && s.role === SessionRole.LEADER ? { total: team.workers, working: team.working, waiting: team.waiting, failed: team.failed } : undefined,
     todos: s.todos.length ? s.todos.map((t) => ({ text: t.text, status: TODO[t.status] ?? "pending", ...(t.id ? { id: t.id } : {}) })) : undefined,
     editedFiles: s.editedFiles || undefined,
@@ -1272,6 +1303,8 @@ export interface SnapshotInput {
   pinnedOverrides?: ReadonlyMap<string, boolean>;
   plugins?: Readonly<Record<string, PluginMachineStateView>>;
   pluginApprovals?: readonly HubPluginToolApprovalView[];
+  /** Sessions recently launched from this client still waiting for first output. */
+  startingSessions?: ReadonlySet<string>;
 }
 
 const DEFAULT_CAPS: HubCapabilities = {
@@ -1285,6 +1318,7 @@ const DEFAULT_CAPS: HubCapabilities = {
   removeProject: false,
   trouble: false,
   headlessMove: false,
+  userLeaders: false,
 };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
@@ -1375,6 +1409,7 @@ export function taskView(t: PTask): TaskView {
     state: PROTO_TASK_STATE[t.state] ?? "planning",
     leaderSessionId: t.leaderSessionId,
     dir: t.dir,
+    ...(t.branch ? { branch: t.branch } : {}),
     acceptance: {
       criteria: (t.acceptance?.criteria ?? []).map((c) => ({ text: c.text, met: c.met })),
       tools: [...(t.acceptance?.tools ?? [])],
@@ -1400,6 +1435,19 @@ function envView(e: Env, fleet: Fleet): EnvView {
     e.status === EnvStatus.ONLINE ||
     (herdr && (e.status === EnvStatus.HOST_DOWN || e.status === EnvStatus.HOST_STARTING))
   );
+  const agentPermissionModes: Record<string, string[]> = {};
+  const agentSandboxModes: Record<string, string[]> = {};
+  for (const agent of e.agents) {
+    if (!agent.kind) continue;
+    if (agent.caps) {
+      agentPermissionModes[agent.kind] = [...agent.caps.permissionModes];
+      if (agent.caps.sandboxModes.length > 0) {
+        agentSandboxModes[agent.kind] = [...agent.caps.sandboxModes];
+      }
+    } else if (herdr && KNOWN_AGENTS.has(agent.kind)) {
+      agentPermissionModes[agent.kind] = LEGACY_MODES[agent.kind] ?? [];
+    }
+  }
   return {
     machineId: e.machineId,
     machineName: machine?.name || e.machineId,
@@ -1411,6 +1459,8 @@ function envView(e: Env, fleet: Fleet): EnvView {
     hostKind: e.hostKind,
     ...(machine?.hubId ? { chained: true } : {}),
     caps: [...e.caps],
+    ...(Object.keys(agentPermissionModes).length > 0 ? { agentPermissionModes } : {}),
+    ...(Object.keys(agentSandboxModes).length > 0 ? { agentSandboxModes } : {}),
     ...(e.board?.columns.length ? {
       boardColumns: e.board.columns.map(({ id, name, terminal, droppable, confirm }) => ({ id, name, terminal, droppable, confirm })),
     } : {}),
@@ -1453,7 +1503,6 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
   const caps: HubCapabilities = { ...DEFAULT_CAPS, ...input.caps };
   const role: DeviceRole = input.role ?? "owner";
   const summaries = [...fleet.sessions.values()];
-  const sessions = summaries.map((s) => sessionView(s, fleet, input.now, caps.ledger));
   const details: Record<string, SessionDetail> = {};
   for (const s of summaries) {
     const key = sessionKey(s.ref);
@@ -1461,6 +1510,17 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
     const data = input.sessions.get(key);
     details[key] = sessionDetail(s, data?.stale ? undefined : data, fleet, input.placed, input.open.has(key));
   }
+  const sessions = summaries.map((s) => {
+    const view = sessionView(s, fleet, input.now, caps.ledger);
+    if (input.startingSessions?.has(view.id) && !view.ended) {
+      const detail = details[view.id];
+      const hasOutput = Boolean(s.lastText.trim()) || Boolean(detail?.turns.some((t) => t.blocks.length > 0));
+      if (!hasOutput) {
+        return { ...view, starting: true };
+      }
+    }
+    return view;
+  });
   const machines: MachineView[] = [...fleet.machines.values()]
     .map((m) => {
       const check = fleet.envs.get(`${m.machineId}/native`)?.setup;

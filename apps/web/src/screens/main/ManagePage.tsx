@@ -51,6 +51,7 @@ export function ManagePage({
   initialPersonas = false,
   onOpenMachine,
   onOpenBoard,
+  onStartMachine,
 }: {
   onBack: () => void;
   backLabel?: string;
@@ -61,6 +62,7 @@ export function ManagePage({
   initialPersonas?: boolean;
   onOpenMachine?: (name: string) => void;
   onOpenBoard?: (boardId: string) => void;
+  onStartMachine?: (machineId: string) => void;
 }) {
   const hub = useHub();
   const platform = use(PlatformSettings);
@@ -103,7 +105,7 @@ export function ManagePage({
   if (machineName && !onOpenMachine) {
     return (
       <div key={`machine:${machineName}`} className="h-full min-h-0 motion-fade">
-        <MachinePage name={machineName} backLabel="管理" short={short} onOpenBoard={onOpenBoard} onBack={() => setMachineName(null)} />
+        <MachinePage name={machineName} backLabel="管理" short={short} onOpenBoard={onOpenBoard} onStartMachine={onStartMachine} onBack={() => setMachineName(null)} />
       </div>
     );
   }

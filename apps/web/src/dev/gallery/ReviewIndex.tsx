@@ -31,7 +31,7 @@ export interface ReviewItem {
 }
 
 export interface ReviewSection {
-  id: "controls" | "cards" | "pages" | "render" | "desktop" | "android" | "motion";
+  id: "controls" | "cards" | "start" | "pages" | "render" | "desktop" | "android" | "motion";
   title: string;
   items: readonly ReviewItem[];
 }
@@ -68,6 +68,19 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
       { screen: "session", state: "form", label: "表单卡" },
       { screen: "fire-keeper", state: "handoffs", label: "Fire Keeper 转交卡" },
       { screen: "plugins", state: "approvals", label: "Firelink 插件待批准卡" },
+    ],
+  },
+  {
+    id: "start",
+    title: "开始页",
+    items: [
+      { screen: "start", state: "leader-worktree", label: "Leader + 新开 worktree（带分支 slug）" },
+      { screen: "start", state: "session", label: "普通会话（worktree 关闭）" },
+      { screen: "start", state: "pick-project", label: "电脑·项目选择器展开" },
+      { screen: "start", state: "leader-running", label: "主目录已有 Leader 在跑（提醒行）" },
+      { screen: "start", state: "starting", label: "发送后：正在建 worktree / 启动中" },
+      { screen: "session", state: "worktree-ask", label: "会话结束：worktree 留着还是删掉" },
+      { screen: "session", state: "worktree-delete-confirm", label: "会话结束：worktree 强删确认弹窗" },
     ],
   },
   {

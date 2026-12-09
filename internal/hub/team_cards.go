@@ -88,11 +88,9 @@ func (h *Hub) teamTell(ref *pb.SessionRef, text string) {
 // question for the user (escalation). It returns what changed.
 func (h *Hub) passUpLocked(ix *pb.Interaction, from *pb.SessionRef, text string, now time.Time) []proto.Message {
 	f := h.sessions[sessionKey(from)]
-	if f != nil {
-		if next := h.liveLocked(f.sum.Parent); next != nil {
-			h.handToLocked(ix, next, now)
-			return []proto.Message{ix}
-		}
+	if next := h.escalationParentLocked(f); next != nil {
+		h.handToLocked(ix, next, now)
+		return []proto.Message{ix}
 	}
 	ix.HandledBy = nil
 	delete(h.team.routedAt, ix.Id)

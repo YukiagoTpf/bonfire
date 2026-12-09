@@ -7,7 +7,6 @@ import { NAMES } from "@/model/names";
 import { canOpenNewSession, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
 import type { ProjectView } from "@/model/types";
 import { useActiveSpace, useSpaces } from "@/spaces";
-import { Sheet } from "@/ui/Sheet";
 
 import type { PluginsInitial } from "../../plugins/PluginsPage";
 import { BoardPage } from "../../board/BoardPage";
@@ -15,9 +14,9 @@ import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { repoOfSession, treeReposOf, type Repo } from "../layoutI/model";
 import { AddProjectSheet } from "../AddProjectSheet";
-import NewSessionForm from "../NewSessionForm";
 import type { Place } from "../parts";
 import { useReportPlace } from "../place";
+import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DispatchSheet } from "./DispatchSheet";
@@ -31,6 +30,7 @@ import { useAsks } from "./useAsks";
 import type { NeedYouItem } from "./useAsks";
 
 type PhoneFrame =
+  | { kind: "start"; seed?: StartPageSeed; backLabel: string }
   | { kind: "project"; repoKey: string }
   | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "remove" }
   | { kind: "board"; id: string; backLabel: string }
@@ -44,6 +44,8 @@ type PhoneFrame =
 
 function frameKey(frame: PhoneFrame): string {
   switch (frame.kind) {
+    case "start":
+      return "start";
     case "project":
       return `project:${frame.repoKey}`;
     case "project-page":
@@ -90,6 +92,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
 
   const [stack, setStack] = useState<PhoneFrame[]>(() => {
     const start: PhoneFrame[] = [];
+    if (initial?.start) {
+      start.push({
+        kind: "start",
+        seed: initial.start === true ? undefined : initial.start,
+        backLabel: rootTitle,
+      });
+      return start;
+    }
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) {
       start.push({
         kind: "manage",
@@ -145,7 +155,6 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
 
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
-  const [launching, setLaunching] = useState(false);
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [newChat, setNewChat] = useState(false);
@@ -154,6 +163,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const reportedPlace = useMemo<Place>(() => {
     if (!top) return { page: "fire-keeper" };
     switch (top.kind) {
+      case "start":
+        return { page: "agents", start: top.seed ?? true };
       case "fire-keeper":
         return { page: "fire-keeper", openFireKeeper: true };
       case "session":
@@ -183,12 +194,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const canLaunch = canOpenNewSession(hub);
 
   let activeProjectId: string | undefined;
-  let activeRepo: Repo | undefined;
   for (let i = stack.length - 1; i >= 0; i--) {
     const frame = stack[i]!;
     if (frame.kind === "project" || frame.kind === "no-smith") {
-      activeRepo = repos.find((item) => item.key === frame.repoKey);
-      activeProjectId = activeRepo?.projectId ?? activeRepo?.project;
+      const matched = repos.find((item) => item.key === frame.repoKey);
+      activeProjectId = matched?.projectId ?? matched?.project;
       break;
     }
     if (frame.kind === "project-page") {
@@ -196,6 +206,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       break;
     }
   }
+
+  const openStart = (seed?: StartPageSeed, back?: string) => {
+    push({
+      kind: "start",
+      seed,
+      backLabel: back ?? currentScreenBackLabel(top),
+    });
+  };
 
   const currentScreenBackLabel = (frame: PhoneFrame | undefined): string => {
     if (!frame) return rootTitle;
@@ -300,6 +318,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
 
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
+    setAddingProject(false);
+    if (top?.kind === "start") {
+      setStack((cur) => cur.map((item) => item.kind === "start" ? { ...item, seed: { ...item.seed, projectId } } : item));
+      return;
+    }
     const latest = transport.getSnapshot();
     const projectName = (typeof project === "string" ? projectById(latest, projectId)?.name : project.name) ?? projectId;
     const smith =
@@ -308,7 +331,6 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         .filter((s) => sessionProjectKey(latest, s) === projectId && s.role === "keeper")
         .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
         .at(-1);
-    setAddingProject(false);
     setStack([
       { kind: "project", repoKey: projectId },
       smith ? { kind: "session", id: smith.id, backLabel: projectName } : { kind: "no-smith", repoKey: projectId, backLabel: projectName },
@@ -331,7 +353,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onOpenSolo={() => push({ kind: "solo", backLabel: rootTitle })}
           onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
           onDispatch={() => openDispatch()}
-          onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+          onNewSession={canLaunch ? () => openStart({ projectId: activeProjectId }, rootTitle) : undefined}
+          onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }, rootTitle) : undefined}
           onAddProject={canAdd ? () => setAddingProject(true) : undefined}
           onManage={() => push({ kind: "manage", backLabel: rootTitle })}
           onOpenPlugins={() => push({ kind: "manage", backLabel: rootTitle, plugins: true })}
@@ -344,6 +367,26 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       const replaceWithSmith = (id: string, backLabel: string) =>
         setStack((cur) => cur.map((item) => item === frame ? { kind: "session", id, backLabel } : item));
       switch (frame.kind) {
+        case "start":
+          return {
+            key,
+            node: (
+              <StartPage
+                layout="phone"
+                seed={frame.seed}
+                backLabel={frame.backLabel}
+                onBack={popToHere}
+                onStarted={(id) => {
+                  const latest = transport.getSnapshot();
+                  const created = sessionById(latest, id);
+                  const createdProject = created ? sessionProjectKey(latest, created) : undefined;
+                  const back = (createdProject ? projectById(latest, createdProject)?.name : undefined) ?? frame.backLabel;
+                  setStack((cur) => cur.map((item) => item === frame ? { kind: "session", id, backLabel: back } : item));
+                }}
+                onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
+              />
+            ),
+          };
         case "project": {
           const repo = repos.find((r) => r.key === frame.repoKey);
           const pid = repo?.projectId ?? repo?.project ?? frame.repoKey;
@@ -360,6 +403,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenNoSmith={(r) => push({ kind: "no-smith", repoKey: r.key, backLabel: r.project })}
                 onOpenProjectTab={(tab) => push({ kind: "project-page", id: pid, tab })}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: repo.project })}
+                onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }, repo.project) : undefined}
                 onProjectRemoved={handleProjectRemoved}
               />
             ) : (
@@ -374,6 +418,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onRemoved={handleProjectRemoved}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
+                onNewSession={canLaunch ? (projectId) => openStart({ projectId }, rootTitle) : undefined}
               />
             ),
           };
@@ -397,6 +442,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onRemoved={handleProjectRemoved}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: projectById(hub, frame.id)?.name ?? rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
+                onNewSession={canLaunch ? (projectId) => openStart({ projectId }, projectById(hub, frame.id)?.name ?? rootTitle) : undefined}
               />
             ),
           };
@@ -431,12 +477,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 safeBottom
                 defaultContextOpen={initial?.contextOpen}
                 defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
+                defaultWorktreeDeleteConfirm={initial?.worktreeDeleteConfirm}
                 composerStopping={initial?.composerStopping}
                 onBack={popToHere}
                 onOpenSession={(id) => openSession(id, { backLabel: workerBack })}
                 onReplaceSession={(id) => replaceWithSmith(id, sessionBack)}
                 onOpenWorker={(workerId) => push({ kind: "worker", id: workerId, backLabel: workerBack })}
                 onOpenProject={openProjectDetail}
+                onOpenStart={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
                 onProjectRemoved={handleProjectRemoved}
                 onDispatch={(pid) => openDispatch(pid)}
                 onSmithStarted={(id) => replaceWithSmith(id, sessionBack)}
@@ -530,6 +578,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenProject={(id) => openProjectDetail(id)}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: "管理" })}
                 onOpenMachine={(name) => push({ kind: "machine", name, backLabel: "管理" })}
+                onStartMachine={canLaunch ? (machineId) => openStart({ machineId }, "管理") : undefined}
                 onBack={popToHere}
                 backLabel={frame.backLabel}
                 short={short}
@@ -546,6 +595,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpen={(id) => openSession(id, { backLabel: frame.name })}
                 onOpenProject={(id) => openProjectDetail(id)}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: frame.name })}
+                onStartMachine={canLaunch ? (machineId) => openStart({ machineId }, frame.name) : undefined}
                 onBack={popToHere}
                 backLabel={frame.backLabel}
                 short={short}
@@ -565,26 +615,6 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         onOpen={(id) => openSession(id, { backLabel: rootTitle })}
         project={dispatchProject}
       />
-      {canLaunch ? (
-        <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
-          {launching ? (
-            <NewSessionForm
-              envs={hub.envs}
-              machines={hub.machines}
-              machineId={localMachine}
-              initialEnvKey={activeRepo?.machineKey}
-              locations={projectById(hub, activeProjectId)?.locations}
-              transport={transport}
-              close={() => setLaunching(false)}
-              closeLabel="取消"
-              opened={(id) => {
-                setLaunching(false);
-                openSession(id, { backLabel: rootTitle });
-              }}
-            />
-          ) : null}
-        </Sheet>
-      ) : null}
       {canAdd ? (
         <AddProjectSheet
           open={addingProject}

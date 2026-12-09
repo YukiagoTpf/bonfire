@@ -79,7 +79,7 @@ export function MainScreen({
     onPlaceRef.current = onPlace;
   }, [onPlace]);
   const handlePlace = useCallback((next: Place) => {
-    setPlace((prev) => (prev.page === next.page && prev.session === next.session ? prev : next));
+    setPlace((prev) => (prev.page === next.page && prev.session === next.session && prev.start === next.start ? prev : next));
     onPlaceRef.current?.(next);
   }, []);
   const Pc = pcLayout.Component;

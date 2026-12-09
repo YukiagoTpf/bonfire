@@ -210,12 +210,16 @@ struct HAsk {
     /// asker's question in words.
     var key: String {
         if let card { return "card:" + card.id }
+        if (worker ?? item).session.needsWorktreeDecision {
+            return "worktree-ask:\((worker ?? item).session.worktree.branch)"
+        }
         let e = (worker ?? item).session.escalation
         return "words:\(e.interactionID)|\(e.text.trimmed)"
     }
 
     var answer: HAnswer {
         if (worker ?? item).session.hasUserFacingTrouble { return .trouble }
+        if (worker ?? item).session.needsWorktreeDecision { return .open }
         guard let card else { return replyTo.map(HAnswer.reply) ?? .open }
         if permission != nil {
             // Undoable, offered once, and its command shown: else the session (6.4).
@@ -260,6 +264,9 @@ struct HAsk {
     private func ownLine(_ who: HubSession) -> String {
         if who.session.hasUserFacingTrouble, let t = who.session.activeTrouble {
             return troubleHeadline(t)
+        }
+        if who.session.needsWorktreeDecision {
+            return WorktreeRules.needYouQuestion
         }
         if let p = permission { return "\(permissionVerb(p)) \(permissionSubject(p))" }
         let s = who.session
@@ -369,6 +376,9 @@ func askingWorker(_ leader: HubSession, children: [HubSession]) -> HubSession? {
 /// its Workers does. Workers ask through their Leader unless taken over or
 /// carrying user-facing trouble (`step >= 2`); the Fire Keeper has a page of its own.
 func asksUser(_ s: HubSession, children: [HubSession] = []) -> Bool {
+    if !s.stale && !s.session.isFireKeeper && s.session.needsWorktreeDecision {
+        return true
+    }
     if !s.session.hasParentToldTrouble,
        s.waitsOnYou,
        (s.role != .worker || s.session.takenOver || s.session.hasUserFacingTrouble),
@@ -575,6 +585,8 @@ struct HHome: Equatable {
     var solo: [HubSession]
     /// Count of all live solo sessions.
     var soloCount: Int
+    /// Count of ended sessions waiting on a worktree keep/delete decision (`WorktreeState.ask`).
+    var worktreeAskCount: Int = 0
 
     /// `keep`: rows just answered, saying so for about two seconds
     /// (HAsks.held): stays visible until its confirmation closes (ui-guidelines 5.11).
@@ -591,6 +603,7 @@ struct HHome: Equatable {
         let leaderCandidates = sections.leaders.flatMap(\.leaders)
         let candidates = sections.keepers + leaderCandidates + allSolo
         var items: [HNeedYouItem] = []
+        var seenIds = Set<String>()
         for s in candidates {
             let children = sections.children[s.id] ?? []
             let asking = asksUser(s, children: children)
@@ -601,6 +614,7 @@ struct HHome: Equatable {
             let whereLabel = HNames.whereLabel(s)
             let raw = ask.line.trimmed
             let question = (raw.isEmpty || raw.hasSuffix("：")) ? (s.nowLine.isEmpty ? "等你确认" : s.nowLine) : raw
+            seenIds.insert(s.id)
             items.append(HNeedYouItem(
                 session: s,
                 worker: worker,
@@ -609,6 +623,20 @@ struct HHome: Equatable {
                 question: question
             ))
         }
+        var wtAskCount = 0
+        for s in mine where !s.running && !s.onBoard && !seenIds.contains(s.id) && (includeStale || !s.stale) {
+            guard s.session.needsWorktreeDecision else { continue }
+            seenIds.insert(s.id)
+            if !s.stale { wtAskCount += 1 }
+            items.append(HNeedYouItem(
+                session: s,
+                worker: nil,
+                title: HNames.of(s),
+                whereLabel: HNames.whereLabel(s),
+                question: WorktreeRules.needYouQuestion
+            ))
+        }
+        worktreeAskCount = wtAskCount
         items.sort { a, b in
             let ta = a.session.session.escalation.atMs > 0 ? a.session.session.escalation.atMs : a.session.session.updatedAtMs
             let tb = b.session.session.escalation.atMs > 0 ? b.session.session.escalation.atMs : b.session.session.updatedAtMs
@@ -626,11 +654,13 @@ struct HHome: Equatable {
         solo.count > Self.soloFoldLimit
     }
 
-    /// Rows with a waiting ask: Smiths, Leaders (including Worker asks), and solos.
+    /// Rows with a waiting ask: Smiths, Leaders (including Worker asks), solos,
+    /// and ended sessions waiting on a worktree decision.
     var asking: Int {
         sections.keepers.filter { asksUser($0) }.count
             + sections.leaders.reduce(0) { n, g in n + g.leaders.filter { asksUser($0, children: sections.children[$0.id] ?? []) }.count }
             + solo.filter { asksUser($0) }.count
+            + worktreeAskCount
     }
 
     /// Nothing but the Fire Keeper anywhere.

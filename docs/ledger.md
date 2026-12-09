@@ -50,6 +50,7 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 ### 2.3 会话怎么归项目
 
 - daemon 照旧在会话摘要里报 `repo_key`、`repo_root`。它们只是信息：hub 用会话的工作目录按上面的「最深的项目根」找项目，填 `SessionSummary.project_id`。
+- 会话在 Bonfire 建的 worktree 里时，hub 用它在原检出里的对应目录找项目。
 - 没有找到就留空。hub 不为任何会话自动建项目。
 - 路径比较：同一文件系统按它报的路径比。Windows 路径不分大小写，`\` 和 `/` 等同。
 - `ProjectContextRequest` 按环境（换算成文件系统环境）和会话工作目录（`dir`）找项目。`ReportGitCommits` 报的是一个检出，流水记给这个文件系统里根在这个检出里面或就是检出根的每个项目（同一检出的几个子文件夹项目都收到主干提交，各自去重）。旧 daemon 不给 `dir` 时，只在这个文件系统恰好有一个项目带这个远端时采用。
@@ -110,6 +111,7 @@ hub 启动时读取 `meta.project_folder_migration`。迁移已有数据库前�
 2026-12-07 用户定：客户端开的会话和队伍成员都在无界面运行时环境里跑，herdr 只托管用户在终端里自己开的会话。
 
 - 客户端（手机、桌面、Web、Telegram）发的 `StartSession`，和队伍开的 Keeper、Leader、Worker，hub 都转到与目标文件系统共用的运行时环境（`internal/hub/files_env.go` 的 `routeStartLocked`）。老客户端点名 herdr 环境时同样转过去；它先问的启动配置和不带会话的模型列表也按运行时环境回答。
+- owner 协商 `user_leaders` 后可以在开始页直接开 Leader。支持 `worktrees` 的本地运行时能先建 worktree，再启动 Leader 或普通会话（`protocol.md` 第 5.12 节）。
 - 要恢复的会话在另一个共用文件系统的环境里还开着时（比如还在终端里），hub 直接回那个会话，不再开第二份。
 - 这台电脑没有运行时环境时，启动失败：回 `unsupported` 和一句中文说明（怎么开），不退回 herdr。
 - 更早开的、还在终端里的会话（包括 Keeper、Leader），owner 可以在会话页一键切到无头（2026-12-08，`protocol.md` 第 5.11 节）：Claude、Codex 恢复同一段对话；别的 agent、或者对话找不到时，先写 `handoff.md` 再开新的。项目、角色、队伍不变，旧会话指向新会话。
@@ -128,14 +130,14 @@ hub 启动时读取 `meta.project_files_env_merge`；没有标记时执行一次
 
 ## 3. 任务
 
-- hub 上的对象 `Task`：`id`、`project_id`、`goal`、`state`（planning、working、waiting、review、done、failed、interrupted）、`leader_session_id`、`dir`、`acceptance`（`criteria[]`：文字和是否满足；`tools[]`；`evidence[]`：blob、种类、一句说明、看没看过）、`created_at_ms`、`updated_at_ms`、`rev`。
-- 来源：现在的队伍。开 Leader 的时候（`bonfire team` 起 Leader）hub 建一个任务，`goal` 取派活的那句话，Leader 是它的 `leader_session_id`。Leader 结束、熄火时任务进 done 或 failed（Leader 用 `bonfire task state` 自己定）。
+- hub 上的对象 `Task`：`id`、`project_id`、`goal`、`state`（planning、working、waiting、review、done、failed、interrupted）、`leader_session_id`、`dir`、`branch`、`acceptance`（`criteria[]`：文字和是否满足；`tools[]`；`evidence[]`：blob、种类、一句说明、看没看过）、`created_at_ms`、`updated_at_ms`、`rev`。
+- Keeper 或用户开 Leader 时，hub 建任务并记流水。用户开的 Leader 即使没有 Keeper 也有任务。`goal` 取首条消息，`leader_session_id` 是该 Leader 的会话标识。`branch` 在 daemon 报出实际 worktree 分支时填写，主检出留空。
 - 没定的，分两种（2026-12-06，`protocol.md` 第 5.10 节）：
   - Leader 熄火，或者一轮做完以后退出：算 done，流水「已完成：<目标>」。
   - Leader 在一轮中间没了（崩溃、窗格关了、herdr 重启）：进 interrupted，流水「中断：<目标>」，Leader 进首页等你，卡片上「恢复会话」「标为完成」「放弃」。恢复以后回到 working（流水「继续：<目标>」）；标为完成进 done（「已完成：」）；放弃进 failed（「放弃：」）。
   - 以前所有结束都算 done，崩溃也记成「已完成」。
 - Leader 用命令维护：`bonfire task state <state>`、`bonfire task criteria add <文字>`、`bonfire task criteria met <序号>`、`bonfire task criteria tools [工具…]`、`bonfire task evidence <文件> <说明>`（文件走现有的 share 流程变 blob）。只能改自己的任务。
-- 不经队伍开的会话不建任务。
+- 普通会话不建任务。
 
 ## 4. 账本
 

@@ -41,6 +41,14 @@ export function useMarkSeen(session: Session | undefined) {
 
 export function SessionStateWords({ session }: { session: Session }) {
   const hub = useHub();
+  if (session.starting && !session.ended) {
+    return (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden">
+        <StateMark state="working" slot={false} />
+        <span className="shrink-0">启动中</span>
+      </span>
+    );
+  }
   const state = sessionState(hub, session, true);
   const status = leaderStatus(session, hub.now);
   const parentTold = hasParentToldTrouble(hub, session);

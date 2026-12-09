@@ -450,7 +450,41 @@ message SessionSummary {
   // it came from (docs/protocol.md §5.11). Set by the hub; unset: nothing
   // to offer or show. Old apps ignore it.
   HeadlessMove headless_move = 83;
+  // The git worktree the daemon made for this session (StartSession.worktree,
+  // docs/protocol.md §5.12); unset: none. The hub sets state ASK when the
+  // session ends with the worktree still there.
+  SessionWorktree worktree = 84;
+  // A leader the user started from an app and drives (docs/architecture.md
+  // §5.8): its escalations and the cards its workers pass up go to the
+  // user, not to the project's keeper; the keeper sees it but may not send
+  // it words, answer its cards or stop it. Set by the hub.
+  bool user_driven = 85;
   uint64 rev = 31;
+}
+
+// A worktree a session runs in (docs/protocol.md §5.12).
+message SessionWorktree {
+  // The worktree root, <repo>/.bonfire/worktrees/<name>. The session's cwd
+  // is this or a folder in it (the same path below the repo root as asked).
+  string dir = 1;
+  string branch = 2;
+  // What it branched from, as asked or resolved (a branch name when there
+  // was one).
+  string base = 3;
+  // The main checkout it belongs to.
+  string repo_root = 4;
+  WorktreeState state = 5;
+}
+
+enum WorktreeState {
+  WORKTREE_STATE_UNSPECIFIED = 0;
+  // The session uses it.
+  WORKTREE_STATE_ACTIVE = 1;
+  // The session ended; the user is asked to keep or delete it (counts as
+  // needing the user, without a push).
+  WORKTREE_STATE_ASK = 2;
+  WORKTREE_STATE_KEPT = 3;
+  WORKTREE_STATE_REMOVED = 4;
 }
 
 // How a move to the headless runtime goes on (HeadlessMove.phase).

@@ -1,6 +1,6 @@
 import type { TerminalStatus } from "@/model/terminal";
 import { boardsOf } from "@/model/boards";
-import type { HostProblemInput, ModelOption } from "@/model/transport";
+import type { HostProblemInput, LauncherOption, ModelOption } from "@/model/transport";
 import type { AgentKind, EnvHostState, HubPluginToolApprovalView, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
 
 import { NOW, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM, baseSnapshot, minutesAgo, todoList } from "./base";
@@ -61,6 +61,14 @@ export interface Scenario {
     arrive?: { sessionId: string; afterMs: number; text: string; options: string[] };
     /** Resolve listLaunchers without waiting on setTimeout (for paused-clock gallery states). */
     instantLaunchers?: boolean;
+    /** Optional custom launcher list returned by FakeTransport.listLaunchers. */
+    launchers?: LauncherOption[];
+    /** Whether ListLaunchers reports takes_files (default true). */
+    takesFiles?: boolean;
+    /** Optional per-launcher ModelOption list returned by FakeTransport.listStartModels. */
+    startModels?: Record<string, ModelOption[]>;
+    /** Simulated worktree delete check per session (when non-zero without force, returns done=false). */
+    worktreeDelete?: Record<string, { uncommittedFiles?: number; unmergedCommits?: number; branchKept?: boolean }>;
     /** Simulated delay while starting herdr on demand before resolving or failing. */
     startDelayMs?: number;
     /** Fail startSession/resumeSession on a herdr env with `host_unavailable`. */

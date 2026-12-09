@@ -194,6 +194,57 @@ public nonisolated enum Bonfire_V1_SessionState: SwiftProtobuf.Enum, Swift.CaseI
 
 }
 
+public nonisolated enum Bonfire_V1_WorktreeState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// The session uses it.
+  case active // = 1
+
+  /// The session ended; the user is asked to keep or delete it (counts as
+  /// needing the user, without a push).
+  case ask // = 2
+  case kept // = 3
+  case removed // = 4
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .active
+    case 2: self = .ask
+    case 3: self = .kept
+    case 4: self = .removed
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .active: return 1
+    case .ask: return 2
+    case .kept: return 3
+    case .removed: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_WorktreeState] = [
+    .unspecified,
+    .active,
+    .ask,
+    .kept,
+    .removed,
+  ]
+
+}
+
 /// How a move to the headless runtime goes on (HeadlessMove.phase).
 public nonisolated enum Bonfire_V1_HeadlessMovePhase: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
@@ -2450,6 +2501,27 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   /// Clears the value of `headlessMove`. Subsequent reads from it will return its default value.
   public mutating func clearHeadlessMove() {_uniqueStorage()._headlessMove = nil}
 
+  /// The git worktree the daemon made for this session (StartSession.worktree,
+  /// docs/protocol.md §5.12); unset: none. The hub sets state ASK when the
+  /// session ends with the worktree still there.
+  public var worktree: Bonfire_V1_SessionWorktree {
+    get {_storage._worktree ?? Bonfire_V1_SessionWorktree()}
+    set {_uniqueStorage()._worktree = newValue}
+  }
+  /// Returns true if `worktree` has been explicitly set.
+  public var hasWorktree: Bool {_storage._worktree != nil}
+  /// Clears the value of `worktree`. Subsequent reads from it will return its default value.
+  public mutating func clearWorktree() {_uniqueStorage()._worktree = nil}
+
+  /// A leader the user started from an app and drives (docs/architecture.md
+  /// §5.8): its escalations and the cards its workers pass up go to the
+  /// user, not to the project's keeper; the keeper sees it but may not send
+  /// it words, answer its cards or stop it. Set by the hub.
+  public var userDriven: Bool {
+    get {_storage._userDriven}
+    set {_uniqueStorage()._userDriven = newValue}
+  }
+
   public var rev: UInt64 {
     get {_storage._rev}
     set {_uniqueStorage()._rev = newValue}
@@ -2460,6 +2532,32 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// A worktree a session runs in (docs/protocol.md §5.12).
+public nonisolated struct Bonfire_V1_SessionWorktree: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The worktree root, <repo>/.bonfire/worktrees/<name>. The session's cwd
+  /// is this or a folder in it (the same path below the repo root as asked).
+  public var dir: String = String()
+
+  public var branch: String = String()
+
+  /// What it branched from, as asked or resolved (a branch name when there
+  /// was one).
+  public var base: String = String()
+
+  /// The main checkout it belongs to.
+  public var repoRoot: String = String()
+
+  public var state: Bonfire_V1_WorktreeState = .unspecified
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// SessionSummary.headless_move (docs/protocol.md §5.11). On a terminal
@@ -4314,6 +4412,10 @@ nonisolated extension Bonfire_V1_SessionState: SwiftProtobuf._ProtoNameProviding
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SESSION_STATE_UNSPECIFIED\0\u{1}SESSION_STATE_NEEDS_YOU\0\u{1}SESSION_STATE_WORKING\0\u{1}SESSION_STATE_UNREAD\0\u{1}SESSION_STATE_IDLE\0\u{1}SESSION_STATE_OFFLINE\0\u{1}SESSION_STATE_UNKNOWN\0")
 }
 
+nonisolated extension Bonfire_V1_WorktreeState: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0WORKTREE_STATE_UNSPECIFIED\0\u{1}WORKTREE_STATE_ACTIVE\0\u{1}WORKTREE_STATE_ASK\0\u{1}WORKTREE_STATE_KEPT\0\u{1}WORKTREE_STATE_REMOVED\0")
+}
+
 nonisolated extension Bonfire_V1_HeadlessMovePhase: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HEADLESS_MOVE_PHASE_UNSPECIFIED\0\u{1}HEADLESS_MOVE_PHASE_WAITING\0\u{1}HEADLESS_MOVE_PHASE_HANDOFF\0\u{1}HEADLESS_MOVE_PHASE_ENDING\0\u{1}HEADLESS_MOVE_PHASE_STARTING\0\u{1}HEADLESS_MOVE_PHASE_SUCCEEDED\0\u{1}HEADLESS_MOVE_PHASE_FAILED\0\u{1}HEADLESS_MOVE_PHASE_UNKNOWN\0")
 }
@@ -5475,7 +5577,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0\u{3}busy_default\0\u{1}sleeping\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}status_uncertain\0\u{3}repo_key\0\u{3}project_id\0\u{1}handoffs\0\u{3}fire_keeper_replaces\0\u{3}fire_keeper_replaced_agent\0\u{1}trouble\0\u{3}headless_move\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0\u{3}busy_default\0\u{1}sleeping\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}status_uncertain\0\u{3}repo_key\0\u{3}project_id\0\u{1}handoffs\0\u{3}fire_keeper_replaces\0\u{3}fire_keeper_replaced_agent\0\u{1}trouble\0\u{3}headless_move\0\u{1}worktree\0\u{3}user_driven\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -5553,6 +5655,8 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _fireKeeperReplacedAgent: String = String()
     var _trouble: Bonfire_V1_SessionTrouble? = nil
     var _headlessMove: Bonfire_V1_HeadlessMove? = nil
+    var _worktree: Bonfire_V1_SessionWorktree? = nil
+    var _userDriven: Bool = false
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -5639,6 +5743,8 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _fireKeeperReplacedAgent = source._fireKeeperReplacedAgent
       _trouble = source._trouble
       _headlessMove = source._headlessMove
+      _worktree = source._worktree
+      _userDriven = source._userDriven
       _rev = source._rev
     }
   }
@@ -5734,6 +5840,8 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 81: try { try decoder.decodeSingularStringField(value: &_storage._fireKeeperReplacedAgent) }()
         case 82: try { try decoder.decodeSingularMessageField(value: &_storage._trouble) }()
         case 83: try { try decoder.decodeSingularMessageField(value: &_storage._headlessMove) }()
+        case 84: try { try decoder.decodeSingularMessageField(value: &_storage._worktree) }()
+        case 85: try { try decoder.decodeSingularBoolField(value: &_storage._userDriven) }()
         default: break
         }
       }
@@ -5974,6 +6082,12 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       try { if let v = _storage._headlessMove {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 83)
       } }()
+      try { if let v = _storage._worktree {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 84)
+      } }()
+      if _storage._userDriven != false {
+        try visitor.visitSingularBoolField(value: _storage._userDriven, fieldNumber: 85)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -6058,11 +6172,63 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._fireKeeperReplacedAgent != rhs_storage._fireKeeperReplacedAgent {return false}
         if _storage._trouble != rhs_storage._trouble {return false}
         if _storage._headlessMove != rhs_storage._headlessMove {return false}
+        if _storage._worktree != rhs_storage._worktree {return false}
+        if _storage._userDriven != rhs_storage._userDriven {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_SessionWorktree: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SessionWorktree"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}dir\0\u{1}branch\0\u{1}base\0\u{3}repo_root\0\u{1}state\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.dir) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.branch) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.base) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.repoRoot) }()
+      case 5: try { try decoder.decodeSingularEnumField(value: &self.state) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 1)
+    }
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 2)
+    }
+    if !self.base.isEmpty {
+      try visitor.visitSingularStringField(value: self.base, fieldNumber: 3)
+    }
+    if !self.repoRoot.isEmpty {
+      try visitor.visitSingularStringField(value: self.repoRoot, fieldNumber: 4)
+    }
+    if self.state != .unspecified {
+      try visitor.visitSingularEnumField(value: self.state, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_SessionWorktree, rhs: Bonfire_V1_SessionWorktree) -> Bool {
+    if lhs.dir != rhs.dir {return false}
+    if lhs.branch != rhs.branch {return false}
+    if lhs.base != rhs.base {return false}
+    if lhs.repoRoot != rhs.repoRoot {return false}
+    if lhs.state != rhs.state {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

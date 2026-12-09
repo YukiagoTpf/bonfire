@@ -169,36 +169,31 @@ export function recordRecentProject(prefs: StartPrefs, projectKey: string): Star
 }
 
 /**
- * Initial worktree state when selecting or opening a project:
- * - Always off for non-git folders.
+ * Initial worktree preference when selecting or opening a project.
+ * Git detection and environment capability determine whether it can apply.
  * - Uses the project's remembered on/off preference when set (e.g. big game repos stay off).
  * - Otherwise defaults ON for Leader and OFF for plain sessions.
  */
 export function initialWorktreeForProject(opts: {
   role: StartRole;
-  isGit: boolean;
   remembered?: boolean;
   defaultOff?: boolean;
 }): boolean {
-  if (!opts.isGit) return false;
   if (opts.remembered !== undefined) return opts.remembered;
   if (opts.defaultOff) return false;
   return opts.role === "leader";
 }
 
 /**
- * Worktree state when the user toggles role on the start page:
- * - Always off for non-git folders.
+ * Worktree preference when the user toggles role on the start page:
  * - Switching to 会话 flips worktree OFF.
  * - Switching to Leader flips worktree ON, unless this project explicitly remembered OFF.
  */
 export function worktreeAfterRoleSwitch(opts: {
   nextRole: StartRole;
-  isGit: boolean;
   remembered?: boolean;
   defaultOff?: boolean;
 }): boolean {
-  if (!opts.isGit) return false;
   if (opts.nextRole === "session") return false;
   if (opts.remembered !== undefined) return opts.remembered;
   return !opts.defaultOff;

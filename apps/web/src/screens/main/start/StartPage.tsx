@@ -186,16 +186,14 @@ function StartPageInner({
   });
   const effectiveRole: StartRole = canUserLeaders ? role : "session";
 
-  const [worktreeOn, setWorktreeOn] = useState<boolean>(() => {
-    if (!canUserLeaders || !initialTarget?.envCaps.includes("worktrees")) return false;
-    if (seed?.initialWorktree !== undefined) return Boolean(initialTarget.isGit && seed.initialWorktree);
-    return initialWorktreeForProject({
-      role: seed?.role ?? prefs.roleByProject[initialTarget.key] ?? "leader",
-      isGit: initialTarget.isGit,
-      remembered: prefs.worktreeByProject[initialTarget.key],
-      defaultOff: initialTarget.defaultWorktreeOff,
-    });
-  });
+  // Keep the choice while BrowseFolders checks projects without Git metadata.
+  const [worktreeOn, setWorktreeOn] = useState(() =>
+    seed?.initialWorktree ?? initialWorktreeForProject({
+      role: effectiveRole,
+      remembered: initialTarget ? prefs.worktreeByProject[initialTarget.key] : undefined,
+      defaultOff: initialTarget?.defaultWorktreeOff,
+    }),
+  );
 
   const [branchOverride, setBranchOverride] = useState("");
   const [baseOverride, setBaseOverride] = useState("");
@@ -516,19 +514,11 @@ function StartPageInner({
     setBaseOverride("");
     const nextRole: StartRole = canUserLeaders ? (prefs.roleByProject[next.key] ?? effectiveRole) : "session";
     setRole(nextRole);
-    const nextSupportsWt = canUserLeaders && next.envCaps.includes("worktrees");
-    const nextFolderKey = `${next.machineId}/${next.envId}|${normalizePathKey(next.dir)}`;
-    const nextGit = folderInfoByKey[nextFolderKey]?.isGit ?? next.isGit;
-    setWorktreeOn(
-      nextSupportsWt
-        ? initialWorktreeForProject({
-            role: nextRole,
-            isGit: nextGit,
-            remembered: prefs.worktreeByProject[next.key],
-            defaultOff: next.defaultWorktreeOff,
-          })
-        : false,
-    );
+    setWorktreeOn(initialWorktreeForProject({
+      role: nextRole,
+      remembered: prefs.worktreeByProject[next.key],
+      defaultOff: next.defaultWorktreeOff,
+    }));
     setModelOverride(undefined);
     setEffortOverride(undefined);
     setPermOverride(undefined);
@@ -548,16 +538,11 @@ function StartPageInner({
     setRole(nextRole);
     setError(null);
     if (target) {
-      setWorktreeOn(
-        envSupportsWorktrees
-          ? worktreeAfterRoleSwitch({
-              nextRole,
-              isGit: liveIsGit,
-              remembered: prefs.worktreeByProject[target.key],
-              defaultOff: target.defaultWorktreeOff,
-            })
-          : false,
-      );
+      setWorktreeOn(worktreeAfterRoleSwitch({
+        nextRole,
+        remembered: prefs.worktreeByProject[target.key],
+        defaultOff: target.defaultWorktreeOff,
+      }));
       updatePrefs((prev) => rememberProjectRole(prev, target.key, nextRole));
     }
   };

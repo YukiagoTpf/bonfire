@@ -87,7 +87,8 @@ async function connectOwner(invite, wire, cleanup) {
     return response.body.value;
   }
   const welcome = await call('clientHello', {
-    protocolVersion: 1, platform: 'ios', deviceId: reply.device_id, capabilities: ['ledger', 'teams', 'runtime', 'pair_requests'],
+    protocolVersion: 1, platform: 'ios', deviceId: reply.device_id,
+    capabilities: ['ledger', 'teams', 'runtime', 'pair_requests', 'add_project', 'user_leaders'],
   });
   assert.ok(welcome.capabilities.includes('ledger') && welcome.capabilities.includes('teams'));
   return {
@@ -126,7 +127,7 @@ function seedEmptyProject(file, wire, machineId, dir) {
   }
 }
 
-async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Firelink' }) {
+async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Firelink', holdReplyFor }) {
   const wire = await protocol();
   await mkdir(infra, { recursive: true, mode: 0o700 });
   const info = await lstat(infra);
@@ -141,11 +142,13 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
   const data = path.join(root, 'hub');
   const fake = path.join(root, 'agy');
   const agentLog = path.join(root, 'team.log');
+  const replyGate = path.join(root, 'allow-reply');
   const env = {
     HOME: path.join(root, 'user'), BONFIRE_HOME: home, PATH: root + ':/usr/bin:/bin', TMPDIR: root,
     HERDR_SOCKET_PATH: path.join(root, 'none.sock'), XDG_CONFIG_HOME: path.join(root, 'xdg'),
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', NO_PROXY: '127.0.0.1,localhost',
     SMOKE_BONFIRE: bonfire, SMOKE_AGENT_LOG: agentLog, SMOKE_AGENT_HISTORY: path.join(root, 'agent-history'),
+    ...(holdReplyFor ? { SMOKE_AGENT_HOLD_REPLY_FOR: holdReplyFor, SMOKE_AGENT_REPLY_GATE: replyGate } : {}),
   };
   const logs = [];
   const cleanup = [];
@@ -266,7 +269,8 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
     owner = await connectOwner(invite('Smoke owner'), wire, cleanup);
     const waitFleet = (predicate, label) => until(async () => predicate(await owner.fleet()), label, 18_000);
     await waitFleet((fleet) => fleet.envs.some((env) => env.machineId === machineId && env.envId === envId), 'runtime environment');
-    await owner.call('askKeeper', { project: active, machineId, envId, cwd: dirs[active], text: 'Smoke seed Keeper' });
+    const project = await owner.call('addProject', { machineId, envId, dir: dirs[active] });
+    await owner.call('askKeeper', { projectId: project.id, machineId, envId, cwd: dirs[active], text: 'Smoke seed Keeper' });
     const seeded = await waitFleet((fleet) =>
       ['smith', 'leader', 'worker'].every((name) => fleet.sessions.some((session) =>
         session.role === role[name] && session.hostStatus !== ended && session.workspaceName === active && session.lastTurnEndedAtMs > 0n)) && fleet,
@@ -275,7 +279,11 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
     assert.ok(seeded.projects.some((project) => project.id === empty));
     assert.ok(!seeded.sessions.some((session) => session.projectId === empty));
     const smith = seeded.sessions.find((session) => session.role === role.smith);
-    return { dispose, dirs, env, logs, machineId, owner, profile, smith, waitFleet, desktopInvite: invite('Smoke desktop') };
+    return {
+      dispose, dirs, env, logs, machineId, owner, profile, smith, waitFleet,
+      releaseReply: () => writeFile(replyGate, '', { mode: 0o600 }),
+      desktopInvite: invite('Smoke desktop'),
+    };
   } catch (error) {
     try { await dispose(); } catch (cleanupError) { logs.push({ source: 'cleanup', text: cleanupError.message }); }
     error.rigLog = logs.filter(({ source, text }) => /fixture agent|cleanup/.test(source) || /level=(ERROR|WARN)/.test(text));

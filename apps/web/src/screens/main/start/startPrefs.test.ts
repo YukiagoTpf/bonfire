@@ -90,21 +90,15 @@ describe("startPrefs", () => {
   });
 
   it("resolves worktree defaults and role switches properly", () => {
-    // Non-git folder is always OFF.
-    expect(initialWorktreeForProject({ role: "leader", isGit: false })).toBe(false);
-    expect(worktreeAfterRoleSwitch({ nextRole: "leader", isGit: false, remembered: true })).toBe(false);
+    expect(initialWorktreeForProject({ role: "leader" })).toBe(true);
+    expect(initialWorktreeForProject({ role: "session" })).toBe(false);
+    expect(initialWorktreeForProject({ role: "session", remembered: true })).toBe(true);
 
-    // Git repo defaults ON for Leader, OFF for Session.
-    expect(initialWorktreeForProject({ role: "leader", isGit: true })).toBe(true);
-    expect(initialWorktreeForProject({ role: "session", isGit: true })).toBe(false);
+    expect(worktreeAfterRoleSwitch({ nextRole: "session", remembered: true })).toBe(false);
+    expect(worktreeAfterRoleSwitch({ nextRole: "leader" })).toBe(true);
 
-    // Switching role flips worktree default for normal git repos.
-    expect(worktreeAfterRoleSwitch({ nextRole: "session", isGit: true })).toBe(false);
-    expect(worktreeAfterRoleSwitch({ nextRole: "leader", isGit: true })).toBe(true);
-
-    // Big game repo with remembered OFF stays OFF even in Leader mode.
-    expect(initialWorktreeForProject({ role: "leader", isGit: true, remembered: false })).toBe(false);
-    expect(worktreeAfterRoleSwitch({ nextRole: "leader", isGit: true, remembered: false })).toBe(false);
-    expect(initialWorktreeForProject({ role: "leader", isGit: true, defaultOff: true })).toBe(false);
+    expect(initialWorktreeForProject({ role: "leader", remembered: false })).toBe(false);
+    expect(worktreeAfterRoleSwitch({ nextRole: "leader", remembered: false })).toBe(false);
+    expect(initialWorktreeForProject({ role: "leader", defaultOff: true })).toBe(false);
   });
 });

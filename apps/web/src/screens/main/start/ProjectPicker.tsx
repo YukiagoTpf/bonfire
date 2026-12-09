@@ -63,7 +63,8 @@ export function ProjectPicker({
   onOpenChange,
   onSelect,
   onAddFolder,
-  canBrowseLocal = false,
+  onBrowseLocal,
+  browsingLocal = false,
   variant = "pill",
   presentation = "popover",
   side = "bottom",
@@ -75,15 +76,15 @@ export function ProjectPicker({
   onOpenChange: (open: boolean) => void;
   onSelect: (target: StartProjectTarget) => void;
   onAddFolder?: () => void;
-  /** Desktop local machine only: shows a light 「浏览…」 button next to 「添加文件夹…」. */
-  canBrowseLocal?: boolean;
+  /** Desktop local machine only: invokes window.bonfireDesktop.pickFolder(). */
+  onBrowseLocal?: () => void;
+  browsingLocal?: boolean;
   /** "pill": desktop pill bar; "row": stacked Layout H picker row. */
   variant?: "pill" | "row";
   presentation?: "popover" | "sheet";
   side?: "top" | "bottom";
 }) {
   const [query, setQuery] = useState("");
-  const [browseNote, setBrowseNote] = useState(false);
   const q = query.trim().toLowerCase();
 
   const recentTargets = useMemo(() => {
@@ -120,12 +121,10 @@ export function ProjectPicker({
   const choose = (item: StartProjectTarget) => {
     onSelect(item);
     setQuery("");
-    setBrowseNote(false);
     onOpenChange(false);
   };
 
   const handleOpenChange = (next: boolean) => {
-    if (!next) setBrowseNote(false);
     onOpenChange(next);
   };
 
@@ -150,7 +149,7 @@ export function ProjectPicker({
             <span className="flex min-w-0 items-center gap-1.5">
               <span className={cn("min-w-0 truncate text-sm text-text", active && "font-medium")}>{item.projectName}</span>
               {item.isGit ? (
-                <Badge tone="neutral">{item.branch}</Badge>
+                item.branch ? <Badge tone="neutral">{item.branch}</Badge> : null
               ) : (
                 <span className="shrink-0 text-2xs text-tertiary">非 git</span>
               )}
@@ -212,41 +211,38 @@ export function ProjectPicker({
           )}
         </div>
       </ScrollArea>
-      {onAddFolder || canBrowseLocal ? (
-        <div className="flex flex-col gap-1 border-t border-border pt-2">
-          <div className="flex items-center justify-between gap-2">
-            {onAddFolder ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  handleOpenChange(false);
-                  onAddFolder();
-                }}
-              >
-                <AddIcon aria-hidden className="size-4" />
-                添加文件夹…
-              </Button>
-            ) : <span />}
-            {canBrowseLocal ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-start-browse-folder=""
-                onClick={() => {
-                  // Desktop app calls window.bonfireDesktop.pickFolder(); Phase 1 mockup keeps it a safe no-op with a quiet dev note.
-                  setBrowseNote(true);
-                }}
-              >
-                <ProjectIcon aria-hidden className="size-4" />
-                浏览…
-              </Button>
-            ) : null}
-          </div>
-          {browseNote ? (
-            <p className="px-2 text-xs text-tertiary">桌面端会打开系统文件夹选择器（原型占位）</p>
+      {onAddFolder || onBrowseLocal ? (
+        <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
+          {onAddFolder ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                handleOpenChange(false);
+                onAddFolder();
+              }}
+            >
+              <AddIcon aria-hidden className="size-4" />
+              添加文件夹…
+            </Button>
+          ) : <span />}
+          {onBrowseLocal ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              busy={browsingLocal}
+              disabled={browsingLocal}
+              data-start-browse-folder=""
+              onClick={() => {
+                handleOpenChange(false);
+                onBrowseLocal();
+              }}
+            >
+              <ProjectIcon aria-hidden className="size-4" />
+              浏览…
+            </Button>
           ) : null}
         </div>
       ) : null}

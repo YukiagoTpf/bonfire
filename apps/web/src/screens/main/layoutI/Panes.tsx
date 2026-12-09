@@ -10,7 +10,7 @@ import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { HubSnapshot, SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { failureText, putBack } from "@/model/transport";
+import { failureText, putBack, type WorktreeResultView } from "@/model/transport";
 import { useSessionDraft } from "@/model/useSessionDraft";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
@@ -35,6 +35,7 @@ import { SessionCwdProvider } from "../../session/ToolCalls";
 import { ParentToldNote, SessionTroubleNotice } from "../../session/TroubleNotice";
 import { WorkerDisclosure } from "../../session/WorkerDisclosure";
 import { SessionStateWords, useMarkSeen, WorkerPane } from "../../session/WorkerPane";
+import { WorktreeAskCard } from "../../session/WorktreeCard";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
@@ -89,6 +90,8 @@ export function SessionPane(props: {
   defaultContextOpen?: boolean;
   /** Preview helper: start with the 「切到无头」 confirm sheet open. */
   defaultHeadlessMoveOpen?: boolean;
+  /** Preview helper: start with the worktree force-delete confirm dialog open. */
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   /** Preview helper: lock the composer stop button in its busy stopping state. */
   composerStopping?: boolean;
 }) {
@@ -149,6 +152,7 @@ function SessionPaneBody({
   onOpenProject,
   defaultContextOpen = false,
   defaultHeadlessMoveOpen = false,
+  defaultWorktreeDeleteConfirm,
   composerStopping,
   workers,
 }: {
@@ -163,6 +167,7 @@ function SessionPaneBody({
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
   defaultHeadlessMoveOpen?: boolean;
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   composerStopping?: boolean;
   workers: Session[];
 }) {
@@ -394,6 +399,7 @@ function SessionPaneBody({
             </Notice>
           ) : null}
           <SessionTroubleNotice session={session} />
+          <WorktreeAskCard session={session} defaultDeleteConfirm={defaultWorktreeDeleteConfirm} />
           {session.ended ? (
             hasUserTrouble(hub, session) && session.trouble?.kind === "interrupted" ? null : (
               <EndedBar session={session} />
@@ -443,6 +449,7 @@ interface SmithPaneProps {
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
   defaultHeadlessMoveOpen?: boolean;
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   composerStopping?: boolean;
 }
 

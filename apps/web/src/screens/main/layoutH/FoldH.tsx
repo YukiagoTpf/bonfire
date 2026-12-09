@@ -412,11 +412,13 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           scrollToQuestion={detail.jumpSeq}
           defaultContextOpen={initial?.contextOpen}
           defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
+          defaultWorktreeDeleteConfirm={initial?.worktreeDeleteConfirm}
           composerStopping={initial?.composerStopping}
           onOpenSession={(id) => openSession(id)}
           onReplaceSession={replaceWithSmith}
           onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: leaderLabel })}
           onOpenProject={(id, tab) => openProjectPage(id, tab)}
+          onOpenStart={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
           onProjectRemoved={handleProjectRemoved}
           onDispatch={(pid) => openDispatch(pid)}
           onSmithStarted={replaceWithSmith}
@@ -515,12 +517,14 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                       asks={asks}
                       defaultContextOpen={initial?.contextOpen}
                       defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
+                      defaultWorktreeDeleteConfirm={initial?.worktreeDeleteConfirm}
                       composerStopping={initial?.composerStopping}
                       onBack={() => setRightOverlay(null)}
                       onOpenSession={(id) => openSession(id)}
                       onReplaceSession={(id) => setRightOverlay((current) => (current === rightOverlay ? { ...rightOverlay, id } : current))}
                       onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: rightOverlay.backLabel })}
                       onOpenProject={(id, tab) => openProjectPage(id, tab)}
+                      onOpenStart={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
                       onDispatch={(pid) => openDispatch(pid)}
                       onSmithStarted={(id) => setRightOverlay((current) => current === rightOverlay ? { ...rightOverlay, id } : current)}
                     />

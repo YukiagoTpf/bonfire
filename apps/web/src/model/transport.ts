@@ -54,6 +54,12 @@ export interface ModelOption {
   current?: boolean;
   /** Not in the live picker: switching ends and resumes the session with this model. */
   relaunch?: boolean;
+  /** Supported effort levels reported by the agent for new sessions. */
+  efforts?: string[];
+  /** Whether the model accepts image attachments. */
+  supportsImage?: boolean;
+  /** Context window size in tokens when reported by the agent. */
+  contextWindow?: number;
 }
 
 /** One launcher configured on a machine environment (protocol Launcher). */
@@ -61,6 +67,20 @@ export interface LauncherOption {
   name: string;
   agent: string;
   description?: string;
+}
+
+/** Launcher list plus whether the machine accepts first-message attachments (protocol LauncherList). */
+export interface LauncherListResult {
+  launchers: LauncherOption[];
+  takesFiles: boolean;
+}
+
+/** Result of ResolveWorktree (docs/protocol.md §5.12). */
+export interface WorktreeResultView {
+  done: boolean;
+  uncommittedFiles: number;
+  unmergedCommits: number;
+  branchKept: boolean;
 }
 
 /** Result of a plugin install or upgrade request: either completed directly or awaiting approval. */
@@ -95,11 +115,10 @@ export interface AddProjectInput {
   dir: string;
 }
 
-/** Optional git worktree setup chosen on the start page (phase-1 mockup). */
+/** Optional git worktree setup chosen on the start page (proto WorktreeRequest, §5.12). */
 export interface StartWorktreeInput {
   branch: string;
-  baseBranch?: string;
-  dir?: string;
+  base?: string;
 }
 
 /** Input to start a plain session (StartSession without a role). */
@@ -113,10 +132,12 @@ export interface StartSessionInput {
   model?: string;
   effort?: string;
   permissionMode?: string;
+  sandboxMode?: string;
+  attachments?: UploadedFile[];
   worktree?: StartWorktreeInput;
 }
 
-/** Input to start a user-driven Leader under a project's Keeper (phase-1 mockup). */
+/** Input to start a user-driven Leader under a project's Keeper (proto StartSession.role = LEADER). */
 export interface StartLeaderInput extends StartSessionInput {
   title?: string;
 }
@@ -176,6 +197,10 @@ export interface Transport {
   send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments?: UploadedFile[], options?: SendOptions): Promise<void>;
   canUpload(sessionId: string): boolean;
   upload(sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile>;
+  /** Whether files can be uploaded for a new session on this machine environment (POST /v1/uploads?env=...). */
+  canUploadForEnv?(machineId: string, envId: string): boolean;
+  /** Uploads a file before StartSession using POST /v1/uploads?env=<machine>/<env>&name=<name>. */
+  uploadForEnv?(machineId: string, envId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile>;
   interrupt(sessionId: string): Promise<void>;
   respond(sessionId: string, interactionId: string, resolution: Resolution): Promise<void>;
   /**
@@ -184,6 +209,8 @@ export interface Transport {
    * never on session open.
    */
   listModels(sessionId: string): Promise<ModelOption[]>;
+  /** Models a new session with this launcher can start with (ListModels{machine_id, env_id, launcher}). */
+  listStartModels?(machineId: string, envId: string, launcher: string): Promise<ModelOption[]>;
   setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void>;
   /** Withdraws a queued message and returns its full text so the composer can restore it (protocol §6.5). */
   withdrawQueued(sessionId: string, queuedId: string): Promise<string>;
@@ -233,10 +260,14 @@ export interface Transport {
   setProjectPinned(projectId: string, pinned: boolean): void;
   /** Lists launchers configured on an environment (ListLaunchers). */
   listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]>;
+  /** Lists launchers plus takes_files for the start page (ListLaunchers). */
+  listLaunchersInfo?(machineId: string, envId: string): Promise<LauncherListResult>;
   /** Starts a plain session (owner only, StartSession without a role): 「新建会话」. Throws MaybeDoneError when the reply was lost. */
   startSession(input: StartSessionInput): Promise<SessionView>;
-  /** Starts a user-driven Leader under a project's Keeper (phase-1 mockup, stubbed in FakeTransport only). */
+  /** Starts a user-driven Leader under a project's Keeper (owner + user_leaders, StartSession{role: LEADER}). */
   startLeader?(input: StartLeaderInput): Promise<SessionView>;
+  /** Keeps or removes a session's worktree after it ended (owner + user_leaders, ResolveWorktree §5.12). */
+  resolveWorktree?(sessionId: string, action: "keep" | "delete", force?: boolean): Promise<WorktreeResultView>;
   /** Starts the hub's Fire Keeper session (owner only, StartSession{role: FIRE_KEEPER}). Throws ConflictError if already running/starting. */
   startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView>;
   swapFireKeeper(input: import("./types").FireKeeperSwapRequest): Promise<void>;

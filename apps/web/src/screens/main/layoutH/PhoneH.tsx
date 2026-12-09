@@ -477,12 +477,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 safeBottom
                 defaultContextOpen={initial?.contextOpen}
                 defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
+                defaultWorktreeDeleteConfirm={initial?.worktreeDeleteConfirm}
                 composerStopping={initial?.composerStopping}
                 onBack={popToHere}
                 onOpenSession={(id) => openSession(id, { backLabel: workerBack })}
                 onReplaceSession={(id) => replaceWithSmith(id, sessionBack)}
                 onOpenWorker={(workerId) => push({ kind: "worker", id: workerId, backLabel: workerBack })}
                 onOpenProject={openProjectDetail}
+                onOpenStart={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
                 onProjectRemoved={handleProjectRemoved}
                 onDispatch={(pid) => openDispatch(pid)}
                 onSmithStarted={(id) => replaceWithSmith(id, sessionBack)}

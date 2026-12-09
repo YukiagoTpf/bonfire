@@ -2,14 +2,19 @@ import { normalizePathKey } from "@/model/addProject";
 import { machineScopeKey, machineScopeLabel, runtimeForScope, scopeForLocation } from "@/model/machine";
 import { sessionProjectKey } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
-import type { LauncherOption } from "@/model/transport";
+import type { LauncherOption, ModelOption } from "@/model/transport";
 import type { AgentKind, HubSnapshot, ProjectView, SessionView } from "@/model/types";
 import { agentName } from "@/model/words";
 
-import { DEFAULT_BASE_BRANCH } from "./worktreeSlug";
-
 /** Permission modes styled with warning tone (matching SessionView.tsx). */
-export const DANGEROUS_PERMISSION_MODES = new Set(["auto", "full access", "bypassPermissions"]);
+export const DANGEROUS_PERMISSION_MODES = new Set([
+  "auto",
+  "full access",
+  "bypassPermissions",
+  "always-approve",
+  "never",
+  "danger-full-access",
+]);
 
 export interface StartProjectTarget {
   /** Stable key for preferences & drafts: canonical projectId (or projectId@machineKey when multi-machine). */
@@ -23,56 +28,58 @@ export interface StartProjectTarget {
   local: boolean;
   wsl?: string;
   envId: string;
+  /** True when the project's machine/filesystem has an attached runtime environment. */
+  hasRuntime: boolean;
+  /** Capabilities reported by the target environment (e.g. "worktrees", "folders"). */
+  envCaps: string[];
+  /** Per-agent permission modes reported by Env.agents when available. */
+  agentPermissionModes?: Record<string, string[]>;
+  /** Per-agent sandbox modes reported by Env.agents when available. */
+  agentSandboxModes?: Record<string, string[]>;
   dir: string;
   repoAvatar?: string;
+  /** Best-effort initial git guess before BrowseFolders resolves live folder metadata. */
   isGit: boolean;
+  /** Initial branch hint when known from fixtures; live check updates this. */
   branch: string;
-  branches: string[];
   defaultWorktreeOff?: boolean;
   online: boolean;
   /** Most recent activity timestamp for sorting recent projects first. */
   latestAt: number;
 }
 
-export interface StartAgentSpec {
-  agent: AgentKind;
-  models: string[];
-  efforts: string[];
-  permissionModes: string[];
+/** Fallback permission modes per agent when Env.agents did not report AgentCaps (matches session page). */
+const FALLBACK_PERMISSION_MODES: Record<AgentKind, string[]> = {
+  claude: ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"],
+  codex: ["on-request:workspace-write", "on-request:workspace-write:auto_review", "on-request:read-only"],
+  agy: ["default", "accept-edits", "auto", "plan"],
+  grok: ["default", "auto", "always-approve"],
+  pi: [],
+};
+
+/** Fallback effort levels when ListModels does not list per-model efforts (matches mapping.ts effortLevels). */
+export function fallbackEffortsForAgent(agent: AgentKind): string[] {
+  if (agent === "pi") return ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  return ["low", "medium", "high", "xhigh", "max"];
 }
 
-const AGENT_CATALOG: Record<AgentKind, StartAgentSpec> = {
-  claude: {
-    agent: "claude",
-    models: ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"],
-    efforts: ["low", "medium", "high", "xhigh", "max"],
-    permissionModes: ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"],
-  },
-  codex: {
-    agent: "codex",
-    models: ["gpt-5.5", "gpt-5.5-mini"],
-    efforts: ["low", "medium", "high"],
-    permissionModes: ["read-only", "auto", "full access"],
-  },
-  agy: {
-    agent: "agy",
-    models: ["gemini-3-pro", "gemini-3-flash"],
-    efforts: ["low", "medium", "high"],
-    permissionModes: ["review", "auto"],
-  },
-  grok: {
-    agent: "grok",
-    models: ["grok-5", "grok-5-fast"],
-    efforts: ["low", "high"],
-    permissionModes: ["ask", "auto"],
-  },
-  pi: {
-    agent: "pi",
-    models: ["deepseek-v4-pro", "deepseek-v4"],
-    efforts: ["off", "low", "medium", "high"],
-    permissionModes: [],
-  },
-};
+/** Resolves the effort levels offered for the picked model (model list first, else agent defaults). */
+export function effortsForStartModel(agent: AgentKind, modelOption?: ModelOption): string[] {
+  if (modelOption?.efforts && modelOption.efforts.length > 0) {
+    return modelOption.efforts;
+  }
+  return fallbackEffortsForAgent(agent);
+}
+
+/** Resolves the permission modes offered for an agent on the selected environment. */
+export function permissionModesForStartAgent(
+  target: Pick<StartProjectTarget, "agentPermissionModes"> | undefined,
+  agent: AgentKind,
+): string[] {
+  const reported = target?.agentPermissionModes?.[agent];
+  if (reported) return reported;
+  return FALLBACK_PERMISSION_MODES[agent] ?? [];
+}
 
 export function normalizeAgentKind(raw: string | undefined): AgentKind {
   const lower = (raw ?? "").toLowerCase();
@@ -83,21 +90,17 @@ export function normalizeAgentKind(raw: string | undefined): AgentKind {
   return "claude";
 }
 
-export function startAgentSpec(agent: AgentKind): StartAgentSpec {
-  return AGENT_CATALOG[agent] ?? AGENT_CATALOG.claude;
-}
-
 export function launcherDisplayName(option: LauncherOption): string {
-  const kind = normalizeAgentKind(option.agent || option.name);
-  if (option.description && (option.description === "Claude Code" || option.description === "Codex" || option.description === "Agy")) {
-    return option.description;
+  if (option.description && option.description.trim()) {
+    return option.description.trim();
   }
+  const kind = normalizeAgentKind(option.agent || option.name);
   return agentName(kind);
 }
 
 /**
  * Resolves all selectable `电脑·项目` entries from the current HubSnapshot.
- * Each project location becomes a target with git metadata, runtime env, and recency.
+ * Each project location becomes a target with its runtime env, caps, and recency.
  */
 export function startProjectTargets(hub: HubSnapshot, localMachineId?: string): StartProjectTarget[] {
   const distrosByMachine = new Map<string, Set<string>>();
@@ -129,9 +132,11 @@ export function startProjectTargets(hub: HubSnapshot, localMachineId?: string): 
     for (const [index, loc] of locations.entries()) {
       const scope = scopeForLocation(loc);
       const runtime = runtimeForScope(hub.envs, scope);
-      const envId = runtime?.envId ?? loc.envId;
+      const exactEnv = hub.envs.find((e) => e.machineId === loc.machineId && e.envId === loc.envId);
+      const resolvedEnv = runtime ?? exactEnv;
+      const envId = resolvedEnv?.envId ?? loc.envId;
       const machine = hub.machines.find((m) => m.id === loc.machineId || m.name === loc.machineName);
-      const online = runtime ? runtime.online : (machine?.online ?? false);
+      const online = resolvedEnv ? resolvedEnv.online : (machine?.online ?? false);
       const multipleWsl = (distrosByMachine.get(scope.machineId)?.size ?? 0) > 1;
       const baseLabel = machineScopeLabel(scope, multipleWsl);
       const local = Boolean(localMachineId && !scope.wsl && scope.machineId === localMachineId);
@@ -140,8 +145,7 @@ export function startProjectTargets(hub: HubSnapshot, localMachineId?: string): 
         .reduce((max, s) => Math.max(max, s.updatedAt, s.startedAt), 0);
 
       const isGit = project.git ?? Boolean(project.remote);
-      const branch = project.branch || DEFAULT_BASE_BRANCH;
-      const branches = project.branches?.length ? project.branches : [branch];
+      const branch = project.branch ?? "";
       const key = locations.length > 1 && index > 0 ? `${project.id}@${scope.key}` : project.id;
 
       out.push({
@@ -155,11 +159,14 @@ export function startProjectTargets(hub: HubSnapshot, localMachineId?: string): 
         local,
         ...(scope.wsl ? { wsl: scope.wsl } : {}),
         envId,
+        hasRuntime: Boolean(runtime),
+        envCaps: resolvedEnv?.caps ?? [],
+        ...(resolvedEnv?.agentPermissionModes ? { agentPermissionModes: resolvedEnv.agentPermissionModes } : {}),
+        ...(resolvedEnv?.agentSandboxModes ? { agentSandboxModes: resolvedEnv.agentSandboxModes } : {}),
         dir: loc.dir,
         repoAvatar: project.repoAvatar,
         isGit,
         branch,
-        branches,
         defaultWorktreeOff: project.defaultWorktreeOff,
         online,
         latestAt: Math.max(latestSessionAt, project.createdAt),
@@ -177,7 +184,7 @@ export function startProjectTargets(hub: HubSnapshot, localMachineId?: string): 
 /**
  * Checks whether the project already has a running Leader working directly in
  * the main checkout directory (i.e. not isolated inside `.bonfire/worktrees/` or
- * `.claude/worktrees/`). Used for decision 9's inline warning above the composer.
+ * `.claude/worktrees/`). Used for the inline warning above the composer.
  */
 export function runningMainCheckoutLeader(
   hub: HubSnapshot,
@@ -189,6 +196,7 @@ export function runningMainCheckoutLeader(
     if (sessionProjectKey(hub, s) !== target.projectId) return false;
     if (s.machineId && s.machineId !== target.machineId) return false;
     if (!s.machineId && s.machine && s.machine !== target.machineName) return false;
+    if (s.worktree && s.worktree.state === "active") return false;
     if (!s.cwd) return true;
     const cwd = normalizePathKey(s.cwd);
     if (cwd.includes("/.bonfire/worktrees/") || cwd.includes("/.claude/worktrees/")) return false;

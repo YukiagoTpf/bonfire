@@ -79,6 +79,8 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
       { screen: "start", state: "pick-project", label: "电脑·项目选择器展开" },
       { screen: "start", state: "leader-running", label: "主目录已有 Leader 在跑（提醒行）" },
       { screen: "start", state: "starting", label: "发送后：正在建 worktree / 启动中" },
+      { screen: "session", state: "worktree-ask", label: "会话结束：worktree 留着还是删掉" },
+      { screen: "session", state: "worktree-delete-confirm", label: "会话结束：worktree 强删确认弹窗" },
     ],
   },
   {

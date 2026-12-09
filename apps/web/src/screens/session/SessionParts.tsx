@@ -8,6 +8,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { sessionById, sessionName, taskOfSession } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { BackgroundTaskView, Delivery, QueuedMessage, SessionView } from "@/model/types";
+import { worktreeShortPath } from "@/model/worktree";
 import { useNames } from "@/model/names";
 import { failureText } from "@/model/transport";
 import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
@@ -40,22 +41,20 @@ import { useAnswer } from "./useAnswer";
 /** An answer given in the brief shows this long before the line goes (ui-guidelines 5.11). */
 const ANSWERED_MS = 2000;
 
-/** Quiet one-line worktree context shown above the conversation when started in a dedicated worktree. */
+/** Quiet one-line worktree context shown above the conversation while the worktree exists. */
 export function WorktreeContextLine({ worktree }: { worktree?: SessionView["worktree"] }) {
-  if (!worktree) return null;
-  const normalized = worktree.dir.replace(/\\/gu, "/");
-  const relIdx = normalized.indexOf(".bonfire/worktrees/");
-  const displayPath = relIdx >= 0 ? normalized.slice(relIdx) : worktree.dir;
+  if (!worktree || worktree.state === "removed") return null;
+  const displayPath = worktreeShortPath(worktree);
   return (
     <p data-worktree-context="" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-secondary select-text">
       <span>
         新分支 <span className="font-mono text-text">{worktree.branch}</span>
       </span>
-      {worktree.baseBranch ? (
+      {worktree.base ? (
         <>
           <span aria-hidden className="text-tertiary">·</span>
           <span>
-            从 <span className="font-mono">{worktree.baseBranch}</span>
+            从 <span className="font-mono">{worktree.base}</span>
           </span>
         </>
       ) : null}

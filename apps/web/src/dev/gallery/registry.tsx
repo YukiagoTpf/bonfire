@@ -30,7 +30,13 @@ import {
   QUESTION_PREVIEW_SESSION_ID,
 } from "../fixtures/questionPreview";
 import { RENDER_SCENARIOS } from "../fixtures/render";
-import { START_SCENARIO, START_STARTING_LEADER_ID, START_STARTING_SCENARIO } from "../fixtures/start";
+import {
+  START_SCENARIO,
+  START_STARTING_LEADER_ID,
+  START_STARTING_SCENARIO,
+  WORKTREE_ASK_SCENARIO,
+  WORKTREE_ASK_SESSION_ID,
+} from "../fixtures/start";
 import {
   SAMPLE_HUB_PLUGIN_APPROVAL,
   SAMPLE_INSTALL_APPROVAL,
@@ -256,13 +262,13 @@ export const GALLERY: Record<string, GalleryScreen> = {
   start: {
     title: "开始页",
     states: {
-      "leader-worktree": startState("Leader + 新开 worktree（带首条消息与分支 slug）", START_SCENARIO, {
+      "leader-worktree": startState("Leader + 新开 worktree（英文首条消息 → ASCII 分支 slug）", START_SCENARIO, {
         page: "agents",
         start: {
           projectId: "web-shop",
           role: "leader",
           initialWorktree: true,
-          initialDraft: "给结账页加上优惠券输入和校验，支持满减和过期提示",
+          initialDraft: "Fix checkout coupon validation and expiry check",
         },
       }),
       session: startState("普通会话（worktree 关闭）", START_SCENARIO, {
@@ -273,12 +279,14 @@ export const GALLERY: Record<string, GalleryScreen> = {
           initialWorktree: false,
         },
       }),
-      "pick-project": startState("电脑·项目选择器展开（最近、机器分组、搜索、添加文件夹）", START_SCENARIO, {
+      "pick-project": startState("电脑·项目选择器展开（中文首条消息 → 回退分支名）", START_SCENARIO, {
         page: "agents",
         start: {
           projectId: "web-shop",
           role: "leader",
           initialWorktree: true,
+          initialDraft: "把结账页的优惠券过期提示顺一遍",
+          initialFallbackHex: "9c4e",
           openProjectPicker: true,
         },
       }),
@@ -290,7 +298,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
           initialWorktree: false,
         },
       }),
-      starting: startState("发送后：正在建 worktree 并启动 Leader", START_STARTING_SCENARIO, {
+      starting: startState("发送后：正在建 worktree 并启动 Leader（中文回退分支名）", START_STARTING_SCENARIO, {
         page: "agents",
         session: START_STARTING_LEADER_ID,
       }),
@@ -362,6 +370,15 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "headless-failed-ended": sessionState("切到无头：失败（旧会话已结束，可以恢复）", "headless-failed-ended", "claude:l-login"),
       "headless-succeeded": sessionState("切到无头：旧会话「已切到无头 ›」", "headless-completed", "claude:k-acme"),
       "headless-moved-from": sessionState("切到无头：新会话「从终端切过来 ›」", "headless-completed", HEADLESS_REPLACEMENT_KEEPER_ID),
+      "worktree-ask": startState("会话结束：worktree 留着还是删掉（含需要你行）", WORKTREE_ASK_SCENARIO, {
+        page: "agents",
+        session: WORKTREE_ASK_SESSION_ID,
+      }),
+      "worktree-delete-confirm": startState("会话结束：删掉 worktree 强删确认弹窗", WORKTREE_ASK_SCENARIO, {
+        page: "agents",
+        session: WORKTREE_ASK_SESSION_ID,
+        worktreeDeleteConfirm: { done: false, uncommittedFiles: 3, unmergedCommits: 2, branchKept: false },
+      }),
       superagent: sessionState("Fire Keeper：聊天（气泡、工具行、转交卡）", "default", "claude:super"),
       "superagent-streaming": sessionState("Fire Keeper 正在回答（先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
       "leader-asks": sessionState("Leader：Worker 的请求经它转上来", "default", "claude:l-index"),

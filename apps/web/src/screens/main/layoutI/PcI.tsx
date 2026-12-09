@@ -481,6 +481,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onOpenProject={openProjectPage}
         defaultContextOpen={initial?.contextOpen}
         defaultHeadlessMoveOpen={initial?.headlessMoveSheet}
+        defaultWorktreeDeleteConfirm={initial?.worktreeDeleteConfirm}
         composerStopping={initial?.composerStopping}
       />
     );

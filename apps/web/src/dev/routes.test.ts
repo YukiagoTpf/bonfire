@@ -114,10 +114,18 @@ describe("dev/preview/review routing", () => {
     for (const state of states) expect(readReviewQuery(`?screen=android&state=${state}`)).toMatchObject({ screen: "android", state });
   });
 
-  it("exposes all start-page previews in the gallery and static review", () => {
-    const states = ["leader-worktree", "session", "pick-project", "leader-running", "starting"];
-    expect(Object.keys(GALLERY.start?.states ?? {})).toEqual(states);
-    expect(REVIEW_SECTIONS.find((section) => section.id === "start")?.items.map((item) => item.state)).toEqual(states);
-    for (const state of states) expect(readReviewQuery(`?screen=start&state=${state}`)).toMatchObject({ screen: "start", state });
+  it("exposes all start-page and worktree previews in the gallery and static review", () => {
+    const startStates = ["leader-worktree", "session", "pick-project", "leader-running", "starting"];
+    expect(Object.keys(GALLERY.start?.states ?? {})).toEqual(startStates);
+    expect(
+      REVIEW_SECTIONS.find((section) => section.id === "start")?.items.map((item) => `${item.screen}/${item.state}`),
+    ).toEqual([
+      ...startStates.map((state) => `start/${state}`),
+      "session/worktree-ask",
+      "session/worktree-delete-confirm",
+    ]);
+    for (const state of startStates) expect(readReviewQuery(`?screen=start&state=${state}`)).toMatchObject({ screen: "start", state });
+    expect(readReviewQuery("?screen=session&state=worktree-ask")).toMatchObject({ screen: "session", state: "worktree-ask" });
+    expect(readReviewQuery("?screen=session&state=worktree-delete-confirm")).toMatchObject({ screen: "session", state: "worktree-delete-confirm" });
   });
 });

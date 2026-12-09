@@ -63,6 +63,12 @@ export interface Scenario {
     instantLaunchers?: boolean;
     /** Optional custom launcher list returned by FakeTransport.listLaunchers. */
     launchers?: LauncherOption[];
+    /** Whether ListLaunchers reports takes_files (default true). */
+    takesFiles?: boolean;
+    /** Optional per-launcher ModelOption list returned by FakeTransport.listStartModels. */
+    startModels?: Record<string, ModelOption[]>;
+    /** Simulated worktree delete check per session (when non-zero without force, returns done=false). */
+    worktreeDelete?: Record<string, { uncommittedFiles?: number; unmergedCommits?: number; branchKept?: boolean }>;
     /** Simulated delay while starting herdr on demand before resolving or failing. */
     startDelayMs?: number;
     /** Fail startSession/resumeSession on a herdr env with `host_unavailable`. */

@@ -1,40 +1,51 @@
 import { describe, expect, it } from "vitest";
 
-import { firstSentenceTitle, sanitizeBranchName, worktreePath, worktreeSlug } from "./worktreeSlug";
+import { firstSentenceTitle, randomHex4, sanitizeBranchName, worktreePath, worktreeSlug } from "./worktreeSlug";
 
 const FIXED_NOW = new Date(2026, 10, 24, 14, 30).getTime();
 
-describe("worktreeSlug", () => {
-  it("extracts concise ASCII tokens from English messages and skips stopwords", () => {
-    expect(worktreeSlug("Fix the login timeout on slow DB queries", { now: FIXED_NOW })).toBe("fix-login-timeout");
-    expect(worktreeSlug("Add rate_limit middleware for acme-api", { now: FIXED_NOW })).toBe("add-rate-limit");
+describe("worktreeSlug (Rule A)", () => {
+  it("extracts up to 3 lowercase ASCII words from the first line, dropping stopwords and pure numbers", () => {
+    expect(worktreeSlug("Fix the login timeout on slow DB queries", { now: FIXED_NOW, fallbackHex: "a1b2" })).toBe("fix-login-timeout");
+    expect(worktreeSlug("Add rate_limit middleware for acme-api", { now: FIXED_NOW, fallbackHex: "a1b2" })).toBe("add-rate-limit");
+    expect(worktreeSlug("Bump 42 cache retry backoff", { now: FIXED_NOW, fallbackHex: "a1b2" })).toBe("bump-cache-retry");
   });
 
-  it("maps Chinese engineering terms to sensible ASCII slugs", () => {
-    expect(worktreeSlug("给结账页加上优惠券输入和校验，支持满减", { now: FIXED_NOW })).toBe("checkout-coupon-validate");
-    expect(worktreeSlug("修复登录超时问题并补压测", { now: FIXED_NOW })).toBe("fix-login-timeout");
+  it("caps extracted ASCII slugs at 28 characters on word boundaries", () => {
+    const slug = worktreeSlug("authentication authorization instrumentation", { now: FIXED_NOW, fallbackHex: "a1b2" });
+    expect(slug.length).toBeLessThanOrEqual(28);
+    expect(slug).toBe("authentication-authorization");
   });
 
-  it("combines Chinese terms and Latin identifiers in source order without duplicates", () => {
-    expect(worktreeSlug("优化 WebSocket 重连退避，加 3 秒超时", { now: FIXED_NOW })).toBe("perf-websocket-reconnect");
+  it("extracts ASCII words from mixed Chinese/English messages without using a Chinese glossary", () => {
+    expect(worktreeSlug("优化 WebSocket 重连退避，加 3 秒超时", { now: FIXED_NOW, fallbackHex: "a1b2" })).toBe("websocket");
+    expect(worktreeSlug("给 checkout 页面补 coupon 校验", { now: FIXED_NOW, fallbackHex: "a1b2" })).toBe("checkout-coupon");
   });
 
-  it("falls back to role-MMDD-4hex for empty or pure prose Chinese messages", () => {
-    const emptyLeader = worktreeSlug("", { role: "leader", now: FIXED_NOW });
-    const blankSession = worktreeSlug("   \n  ", { role: "session", now: FIXED_NOW });
-    const proseLeader = worktreeSlug("把今天下午讨论的想法顺一遍", { role: "leader", now: FIXED_NOW });
-    const proseSession = worktreeSlug("把今天下午讨论的想法顺一遍", { role: "session", now: FIXED_NOW });
-    expect(emptyLeader).toMatch(/^leader-1124-[0-9a-f]{4}$/u);
-    expect(blankSession).toMatch(/^session-1124-[0-9a-f]{4}$/u);
-    expect(proseLeader).toMatch(/^leader-1124-[0-9a-f]{4}$/u);
-    expect(proseSession).toMatch(/^session-1124-[0-9a-f]{4}$/u);
-    // Deterministic for the same message and distinct from a different message.
-    expect(worktreeSlug("把今天下午讨论的想法顺一遍", { role: "leader", now: FIXED_NOW })).toBe(proseLeader);
-    expect(worktreeSlug("另外一件纯中文的事情", { role: "leader", now: FIXED_NOW })).not.toBe(proseLeader);
+  it("falls back directly to leader/session-<MMDD>-<4 hex> for empty or pure Chinese messages", () => {
+    expect(worktreeSlug("", { role: "leader", now: FIXED_NOW, fallbackHex: "9c4e" })).toBe("leader-1124-9c4e");
+    expect(worktreeSlug("   \n  ", { role: "session", now: FIXED_NOW, fallbackHex: "9c4e" })).toBe("session-1124-9c4e");
+    // Pure Chinese engineering terms must NOT be translated via any glossary.
+    expect(worktreeSlug("给结账页加上优惠券输入和校验", { role: "leader", now: FIXED_NOW, fallbackHex: "9c4e" })).toBe("leader-1124-9c4e");
+    expect(worktreeSlug("修复登录超时问题", { role: "session", now: FIXED_NOW, fallbackHex: "beef" })).toBe("session-1124-beef");
+  });
+
+  it("uses the caller's per-draft fallbackHex so typing Chinese does not flicker", () => {
+    const hex = randomHex4();
+    expect(hex).toMatch(/^[0-9a-f]{4}$/u);
+    const step1 = worktreeSlug("给结账", { role: "leader", now: FIXED_NOW, fallbackHex: hex });
+    const step2 = worktreeSlug("给结账页加上优惠券校验", { role: "leader", now: FIXED_NOW, fallbackHex: hex });
+    expect(step1).toBe(`leader-1124-${hex}`);
+    expect(step2).toBe(step1);
   });
 
   it("uses only the first non-empty line", () => {
-    expect(worktreeSlug("\n\n修复缓存问题\nSecond line mentions unrelated websocket", { now: FIXED_NOW })).toBe("fix-cache");
+    expect(worktreeSlug("\n\n修复缓存问题\nSecond line mentions websocket", { role: "leader", now: FIXED_NOW, fallbackHex: "1234" })).toBe(
+      "leader-1124-1234",
+    );
+    expect(worktreeSlug("\n\nFix cache key\nSecond line mentions websocket", { role: "leader", now: FIXED_NOW, fallbackHex: "1234" })).toBe(
+      "fix-cache-key",
+    );
   });
 
   it("sanitizes custom branch names into safe ASCII refs", () => {

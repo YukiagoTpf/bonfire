@@ -17,6 +17,8 @@ import {
   SessionItemsSchema,
   SessionSnapshotSchema,
   TurnsPageSchema,
+  WorktreeAction,
+  WorktreeResultSchema,
 } from "@/protocol/bonfire/v1/client_pb";
 import {
   FolderEntrySchema,
@@ -62,6 +64,7 @@ import {
   InteractionState,
   ItemSchema,
   LauncherSchema,
+  MachineSchema,
   Refusal,
   SendRefusalSchema,
   SessionRefSchema,
@@ -1705,6 +1708,235 @@ describe("HubTransport", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await online(last());
     expect(last().requests("moveToHeadless")).toHaveLength(0);
+
+    t.stop();
+  });
+
+  it("negotiates user_leaders, sends startSession/startLeader/resolveWorktree/listStartModels/uploadForEnv, and enforces caps", async () => {
+    expect(CAPABILITIES).toContain("user_leaders");
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      expect(url).toContain("/v1/uploads?");
+      expect(url).toContain("env=m1%2Fruntime");
+      expect(url).toContain("name=shot.png");
+      return new Response(
+        JSON.stringify({ blob_id: "0123456789abcdef0123456789abcdef", name: "shot.png", mime: "image/png", size: 4 }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    const { t, last } = setup(fetchMock as unknown as typeof fetch);
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["runtime", "ledger", "user_leaders"] });
+    await flush();
+    sock.okAll("subscribe");
+    await flush();
+
+    const hello = sock.requests("clientHello").at(-1);
+    if (hello?.body.case !== "clientHello") throw new Error("expected clientHello");
+    expect(hello.body.value.capabilities).toContain("user_leaders");
+    expect(t.getSnapshot().hub.caps.userLeaders).toBe(true);
+
+    // Seed an env with worktrees cap and one without.
+    sock.push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, {
+        rev: 1n,
+        full: true,
+        machines: [create(MachineSchema, { machineId: "m1", name: "my-mac", online: true })],
+        envs: [
+          create(EnvSchema, { machineId: "m1", envId: "runtime", hostKind: "runtime", status: EnvStatus.ONLINE, caps: ["worktrees", "folders"] }),
+          create(EnvSchema, { machineId: "m1", envId: "legacy", hostKind: "runtime", status: EnvStatus.ONLINE, caps: ["folders"] }),
+        ],
+      }),
+    });
+    await flush();
+
+    // listLaunchersInfo returns takesFiles.
+    const launchersInfoPromise = t.listLaunchersInfo("m1", "runtime");
+    await flush();
+    const lReq = sock.requests("listLaunchers").at(-1)!;
+    sock.reply(lReq.id, {
+      case: "launcherList",
+      value: create(LauncherListSchema, {
+        launchers: [{ name: "claude-code", agent: "claude", description: "Claude Code" }],
+        takesFiles: true,
+      }),
+    });
+    await expect(launchersInfoPromise).resolves.toEqual({
+      launchers: [{ name: "claude-code", agent: "claude", description: "Claude Code" }],
+      takesFiles: true,
+    });
+
+    // listStartModels sends machineId/envId/launcher and preserves efforts.
+    const startModelsPromise = t.listStartModels("m1", "runtime", "claude-code");
+    await flush();
+    const mReq = sock.requests("listModels").at(-1)!;
+    if (mReq.body.case !== "listModels") throw new Error("expected listModels");
+    expect(mReq.body.value).toMatchObject({ machineId: "m1", envId: "runtime", launcher: "claude-code" });
+    sock.reply(mReq.id, {
+      case: "modelList",
+      value: create(ModelListSchema, {
+        models: [
+          create(ModelOptionSchema, {
+            label: "claude-opus-5-5",
+            description: "200k",
+            current: true,
+            efforts: ["low", "medium", "high"],
+            supportsImage: true,
+            contextWindow: 200_000n,
+          }),
+        ],
+      }),
+    });
+    await expect(startModelsPromise).resolves.toEqual([
+      { value: "claude-opus-5-5", description: "200k", current: true, efforts: ["low", "medium", "high"], supportsImage: true, contextWindow: 200_000 },
+    ]);
+
+    // uploadForEnv posts to /v1/uploads?env=<machine>/<env>&name=<name>.
+    const uploaded = await t.uploadForEnv("m1", "runtime", new Blob(["abcd"], { type: "image/png" }), "shot.png");
+    expect(uploaded.blobId).toBe("0123456789abcdef0123456789abcdef");
+
+    // startLeader sends role=LEADER, taskTitle, prompt, options, attachments, and worktree.
+    const leaderPromise = t.startLeader({
+      machineId: "m1",
+      envId: "runtime",
+      launcher: "claude-code",
+      cwd: "/home/me/web-shop",
+      title: "Fix checkout coupon",
+      prompt: "Fix checkout coupon validation",
+      model: "claude-opus-5-5",
+      effort: "high",
+      permissionMode: "acceptEdits",
+      sandboxMode: "workspace-write",
+      attachments: [uploaded],
+      worktree: { branch: "fix-checkout-coupon", base: "main" },
+    });
+    await flush();
+    const sReq = sock.requests("startSession").at(-1)!;
+    if (sReq.body.case !== "startSession") throw new Error("expected startSession");
+    expect(sReq.body.value).toMatchObject({
+      machineId: "m1",
+      envId: "runtime",
+      launcher: "claude-code",
+      cwd: "/home/me/web-shop",
+      role: SessionRole.LEADER,
+      taskTitle: "Fix checkout coupon",
+      prompt: "Fix checkout coupon validation",
+      model: "claude-opus-5-5",
+      effort: "high",
+      permissionMode: "acceptEdits",
+      sandboxMode: "workspace-write",
+      worktree: { branch: "fix-checkout-coupon", base: "main" },
+    });
+    expect(sReq.body.value.attachments).toHaveLength(1);
+    expect(sReq.body.value.attachments[0]?.blobId).toBe(uploaded.blobId);
+    sock.reply(sReq.id, {
+      case: "sessionSummary",
+      value: create(SessionSummarySchema, {
+        ref: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:new-l" }),
+        agent: "claude",
+        role: SessionRole.LEADER,
+        userDriven: true,
+        state: SessionState.WORKING,
+      }),
+    });
+    const startedLeader = await leaderPromise;
+    expect(startedLeader.id).toBe("m1/runtime/claude:new-l");
+    expect(startedLeader.starting).toBe(true);
+    expect(startedLeader.userDriven).toBe(true);
+
+    // Env without "worktrees" rejects worktree start before sending over the wire.
+    const beforeCount = sock.requests("startSession").length;
+    await expect(
+      t.startSession({
+        machineId: "m1",
+        envId: "legacy",
+        launcher: "claude-code",
+        cwd: "/home/me/web-shop",
+        prompt: "hi",
+        worktree: { branch: "fix-it" },
+      }),
+    ).rejects.toThrow(/worktree/u);
+    expect(sock.requests("startSession")).toHaveLength(beforeCount);
+
+    // resolveWorktree KEEP and DELETE (with done=false then force=true).
+    const keepCall = t.resolveWorktree("m1/runtime/claude:new-l", "keep", false);
+    await flush();
+    const keepReq = sock.requests("resolveWorktree").at(-1)!;
+    if (keepReq.body.case !== "resolveWorktree") throw new Error("expected resolveWorktree");
+    expect(keepReq.body.value).toMatchObject({
+      session: { machineId: "m1", envId: "runtime", sessionId: "claude:new-l" },
+      action: WorktreeAction.KEEP,
+      force: false,
+    });
+    sock.reply(keepReq.id, {
+      case: "worktreeResult",
+      value: create(WorktreeResultSchema, { done: true, uncommittedFiles: 0, unmergedCommits: 0, branchKept: true }),
+    });
+    await expect(keepCall).resolves.toEqual({ done: true, uncommittedFiles: 0, unmergedCommits: 0, branchKept: true });
+
+    const delCall = t.resolveWorktree("m1/runtime/claude:new-l", "delete", false);
+    await flush();
+    const delReq = sock.requests("resolveWorktree").at(-1)!;
+    if (delReq.body.case !== "resolveWorktree") throw new Error("expected resolveWorktree");
+    expect(delReq.body.value).toMatchObject({ action: WorktreeAction.DELETE, force: false });
+    sock.reply(delReq.id, {
+      case: "worktreeResult",
+      value: create(WorktreeResultSchema, { done: false, uncommittedFiles: 3, unmergedCommits: 2, branchKept: false }),
+    });
+    await expect(delCall).resolves.toEqual({ done: false, uncommittedFiles: 3, unmergedCommits: 2, branchKept: false });
+
+    const forceCall = t.resolveWorktree("m1/runtime/claude:new-l", "delete", true);
+    await flush();
+    const forceReq = sock.requests("resolveWorktree").at(-1)!;
+    if (forceReq.body.case !== "resolveWorktree") throw new Error("expected resolveWorktree");
+    expect(forceReq.body.value).toMatchObject({ action: WorktreeAction.DELETE, force: true });
+    sock.reply(forceReq.id, {
+      case: "worktreeResult",
+      value: create(WorktreeResultSchema, { done: true, uncommittedFiles: 0, unmergedCommits: 0, branchKept: true }),
+    });
+    await expect(forceCall).resolves.toEqual({ done: true, uncommittedFiles: 0, unmergedCommits: 0, branchKept: true });
+
+    // In-flight drop on startSession yields MaybeDoneError and never double-starts on reconnect.
+    const dropStart = t.startSession({
+      machineId: "m1",
+      envId: "runtime",
+      launcher: "claude-code",
+      cwd: "/home/me/web-shop",
+      prompt: "hello",
+    });
+    await flush();
+    sock.serverClose(1006);
+    await expect(dropStart).rejects.toBeInstanceOf(MaybeDoneError);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await online(last());
+    expect(last().requests("startSession")).toHaveLength(0);
+
+    t.stop();
+  });
+
+  it("gates startLeader and resolveWorktree when hub lacks user_leaders", async () => {
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["runtime", "ledger"] });
+    await flush();
+    sock.okAll("subscribe");
+    await flush();
+
+    expect(t.getSnapshot().hub.caps.userLeaders).toBe(false);
+    await expect(
+      t.startLeader({
+        machineId: "m1",
+        envId: "runtime",
+        launcher: "claude-code",
+        cwd: "/home/me/app",
+        prompt: "hi",
+      }),
+    ).rejects.toThrow(/Leader/u);
+    await expect(t.resolveWorktree(KEY, "delete", false)).rejects.toThrow(/worktree/u);
+    expect(sock.requests("startSession")).toHaveLength(0);
+    expect(sock.requests("resolveWorktree")).toHaveLength(0);
 
     t.stop();
   });

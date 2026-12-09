@@ -6,17 +6,17 @@ import { Field } from "@/ui/Field";
 import { BranchIcon, ExpandIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { Popover } from "@/ui/Popover";
-import { Select } from "@/ui/Select";
 import { Switch } from "@/ui/Switch";
 import { Tooltip } from "@/ui/Tooltip";
 
 import { sanitizeBranchName, worktreePath } from "./worktreeSlug";
 
 /**
- * 「新开 worktree」 pill and popover (decision 8):
+ * 「新开 worktree」 pill and popover:
  * - Disabled with a clear tooltip reason when the folder is not a git repo.
  * - When ON, shows the branch slug right on the pill; clicking opens a popover
- *   with toggle switch, editable branch name, base branch selector, and path preview.
+ *   with toggle switch, editable branch name, editable base branch text input,
+ *   and path preview.
  */
 export function WorktreeControl({
   isGit,
@@ -25,9 +25,9 @@ export function WorktreeControl({
   branch,
   autoSlug,
   onBranchChange,
-  baseBranch,
-  branches,
-  onBaseBranchChange,
+  base,
+  defaultBase,
+  onBaseChange,
   repoDir,
   side = "top",
 }: {
@@ -38,22 +38,21 @@ export function WorktreeControl({
   branch: string;
   autoSlug: string;
   onBranchChange: (next: string) => void;
-  baseBranch: string;
-  branches: readonly string[];
-  onBaseBranchChange: (next: string) => void;
+  /** User-edited base branch/commit/tag, or empty to use `defaultBase` / HEAD. */
+  base: string;
+  /** Detected current branch from folder check, if known. */
+  defaultBase?: string;
+  onBaseChange: (next: string) => void;
   repoDir: string;
   side?: "top" | "bottom";
 }) {
   const branchInputId = useId();
-  const baseSelectId = useId();
+  const baseInputId = useId();
 
   const effectiveBranch = sanitizeBranchName(branch) || autoSlug;
+  const effectiveBase = base.trim() || defaultBase?.trim() || "";
   const preview = worktreePath(repoDir, effectiveBranch);
   const shortPreview = formatHomePath(preview, "/home/me");
-  const branchOptions = (branches.length > 0 ? branches : [baseBranch]).map((name) => ({
-    value: name,
-    label: name,
-  }));
 
   if (!isGit) {
     return (
@@ -83,7 +82,7 @@ export function WorktreeControl({
       aria-pressed={enabled}
       aria-label={
         enabled
-          ? `新开 worktree 已开启，分支 ${effectiveBranch}，基于 ${baseBranch}`
+          ? `新开 worktree 已开启，分支 ${effectiveBranch}${effectiveBase ? `，基于 ${effectiveBase}` : ""}`
           : "主目录，未开启 worktree"
       }
       className={cn(
@@ -111,7 +110,11 @@ export function WorktreeControl({
     <Popover
       side={side}
       align="start"
-      tooltip={enabled ? `分支 ${effectiveBranch}（基于 ${baseBranch}）· ${shortPreview}` : "开启后在独立分支与目录中工作"}
+      tooltip={
+        enabled
+          ? `分支 ${effectiveBranch}${effectiveBase ? `（基于 ${effectiveBase}）` : ""} · ${shortPreview}`
+          : "开启后在独立分支与目录中工作"
+      }
       ariaLabel="worktree 设置"
       trigger={trigger}
     >
@@ -133,13 +136,13 @@ export function WorktreeControl({
                 onChange={(e) => onBranchChange(e.target.value)}
               />
             </Field>
-            <Field id={baseSelectId} label="基于分支">
-              <Select
+            <Field id={baseInputId} label="基于分支" description="可填分支、标签或提交，留空基于当前分支">
+              <Input
                 size="sm"
-                value={baseBranch}
-                onValueChange={onBaseBranchChange}
-                options={branchOptions}
-                placeholder="选择基础分支"
+                mono
+                value={base}
+                placeholder={defaultBase || "当前分支"}
+                onChange={(e) => onBaseChange(e.target.value)}
               />
             </Field>
             <div className="flex flex-col gap-1 rounded-md bg-surface-sunken px-3 py-2">

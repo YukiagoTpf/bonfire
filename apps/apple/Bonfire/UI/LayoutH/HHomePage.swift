@@ -276,6 +276,7 @@ struct HHomePage: View {
             ProjectMenu(
                 project: p,
                 fleet: activeFleet,
+                canStartLeader: hubs.hub(p.hubId ?? activeSpaceId ?? "")?.hasUserLeaders == true,
                 canRemove: hubs.canRemoveProject(p),
                 isRemoving: removingProjectId == p.projectId
             ) {

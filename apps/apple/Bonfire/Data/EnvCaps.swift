@@ -17,12 +17,16 @@ struct EnvCaps: Equatable {
     var files = true
     var commands = true
     var focus = true
+    /// Opt-in environment capability `worktrees` (docs/protocol.md §2.3, §5.12).
+    /// Never assumed true even for herdr or legacy daemons.
+    var worktrees = false
 
     static let all = EnvCaps()
 
     init() {}
 
     init(_ e: Bonfire_V1_Env?) {
+        worktrees = e?.caps.contains("worktrees") == true
         guard let e, !e.hostKind.isEmpty, e.hostKind != "herdr" else { return }
         let c = Set(e.caps)
         herdr = false

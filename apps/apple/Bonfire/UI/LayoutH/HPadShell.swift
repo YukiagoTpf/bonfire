@@ -282,6 +282,7 @@ struct HPadShell: View {
                                     ProjectMenu(
                                         project: p,
                                         fleet: activeHub?.fleet,
+                                        canStartLeader: activeHub?.hasUserLeaders == true,
                                         canRemove: hubs.canRemoveProject(p),
                                         isRemoving: removingProjectId == p.projectId
                                     ) {
@@ -441,6 +442,7 @@ struct HPadShell: View {
                             ProjectMenu(
                                 project: p,
                                 fleet: hubs.hub(spaceId)?.fleet,
+                                canStartLeader: hubs.hub(spaceId)?.hasUserLeaders == true,
                                 canRemove: hubs.canRemoveProject(p),
                                 isRemoving: removingProjectId == p.projectId
                             ) {

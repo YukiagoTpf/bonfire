@@ -84,7 +84,7 @@ describe("dev/preview/review routing", () => {
       widths: ["402", "816", "1440"],
     });
 
-    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "pages", "render", "desktop", "android", "motion"]);
+    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "start", "pages", "render", "desktop", "android", "motion"]);
     for (const section of REVIEW_SECTIONS) {
       expect(section.items.length).toBeGreaterThan(0);
       for (const item of section.items) {
@@ -112,5 +112,20 @@ describe("dev/preview/review routing", () => {
     expect(Object.keys(GALLERY.android?.states ?? {})).toEqual(states);
     expect(REVIEW_SECTIONS.find((section) => section.id === "android")?.items.map((item) => item.state)).toEqual(states);
     for (const state of states) expect(readReviewQuery(`?screen=android&state=${state}`)).toMatchObject({ screen: "android", state });
+  });
+
+  it("exposes all start-page and worktree previews in the gallery and static review", () => {
+    const startStates = ["leader-worktree", "session", "pick-project", "leader-running", "starting"];
+    expect(Object.keys(GALLERY.start?.states ?? {})).toEqual(startStates);
+    expect(
+      REVIEW_SECTIONS.find((section) => section.id === "start")?.items.map((item) => `${item.screen}/${item.state}`),
+    ).toEqual([
+      ...startStates.map((state) => `start/${state}`),
+      "session/worktree-ask",
+      "session/worktree-delete-confirm",
+    ]);
+    for (const state of startStates) expect(readReviewQuery(`?screen=start&state=${state}`)).toMatchObject({ screen: "start", state });
+    expect(readReviewQuery("?screen=session&state=worktree-ask")).toMatchObject({ screen: "session", state: "worktree-ask" });
+    expect(readReviewQuery("?screen=session&state=worktree-delete-confirm")).toMatchObject({ screen: "session", state: "worktree-delete-confirm" });
   });
 });

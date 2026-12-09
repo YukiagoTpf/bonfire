@@ -12,6 +12,7 @@ export const MOD = MAC ? "⌘" : "Ctrl+";
 export type KeyAction =
   | { kind: "fire-keeper" }
   | { kind: "palette" }
+  | { kind: "new-start" }
   | { kind: "repo-step"; by: 1 | -1 }
   | { kind: "next-ask" }
   | { kind: "sidebar" }
@@ -36,6 +37,7 @@ export function keyAction(e: KeyLike, mac = MAC): KeyAction | null {
   if (mod && !e.altKey) {
     if (!e.shiftKey && letter === "J") return { kind: "fire-keeper" };
     if (!e.shiftKey && letter === "K") return { kind: "palette" };
+    if (!e.shiftKey && letter === "N") return { kind: "new-start" };
     if (!e.shiftKey && letter === "B") return { kind: "sidebar" };
     if (!e.shiftKey && letter === "I") return { kind: "inspector" };
   }

@@ -2,17 +2,19 @@ import { useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
 import { cleanSessionTitle, sessionActions } from "@/model/sessionActions";
-import { failureText, MaybeDoneError } from "@/model/transport";
+import { failureText, MaybeDoneError, type WorktreeResultView } from "@/model/transport";
 import type { HubSnapshot, SessionView } from "@/model/types";
+import { worktreeDeletedNotice } from "@/model/worktree";
 import { Button } from "@/ui/Button";
 import { Field } from "@/ui/Field";
-import { ArchiveIcon, MoveToHeadlessIcon, MuteIcon, RenameIcon, UnarchiveIcon, UnmuteIcon } from "@/ui/icons";
+import { ArchiveIcon, DeleteIcon, MoveToHeadlessIcon, MuteIcon, RenameIcon, UnarchiveIcon, UnmuteIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 
 import { HeadlessMoveConfirmSheet, type HeadlessMovePendingAction } from "./HeadlessMoveNotice";
+import { WorktreeDeleteConfirmDialog } from "./WorktreeCard";
 
 type SessionNotify = (notice: { tone: NoticeTone; text: string }) => void;
 
@@ -55,11 +57,44 @@ export function useSessionMenuActions(
   const [renameId, setRenameId] = useState<string>();
   const [headlessId, setHeadlessId] = useState<string>();
   const [headlessPending, setHeadlessPending] = useState<HeadlessMovePendingAction>(null);
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
+  const [worktreeLoss, setWorktreeLoss] = useState<WorktreeResultView | undefined>();
   if (!session) return { items: null, hasItems: false, sheet: null };
   const { id, muted, archived } = session;
   const actions = sessionActions(hub, session);
-  const hasItems = Boolean(actions.rename || actions.organize || actions.moveToHeadless);
+  const hasItems = Boolean(actions.rename || actions.organize || actions.moveToHeadless || actions.deleteWorktree);
   const openHeadlessMove = options?.onHeadlessMove ?? (() => setHeadlessId(id));
+
+  const requestDeleteWorktree = async () => {
+    if (disabled || worktreeBusy || !transport.resolveWorktree) return;
+    setWorktreeBusy(true);
+    try {
+      const res = await transport.resolveWorktree(id, "delete", false);
+      if (res.done) {
+        notify({ tone: "done", text: worktreeDeletedNotice(res) });
+      } else {
+        setWorktreeLoss(res);
+      }
+    } catch (error) {
+      notify({ tone: "error", text: failureText("没删成", error) });
+    } finally {
+      setWorktreeBusy(false);
+    }
+  };
+
+  const forceDeleteWorktree = async () => {
+    if (!transport.resolveWorktree) return;
+    try {
+      const res = await transport.resolveWorktree(id, "delete", true);
+      if (res.done) {
+        notify({ tone: "done", text: worktreeDeletedNotice(res) });
+      } else {
+        notify({ tone: "error", text: "没删掉 worktree，请稍后再试" });
+      }
+    } catch (error) {
+      notify({ tone: "error", text: failureText("没删成", error) });
+    }
+  };
 
   const submitStandaloneHeadlessMove = async (interrupt: boolean) => {
     if (headlessPending !== null) return;
@@ -103,6 +138,11 @@ export function useSessionMenuActions(
             </MenuItem>
           </>
         ) : null}
+        {actions.deleteWorktree ? (
+          <MenuItem icon={DeleteIcon} danger disabled={disabled || worktreeBusy} onSelect={() => void requestDeleteWorktree()}>
+            删掉 worktree
+          </MenuItem>
+        ) : null}
       </>
     ) : null,
     sheet: (
@@ -120,6 +160,15 @@ export function useSessionMenuActions(
             onSubmit={submitStandaloneHeadlessMove}
           />
         ) : null}
+        <WorktreeDeleteConfirmDialog
+          open={worktreeLoss !== undefined}
+          onOpenChange={(open) => {
+            if (!open) setWorktreeLoss(undefined);
+          }}
+          loss={worktreeLoss}
+          base={session.worktree?.base}
+          onForceDelete={forceDeleteWorktree}
+        />
       </>
     ),
   };

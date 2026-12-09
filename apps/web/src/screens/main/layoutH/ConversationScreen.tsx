@@ -6,6 +6,7 @@ import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
+import type { WorktreeResultView } from "@/model/transport";
 import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { BackButton } from "@/ui/BackButton";
@@ -107,12 +108,14 @@ export function ConversationScreen({
   safeBottom = false,
   defaultContextOpen = false,
   defaultHeadlessMoveOpen = false,
+  defaultWorktreeDeleteConfirm,
   composerStopping,
   onBack,
   onOpenSession,
   onReplaceSession,
   onOpenWorker,
   onOpenProject,
+  onOpenStart,
   onProjectRemoved,
   onDispatch,
   onSmithStarted,
@@ -125,12 +128,14 @@ export function ConversationScreen({
   safeBottom?: boolean;
   defaultContextOpen?: boolean;
   defaultHeadlessMoveOpen?: boolean;
+  defaultWorktreeDeleteConfirm?: WorktreeResultView;
   composerStopping?: boolean;
   onBack?: () => void;
   onOpenSession: OpenSession;
   onReplaceSession?: OpenSession;
   onOpenWorker: (workerId: string) => void;
   onOpenProject: (projectId: string, tab?: ProjectSegment) => void;
+  onOpenStart?: (projectId: string) => void;
   onProjectRemoved?: (projectId: string) => void;
   onDispatch?: (projectId: string) => void;
   onSmithStarted?: OpenSession;
@@ -223,6 +228,7 @@ export function ConversationScreen({
         safeBottom={safeBottom}
         defaultContextOpen={defaultContextOpen}
         defaultHeadlessMoveOpen={defaultHeadlessMoveOpen}
+        defaultWorktreeDeleteConfirm={defaultWorktreeDeleteConfirm}
         composerStopping={composerStopping}
         endedComposer={startSmith}
         scrollToQuestion={scrollToQuestion}
@@ -336,7 +342,11 @@ export function ConversationScreen({
               }
               onNewSession={(id) => {
                 setInspectorOpen(false);
-                setLaunchingProjectId(id);
+                if (onOpenStart && hub.hub.caps.runtime) {
+                  onOpenStart(id);
+                } else {
+                  setLaunchingProjectId(id);
+                }
               }}
             />
           ) : edits.length > 0 || !hasBgTasks ? (

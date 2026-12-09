@@ -8,6 +8,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { sessionById, sessionName, taskOfSession } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { BackgroundTaskView, Delivery, QueuedMessage, SessionView } from "@/model/types";
+import { worktreeShortPath } from "@/model/worktree";
 import { useNames } from "@/model/names";
 import { failureText } from "@/model/transport";
 import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
@@ -39,6 +40,29 @@ import { useAnswer } from "./useAnswer";
 
 /** An answer given in the brief shows this long before the line goes (ui-guidelines 5.11). */
 const ANSWERED_MS = 2000;
+
+/** Quiet one-line worktree context shown above the conversation while the worktree exists. */
+export function WorktreeContextLine({ worktree }: { worktree?: SessionView["worktree"] }) {
+  if (!worktree || worktree.state === "removed") return null;
+  const displayPath = worktreeShortPath(worktree);
+  return (
+    <p data-worktree-context="" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-secondary select-text">
+      <span>
+        新分支 <span className="font-mono text-text">{worktree.branch}</span>
+      </span>
+      {worktree.base ? (
+        <>
+          <span aria-hidden className="text-tertiary">·</span>
+          <span>
+            从 <span className="font-mono">{worktree.base}</span>
+          </span>
+        </>
+      ) : null}
+      <span aria-hidden className="text-tertiary">·</span>
+      <span className="font-mono break-all text-tertiary">{displayPath}</span>
+    </p>
+  );
+}
 
 /**
  * The brief at the top of a session (docs/layout.md 11.3): goal, now,
@@ -663,9 +687,11 @@ export function SessionStateLine({ session }: { session: SessionView }) {
   const task = taskOfSession(hub, session);
   const parentTold = hasParentToldTrouble(hub, session);
   const userInterrupted = hasUserTrouble(hub, session) && session.trouble?.kind === "interrupted";
-  // Working: its time runs by the minute (ui-guidelines 7.8).
+  // Starting: say 「启动中」 without a running timer until the agent is up; working: timer by the minute (ui-guidelines 7.8).
   const state =
-    session.attention === "working" && session.turnStartedAt ? (
+    session.starting && !session.ended ? (
+      "启动中"
+    ) : session.attention === "working" && session.turnStartedAt ? (
       <>
         工作中 · <Elapsed since={session.turnStartedAt} now={hub.now} every="minute" format={duration} />
       </>

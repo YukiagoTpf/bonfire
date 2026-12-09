@@ -35,6 +35,7 @@ import {
   type BrowseFoldersInput,
   type HostProblemCode,
   type HostProblemInput,
+  type LauncherListResult,
   type LauncherOption,
   type ModelOption,
   type MoveToHeadlessOptions,
@@ -43,8 +44,11 @@ import {
   type SaveLedgerNoteInput,
   type SendOptions,
   type SessionOption,
+  type StartLeaderInput,
+  type StartSessionInput,
   type Transport,
   type UploadedFile,
+  type WorktreeResultView,
 } from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalListener } from "@/model/terminal";
 import type {
@@ -96,6 +100,7 @@ import {
   QueueActionSchema,
   ResolveInteractionSchema,
   ResolveTroubleSchema,
+  ResolveWorktreeSchema,
   ReturnToComputerSchema,
   SaveDraftSchema,
   SendMessageSchema,
@@ -109,7 +114,10 @@ import {
   TurnsPageRequestSchema,
   UnsubscribeSchema,
   UpdateMachineSchema,
+  WorktreeAction,
+  WorktreeRequestSchema,
   type HubUpdate,
+  type ModelOption as PModelOption,
 } from "@/protocol/bonfire/v1/client_pb";
 import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
 import {
@@ -206,6 +214,7 @@ export const CAPABILITIES = [
   "remove_project",
   "trouble",
   "headless_move",
+  "user_leaders",
 ];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
@@ -275,6 +284,10 @@ const TURNS_PAGE_LIMIT = 20;
 const SNAPSHOT_WAIT = 5_000;
 /** The hub may start a Keeper before it passes the words on: as long as iOS waits. */
 const KEEPER_TIMEOUT = 60_000;
+/** A start with a worktree: the hub waits up to 120 s for the checkout (protocol §11.10); wait a little longer. */
+const WORKTREE_START_TIMEOUT = 130_000;
+/** RemoveWorktree: the hub waits up to 60 s for the machine (protocol §11.10). */
+const WORKTREE_RESOLVE_TIMEOUT = 70_000;
 /** The clock on the screens moves on by itself this often (their own timers do seconds). */
 const TICK = 30_000;
 
@@ -497,7 +510,8 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false, headlessMove: false };
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false, headlessMove: false, userLeaders: false };
+  private readonly startingSessions = new Set<string>();
   private role: ViewDeviceRole = "readonly";
   private serverVersion?: string;
   private firelinkUpdate?: FirelinkUpdateView;
@@ -567,6 +581,7 @@ export class HubTransport implements Transport {
           briefs: welcome.capabilities.includes("briefs"),
           trouble: welcome.capabilities.includes("trouble"),
           headlessMove: welcome.capabilities.includes("headless_move"),
+          userLeaders: welcome.capabilities.includes("user_leaders"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -1088,9 +1103,23 @@ export class HubTransport implements Transport {
     return !this.crossOrigin;
   }
 
+  canUploadForEnv(_machineId: string, _envId: string): boolean {
+    return !this.crossOrigin && this.role === "owner";
+  }
+
   async upload(sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
     if (!this.canUpload(sessionId)) throw new Error("请从该空间自己的网页地址打开后再上传文件");
-    const query = new URLSearchParams({ session: sessionId, name });
+    return this.uploadQuery(new URLSearchParams({ session: sessionId, name }), file, name, signal);
+  }
+
+  async uploadForEnv(machineId: string, envId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
+    if (!this.canUploadForEnv(machineId, envId)) {
+      throw new Error(this.crossOrigin ? "请从该空间自己的网页地址打开后再上传文件" : "只有 owner 设备可以上传文件");
+    }
+    return this.uploadQuery(new URLSearchParams({ env: `${machineId}/${envId}`, name }), file, name, signal);
+  }
+
+  private async uploadQuery(query: URLSearchParams, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
     let res: Response;
     try {
       if (this.opts.uploader) {
@@ -1157,6 +1186,18 @@ export class HubTransport implements Transport {
    * called on session open: on a computer this opens the agent's picker.
    * Read-only, so a lost reply stays retryable (plain Error, not MaybeDoneError).
    */
+  private mapModelOption(m: PModelOption): ModelOption {
+    return {
+      value: m.label,
+      ...(m.description ? { description: m.description } : {}),
+      ...(m.current ? { current: true } : {}),
+      ...(m.relaunch ? { relaunch: true } : {}),
+      ...(m.efforts.length > 0 ? { efforts: [...m.efforts] } : {}),
+      ...(m.supportsImage ? { supportsImage: true } : {}),
+      ...(m.contextWindow > 0n ? { contextWindow: Number(m.contextWindow) } : {}),
+    };
+  }
+
   async listModels(sessionId: string): Promise<ModelOption[]> {
     let reply: Envelope;
     try {
@@ -1166,12 +1207,23 @@ export class HubTransport implements Transport {
       throw errorOf(e);
     }
     if (reply.body.case !== "modelList") return [];
-    return reply.body.value.models.map((m) => ({
-      value: m.label,
-      ...(m.description ? { description: m.description } : {}),
-      ...(m.current ? { current: true } : {}),
-      ...(m.relaunch ? { relaunch: true } : {}),
-    }));
+    return reply.body.value.models.map((m) => this.mapModelOption(m));
+  }
+
+  /** Models a new session with this launcher can start with (ListModels{machine_id, env_id, launcher}). */
+  async listStartModels(machineId: string, envId: string, launcher: string): Promise<ModelOption[]> {
+    let reply: Envelope;
+    try {
+      reply = await this.link.call({
+        case: "listModels",
+        value: create(ListModelsSchema, { machineId, envId, launcher }),
+      });
+    } catch (e) {
+      if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
+      throw errorOf(e);
+    }
+    if (reply.body.case !== "modelList") return [];
+    return reply.body.value.models.map((m) => this.mapModelOption(m));
   }
 
   async setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void> {
@@ -1591,7 +1643,7 @@ export class HubTransport implements Transport {
     this.changed();
   }
 
-  async listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]> {
+  async listLaunchersInfo(machineId: string, envId: string): Promise<LauncherListResult> {
     let reply: Envelope;
     try {
       reply = await this.link.call({ case: "listLaunchers", value: create(ListLaunchersSchema, { machineId, envId }) });
@@ -1599,12 +1651,20 @@ export class HubTransport implements Transport {
       if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
       throw errorOf(e);
     }
-    if (reply.body.case !== "launcherList") return [];
-    return reply.body.value.launchers.map((l) => ({
-      name: l.name,
-      agent: l.agent,
-      ...(l.description ? { description: l.description } : {}),
-    }));
+    if (reply.body.case !== "launcherList") return { launchers: [], takesFiles: false };
+    return {
+      launchers: reply.body.value.launchers.map((l) => ({
+        name: l.name,
+        agent: l.agent,
+        ...(l.description ? { description: l.description } : {}),
+      })),
+      takesFiles: reply.body.value.takesFiles,
+    };
+  }
+
+  async listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]> {
+    const info = await this.listLaunchersInfo(machineId, envId);
+    return info.launchers;
   }
 
   startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
@@ -1627,11 +1687,78 @@ export class HubTransport implements Transport {
     }), "可能已经开始换 agent，请查看当前进度");
   }
 
-  startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
+  startSession(input: StartSessionInput): Promise<SessionView> {
     return this.launchSession(input, SessionRole.UNSPECIFIED);
   }
 
-  private async launchSession(input: { machineId: string; envId: string; launcher: string; cwd?: string }, role: SessionRole): Promise<SessionView> {
+  startLeader(input: StartLeaderInput): Promise<SessionView> {
+    if (this.role !== "owner" || !this.caps.userLeaders) {
+      return Promise.reject(new Error("这台 Firelink 还不支持直接开 Leader"));
+    }
+    return this.launchSession(input, SessionRole.LEADER);
+  }
+
+  async resolveWorktree(sessionId: string, action: "keep" | "delete", force = false): Promise<WorktreeResultView> {
+    if (this.role !== "owner" || !this.caps.userLeaders) {
+      throw new Error("这台 Firelink 还不支持处理 worktree");
+    }
+    const maybe = "可能已经处理了，稍等看看 worktree 状态";
+    try {
+      const reply = await this.link.callOnline({
+        case: "resolveWorktree",
+        value: create(ResolveWorktreeSchema, {
+          session: refOf(sessionId),
+          action: action === "delete" ? WorktreeAction.DELETE : WorktreeAction.KEEP,
+          force,
+        }),
+      }, WORKTREE_RESOLVE_TIMEOUT);
+      if (reply.body.case !== "worktreeResult") throw new MaybeDoneError(maybe);
+      const r = reply.body.value;
+      return {
+        done: r.done,
+        uncommittedFiles: r.uncommittedFiles,
+        unmergedCommits: r.unmergedCommits,
+        branchKept: r.branchKept,
+      };
+    } catch (error) {
+      if (error instanceof MaybeDoneError) throw error;
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError(maybe, { cause: error });
+      if (error.code === "busy") throw new Error("会话还在运行，结束后才能处理 worktree", { cause: error });
+      if (error.code === "env_offline") throw new Error("那台电脑离线了", { cause: error });
+      if (error.code === "disconnected" || error.code === "timeout") {
+        throw new Error(reasonOf(error), { cause: error });
+      }
+      if (error.message.trim()) throw new Error(error.message.trim(), { cause: error });
+      throw new Error(reasonOf(error), { cause: error });
+    }
+  }
+
+  private envSupportsWorktrees(machineId: string, envId: string): boolean {
+    const direct = this.fleet.envs.get(`${machineId}/${envId}`);
+    if (direct) return direct.caps.includes("worktrees");
+    // When fleet lists envs on this machine, also check the scope's runtime env.
+    const scope = machineScopeKey(machineId, envId);
+    for (const env of this.fleet.envs.values()) {
+      if (env.machineId === machineId && env.hostKind === "runtime" && machineScopeKey(env.machineId, env.envId) === scope) {
+        return env.caps.includes("worktrees");
+      }
+    }
+    return false;
+  }
+
+  private async launchSession(
+    input: Partial<StartLeaderInput> & { machineId: string; envId: string; launcher: string; cwd?: string },
+    role: SessionRole,
+  ): Promise<SessionView> {
+    if (input.worktree) {
+      if (this.role !== "owner" || !this.caps.userLeaders) {
+        throw new Error("这台 Firelink 还不支持新开 worktree");
+      }
+      if (!this.envSupportsWorktrees(input.machineId, input.envId)) {
+        throw new Error("这个运行时环境还不支持新开 worktree");
+      }
+    }
     let reply: Envelope;
     try {
       reply = await this.link.call(
@@ -1643,19 +1770,50 @@ export class HubTransport implements Transport {
             launcher: input.launcher,
             cwd: input.cwd ?? "",
             role,
+            prompt: input.prompt ?? "",
+            model: input.model ?? "",
+            effort: input.effort ?? "",
+            permissionMode: input.permissionMode ?? "",
+            sandboxMode: input.sandboxMode ?? "",
+            taskTitle: role === SessionRole.LEADER ? (input.title ?? "") : "",
+            attachments: (input.attachments ?? []).map((file) =>
+              create(AttachmentSchema, {
+                blobId: file.blobId,
+                name: file.name,
+                mime: file.mime,
+                size: BigInt(file.size),
+              }),
+            ),
+            worktree: input.worktree
+              ? create(WorktreeRequestSchema, {
+                  branch: input.worktree.branch,
+                  base: input.worktree.base ?? "",
+                })
+              : undefined,
           }),
         },
-        KEEPER_TIMEOUT,
+        input.worktree ? WORKTREE_START_TIMEOUT : KEEPER_TIMEOUT,
       );
     } catch (e) {
       if (role === SessionRole.FIRE_KEEPER && e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });
       if (e instanceof HubError && e.inFlight) throw new MaybeDoneError("可能已经在开启了，稍等看看对话", { cause: e });
+      if (e instanceof HubError && (e.code === "invalid" || e.code === "unsupported" || e.code === "forbidden") && e.message.trim()) {
+        throw new Error(e.message.trim(), { cause: e });
+      }
       throw errorOf(e);
     }
     if (reply.body.case !== "sessionSummary") throw new Error("Firelink 没有返回开启结果");
     const sum = reply.body.value;
+    const key = sessionKey(sum.ref);
+    if (key && role !== SessionRole.FIRE_KEEPER) {
+      this.startingSessions.add(key);
+    }
     this.remember(sum);
-    return sessionView(sum, this.fleet, Date.now(), this.caps.ledger);
+    const view = sessionView(sum, this.fleet, Date.now(), this.caps.ledger);
+    if (key && this.startingSessions.has(key) && !view.ended && !sum.lastText.trim()) {
+      return { ...view, starting: true };
+    }
+    return view;
   }
 
   /** A session the hub just answered with, put in the fleet before its FleetUpdate arrives; its key. */
@@ -2356,11 +2514,23 @@ export class HubTransport implements Transport {
   // --- the snapshot ------------------------------------------------------------------
 
   private build(): HubSnapshot {
+    for (const id of this.startingSessions) {
+      const sum = this.fleet.sessions.get(id);
+      if (!sum || sum.hostStatus === HostStatus.NOT_RUNNING || sum.doneAtMs > 0n || sum.lastText.trim()) {
+        this.startingSessions.delete(id);
+      } else {
+        const data = this.data.get(id);
+        if (data?.turns.some((t) => t.steps.length > 0 || t.answer.trim().length > 0)) {
+          this.startingSessions.delete(id);
+        }
+      }
+    }
     return this.applySessionEdits({ ...toSnapshot({
       fleet: this.fleet,
       sessions: this.data,
       open: new Set(this.follows.keys()),
       placed: this.placed,
+      startingSessions: this.startingSessions,
       hubName: this.hubName,
       connected: this.connected,
       cachedAt: this.heardAt,

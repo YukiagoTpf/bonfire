@@ -244,11 +244,11 @@ export class HubLink {
 
   /** A request on this socket only. Closing a terminal must not leave a
    * subscription or a control request waiting to be sent after reconnect. */
-  async callOnline(body: Body): Promise<Envelope> {
+  async callOnline(body: Body, timeout: number = TIMING.callTimeout): Promise<Envelope> {
     const c = this.conn;
     if (!c?.welcomed) throw new HubError("disconnected", "没连上 Firelink");
     try {
-      return await this.request(c, body, TIMING.callTimeout);
+      return await this.request(c, body, timeout);
     } catch (e) {
       if (e instanceof NotSent) throw new HubError("disconnected", "没连上 Firelink");
       throw e;

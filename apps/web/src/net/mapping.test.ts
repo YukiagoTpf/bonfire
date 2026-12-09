@@ -55,9 +55,11 @@ import {
   SessionSummarySchema,
   SessionTroubleKind,
   SessionTroubleSchema,
+  SessionWorktreeSchema,
   StepKind,
   StepSchema,
   TeamCountsSchema,
+  WorktreeState as PWorktreeState,
   ToolKind,
   ToolTallySchema,
   TurnSchema,
@@ -1294,5 +1296,140 @@ describe("background task mapping", () => {
       movedFrom: "m1/native/claude:old",
     });
     expect(snap.sessions.find((s) => s.id === "m1/native/claude:lonely")?.headlessMove).toBeUndefined();
+  });
+
+  it("maps userDriven, SessionWorktree states, Task.branch, and Env worktrees/agent modes", () => {
+    const env = create(EnvSchema, {
+      machineId: "m1",
+      envId: "runtime",
+      name: "runtime",
+      hostKind: "runtime",
+      status: EnvStatus.ONLINE,
+      caps: ["ledger", "folders", "worktrees"],
+      agents: [
+        create(AgentInfoSchema, {
+          kind: "claude",
+          caps: create(AgentCapsSchema, {
+            permissionModes: ["default", "acceptEdits", "plan"],
+          }),
+        }),
+        create(AgentInfoSchema, {
+          kind: "codex",
+          caps: create(AgentCapsSchema, {
+            permissionModes: ["untrusted", "on-request", "never"],
+            sandboxModes: ["read-only", "workspace-write", "danger-full-access"],
+          }),
+        }),
+      ],
+    });
+    const activeLeader = create(SessionSummarySchema, {
+      ref: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:l1" }),
+      agent: "claude",
+      role: SessionRole.LEADER,
+      userDriven: true,
+      state: SessionState.WORKING,
+      hostStatus: HostStatus.WORKING,
+      worktree: create(SessionWorktreeSchema, {
+        dir: "/home/me/app/.bonfire/worktrees/fix-auth",
+        branch: "fix-auth",
+        base: "main",
+        repoRoot: "/home/me/app",
+        state: PWorktreeState.ACTIVE,
+      }),
+    });
+    const askSession = create(SessionSummarySchema, {
+      ref: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:l2" }),
+      agent: "claude",
+      role: SessionRole.LEADER,
+      userDriven: true,
+      hostStatus: HostStatus.NOT_RUNNING,
+      worktree: create(SessionWorktreeSchema, {
+        dir: "/home/me/app/.bonfire/worktrees/fix-coupon",
+        branch: "fix-coupon",
+        base: "main",
+        repoRoot: "/home/me/app",
+        state: PWorktreeState.ASK,
+      }),
+    });
+    const keptSession = create(SessionSummarySchema, {
+      ref: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:l3" }),
+      agent: "claude",
+      hostStatus: HostStatus.NOT_RUNNING,
+      worktree: create(SessionWorktreeSchema, {
+        dir: "/home/me/app/.bonfire/worktrees/keep-me",
+        branch: "keep-me",
+        state: PWorktreeState.KEPT,
+      }),
+    });
+    const removedSession = create(SessionSummarySchema, {
+      ref: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:l4" }),
+      agent: "claude",
+      hostStatus: HostStatus.NOT_RUNNING,
+      worktree: create(SessionWorktreeSchema, {
+        dir: "/home/me/app/.bonfire/worktrees/gone",
+        branch: "gone",
+        state: PWorktreeState.REMOVED,
+      }),
+    });
+    const task = create(TaskSchema, {
+      id: "task-1",
+      projectId: "proj-1",
+      goal: "Fix auth timeout",
+      state: PTaskState.WORKING,
+      leaderSessionId: "m1/runtime/claude:l1",
+      dir: "/home/me/app/.bonfire/worktrees/fix-auth",
+      branch: "fix-auth",
+    });
+
+    const fleet = applyFleet(
+      EMPTY_FLEET,
+      create(FleetUpdateSchema, {
+        rev: 1n,
+        full: true,
+        machines: [create(MachineSchema, { machineId: "m1", name: "my-mac", online: true })],
+        envs: [env],
+        sessions: [activeLeader, askSession, keptSession, removedSession],
+        tasks: [task],
+      }),
+    );
+
+    const snap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      startingSessions: new Set(["m1/runtime/claude:l1"]),
+      hubName: "Firelink",
+      connected: true,
+      now: 100_000,
+      caps: { ledger: true, userLeaders: true },
+    });
+
+    expect(snap.hub.caps.userLeaders).toBe(true);
+    expect(snap.envs[0]).toMatchObject({
+      caps: ["ledger", "folders", "worktrees"],
+      agentPermissionModes: {
+        claude: ["default", "acceptEdits", "plan"],
+        codex: ["untrusted", "on-request", "never"],
+      },
+      agentSandboxModes: {
+        codex: ["read-only", "workspace-write", "danger-full-access"],
+      },
+    });
+    expect(snap.sessions.find((s) => s.id === "m1/runtime/claude:l1")).toMatchObject({
+      userDriven: true,
+      starting: true,
+      worktree: {
+        dir: "/home/me/app/.bonfire/worktrees/fix-auth",
+        branch: "fix-auth",
+        base: "main",
+        repoRoot: "/home/me/app",
+        state: "active",
+      },
+    });
+    expect(snap.sessions.find((s) => s.id === "m1/runtime/claude:l2")?.worktree?.state).toBe("ask");
+    expect(snap.sessions.find((s) => s.id === "m1/runtime/claude:l3")?.worktree?.state).toBe("kept");
+    expect(snap.sessions.find((s) => s.id === "m1/runtime/claude:l4")?.worktree?.state).toBe("removed");
+    expect(snap.tasks[0]?.branch).toBe("fix-auth");
   });
 });

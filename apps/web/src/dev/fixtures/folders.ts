@@ -200,7 +200,15 @@ const FOLDERS_BY_ENV: Record<string, FakeEnvFolders> = {
 };
 
 export function fakeEnvFolders(machineId: string, envId: string): FakeEnvFolders {
-  return FOLDERS_BY_ENV[`${machineId}/${envId}`] ?? {
+  const direct = FOLDERS_BY_ENV[`${machineId}/${envId}`];
+  if (direct) return direct;
+  if (envId === "runtime" && FOLDERS_BY_ENV[`${machineId}/native`]) {
+    return FOLDERS_BY_ENV[`${machineId}/native`]!;
+  }
+  if (envId.startsWith("wsl:")) {
+    return FOLDERS_BY_ENV["m-1/wsl:Ubuntu"]!;
+  }
+  return {
     home: "/home/me",
     suggestions: [],
     children: { "/home/me": [] },

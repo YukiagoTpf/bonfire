@@ -107,6 +107,7 @@ export function MachinePage({
   onOpen = noop,
   onOpenProject,
   onOpenBoard,
+  onStartMachine,
   onBack,
   backLabel,
   short,
@@ -116,6 +117,7 @@ export function MachinePage({
   onOpen?: OpenSession;
   onOpenProject?: (projectId: string) => void;
   onOpenBoard?: (boardId: string) => void;
+  onStartMachine?: (machineId: string) => void;
   onBack: () => void;
   backLabel?: string;
   short: boolean;
@@ -160,17 +162,28 @@ export function MachinePage({
             {machine?.behind ? <Badge tone="warning">旧版</Badge> : null}
             {problems > 0 ? <Badge tone="warning">{`${problems} 项没就绪`}</Badge> : null}
           </div>
-          {machine?.canUpdate ? (
-            <div>
-              <Button
-                size="sm"
-                variant="secondary"
-                busy={updating}
-                disabled={updating || !hub.hub.connected}
-                onClick={() => void onUpdateMachine()}
-              >
-                {machine.latestBuild > 0 ? `更新到 build ${machine.latestBuild}` : "更新"}
-              </Button>
+          {machine?.canUpdate || (onStartMachine && machine?.online && hub.hub.role === "owner" && hub.hub.connected) ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {onStartMachine && machine?.online && hub.hub.role === "owner" && hub.hub.connected ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => onStartMachine(machine.id)}
+                >
+                  在这台电脑上开始
+                </Button>
+              ) : null}
+              {machine?.canUpdate ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  busy={updating}
+                  disabled={updating || !hub.hub.connected}
+                  onClick={() => void onUpdateMachine()}
+                >
+                  {machine.latestBuild > 0 ? `更新到 build ${machine.latestBuild}` : "更新"}
+                </Button>
+              ) : null}
             </div>
           ) : null}
           {notice ? (

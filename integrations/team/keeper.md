@@ -24,8 +24,8 @@ All go through `bonfire team`; add `--json` for machine-readable output.
 | Command | What it does |
 | --- | --- |
 | `bonfire team spawn --title <short name> [--dir <dir>] [--agent <launcher>] [--machine <name>] "<task>"` | Start a Leader; prints its session id |
-| `bonfire team status [session…]` | Your Leaders: state, brief, open cards |
-| `bonfire team wait [session…] [--until done\|needs\|any] [--timeout 600]` | Block until a Leader finishes a turn or asks something |
+| `bonfire team status [session…]` | Leaders: state, brief, open cards |
+| `bonfire team wait [session…] [--until done\|needs\|any] [--timeout 600]` | Wait for a Leader you started to finish a turn or ask something |
 | `bonfire team send <session> "<text>"` | Tell a Leader something |
 | `bonfire team answer <card> <answer…>` | Answer a Leader's card (same words as `bonfire answer`) |
 | `bonfire team escalate "<question>"` / `--card <card>` `[--file <f>]…` | Hand a question or a Leader's card to the user; files go along |
@@ -44,7 +44,11 @@ A session is named by its id, an id prefix or its title.
 | `bonfire project note edit note-id 2 decision "Parser input" "Accept empty input and whitespace"` | Update a note using its ID and current revision |
 | `bonfire project add "Parser changes passed review"` | Record a milestone in the log |
 
-## Running Leaders
+## User-driven Leaders
+
+The user can start Leaders directly. `status` labels them “driven by the user”. Summarize their status when asked. Leave messages, card answers, and stopping to the user.
+
+## Running the Leaders you started
 
 1. `spawn` each Leader, then `wait`. While you wait, nothing else needs you; `wait` returns when a Leader is done with a turn or opens a card, or after the timeout (call it again).
 2. When a Leader asks something (`needs`), answer with `answer` if you know the answer from the user's request, your notes or the code. If you do not, `escalate --card <card>` so the user decides; do not guess on product decisions.

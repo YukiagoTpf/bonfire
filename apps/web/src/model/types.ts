@@ -128,6 +128,17 @@ export interface HeadlessMoveView {
   movedFrom?: string;
 }
 
+export type WorktreeState = "active" | "ask" | "kept" | "removed";
+
+/** Git worktree owned by a session (proto SessionWorktree, docs/protocol.md §5.12). */
+export interface SessionWorktreeView {
+  dir: string;
+  branch: string;
+  base?: string;
+  repoRoot?: string;
+  state: WorktreeState;
+}
+
 export interface SessionView {
   /** "<agent>:<the agent's own id>". */
   id: string;
@@ -178,6 +189,12 @@ export interface SessionView {
   parentId?: string;
   /** What it is doing right now, while working: 「正在跑 npm test」. */
   activity?: string;
+  /** True while creating a worktree or booting the agent before the first turn starts producing output. */
+  starting?: boolean;
+  /** True when the user started this Leader from an app and drives it directly (proto SessionSummary.user_driven). */
+  userDriven?: boolean;
+  /** Git worktree created by the daemon for this session (proto SessionSummary.worktree). */
+  worktree?: SessionWorktreeView;
   /** The directory it runs in (proto SessionSummary.cwd); tells two checkouts of one project apart. */
   cwd?: string;
   startedAt: number;
@@ -450,6 +467,7 @@ export interface HubCapabilities {
   briefs?: boolean;
   trouble?: boolean;
   headlessMove?: boolean;
+  userLeaders?: boolean;
 }
 
 export type InviteTarget = "device" | "machine";
@@ -514,8 +532,12 @@ export interface EnvView {
   hostKind: string;
   /** True when the machine belongs to a chained hub (Fire Keeper runs only on local runtimes). */
   chained?: boolean;
-  /** Environment capabilities reported by the daemon (e.g. "ledger" once ~/.bonfire/fire-keeper/ is automatic). */
+  /** Environment capabilities reported by the daemon (e.g. "ledger", "folders", "worktrees"). */
   caps: string[];
+  /** Per-agent permission modes reported by Env.agents (matching session caps). */
+  agentPermissionModes?: Record<string, string[]>;
+  /** Per-agent sandbox modes reported by Env.agents (e.g. Codex runtime). */
+  agentSandboxModes?: Record<string, string[]>;
   boardColumns?: BoardColumnView[];
 }
 
@@ -566,6 +588,14 @@ export interface ProjectView {
   dirs: string[];
   /** Most recently updated session's repo avatar URL (`/v1/blobs/{id}?session=...`), if any. */
   repoAvatar?: string;
+  /** Optional git metadata for the start page (phase-1 mockup; falls back to `Boolean(remote)`). */
+  git?: boolean;
+  /** Current git branch name when known (e.g. `main`). */
+  branch?: string;
+  /** Known branches offered as worktree base branch choices. */
+  branches?: string[];
+  /** Optional hint that worktree defaults OFF for large repos (phase-1 fixture). */
+  defaultWorktreeOff?: boolean;
   createdAt: number;
   pinned?: boolean;
   rev: number;
@@ -617,6 +647,8 @@ export interface TaskView {
   leaderSessionId: string;
   /** Where the work happens, usually a git worktree (proto Task.dir). */
   dir: string;
+  /** The leader's worktree branch when it started in one (proto Task.branch). */
+  branch?: string;
   acceptance: {
     criteria: TaskCriterionView[];
     tools: string[];

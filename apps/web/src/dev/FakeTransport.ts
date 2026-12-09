@@ -9,6 +9,7 @@ import {
   hostProblemMessage,
   type AddProjectInput,
   type BrowseFoldersInput,
+  type LauncherListResult,
   type LauncherOption,
   type ModelOption,
   type MoveToHeadlessOptions,
@@ -17,8 +18,11 @@ import {
   type SaveLedgerNoteInput,
   type SendOptions,
   type SessionOption,
+  type StartLeaderInput,
+  type StartSessionInput,
   type Transport,
   type UploadedFile,
+  type WorktreeResultView,
 } from "@/model/transport";
 import {
   ADD_PROJECT_MAYBE,
@@ -67,6 +71,8 @@ import type {
   ToolCall,
   TurnView,
 } from "@/model/types";
+import { agentName } from "@/model/words";
+import { firstSentenceTitle, worktreePath } from "@/screens/main/start/worktreeSlug";
 import { formatPluginError, HUB_PLUGIN_KEY, isHubPluginTarget, wipeBytes } from "@/net/pluginData";
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
@@ -406,8 +412,19 @@ export class FakeTransport implements Transport {
     return true;
   }
 
+  canUploadForEnv(_machineId: string, _envId: string): boolean {
+    return this.state.hub.role === "owner";
+  }
+
   async upload(_sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
     await this.pause(300);
+    signal?.throwIfAborted();
+    this.failIfAsked("连不上 Firelink");
+    return { blobId: crypto.randomUUID().replaceAll("-", ""), name, mime: file.type || "application/octet-stream", size: file.size };
+  }
+
+  async uploadForEnv(_machineId: string, _envId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
+    await this.pause(200);
     signal?.throwIfAborted();
     this.failIfAsked("连不上 Firelink");
     return { blobId: crypto.randomUUID().replaceAll("-", ""), name, mime: file.type || "application/octet-stream", size: file.size };
@@ -531,6 +548,32 @@ export class FakeTransport implements Transport {
     const session = this.session(sessionId);
     if (!session) throw new Error("会话不在了");
     return session.models.map((m) => ({ value: m, ...(m === session.model ? { current: true } : {}) }));
+  }
+
+  async listStartModels(_machineId: string, _envId: string, launcher: string): Promise<ModelOption[]> {
+    if (!this.options.instantLaunchers) await this.pause(120);
+    if (this.options.failModels || this.options.failActions) throw new Error("连不上 Firelink，再点一次");
+    const custom = this.options.startModels?.[launcher];
+    if (custom) return structuredClone(custom);
+    const list = this.options.launchers ?? DEFAULT_LAUNCHERS;
+    const hit = list.find((l) => l.name === launcher);
+    const raw = (hit?.agent ?? launcher).toLowerCase();
+    const agent: SessionView["agent"] = raw.includes("codex")
+      ? "codex"
+      : raw.includes("agy")
+        ? "agy"
+        : raw.includes("grok")
+          ? "grok"
+          : raw === "pi" || raw.startsWith("pi-")
+            ? "pi"
+            : "claude";
+    const info = MODELS[agent] ?? MODELS.claude;
+    return info.models.map((m, idx) => ({
+      value: m,
+      ...(idx === 0 ? { current: true } : {}),
+      efforts: [...info.efforts],
+      supportsImage: true,
+    }));
   }
 
   async setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void> {
@@ -889,11 +932,149 @@ export class FakeTransport implements Transport {
     return keeper.id;
   }
 
-  async startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
+  async startSession(input: StartSessionInput): Promise<SessionView> {
     await this.ensureHerdr(input.machineId, input.envId, 200, "连不上 Firelink，再点一次");
     const tail = input.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || "新会话";
-    const project = this.state.projects.find((p) => p.name === tail);
-    return this.createSession(input, "solo", { title: "新会话", project: project?.name ?? tail, projectId: project?.id ?? "" });
+    const project = this.state.projects.find((p) => p.id === input.projectId || p.name === tail);
+    const title = input.prompt ? firstSentenceTitle(input.prompt, "新会话") : "新会话";
+    const wtDir = input.worktree ? worktreePath(input.cwd, input.worktree.branch) : undefined;
+    const created = this.createSession(
+      { ...input, cwd: wtDir || input.cwd },
+      "solo",
+      {
+        title,
+        project: project?.name ?? tail,
+        projectId: project?.id ?? "",
+        model: input.model,
+        effort: input.effort,
+        permissionMode: input.permissionMode,
+      },
+    );
+    if (input.prompt || input.attachments?.length) {
+      this.beginStartingTurn(created.id, created.agent, input.prompt ?? "", input.worktree, input.cwd, input.attachments);
+    }
+    return this.session(created.id) ?? created;
+  }
+
+  async startLeader(input: StartLeaderInput): Promise<SessionView> {
+    if (!this.state.hub.caps.userLeaders || this.state.hub.role !== "owner") {
+      throw new Error("这台 Firelink 还不支持直接开 Leader");
+    }
+    await this.ensureHerdr(input.machineId, input.envId, 120, "连不上 Firelink，再点一次");
+    const tail = input.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || "新任务";
+    const project = this.state.projects.find((p) => p.id === input.projectId || p.name === tail);
+    const projectId = project?.id ?? input.projectId ?? "";
+    const projectName = project?.name ?? tail;
+    const keeper = this.state.sessions.find((s) => s.role === "keeper" && !s.ended && (s.projectId === projectId || s.project === projectName));
+    const title = input.title || (input.prompt ? firstSentenceTitle(input.prompt, `${projectName} 任务`) : `${projectName} 任务`);
+    const wtDir = input.worktree ? worktreePath(input.cwd, input.worktree.branch) : undefined;
+    const created = this.createSession(
+      { ...input, cwd: wtDir || input.cwd },
+      "leader",
+      {
+        title,
+        project: projectName,
+        projectId,
+        parentId: keeper?.id,
+        model: input.model,
+        effort: input.effort,
+        permissionMode: input.permissionMode,
+      },
+    );
+    this.update(created.id, (s) => {
+      s.userDriven = true;
+    });
+    if (input.prompt || input.attachments?.length) {
+      this.beginStartingTurn(created.id, created.agent, input.prompt ?? "", input.worktree, input.cwd, input.attachments);
+    }
+    return this.session(created.id) ?? created;
+  }
+
+  async resolveWorktree(sessionId: string, action: "keep" | "delete", force = false): Promise<WorktreeResultView> {
+    if (!this.options.instantLaunchers) await this.pause(150);
+    if (!this.state.hub.caps.userLeaders || this.state.hub.role !== "owner") {
+      throw new Error("这台 Firelink 还不支持处理 worktree");
+    }
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const session = this.session(sessionId);
+    if (!session?.worktree) throw new Error("这个会话没有 worktree");
+    if (!session.ended) throw new Error("会话还在运行，结束后才能处理 worktree");
+    if (action === "keep") {
+      this.update(sessionId, (s) => {
+        if (s.worktree) s.worktree = { ...s.worktree, state: "kept" };
+      });
+      return { done: true, uncommittedFiles: 0, unmergedCommits: 0, branchKept: true };
+    }
+    const cfg = this.options.worktreeDelete?.[sessionId];
+    const uncommittedFiles = cfg?.uncommittedFiles ?? 0;
+    const unmergedCommits = cfg?.unmergedCommits ?? 0;
+    if (!force && (uncommittedFiles > 0 || unmergedCommits > 0)) {
+      return { done: false, uncommittedFiles, unmergedCommits, branchKept: false };
+    }
+    this.update(sessionId, (s) => {
+      if (s.worktree) s.worktree = { ...s.worktree, state: "removed" };
+    });
+    return { done: true, uncommittedFiles: 0, unmergedCommits: 0, branchKept: Boolean(cfg?.branchKept) };
+  }
+
+  private beginStartingTurn(
+    sessionId: string,
+    agent: SessionView["agent"],
+    prompt: string,
+    worktree?: StartSessionInput["worktree"],
+    repoRoot?: string,
+    attachments?: UploadedFile[],
+  ) {
+    const withWorktree = Boolean(worktree);
+    const startText = `正在启动 ${agentName(agent)}…`;
+    const worktreeText = "正在建 worktree…";
+    const firstStep = withWorktree ? worktreeText : startText;
+    const files: AttachmentView[] | undefined = attachments?.length
+      ? attachments.map(({ blobId, name, mime, size }) => ({
+          id: blobId,
+          name,
+          mime,
+          size,
+          url: attachmentKind(mime, name) === "image" ? SAMPLE_PNG_WARM : undefined,
+        }))
+      : undefined;
+    this.update(sessionId, (s, d) => {
+      s.attention = "working";
+      s.starting = true;
+      s.activity = firstStep;
+      s.worktree = worktree
+        ? {
+            branch: worktree.branch,
+            ...(worktree.base ? { base: worktree.base } : {}),
+            dir: s.cwd ?? worktreePath(repoRoot ?? "", worktree.branch),
+            ...(repoRoot ? { repoRoot } : {}),
+            state: "active",
+          }
+        : undefined;
+      s.turnStartedAt = this.state.now;
+      s.updatedAt = this.state.now;
+      d.turns.push({
+        id: this.id("turn"),
+        cause: "you",
+        prompt,
+        ...(files ? { attachments: files } : {}),
+        startedAt: this.state.now,
+        state: "running",
+        blocks: [],
+      });
+    });
+
+    if (withWorktree) {
+      this.later(900, () => {
+        this.update(sessionId, (s) => {
+          if (s.attention !== "working") return;
+          s.activity = startText;
+        });
+      });
+      this.later(1900, () => this.streamInto(sessionId, REPLY));
+    } else {
+      this.later(1000, () => this.streamInto(sessionId, REPLY));
+    }
   }
 
   // --- L3 ledger, projects, Fire Keeper & handoffs ----------------------
@@ -1265,10 +1446,18 @@ export class FakeTransport implements Transport {
     });
   }
 
-  async listLaunchers(_machineId: string, _envId: string): Promise<LauncherOption[]> {
+  async listLaunchersInfo(_machineId: string, _envId: string): Promise<LauncherListResult> {
     if (!this.state.hub.caps.fireKeeperSwap && !this.options.instantLaunchers && !this.options.startHostProblem) await this.pause(100);
     if (this.options.failActions) throw new Error("连不上 Firelink，再点一次");
-    return structuredClone(DEFAULT_LAUNCHERS);
+    return {
+      launchers: structuredClone(this.options.launchers ?? DEFAULT_LAUNCHERS),
+      takesFiles: this.options.takesFiles ?? true,
+    };
+  }
+
+  async listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]> {
+    const info = await this.listLaunchersInfo(machineId, envId);
+    return info.launchers;
   }
 
   async swapFireKeeper(input: import("@/model/types").FireKeeperSwapRequest): Promise<void> {
@@ -1312,25 +1501,46 @@ export class FakeTransport implements Transport {
   private createSession(
     input: { machineId: string; envId: string; launcher: string; cwd?: string },
     role: SessionView["role"],
-    named: { title: string; project: string; projectId: string; machine?: string },
+    named: {
+      title: string;
+      project: string;
+      projectId: string;
+      machine?: string;
+      parentId?: string;
+      model?: string;
+      effort?: string;
+      permissionMode?: string;
+    },
     suggestions: string[] = [],
   ): SessionView {
     const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
     const machine = named.machine ?? env?.machineName ?? this.state.machines.find((m) => m.id === input.machineId)?.name ?? "my-mac";
-    const agent = input.launcher.startsWith("codex") ? "codex" : input.launcher.startsWith("grok") ? "grok" : "claude";
+    const lowerLauncher = input.launcher.toLowerCase();
+    const agent = lowerLauncher.startsWith("codex")
+      ? "codex"
+      : lowerLauncher.startsWith("agy")
+        ? "agy"
+        : lowerLauncher.startsWith("grok")
+          ? "grok"
+          : "claude";
     const id = `${input.machineId}/${input.envId}/${agent}:${role}-${this.state.sessions.length}`;
     const created: SessionView = {
       id,
       title: named.title,
       project: named.project,
       projectId: named.projectId,
+      ...(named.parentId ? { parentId: named.parentId } : {}),
       machine,
+      machineId: input.machineId,
+      envId: input.envId,
       cwd: input.cwd,
       agent,
       launcher: input.launcher,
       role,
       attention: "quiet",
-      model: MODELS[agent].models[0] ?? "",
+      model: named.model || MODELS[agent].models[0] || "",
+      ...(named.effort ? { effort: named.effort } : MODELS[agent].efforts[0] ? { effort: MODELS[agent].efforts[0] } : {}),
+      ...(named.permissionMode ? { permissionMode: named.permissionMode } : CAPS[agent].permissionModes[0] ? { permissionMode: CAPS[agent].permissionModes[0] } : {}),
       models: MODELS[agent].models,
       efforts: MODELS[agent].efforts,
       startedAt: this.state.now,
@@ -1827,6 +2037,10 @@ export class FakeTransport implements Transport {
 
         this.update(sessionId, (s, d, next) => {
           const turn = this.running(d)!;
+          if (s.starting) {
+            s.starting = false;
+            s.activity = undefined;
+          }
           next.now = now;
           this.appendStreamChunk(turn, chunk, previous, now, Math.floor(elapsedMs / 1000));
           s.updatedAt = now;

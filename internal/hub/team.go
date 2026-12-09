@@ -155,6 +155,25 @@ func (h *Hub) liveLocked(ref *pb.SessionRef) *session {
 	return s
 }
 
+func (h *Hub) escalationParentLocked(s *session) *session {
+	if s == nil || s.sum.UserDriven {
+		return nil
+	}
+	return h.liveLocked(s.sum.Parent)
+}
+
+// User-driven Leaders and their workers are visible to the Keeper, but
+// only the user and agents within that team can direct the work.
+func (h *Hub) teamControlLocked(caller string, s *session) error {
+	for i := 0; i < teamDepthMax && s != nil && sessionKey(s.sum.Ref) != caller; i++ {
+		if s.sum.UserDriven {
+			return forbiddenf("this Leader is driven by the user")
+		}
+		s = h.sessions[sessionKey(s.sum.Parent)]
+	}
+	return nil
+}
+
 // descendantLocked reports whether s is below the session ancestor.
 func (h *Hub) descendantLocked(ancestor string, s *session) bool {
 	for i := 0; i < teamDepthMax && s != nil; i++ {
@@ -311,10 +330,11 @@ func (h *Hub) teamCarryLocked(old, sum *pb.SessionSummary) []proto.Message {
 	if sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
 		sum.Role = old.Role
 	}
-	if sum.Parent == nil {
+	if sum.Parent == nil || (old.UserDriven && !sum.UserDriven) {
 		sum.Parent = cloneRef(old.Parent)
 	}
 	sum.TakenOver = sum.TakenOver || old.TakenOver
+	sum.UserDriven = sum.UserDriven || old.UserDriven
 	okey := sessionKey(old.Ref)
 	var changed []proto.Message
 	for _, s := range h.sessions {
@@ -378,7 +398,11 @@ func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Me
 	// Parents after roles: a leader's keeper may have been put back above.
 	for _, s := range hinted {
 		sum := s.sum
-		if sum.Parent == nil && sum.Role != pb.SessionRole_SESSION_ROLE_KEEPER {
+		// The runtime reports before it replies to StartSession. Leave a
+		// Leader's parent unset until its app start can record who drives it.
+		pendingUserStart := sum.Role == pb.SessionRole_SESSION_ROLE_LEADER &&
+			h.userLeaderStarts[sum.Ref.MachineId+"/"+sum.Ref.EnvId] > 0
+		if sum.Parent == nil && sum.Role != pb.SessionRole_SESSION_ROLE_KEEPER && !sum.UserDriven && !pendingUserStart {
 			if p := h.hintedParentLocked(s); p != nil {
 				sum.Parent = cloneRef(p.sum.Ref)
 				h.log.Info("team parent put back from the daemon", "session", sessionKey(sum.Ref), "parent", p.sum.Ref.SessionId)

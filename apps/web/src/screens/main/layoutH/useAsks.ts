@@ -8,6 +8,7 @@ import { keeperWhere, projectById, sessionById, sessionProjectKey } from "@/mode
 import { MaybeDoneError } from "@/model/transport";
 import { hasUserTrouble, troubleLineText } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, SessionView as Session, TroubleView } from "@/model/types";
+import { hasWorktreeAsk, WORKTREE_ASK_QUESTION } from "@/model/worktree";
 import { NAMES } from "@/model/names";
 import { useAnnounce } from "@/ui/LiveRegion";
 
@@ -75,7 +76,7 @@ function hasCard(hub: HubSnapshot, s: Session): boolean {
  * into an agent showing a menu would land in the menu.
  */
 export function repliesInWords(hub: HubSnapshot, s: Session): boolean {
-  if (hasUserTrouble(hub, s)) return false;
+  if (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s)) return false;
   return s.attention === "waiting" && !s.escalation?.card && Boolean(s.escalation?.text || s.brief?.ask) && !hasCard(hub, s);
 }
 
@@ -83,6 +84,9 @@ export function repliesInWords(hub: HubSnapshot, s: Session): boolean {
 function questionKey(s: Session): string {
   if (s.trouble && !s.trouble.parentTold) {
     return `trouble:${s.trouble.kind}:${s.trouble.sinceMs}:${s.trouble.step}:${s.trouble.nudgedAtMs ?? 0}:${s.trouble.batchId ?? ""}:${s.trouble.batchSize ?? 0}`;
+  }
+  if (s.ended && s.worktree?.state === "ask") {
+    return `worktree:${s.worktree.branch}:${s.worktree.dir}`;
   }
   return `${s.escalation?.at ?? ""}|${s.escalation?.text ?? s.brief?.ask ?? ""}`;
 }
@@ -124,6 +128,9 @@ export function askData(hub: HubSnapshot, s: Session): WaitingCardData {
   const where = s.role === "keeper" ? keeperWhere(hub, s) : undefined;
   const title = s.role === "keeper" ? `${NAMES.keeper(s.project)}${where ? ` · ${where}` : ""}` : nameOf(s);
   if (hasUserTrouble(hub, s)) return { ...data, title };
+  if (hasWorktreeAsk(hub, s)) {
+    return { ...data, title, ask: WORKTREE_ASK_QUESTION, answer: { kind: "open", label: "打开会话" } };
+  }
   const permission = pendingPermission(hub, s);
   // On the Leader's own row 「Leader 求助：」 says what the row already says (0.4).
   const ask = permission ? data.ask : (s.escalation?.text ?? s.brief?.ask ?? data.ask);
@@ -163,15 +170,18 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
     const target = askTarget(hub, s);
     if (!target) continue;
     const trouble = hasUserTrouble(hub, target.session) ? target.session.trouble : undefined;
+    const worktreeAsk = !trouble && hasWorktreeAsk(hub, target.session);
     const projectKey = sessionProjectKey(hub, s);
     const hasProject = Boolean(projectKey && projectById(hub, projectKey));
     const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? s.project;
     const raw = askLine(askData(hub, target.session)).trim();
     const question = trouble
       ? troubleLineText(trouble, hub.now)
-      : !raw || raw.endsWith("：")
-        ? (target.session.brief?.now || s.brief?.now || "等你确认")
-        : raw;
+      : worktreeAsk
+        ? WORKTREE_ASK_QUESTION
+        : !raw || raw.endsWith("：")
+          ? (target.session.brief?.now || s.brief?.now || "等你确认")
+          : raw;
     const where =
       s.role === "super"
         ? ""

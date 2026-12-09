@@ -241,6 +241,7 @@ describe("layout I: keys", () => {
   it("supports kept IA-1 shortcuts on a Mac and drops tab/split shortcuts", () => {
     expect(keyAction(key("KeyJ", { metaKey: true }), true)).toEqual({ kind: "fire-keeper" });
     expect(keyAction(key("KeyK", { metaKey: true }), true)).toEqual({ kind: "palette" });
+    expect(keyAction(key("KeyN", { metaKey: true }), true)).toEqual({ kind: "new-start" });
     expect(keyAction(key("KeyB", { metaKey: true }), true)).toEqual({ kind: "sidebar" });
     expect(keyAction(key("KeyI", { metaKey: true }), true)).toEqual({ kind: "inspector" });
     expect(keyAction(key("KeyO", { ctrlKey: true }), true)).toEqual({ kind: "next-ask" });
@@ -263,6 +264,7 @@ describe("layout I: keys", () => {
 
   it("uses Ctrl for ⌘ elsewhere", () => {
     expect(keyAction(key("KeyJ", { ctrlKey: true }), false)).toEqual({ kind: "fire-keeper" });
+    expect(keyAction(key("KeyN", { ctrlKey: true }), false)).toEqual({ kind: "new-start" });
     expect(keyAction(key("KeyJ", { metaKey: true }), false)).toBeNull();
   });
 });

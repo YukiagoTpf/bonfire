@@ -42,6 +42,7 @@ import {
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { PlatformSettings } from "../platformSettings";
+import type { StartRole } from "../start/startPrefs";
 import { fleetLine } from "./FireKeeperPage";
 import "./safeArea.css";
 import { SoloRow, type AskControls } from "./rows";
@@ -107,6 +108,7 @@ export function RootList({
   onOpenBoard,
   onDispatch,
   onNewSession,
+  onStartProject,
   onAddProject,
   onManage,
   onOpenPlugins,
@@ -127,6 +129,7 @@ export function RootList({
   onOpenBoard?: (boardId: string) => void;
   onDispatch: () => void;
   onNewSession?: () => void;
+  onStartProject?: (projectId: string, role: StartRole) => void;
   onAddProject?: () => void;
   onManage: () => void;
   onOpenPlugins: () => void;
@@ -238,6 +241,7 @@ export function RootList({
       <ContextMenu key={repo.key} trigger={rowItem}>
         <ProjectMenuItems
           project={canonical}
+          onStart={onStartProject ? (role) => onStartProject(canonical.id, role) : undefined}
           onRename={() => setMenuTarget({ project: canonical, sheet: "rename" })}
           onRemove={() => setMenuTarget({ project: canonical, sheet: "remove" })}
         />

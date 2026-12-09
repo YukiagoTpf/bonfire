@@ -31,9 +31,15 @@ var legacyKeeper string
 //go:embed legacy/leader.md
 var legacyLeader string
 
+//go:embed legacy/before-user-leaders/keeper.md
+var priorKeeper string
+
+//go:embed legacy/before-user-leaders/leader.md
+var priorLeader string
+
 // StripGuide removes an entire leading guide followed by the prompt separator.
 func StripGuide(text, separator string) string {
-	for _, guide := range [...]string{Keeper, Leader, FireKeeper, legacyKeeper, legacyLeader} {
+	for _, guide := range [...]string{Keeper, Leader, FireKeeper, priorKeeper, priorLeader, legacyKeeper, legacyLeader} {
 		if tail, ok := strings.CutPrefix(text, guide); ok {
 			if prompt, ok := strings.CutPrefix(tail, separator); ok {
 				return prompt

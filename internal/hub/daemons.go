@@ -356,7 +356,7 @@ func (h *Hub) reindexProjectsLocked(machine string) []proto.Message {
 		if s == nil || s.sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole {
 			continue
 		}
-		if id := h.deepestLocked(s.sum.Ref.MachineId, s.sum.Ref.EnvId, s.sum.Cwd); id != s.sum.ProjectId {
+		if id := h.deepestLocked(s.sum.Ref.MachineId, s.sum.Ref.EnvId, projectDirForSession(s.sum)); id != s.sum.ProjectId {
 			s.sum = proto.CloneOf(s.sum)
 			s.sum.ProjectId = id
 			changed = append(changed, s.sum)
@@ -499,6 +499,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			changed = append(changed, h.teamRenamedLocked(renamed, sum)...)
 			changed = append(changed, h.relinkHeadlessMoveLocked(renamed, sum)...)
 			sum.RepoKey, sum.ProjectId = renamed.RepoKey, renamed.ProjectId
+			if sum.Worktree == nil {
+				sum.Worktree = proto.CloneOf(renamed.Worktree)
+			}
 			sum.FireKeeperReplaces, sum.FireKeeperReplacedAgent = renamed.FireKeeperReplaces, renamed.FireKeeperReplacedAgent
 			sum.Trouble, s.trouble = renamed.Trouble, previous.trouble
 			h.moveTaskLocked(sessionKey(renamed.Ref), skey)
@@ -523,6 +526,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedTitle(sum, ds, d.link != nil)
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
+		applyWorktreeReport(sum, ds.Worktree)
 		if swap := h.ledger.fireSwap; d.link == nil && ds.TeamRole == fireKeeperRole &&
 			h.swapEnvironmentLocked(m, r.EnvId) && matchesFireKeeperSwap(sum, swap) {
 			sum.Role = fireKeeperRole
@@ -556,7 +560,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 					h.log.Warn("repository identity rejected", "session", skey, "err", err)
 				}
 			}
-			sum.ProjectId = h.deepestLocked(m, r.EnvId, sum.Cwd)
+			sum.ProjectId = h.deepestLocked(m, r.EnvId, projectDirForSession(sum))
 			if sum.Role == fireKeeperRole || ds.TeamRole == fireKeeperRole {
 				sum.RepoKey, sum.ProjectId = "", ""
 			}
@@ -629,18 +633,19 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		prevStatus := s.sum.HostStatus
 		s.sum.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+		worktreeChanged := applyWorktreeReport(s.sum, nil)
 		closedTurn := h.closeGoneTurnLocked(skey, s, prevStatus, at)
 		// An ended session without a single item (e.g. one that never got
 		// past its first dialog) has nothing to show. A team member's place
 		// in its team does. Leave cold, already-ended streams on disk.
-		if !keepMove && s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil &&
+		if !keepMove && s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil && s.sum.Worktree == nil &&
 			(prevStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.loaded) && h.emptyLocked(skey, s) {
 			delete(h.sessions, skey)
 			dels = append(dels, &pb.Deleted{Kind: kindSession, Key: skey})
 			continue
 		}
 		if prevStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
-			if closedTurn {
+			if closedTurn || worktreeChanged {
 				changed = append(changed, s.sum)
 			}
 			continue

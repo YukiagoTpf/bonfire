@@ -11,7 +11,7 @@ import type { ProjectView } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Field } from "@/ui/Field";
-import { DeleteIcon, PinIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
+import { DeleteIcon, PinIcon, RenameIcon, TeamIcon, TerminalIcon, UnpinIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { MenuItem, MenuSeparator } from "@/ui/Menu";
@@ -147,11 +147,13 @@ export type ProjectActionSheet = "rename" | "remove" | null;
 export function ProjectMenuItems({
   project,
   topItems,
+  onStart,
   onRename,
   onRemove,
 }: {
   project: ProjectView;
   topItems?: ReactNode;
+  onStart?: (role: "leader" | "session") => void;
   onRename: () => void;
   onRemove: () => void;
 }) {
@@ -163,6 +165,17 @@ export function ProjectMenuItems({
   return (
     <>
       {topItems}
+      {onStart ? (
+        <>
+          <MenuItem icon={TeamIcon} disabled={!hub.hub.connected} onSelect={() => onStart("leader")}>
+            开 Leader
+          </MenuItem>
+          <MenuItem icon={TerminalIcon} disabled={!hub.hub.connected} onSelect={() => onStart("session")}>
+            开会话
+          </MenuItem>
+          <MenuSeparator />
+        </>
+      ) : null}
       <MenuItem
         icon={project.pinned ? UnpinIcon : PinIcon}
         onSelect={() => transport.setProjectPinned(project.id, !project.pinned)}

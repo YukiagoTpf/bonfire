@@ -41,6 +41,7 @@ export function IInspector({
   onProjectRemoved,
   onOpenBoard,
   onDispatch,
+  onNewSession,
   onClose,
   initialProjectTab,
   initialProjectConflictNoteId,
@@ -55,6 +56,7 @@ export function IInspector({
   onProjectRemoved?: (projectId: string) => void;
   onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
+  onNewSession?: (projectId: string) => void;
   onClose: () => void;
   initialProjectTab?: ProjectSegment;
   initialProjectConflictNoteId?: string;
@@ -94,6 +96,7 @@ export function IInspector({
               onRemoved={onProjectRemoved}
               onOpenBoard={onOpenBoard}
               onDispatch={onDispatch}
+              onNewSession={onNewSession}
             />
           ) : (
             <ScrollArea

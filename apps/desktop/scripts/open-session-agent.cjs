@@ -2,8 +2,24 @@ const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { appendFileSync, readFileSync } = require('node:fs');
+const { stat } = require('node:fs/promises');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
+const { setTimeout: pause } = require('node:timers/promises');
+
+async function waitForReplyGate() {
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    try {
+      await stat(process.env.SMOKE_AGENT_REPLY_GATE);
+      return;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    await pause(50);
+  }
+  throw new Error('Timed out waiting for the smoke to release agent output');
+}
 
 // A minimal Antigravity ACP fixture. It echoes literal text and only executes
 // the fixed Bonfire CLI calls below, using the disposable session's own IPC.
@@ -62,9 +78,16 @@ if (process.argv.includes('--version')) {
         const message = params.prompt.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
         const literal = message.split('\n').find((part) => part.startsWith('Smoke '));
         const answer = 'Echo: ' + (literal || 'fixture prompt');
-        appendFileSync(transcript(), JSON.stringify({ user: message, assistant: answer }) + '\n', { mode: 0o600 });
-        update('agent_message_chunk', answer);
-        reply({ stopReason: 'end_turn' });
+        const finish = () => {
+          appendFileSync(transcript(), JSON.stringify({ user: message, assistant: answer }) + '\n', { mode: 0o600 });
+          update('agent_message_chunk', answer);
+          reply({ stopReason: 'end_turn' });
+        };
+        if (literal && literal === process.env.SMOKE_AGENT_HOLD_REPLY_FOR) {
+          void waitForReplyGate().then(finish).catch((error) => send({ id, error: { code: -32000, message: error.message } }));
+          break;
+        }
+        finish();
         if (literal === 'Smoke seed Keeper') {
           bonfire(['team', 'spawn', '-role', 'leader', '-title', 'Smoke Leader', 'Smoke seed Leader']);
         }

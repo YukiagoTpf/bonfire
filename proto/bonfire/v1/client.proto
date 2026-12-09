@@ -287,6 +287,72 @@ message StartSession {
   // Set by the hub for a headless move: when launcher is not configured
   // here, use the first launcher of this agent ("claude", "codex", ...).
   string agent = 18;
+  // A git worktree to make before the agent starts (docs/protocol.md
+  // §5.12): the daemon adds <repo>/.bonfire/worktrees/<name> on a new
+  // branch and starts the agent there. Only to environments that list
+  // "worktrees" in EnvInfo.caps; the hub refuses it for others instead of
+  // starting in the main checkout. An owner may send it with or without
+  // role = SESSION_ROLE_LEADER.
+  WorktreeRequest worktree = 19;
+}
+
+// What StartSession.worktree asks for (docs/protocol.md §5.12).
+message WorktreeRequest {
+  // The new branch. Empty: the daemon names it leader-<MMDD>-<4 hex> or
+  // session-<MMDD>-<4 hex> by role. Taken (as a branch or a directory):
+  // the daemon adds -2, -3, ... and reports the name it used.
+  string branch = 1;
+  // Where it branches from: a branch, tag or commit. Empty: the checkout's
+  // current branch (its HEAD commit when detached).
+  string base = 2;
+}
+
+// Client → hub (owner, hub cap user_leaders): what to do with a session's
+// worktree once the hub asks (SessionWorktree.state ASK, docs/protocol.md
+// §5.12), or any time after the session ended. Reply: WorktreeResult.
+message ResolveWorktree {
+  SessionRef session = 1;
+  WorktreeAction action = 2;
+  // Delete even when it loses work (uncommitted changes, or commits not in
+  // the base). Only after the user confirmed exactly that, from a
+  // WorktreeResult that said what would be lost.
+  bool force = 3;
+}
+
+enum WorktreeAction {
+  WORKTREE_ACTION_UNSPECIFIED = 0;
+  // Leave the worktree and branch; stop asking.
+  WORKTREE_ACTION_KEEP = 1;
+  // git worktree remove, then delete the branch when it is merged into
+  // the base (or force).
+  WORKTREE_ACTION_DELETE = 2;
+}
+
+// Hub → daemon: remove a worktree this daemon made (docs/protocol.md
+// §11.10). The daemon refuses a directory it did not make. Reply:
+// WorktreeResult.
+message RemoveWorktree {
+  string env_id = 1;
+  // SessionWorktree.dir, branch and base as reported.
+  string dir = 2;
+  string branch = 3;
+  string base = 4;
+  bool force = 5;
+}
+
+// Reply to ResolveWorktree and RemoveWorktree.
+message WorktreeResult {
+  // The worktree is gone (DELETE) or kept (KEEP). False with a count
+  // above: nothing was changed; ask the user, then send again with force.
+  bool done = 1;
+  // Files with uncommitted changes (git status --porcelain lines).
+  uint32 uncommitted_files = 2;
+  // Commits on the branch that the base does not have.
+  uint32 unmerged_commits = 3;
+  // The branch was left because it is not merged (DELETE without force
+  // still removes a clean, merged worktree; this only says the branch
+  // stayed).
+  bool branch_kept = 4;
 }
 
 // Client → hub: move a running terminal (herdr) session to the headless

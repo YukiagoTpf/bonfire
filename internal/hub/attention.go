@@ -196,11 +196,10 @@ func (h *Hub) attentionLocked(skey string, s *pb.SessionSummary) pb.Attention {
 	return a
 }
 
-// waitsOnUserLocked: an open card for the user (not one its leader
-// handles), an escalation, a turn that failed, or a host blocked on
-// something no card shows.
+// waitsOnUserLocked includes user cards, escalations, trouble, worktree
+// cleanup, failed turns, and hosts blocked without a card.
 func (h *Hub) waitsOnUserLocked(skey string, s *pb.SessionSummary) bool {
-	if s.Escalation != nil || userTrouble(s) {
+	if s.Escalation != nil || userTrouble(s) || s.GetWorktree().GetState() == worktreeAsk {
 		return true
 	}
 	if s.State == pb.SessionState_SESSION_STATE_OFFLINE {

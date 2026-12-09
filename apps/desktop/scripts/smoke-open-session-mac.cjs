@@ -35,6 +35,8 @@ async function exercise(page, rig, step, shot) {
   const composer = main.locator('textarea');
   const smithMessage = 'Smoke Keeper message';
   const reply = (prompt, scope = main) => scope.getByText('Echo: ' + prompt, { exact: true });
+  const soloRow = ({ ref }) => nav.getByRole('list', { name: / 的独行会话$/u })
+    .locator(`[data-tree-session="${ref.machineId}/${ref.envId}/${ref.sessionId}"]`);
   const fireKeeper = () => button('Fire Keeper', nav).click();
   const selectProject = async (project) => {
     const row = button(new RegExp('^' + project + '(，|$)'), nav);
@@ -53,15 +55,13 @@ async function exercise(page, rig, step, shot) {
       session.ref.sessionId === smithId && session.hostStatus === ended), 'hub to mark the original Keeper ended');
   };
   const dispatchSmith = async (project, prompt, name) => {
-    await button('新任务', main).click();
-    const sheet = dialog('派活');
-    const field = sheet.getByRole('textbox', exact('派活给 ' + project + ' Keeper'));
+    const field = main.getByRole('textbox', { name: /^跟 Keeper 说要做什么/ });
     await visible(field);
-    await shot(name + '-dispatch');
     await field.fill(prompt);
-    await button('发给 ' + project + ' Keeper', sheet).click();
+    await shot(name + '-dispatch');
+    await button('发给 Keeper，开一个新的', main).click();
     const smith = await awaitSmith(project, prompt);
-    await expect(sheet).toBeHidden({ timeout });
+    await expect(field).toBeHidden({ timeout });
     await visible(main.getByRole('heading', exact(project)));
     await visible(reply(prompt));
     await visible(composer);
@@ -85,11 +85,11 @@ async function exercise(page, rig, step, shot) {
     await selectProject(empty);
     await visible(main.getByText(empty + ' 还没有 Keeper', { exact: true }));
     await shot('02-no-smith');
-    await dispatchSmith(empty, 'Smoke start from Keeper header', '02-start-smith');
+    await dispatchSmith(empty, 'Smoke start from Keeper composer', '02-start-smith');
     await fireKeeper();
     await selectProject(empty);
-    await visible(reply('Smoke start from Keeper header'));
-    return 'New task started Keeper and delivered the prompt; the project row reopened its conversation';
+    await visible(reply('Smoke start from Keeper composer'));
+    return 'The project composer started Keeper and delivered the prompt; the project row reopened its conversation';
   });
 
   await step('02-fire-keeper-handoff', async () => {
@@ -180,33 +180,46 @@ async function exercise(page, rig, step, shot) {
     await visible(button('恢复会话', main));
     const replacement = await dispatchSmith(active, 'Smoke replacement Keeper', '04-start-replacement');
     assert.notEqual(replacement.ref.sessionId, smithId);
-    return 'New task started a different Keeper session and delivered its prompt';
+    return 'The ended Keeper composer started a different Keeper session and delivered its prompt';
   });
 
-  const solo = async (homePanel) => {
-    if (homePanel) await button('本机').click();
+  await step('05-sidebar-session', async () => {
+    await selectProject(active);
+    await button('新建会话', nav).click();
+    const start = main.locator('[data-start-page="desktop"]');
+    await visible(start.getByRole('heading', exact(`在 ${active} 里做什么？`)));
+    await start.getByRole('tab', exact('会话')).click();
+    const prompt = 'Smoke sidebar session';
+    await start.getByRole('textbox', exact('输入首条消息')).fill(prompt);
+    await shot('05-sidebar-start');
+    await button('启动会话', start).click();
+    const session = await rig.waitFleet((fleet) => fleet.sessions.find((session) =>
+      session.role === role.solo && session.cwd === rig.dirs[active] && session.lastText.includes(prompt)), 'new project session in fleet');
+    await expect(start).toBeHidden({ timeout });
+    await expect(soloRow(session)).toHaveAttribute('aria-current', 'page', { timeout });
+    await visible(reply(prompt));
+    return 'The sidebar start page opened a project session and delivered its first message';
+  });
+
+  await step('05-local-solo', async () => {
+    await button('本机').click();
     const form = dialog('新建会话');
-    const scope = homePanel ? dialog('本机') : nav;
-    await button('新建会话', scope).click();
-    await visible(form.getByLabel('电脑与环境'));
+    await button('新建会话', dialog('本机')).click();
+    await visible(form.getByLabel('电脑', { exact: true }));
     await expect(form.getByLabel('启动配置')).toHaveText(launcher, { timeout });
-    const dir = rig.dirs[homePanel ? 'local-solo' : 'solo'];
+    const dir = rig.dirs['local-solo'];
     await form.getByRole('textbox', exact('工作目录')).fill(dir);
-    await shot(homePanel ? '05-local-form' : '05-sidebar-form');
+    await shot('05-local-form');
     await button('开启会话', form).click();
     const session = await rig.waitFleet((fleet) => fleet.sessions.find((candidate) =>
       candidate.role === role.solo && !candidate.projectId && candidate.cwd.endsWith(path.basename(dir))), 'new solo in fleet');
     await expect(form).toBeHidden({ timeout });
-    const soloList = nav.getByRole('region', exact('独行'));
-    const row = soloList.locator('[data-tree-session]').filter({ hasText: path.basename(session.cwd) });
-    await expect(row).toHaveAttribute('aria-current', 'page', { timeout });
-    const prompt = homePanel ? 'Smoke local solo' : 'Smoke sidebar solo';
+    await expect(soloRow(session)).toHaveAttribute('aria-current', 'page', { timeout });
+    const prompt = 'Smoke local solo';
     await typeLine(composer, prompt);
     await visible(reply(prompt));
     return 'Started a solo session, selected its sidebar row and verified the reply';
-  };
-  await step('05-sidebar-solo', () => solo(false));
-  await step('05-local-solo', () => solo(true));
+  });
 
   await step('06-reply-link', async () => {
     // Observe the system browser hand-off instead of opening one.

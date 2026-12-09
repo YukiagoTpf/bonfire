@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { clock, rowTime } from "@/model/format";
 import { useHub, useTransport, useWatchLedger } from "@/model/hub";
+import type { WorktreeResultView } from "@/model/transport";
 import type { LedgerEntry } from "@/model/types";
 import { LEDGER_NOTE_KIND_WORD, LEDGER_SOURCE_WORD } from "@/model/words";
 import { useActiveSpace } from "@/spaces";
@@ -13,6 +14,7 @@ import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
 
 import type { PluginsInitial } from "../plugins/PluginsPage";
+import type { StartPageSeed } from "./start/StartPage";
 
 // Pieces both forms of the main screen use (layout H under 1100 px, layout I from 1100).
 
@@ -145,6 +147,10 @@ export interface Place {
   contextOpen?: boolean;
   /** Preview helper: open the 「切到无头」 confirm sheet initially. */
   headlessMoveSheet?: boolean;
+  /** Preview helper: open the worktree force-delete confirm dialog initially. */
+  worktreeDeleteConfirm?: WorktreeResultView;
   /** Preview helper: lock the composer stop button in busy stopping state. */
   composerStopping?: boolean;
+  /** Open the unified start page (开始页), optionally prefilled with a seed. */
+  start?: StartPageSeed | true;
 }

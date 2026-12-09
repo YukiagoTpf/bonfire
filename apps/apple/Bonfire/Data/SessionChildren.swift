@@ -99,6 +99,7 @@ struct TurnFileEditSummary: Equatable, Identifiable {
 enum AskScrollTarget: Equatable {
     case card(id: String)
     case briefAsk
+    case worktreeAsk
 }
 
 enum SessionChildren {
@@ -574,6 +575,9 @@ enum SessionInspectorRules {
             return .card(id: pending.id)
         }
         guard let summary else { return nil }
+        if summary.needsWorktreeDecision {
+            return .worktreeAsk
+        }
         if summary.hasEscalation {
             let esc = summary.escalation
             if !esc.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !esc.interactionID.isEmpty {

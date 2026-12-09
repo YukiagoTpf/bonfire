@@ -74,6 +74,49 @@ public nonisolated enum Bonfire_V1_DeviceRole: SwiftProtobuf.Enum, Swift.CaseIte
 
 }
 
+public nonisolated enum Bonfire_V1_WorktreeAction: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// Leave the worktree and branch; stop asking.
+  case keep // = 1
+
+  /// git worktree remove, then delete the branch when it is merged into
+  /// the base (or force).
+  case delete // = 2
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .keep
+    case 2: self = .delete
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .keep: return 1
+    case .delete: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_WorktreeAction] = [
+    .unspecified,
+    .keep,
+    .delete,
+  ]
+
+}
+
 public nonisolated enum Bonfire_V1_QueueActionKind: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -889,11 +932,127 @@ public nonisolated struct Bonfire_V1_StartSession: @unchecked Sendable {
     set {_uniqueStorage()._agent = newValue}
   }
 
+  /// A git worktree to make before the agent starts (docs/protocol.md
+  /// §5.12): the daemon adds <repo>/.bonfire/worktrees/<name> on a new
+  /// branch and starts the agent there. Only to environments that list
+  /// "worktrees" in EnvInfo.caps; the hub refuses it for others instead of
+  /// starting in the main checkout. An owner may send it with or without
+  /// role = SESSION_ROLE_LEADER.
+  public var worktree: Bonfire_V1_WorktreeRequest {
+    get {_storage._worktree ?? Bonfire_V1_WorktreeRequest()}
+    set {_uniqueStorage()._worktree = newValue}
+  }
+  /// Returns true if `worktree` has been explicitly set.
+  public var hasWorktree: Bool {_storage._worktree != nil}
+  /// Clears the value of `worktree`. Subsequent reads from it will return its default value.
+  public mutating func clearWorktree() {_uniqueStorage()._worktree = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// What StartSession.worktree asks for (docs/protocol.md §5.12).
+public nonisolated struct Bonfire_V1_WorktreeRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The new branch. Empty: the daemon names it leader-<MMDD>-<4 hex> or
+  /// session-<MMDD>-<4 hex> by role. Taken (as a branch or a directory):
+  /// the daemon adds -2, -3, ... and reports the name it used.
+  public var branch: String = String()
+
+  /// Where it branches from: a branch, tag or commit. Empty: the checkout's
+  /// current branch (its HEAD commit when detached).
+  public var base: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Client → hub (owner, hub cap user_leaders): what to do with a session's
+/// worktree once the hub asks (SessionWorktree.state ASK, docs/protocol.md
+/// §5.12), or any time after the session ended. Reply: WorktreeResult.
+public nonisolated struct Bonfire_V1_ResolveWorktree: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var session: Bonfire_V1_SessionRef {
+    get {_session ?? Bonfire_V1_SessionRef()}
+    set {_session = newValue}
+  }
+  /// Returns true if `session` has been explicitly set.
+  public var hasSession: Bool {self._session != nil}
+  /// Clears the value of `session`. Subsequent reads from it will return its default value.
+  public mutating func clearSession() {self._session = nil}
+
+  public var action: Bonfire_V1_WorktreeAction = .unspecified
+
+  /// Delete even when it loses work (uncommitted changes, or commits not in
+  /// the base). Only after the user confirmed exactly that, from a
+  /// WorktreeResult that said what would be lost.
+  public var force: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _session: Bonfire_V1_SessionRef? = nil
+}
+
+/// Hub → daemon: remove a worktree this daemon made (docs/protocol.md
+/// §11.10). The daemon refuses a directory it did not make. Reply:
+/// WorktreeResult.
+public nonisolated struct Bonfire_V1_RemoveWorktree: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var envID: String = String()
+
+  /// SessionWorktree.dir, branch and base as reported.
+  public var dir: String = String()
+
+  public var branch: String = String()
+
+  public var base: String = String()
+
+  public var force: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Reply to ResolveWorktree and RemoveWorktree.
+public nonisolated struct Bonfire_V1_WorktreeResult: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The worktree is gone (DELETE) or kept (KEEP). False with a count
+  /// above: nothing was changed; ask the user, then send again with force.
+  public var done: Bool = false
+
+  /// Files with uncommitted changes (git status --porcelain lines).
+  public var uncommittedFiles: UInt32 = 0
+
+  /// Commits on the branch that the base does not have.
+  public var unmergedCommits: UInt32 = 0
+
+  /// The branch was left because it is not merged (DELETE without force
+  /// still removes a clean, merged worktree; this only says the branch
+  /// stayed).
+  public var branchKept: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 /// Client → hub: move a running terminal (herdr) session to the headless
@@ -2472,6 +2631,10 @@ nonisolated extension Bonfire_V1_DeviceRole: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0DEVICE_ROLE_UNSPECIFIED\0\u{1}DEVICE_ROLE_OWNER\0\u{1}DEVICE_ROLE_LIMITED\0\u{1}DEVICE_ROLE_MACHINE\0\u{2}/DEVICE_ROLE_HUBLINK\0")
 }
 
+nonisolated extension Bonfire_V1_WorktreeAction: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0WORKTREE_ACTION_UNSPECIFIED\0\u{1}WORKTREE_ACTION_KEEP\0\u{1}WORKTREE_ACTION_DELETE\0")
+}
+
 nonisolated extension Bonfire_V1_QueueActionKind: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0QUEUE_ACTION_KIND_UNSPECIFIED\0\u{1}QUEUE_ACTION_KIND_SEND_NOW\0\u{1}QUEUE_ACTION_KIND_WITHDRAW\0\u{1}QUEUE_ACTION_KIND_CLEAR\0")
 }
@@ -3485,7 +3648,7 @@ nonisolated extension Bonfire_V1_ItemFullRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StartSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0\u{3}validate_headless_move\0\u{1}agent\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0\u{3}validate_headless_move\0\u{1}agent\0\u{1}worktree\0")
 
   fileprivate class _StorageClass {
     var _machineID: String = String()
@@ -3506,6 +3669,7 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     var _validateFireKeeperSwap: Bool = false
     var _validateHeadlessMove: Bool = false
     var _agent: String = String()
+    var _worktree: Bonfire_V1_WorktreeRequest? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3534,6 +3698,7 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       _validateFireKeeperSwap = source._validateFireKeeperSwap
       _validateHeadlessMove = source._validateHeadlessMove
       _agent = source._agent
+      _worktree = source._worktree
     }
   }
 
@@ -3570,6 +3735,7 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
         case 16: try { try decoder.decodeSingularBoolField(value: &_storage._validateFireKeeperSwap) }()
         case 17: try { try decoder.decodeSingularBoolField(value: &_storage._validateHeadlessMove) }()
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._agent) }()
+        case 19: try { try decoder.decodeSingularMessageField(value: &_storage._worktree) }()
         default: break
         }
       }
@@ -3578,6 +3744,10 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
     try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
       if !_storage._machineID.isEmpty {
         try visitor.visitSingularStringField(value: _storage._machineID, fieldNumber: 1)
       }
@@ -3632,6 +3802,9 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       if !_storage._agent.isEmpty {
         try visitor.visitSingularStringField(value: _storage._agent, fieldNumber: 18)
       }
+      try { if let v = _storage._worktree {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3659,10 +3832,185 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
         if _storage._validateFireKeeperSwap != rhs_storage._validateFireKeeperSwap {return false}
         if _storage._validateHeadlessMove != rhs_storage._validateHeadlessMove {return false}
         if _storage._agent != rhs_storage._agent {return false}
+        if _storage._worktree != rhs_storage._worktree {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_WorktreeRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".WorktreeRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}branch\0\u{1}base\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.branch) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.base) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 1)
+    }
+    if !self.base.isEmpty {
+      try visitor.visitSingularStringField(value: self.base, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_WorktreeRequest, rhs: Bonfire_V1_WorktreeRequest) -> Bool {
+    if lhs.branch != rhs.branch {return false}
+    if lhs.base != rhs.base {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_ResolveWorktree: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ResolveWorktree"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}action\0\u{1}force\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._session) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.action) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.force) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._session {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if self.action != .unspecified {
+      try visitor.visitSingularEnumField(value: self.action, fieldNumber: 2)
+    }
+    if self.force != false {
+      try visitor.visitSingularBoolField(value: self.force, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_ResolveWorktree, rhs: Bonfire_V1_ResolveWorktree) -> Bool {
+    if lhs._session != rhs._session {return false}
+    if lhs.action != rhs.action {return false}
+    if lhs.force != rhs.force {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_RemoveWorktree: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".RemoveWorktree"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}dir\0\u{1}branch\0\u{1}base\0\u{1}force\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.dir) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.branch) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.base) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.force) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 1)
+    }
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 2)
+    }
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 3)
+    }
+    if !self.base.isEmpty {
+      try visitor.visitSingularStringField(value: self.base, fieldNumber: 4)
+    }
+    if self.force != false {
+      try visitor.visitSingularBoolField(value: self.force, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_RemoveWorktree, rhs: Bonfire_V1_RemoveWorktree) -> Bool {
+    if lhs.envID != rhs.envID {return false}
+    if lhs.dir != rhs.dir {return false}
+    if lhs.branch != rhs.branch {return false}
+    if lhs.base != rhs.base {return false}
+    if lhs.force != rhs.force {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_WorktreeResult: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".WorktreeResult"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}done\0\u{3}uncommitted_files\0\u{3}unmerged_commits\0\u{3}branch_kept\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.done) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.uncommittedFiles) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.unmergedCommits) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.branchKept) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.done != false {
+      try visitor.visitSingularBoolField(value: self.done, fieldNumber: 1)
+    }
+    if self.uncommittedFiles != 0 {
+      try visitor.visitSingularUInt32Field(value: self.uncommittedFiles, fieldNumber: 2)
+    }
+    if self.unmergedCommits != 0 {
+      try visitor.visitSingularUInt32Field(value: self.unmergedCommits, fieldNumber: 3)
+    }
+    if self.branchKept != false {
+      try visitor.visitSingularBoolField(value: self.branchKept, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_WorktreeResult, rhs: Bonfire_V1_WorktreeResult) -> Bool {
+    if lhs.done != rhs.done {return false}
+    if lhs.uncommittedFiles != rhs.uncommittedFiles {return false}
+    if lhs.unmergedCommits != rhs.unmergedCommits {return false}
+    if lhs.branchKept != rhs.branchKept {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -13,13 +13,14 @@ import { IconButton } from "@/ui/IconButton";
 import { Kbd, KbdGroup } from "@/ui/Kbd";
 import { ScrollArea } from "@/ui/ScrollArea";
 
+import type { StartRole } from "../start/startPrefs";
 import { nameOf } from "../layoutH/names";
 import { sessionState, type Repo } from "./model";
 import { StateMark, STATE_WORDS } from "./StateMark";
 
 interface Entry {
   key: string;
-  group: "workspaces" | "sessions";
+  group: "workspaces" | "actions" | "sessions";
   label: string;
   where: string;
   state?: ReturnType<typeof sessionState>;
@@ -33,6 +34,7 @@ interface PaletteProps {
   soloSessions: Session[];
   onRepo: (key: string) => void;
   onProjectPage?: (key: string) => void;
+  onStart?: (projectId: string, role: StartRole) => void;
   onBoard?: (boardId: string) => void;
   onSession: (id: string) => void;
   onFireKeeper: () => void;
@@ -47,7 +49,7 @@ export function Palette(props: PaletteProps) {
   return <PaletteDialog {...props} />;
 }
 
-function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPage, onBoard, onSession, onFireKeeper }: PaletteProps) {
+function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPage, onStart, onBoard, onSession, onFireKeeper }: PaletteProps) {
   const hub = useHub();
   const hasLedger = hub.hub.caps.ledger;
   const [query, setQuery] = useState("");
@@ -98,6 +100,27 @@ function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPag
       }
       return [workspace];
     }),
+    ...(onStart
+      ? repos.flatMap((r): Entry[] => {
+          const pid = r.projectId ?? r.key;
+          return [
+            {
+              key: `start-leader:${r.key}`,
+              group: "actions",
+              label: `在 ${r.project} 开 Leader`,
+              where: r.machine,
+              go: () => onStart(pid, "leader"),
+            },
+            {
+              key: `start-session:${r.key}`,
+              group: "actions",
+              label: `在 ${r.project} 开会话`,
+              where: r.machine,
+              go: () => onStart(pid, "session"),
+            },
+          ];
+        })
+      : []),
     ...repos.flatMap((r) =>
       r.leaders
         .filter((l) => isLiveOrUserTroubled(hub, l))
@@ -129,9 +152,11 @@ function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPag
   const clampedIndex = found.length === 0 ? -1 : Math.min(activeIndex, found.length - 1);
 
   const workspaces = found.filter((e) => e.group === "workspaces");
+  const actions = found.filter((e) => e.group === "actions");
   const sessions = found.filter((e) => e.group === "sessions");
   const groups = [
     { id: "workspaces", title: hasLedger ? "项目" : "仓库", items: workspaces },
+    { id: "actions", title: "开始", items: actions },
     { id: "sessions", title: "Leader 与独行", items: sessions },
   ].filter((g) => g.items.length > 0);
   const indexByKey = new Map(found.map((e, i) => [e.key, i]));

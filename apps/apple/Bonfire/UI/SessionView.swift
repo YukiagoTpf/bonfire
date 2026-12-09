@@ -54,6 +54,9 @@ struct SessionView: View {
     @State private var cardShown: String?
     @State private var confirmStopTeam = false
     @State private var confirmEnd = false
+    @State private var worktreeBusy: Bonfire_V1_WorktreeAction?
+    @State private var worktreeError: String?
+    @State private var worktreeForceConfirm: (result: Bonfire_V1_WorktreeResult, base: String)?
     @State private var headlessMoveSheetOpen = false
     @State private var headlessMoveInFlight: HeadlessMoveInFlight?
     @State private var headlessMovePending = false
@@ -305,6 +308,18 @@ struct SessionView: View {
                     .id(ix.id)
                     .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity.combined(with: .scale(scale: 0.95))))
                 }
+                if let s = summary, WorktreeRules.canShowAskCard(session: s, hasUserLeaders: hub.hasUserLeaders) {
+                    WorktreeCardView(
+                        worktree: s.worktree,
+                        busy: worktreeBusy,
+                        error: worktreeError,
+                        onKeep: { keepWorktree() },
+                        onDelete: { deleteWorktree(force: false) },
+                        onDismissError: { worktreeError = nil }
+                    )
+                    .id("worktree-ask")
+                    .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity.combined(with: .scale(scale: 0.95))))
+                }
                 if let next = continuedKey {
                     Button { onOpen(next) } label: {
                         HStack(spacing: 6) {
@@ -441,6 +456,21 @@ struct SessionView: View {
         } message: { d in
             Text("输入框里现在是：\n\(d.text)\n\n清空它再发你的消息？")
         }
+        .alert(
+            WorktreeRules.confirmDeleteTitle,
+            isPresented: Binding(get: { worktreeForceConfirm != nil }, set: { if !$0 { worktreeForceConfirm = nil } }),
+            presenting: worktreeForceConfirm
+        ) { _ in
+            Button(WorktreeRules.confirmForceButtonTitle, role: .destructive) {
+                worktreeForceConfirm = nil
+                deleteWorktree(force: true)
+            }
+            Button("取消", role: .cancel) {
+                worktreeForceConfirm = nil
+            }
+        } message: { info in
+            Text(WorktreeRules.lossWarning(result: info.result, base: info.base))
+        }
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
@@ -452,6 +482,14 @@ struct SessionView: View {
                ProcessInfo.processInfo.environment["BONFIRE_DEMO_HEADLESS_SHEET"] == "1",
                HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless) {
                 headlessMoveSheetOpen = true
+            }
+            if hub.demo,
+               ProcessInfo.processInfo.environment["BONFIRE_DEMO_WORKTREE_DELETE_ALERT"] == "1",
+               WorktreeRules.canShowAskCard(session: summary, hasUserLeaders: hub.hasUserLeaders) {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    deleteWorktree(force: false)
+                }
             }
             #endif
         }
@@ -561,6 +599,8 @@ struct SessionView: View {
             case .briefAsk:
                 nearBottom = false
                 withAnimation(.smooth) { proxy.scrollTo("brief-ask", anchor: .top) }
+            case .worktreeAsk:
+                withAnimation(.smooth) { proxy.scrollTo("worktree-ask", anchor: .center) }
             }
         }
     }
@@ -827,8 +867,10 @@ struct SessionView: View {
             session: summary, turns: model.turns, hasCanonicalProject: canonicalProjectId(for: summary, hub: hub) != nil
         )
         let canOfferHeadlessMove = HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless)
+        let canDeleteWorktree = WorktreeRules.canShowDeleteMenuItem(session: summary, hasUserLeaders: hub.hasUserLeaders)
         let hasExtraMenuActions = newSession != nil
             || canOfferHeadlessMove
+            || canDeleteWorktree
             || (hub.canSetEmoji && summary != nil)
             || (hub.canRename && summary != nil)
             || projectDestination != nil
@@ -967,6 +1009,56 @@ struct SessionView: View {
                         .disabled(state == .working)
                 }
             }
+        }
+        if WorktreeRules.canShowDeleteMenuItem(session: summary, hasUserLeaders: hub.hasUserLeaders) {
+            Section {
+                Button(WorktreeRules.menuDeleteTitle, systemImage: "trash", role: .destructive) {
+                    deleteWorktree(force: false)
+                }
+                .disabled(worktreeBusy != nil)
+            }
+        }
+    }
+
+    private func keepWorktree() {
+        guard let ref = summary?.ref, worktreeBusy == nil else { return }
+        worktreeBusy = .keep
+        worktreeError = nil
+        Task {
+            let res = await hub.resolveWorktree(ref, action: .keep, force: false)
+            worktreeBusy = nil
+            if let err = res.error {
+                worktreeError = err
+            } else {
+                board.done("已保留 worktree")
+            }
+        }
+    }
+
+    private func deleteWorktree(force: Bool) {
+        guard let s = summary, worktreeBusy == nil else { return }
+        let ref = s.ref
+        let base = s.worktree.base
+        let isCard = WorktreeRules.canShowAskCard(session: s, hasUserLeaders: hub.hasUserLeaders)
+        worktreeBusy = .delete
+        worktreeError = nil
+        Task {
+            let res = await hub.resolveWorktree(ref, action: .delete, force: force)
+            worktreeBusy = nil
+            if let err = res.error {
+                if isCard {
+                    worktreeError = err
+                } else {
+                    board.fail(err)
+                }
+                return
+            }
+            guard let result = res.result else { return }
+            if !result.done {
+                worktreeForceConfirm = (result: result, base: base)
+                return
+            }
+            board.done(result.branchKept ? "已删除 worktree（分支已保留）" : "已删除 worktree")
         }
     }
 

@@ -131,6 +131,8 @@ type Hub struct {
 	// Agent teams beyond the summaries (team.go). Under mu.
 	team   teamState
 	ledger ledgerState
+	// New user-owned Leaders whose daemon has not replied yet, by environment.
+	userLeaderStarts map[string]int
 	// Terminal-to-runtime moves, keyed by the old session. Under mu.
 	headlessMoves map[string]*headlessMove
 	headlessWaits headlessMoveWaits
@@ -166,6 +168,9 @@ type session struct {
 	// When a team request started it and the daemon has not reported it
 	// yet; zero once reported (team.go teamSpawnGrace).
 	teamStarted time.Time
+	// Worktree operations on this session, guarded by Hub.mu.
+	worktreeRemoving bool
+	worktreeResuming int
 	// Native conversation id and previous hub id, from the latest reports.
 	agentSessionID, reportRenamedFrom string
 	headlessStart                     *headlessStart

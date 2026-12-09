@@ -1,5 +1,6 @@
 import { hasHeadlessMoveOffer } from "./headlessMove";
 import type { HubSnapshot, SessionView } from "./types";
+import { canDeleteKeptWorktree } from "./worktree";
 
 export function sessionActions(hub: HubSnapshot["hub"], session: SessionView) {
   const write = hub.role === "owner" || hub.role === "limited";
@@ -9,6 +10,7 @@ export function sessionActions(hub: HubSnapshot["hub"], session: SessionView) {
     compact: write && session.caps.compact && !session.ended,
     compactBusy: (session.working ?? session.attention === "working") || session.compacting === true,
     moveToHeadless: hasHeadlessMoveOffer(hub, session),
+    deleteWorktree: canDeleteKeptWorktree({ hub }, session),
   };
 }
 

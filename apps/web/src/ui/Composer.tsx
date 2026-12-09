@@ -44,6 +44,7 @@ export function Composer({
   sendLabel = "发送消息",
   otherLabel,
   sendHint,
+  sendBlocked: sendBlockedProp,
   sending = false,
   working = false,
   stopping,
@@ -71,6 +72,8 @@ export function Composer({
   /** While working, the other way a message can land (「立即发送」): ⌥Enter. */
   otherLabel?: string;
   sendHint?: string;
+  /** Optional extra reason that blocks sending (e.g. start page requiring first message or attachment). */
+  sendBlocked?: string;
   sending?: boolean;
   working?: boolean;
   stopping?: boolean;
@@ -93,7 +96,7 @@ export function Composer({
   useImperativeHandle(ref, () => ({ focus, insertPaths }));
   useEffect(() => () => onCompositionChange?.(false), [onCompositionChange]);
   const composition = useComposerComposition(value, onCompositionChange);
-  const sendBlocked = attachmentSendBlock(attachments, sending);
+  const sendBlocked = attachmentSendBlock(attachments, sending) ?? sendBlockedProp;
   const empty = value.trim() === "" && !attachments.length;
   const interrupt = useComposerInterrupt({
     working,

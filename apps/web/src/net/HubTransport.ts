@@ -284,6 +284,10 @@ const TURNS_PAGE_LIMIT = 20;
 const SNAPSHOT_WAIT = 5_000;
 /** The hub may start a Keeper before it passes the words on: as long as iOS waits. */
 const KEEPER_TIMEOUT = 60_000;
+/** A start with a worktree: the hub waits up to 120 s for the checkout (protocol §11.10); wait a little longer. */
+const WORKTREE_START_TIMEOUT = 130_000;
+/** RemoveWorktree: the hub waits up to 60 s for the machine (protocol §11.10). */
+const WORKTREE_RESOLVE_TIMEOUT = 70_000;
 /** The clock on the screens moves on by itself this often (their own timers do seconds). */
 const TICK = 30_000;
 
@@ -1707,7 +1711,7 @@ export class HubTransport implements Transport {
           action: action === "delete" ? WorktreeAction.DELETE : WorktreeAction.KEEP,
           force,
         }),
-      });
+      }, WORKTREE_RESOLVE_TIMEOUT);
       if (reply.body.case !== "worktreeResult") throw new MaybeDoneError(maybe);
       const r = reply.body.value;
       return {
@@ -1788,7 +1792,7 @@ export class HubTransport implements Transport {
               : undefined,
           }),
         },
-        KEEPER_TIMEOUT,
+        input.worktree ? WORKTREE_START_TIMEOUT : KEEPER_TIMEOUT,
       );
     } catch (e) {
       if (role === SessionRole.FIRE_KEEPER && e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });

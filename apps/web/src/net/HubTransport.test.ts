@@ -1898,6 +1898,44 @@ describe("HubTransport", () => {
     });
     await expect(forceCall).resolves.toEqual({ done: true, uncommittedFiles: 0, unmergedCommits: 0, branchKept: true });
 
+    // A slow worktree delete is still waited for past the default 40 s call timeout (the hub waits 60 s).
+    const slowDel = t.resolveWorktree("m1/runtime/claude:new-l", "delete", false);
+    let slowDelSettled = false;
+    void slowDel.then(() => { slowDelSettled = true; }, () => { slowDelSettled = true; });
+    await flush();
+    const slowDelReq = sock.requests("resolveWorktree").at(-1)!;
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(slowDelSettled).toBe(false);
+    sock.reply(slowDelReq.id, { case: "worktreeResult", value: create(WorktreeResultSchema, { done: true }) });
+    await expect(slowDel).resolves.toMatchObject({ done: true });
+
+    // A start with a worktree is still waited for past 60 s (the hub waits 120 s for the checkout).
+    const slowStart = t.startLeader({
+      machineId: "m1",
+      envId: "runtime",
+      launcher: "claude-code",
+      cwd: "/home/me/web-shop",
+      prompt: "Big repo checkout",
+      worktree: { branch: "big-repo-checkout" },
+    });
+    let slowStartSettled = false;
+    void slowStart.then(() => { slowStartSettled = true; }, () => { slowStartSettled = true; });
+    await flush();
+    const slowStartReq = sock.requests("startSession").at(-1)!;
+    // 100 s in steps, answering the link's liveness probes as a live hub would.
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(25_000);
+      sock.okAll("getAttentionRules");
+      await flush();
+    }
+    expect(slowStartSettled).toBe(false);
+    sock.reply(slowStartReq.id, {
+      case: "sessionSummary",
+      value: create(SessionSummarySchema, { ref: create(SessionRefSchema, { machineId: "m1", envId: "runtime", sessionId: "claude:big" }) }),
+    });
+    await flush();
+    expect(slowStartSettled).toBe(true);
+
     // In-flight drop on startSession yields MaybeDoneError and never double-starts on reconnect.
     const dropStart = t.startSession({
       machineId: "m1",

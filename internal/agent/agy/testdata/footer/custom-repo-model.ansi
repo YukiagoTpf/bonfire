@@ -1,0 +1,40 @@
+[0m[38;5;7m  Constraints dictate querying preferences directly without utilizing external utilities or execution environments...[0m
+
+[0m[1m[38;5;3m?[0m Pick a color.
+[0m[38;5;7m(skipped)[0m
+[0m[1m[38;5;3m?[0m Pick fruits.
+[0m[38;5;7m(skipped)[0m
+
+  Done. Both questions were skipped.
+
+[0m[38;5;8m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;5;4m> Do not create or edit files. Run exactly this command and nothing else: printf hello[0m
+
+[0m[38;5;1m●[0m [0m[1m[38;5;3mRan[0m [0m[38;5;7m(printf hello)[0m [0m[38;5;7mfailed[0m [0m[38;5;7m(ctrl+o to expand)[0m
+
+[0m[1m[38;5;4mCommand[0m
+[0m[1m[38;5;4m  ⎿  [0m[38;5;7mUser declined the tool call[0m
+
+[0m[38;5;8m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;5;12m>[0m
+[0m[38;5;8m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[0m[1mSwitch Model[0m
+
+  Search: [0m[7m [0m
+          [0m[38;5;8m────────────────────[0m
+
+[0m[38;5;12m> Gemini 4 Neon    [0m[2m (current)[0m
+  Gemini 4 Carbon
+  Gemini 4 Hydrogen
+  Orchestrator
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  [0m[38;5;12m◂[0m [0m[38;5;1m     ●━━━━━━━━━━●━━━━━━━━━━◉[0m[2m──────────○     [0m [0m[38;5;12m▸[0m
+            [0m[2m    low      medium   [0m[1m[38;5;1m   high    [0m[2m   xhigh   [0m
+            [0m[2m[3mDeeper reasoning for complex problems — slower but stronger[0m
+
+[0m[1mKeyboard: [0m[38;5;12m↑/↓[0m [0m[38;5;8mNavigate[0m  [0m[38;5;12m←/→[0m [0m[38;5;8mEffort[0m  [0m[38;5;12menter[0m [0m[38;5;8mSelect[0m  [0m[38;5;12mesc[0m [0m[38;5;8mGo Back[0m
+
+[0m[38;2;166;227;161m[48;2;42;69;48m 󰊢 main[0m[38;2;249;226;175m[48;2;42;69;48m ~1 ?1 [0m[38;2;203;166;247m[48;2;69;55;94m 󱙺 Gemini 4 Neon[0m[38;2;166;173;200m[48;2;69;55;94m · high        [0m[38;2;137;180;250m[48;2;40;58;90m 󰍛 ctx [0m[38;2;166;227;161m[48;2;40;58;90m▏            1%[0m[38;2;166;173;200m[48;2;40;58;90m 11k/1M [0m
+[0m[38;2;205;214;244m[48;2;42;44;58m 󰀄 ULTRA      [0m[38;2;250;179;135m[48;2;74;48;32m 󱎫 5h  [0m[38;2;166;227;161m[48;2;74;48;32m██▋         26%[0m[38;2;166;173;200m[48;2;74;48;32m 󰑐 1h56m [0m[38;2;137;180;250m[48;2;26;42;80m 󰃭 7d  [0m[38;2;249;226;175m[48;2;26;42;80m██████      60%[0m[38;2;166;173;200m[48;2;26;42;80m 󰑐 4d8h [0m[38;2;137;220;235m[48;2;30;72;80m 󰓅 35 tok/s [0m

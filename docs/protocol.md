@@ -1488,7 +1488,7 @@ App 收到 `not_submitted`、`not_confirmed` 时，在气泡下写「可能没�
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
 
-`send_anyway` 用于终端会话的 `SendMessage`。收到 `screen_unrecognized: true` 后，App 提供「仍然发送」和「看终端」。用户选「仍然发送」时，沿用这次被拒请求的 `client_msg_id` 和原有的 `retry_of`，加上 `send_anyway: true` 再发。
+`send_anyway` 用于终端会话的 `SendMessage`。收到 `screen_unrecognized: true` 后，App 提供「仍然发送」和「看终端」。用户选「仍然发送」时，App 把同一段话加上 `send_anyway: true` 再发：用新的 `client_msg_id`（被拒的那条什么都没打，hub 和 daemon 都已忘掉，沿用也可以）；从气泡上重发的照常带原来的 `retry_of`。这次又被拒时只显示原因，不再给「仍然发送」，要再试由用户重新点发送。
 
 - daemon 重读屏幕。若已识别到输入框，按普通发送流程处理草稿。若画面仍无法识别，且没有已知交互挡住，就按空输入框发送，不清草稿。
 - 识别到对话框、herdr 报 `agent_blocked` 或 daemon 已知该会话有待回答的卡片时，仍回普通 `dialog_open`。

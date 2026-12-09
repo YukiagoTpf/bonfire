@@ -6,7 +6,15 @@ import { useNames, type Names } from "@/model/names";
 import { outgoingMessagesFor, retryOutgoingMessage, useOutgoingMessages } from "@/model/outgoingMessages";
 import { projectById, sessionById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import { hasUserTrouble } from "@/model/trouble";
-import { appendWithdrawn, failureText, interruptFailureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
+import {
+  ScreenUnrecognizedError,
+  appendWithdrawn,
+  failureText,
+  interruptFailureText,
+  putBack,
+  type ModelOption,
+  type SessionOption,
+} from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
@@ -167,7 +175,7 @@ export function SessionView({
   });
   const headlessMove = headlessMoveController ?? localHeadlessMove;
   const compaction = useSessionCompact(hub.hub, session, detail?.turns);
-  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
+  const [notice, setNotice] = useState<SessionNotice | null>(null);
   const [draft, setDraft, setDraftComposing] = useSessionDraft(transport, sessionId, `session:${sessionId}`);
   const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
   const [openWorkerId, setOpenWorkerId] = useState<string | undefined>();
@@ -223,7 +231,11 @@ export function SessionView({
     void retryOutgoingMessage(transport, sessionId, localId, {
       onRestore: (text, error) => {
         if (putBack(error)) setDraft((current) => appendWithdrawn(current, text));
-        setNotice({ tone: "error", text: failureText("没发出去", error) });
+        setNotice({
+          tone: "error",
+          text: failureText("没发出去", error),
+          ...(error instanceof ScreenUnrecognizedError ? { screenUnrecognized: {} } : {}),
+        });
       },
     });
   };
@@ -386,6 +398,7 @@ export function SessionView({
                 session={session}
                 notice={notice}
                 onNotice={setNotice}
+                onOpenTerminal={terminal.open}
                 onSentBubble={() => requestAnimationFrame(scrollToBottom)}
                 compact={compact}
                 compactRing={compaction.ring}
@@ -589,6 +602,12 @@ function SessionHeader({
   );
 }
 
+type SessionNotice = {
+  tone: NoticeTone;
+  text: string;
+  screenUnrecognized?: { other?: boolean };
+};
+
 /** Permission mode ids shown in the warning colour. */
 const DANGEROUS_MODES = new Set(["auto", "full access", "bypassPermissions"]);
 
@@ -602,6 +621,7 @@ function SessionComposer({
   onDraftComposition,
   notice,
   onNotice,
+  onOpenTerminal,
   onSentBubble,
   pointer,
   compact,
@@ -621,8 +641,9 @@ function SessionComposer({
   /** A chat's input: no pills; quick replies and 「@项目」 over it instead (ChatExtras). */
   chat: boolean;
   suggestions: readonly string[];
-  notice: { tone: NoticeTone; text: string } | null;
-  onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
+  notice: SessionNotice | null;
+  onNotice: (n: SessionNotice | null) => void;
+  onOpenTerminal?: () => void;
   onSentBubble?: () => void;
   /** The pills as one line that opens them in a sheet. */
   compact: boolean;
@@ -650,8 +671,74 @@ function SessionComposer({
   const otherWay: Delivery = way === "steer" ? "after_turn" : "steer";
   const label = files.queueOnly ? ATTACHMENT_QUEUE_LABEL : sendLabel(session, way);
 
+  const submitMessage = (rawText: string, other: boolean, sendAnyway = false): boolean => {
+    const text = rawText.trim();
+    if (!text && !files.attachments.length) return false;
+    const handTo = chat ? target : null;
+    const payload = withTarget(text, handTo);
+    const delivery = working ? (other ? otherWay : way) : undefined;
+    const sent = files.startSend(payload, delivery, sendAnyway ? { sendAnyway: true } : undefined);
+    if (!sent) return false;
+    const store = outgoingMessagesFor(transport, session.id);
+    const localId = store.startSend({
+      clientMsgId: sent.messageId,
+      text: payload,
+      ...(sent.attachments.length ? { attachments: sent.attachments } : {}),
+      ...(sent.uploaded.length ? { uploadedAttachments: sent.uploaded } : {}),
+      ...(delivery ? { delivery } : {}),
+      anchor: { detail: hub.details[session.id], draft: session.draft, working },
+    });
+    setTarget(null);
+    onNotice(null);
+    onSentBubble?.();
+    void sent.promise.then(
+      () => {
+        store.resolveSend(localId);
+      },
+      (e: unknown) => {
+        const outcome = store.failSend(localId, e);
+        if (outcome === "restore") {
+          if (putBack(e)) {
+            onDraft((current) => appendWithdrawn(current, text));
+            setTarget((current) => current ?? handTo);
+          }
+          onNotice({
+            tone: "error",
+            text: failureText("没发出去", e),
+            ...(e instanceof ScreenUnrecognizedError && !sendAnyway ? { screenUnrecognized: { other } } : {}),
+          });
+        }
+      },
+    );
+    return true;
+  };
+
+  const resendAnyway = () => {
+    const other = notice?.screenUnrecognized?.other ?? false;
+    if (!submitMessage(draft, other, true)) return;
+    onDraft("");
+    field.current?.focus();
+  };
+
   const noticeLine = files.uploadNotice ?? (notice ? (
-    <Notice tone={notice.tone} onDismiss={() => onNotice(null)}>
+    <Notice
+      tone={notice.tone}
+      action={
+        notice.screenUnrecognized ? (
+          <>
+            {onOpenTerminal ? (
+              <Button size="sm" variant="ghost" onClick={onOpenTerminal}>
+                看终端
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={resendAnyway}>
+              仍然发送
+            </Button>
+          </>
+        ) : undefined
+      }
+      onDismiss={() => onNotice(null)}
+    >
       {notice.text}
     </Notice>
   ) : (
@@ -801,40 +888,7 @@ function SessionComposer({
       onAddFiles={files.onAddFiles}
       onRemoveAttachment={files.onRemoveAttachment}
       onRetryAttachment={files.onRetryAttachment}
-      onSend={(text, other) => {
-        const handTo = chat ? target : null;
-        const payload = withTarget(text, handTo);
-        const delivery = working ? (other ? otherWay : way) : undefined;
-        const sent = files.startSend(payload, delivery);
-        if (!sent) return false;
-        const store = outgoingMessagesFor(transport, session.id);
-        const localId = store.startSend({
-          clientMsgId: sent.messageId,
-          text: payload,
-          ...(sent.attachments.length ? { attachments: sent.attachments } : {}),
-          ...(sent.uploaded.length ? { uploadedAttachments: sent.uploaded } : {}),
-          ...(delivery ? { delivery } : {}),
-          anchor: { detail: hub.details[session.id], draft: session.draft, working },
-        });
-        setTarget(null);
-        onNotice(null);
-        onSentBubble?.();
-        void sent.promise.then(
-          () => {
-            store.resolveSend(localId);
-          },
-          (e: unknown) => {
-            const outcome = store.failSend(localId, e);
-            if (outcome === "restore") {
-              if (putBack(e)) {
-                onDraft((current) => appendWithdrawn(current, text));
-                setTarget((current) => current ?? handTo);
-              }
-              onNotice({ tone: "error", text: failureText("没发出去", e) });
-            }
-          },
-        );
-      }}
+      onSend={(text, other) => submitMessage(text, other)}
       stopping={stopping}
       sessionKey={session.id}
       onInterrupt={

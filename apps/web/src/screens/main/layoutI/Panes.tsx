@@ -10,7 +10,7 @@ import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { HubSnapshot, SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { failureText, putBack } from "@/model/transport";
+import { ScreenUnrecognizedError, failureText, putBack } from "@/model/transport";
 import { useSessionDraft } from "@/model/useSessionDraft";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
@@ -200,7 +200,11 @@ function SessionPaneBody({
     void retryOutgoingMessage(transport, session.id, localId, {
       onRestore: (text, error) => {
         if (putBack(error)) box.current?.appendDraft(text);
-        setNotice({ tone: "error", text: failureText("没发出去", error) });
+        if (error instanceof ScreenUnrecognizedError) {
+          box.current?.showScreenUnrecognized(failureText("没发出去", error));
+        } else {
+          setNotice({ tone: "error", text: failureText("没发出去", error) });
+        }
       },
     });
   };
@@ -404,6 +408,7 @@ function SessionPaneBody({
               name={name}
               files={files}
               showOutgoing
+              onOpenTerminal={terminal.open}
               onSentBubble={() => requestAnimationFrame(scrollToBottom)}
               defaultContextOpen={defaultContextOpen}
               compactRing={compaction.ring}

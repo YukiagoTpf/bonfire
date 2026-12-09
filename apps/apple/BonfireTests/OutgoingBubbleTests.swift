@@ -65,7 +65,7 @@ struct OutgoingBubbleTests {
         }
     }
 
-    private func refusalError(_ refusal: Bonfire_V1_Refusal, delivery: Bonfire_V1_Delivery, draft: String = "", clearable: String = "", inFlight: Bool = false) -> HubError {
+    private func refusalError(_ refusal: Bonfire_V1_Refusal, delivery: Bonfire_V1_Delivery, draft: String = "", clearable: String = "", screenUnrecognized: Bool = false, inFlight: Bool = false) -> HubError {
         let err = Bonfire_V1_Error.with {
             $0.code = "refused"
             $0.message = "refused"
@@ -75,6 +75,7 @@ struct OutgoingBubbleTests {
                 $0.delivery = delivery
                 $0.draft = draft
                 $0.clearable = clearable
+                $0.screenUnrecognized = screenUnrecognized
             }
         }
         return HubError(code: "refused", message: "refused", inFlight: inFlight, detail: err)
@@ -589,6 +590,65 @@ struct OutgoingBubbleTests {
             userTurn("t2", seqFrom: 2, seqTo: 2, prompt: "不明状态的话"),
         ]))
         #expect(model.outgoing.isEmpty)
+    }
+
+    // MARK: - sendAnyway & screenUnrecognized
+
+    @Test func sendSetsSendAnywayFlagAndPreservesScreenUnrecognizedRefusal() async {
+        let model = makeModel()
+        model.handle(makeSnapshot(turns: []))
+
+        var requests: [Bonfire_V1_SendMessage] = []
+        model.sendTransport = { req in
+            requests.append(req)
+            if !req.sendAnyway {
+                throw self.refusalError(.dialogOpen, delivery: .none, screenUnrecognized: true)
+            }
+            return .with { $0.sendResult = .with { $0.delivery = .yes } }
+        }
+
+        let refused = await model.send("继续", msgID: "sa-1")
+        guard case .refused(let r, let msg) = refused else {
+            Issue.record("expected refused, got \(refused)")
+            return
+        }
+        #expect(requests.count == 1)
+        #expect(requests[0].sendAnyway == false)
+        #expect(r.refusal == .dialogOpen)
+        #expect(r.screenUnrecognized == true)
+        #expect(msg == "认不出终端现在的画面，可能有菜单或对话框开着")
+
+        let plain = refusalError(.dialogOpen, delivery: .none, screenUnrecognized: false)
+        if let d = plain.detail, case .refusal(let pr)? = d.detail {
+            #expect(refusalText(pr) == "终端里有对话框挡着，先处理它")
+        }
+
+        let resent = await model.send("继续", msgID: "sa-2", sendAnyway: true)
+        #expect(resent == .sent)
+        #expect(requests.count == 2)
+        #expect(requests[1].sendAnyway == true)
+        #expect(requests[1].clientMsgID == "sa-2")
+
+        // performOutgoing forwards sendAnyway.
+        let id = model.beginOutgoing("再发一遍", msgID: "sa-3")
+        await model.performOutgoing(id: id, sendAnyway: true)
+        #expect(requests.count == 3)
+        #expect(requests[2].sendAnyway == true)
+
+        // retryOutgoing forwards sendAnyway on an unsure bubble.
+        model.sendTransport = { req in
+            requests.append(req)
+            if requests.count == 4 {
+                throw self.refusalError(.notSubmitted, delivery: .unknown, draft: req.text, inFlight: true)
+            }
+            return .with { $0.sendResult = .with { $0.delivery = .yes } }
+        }
+        let unsureID = model.beginOutgoing("重发这条", msgID: "sa-4")
+        await model.performOutgoing(id: unsureID)
+        await model.retryOutgoing(id: unsureID, sendAnyway: true)
+        #expect(requests.count == 5)
+        #expect(requests[4].sendAnyway == true)
+        #expect(requests[4].retryOf == "sa-4")
     }
 }
 

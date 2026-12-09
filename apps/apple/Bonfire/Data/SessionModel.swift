@@ -185,9 +185,18 @@ final class SessionModel {
         }
     }
 
-    private func demoSendOutcome(_ text: String, msgID: String, retryOf: String) async -> SendOutcome {
+    private func demoSendOutcome(_ text: String, msgID: String, retryOf: String, sendAnyway: Bool) async -> SendOutcome {
         let mode = demoConfig("BONFIRE_DEMO_DELIVER") ?? ""
         if retryOf.isEmpty {
+            if !sendAnyway && (mode == "send-unrecognized" || text.contains("unrecognized")) {
+                try? await Task.sleep(for: .milliseconds(350))
+                let refusal = Bonfire_V1_SendRefusal.with {
+                    $0.refusal = .dialogOpen
+                    $0.delivery = .none
+                    $0.screenUnrecognized = true
+                }
+                return .refused(refusal, refusalText(refusal))
+            }
             if mode == "send-refuse" || text.contains("refuse") || text.contains("草稿") {
                 try? await Task.sleep(for: .milliseconds(350))
                 let refusal = Bonfire_V1_SendRefusal.with {
@@ -596,10 +605,10 @@ final class SessionModel {
         return try await Files.shared.upload(link, session: ref.key, file: f.url, name: f.name, mime: f.mime) { f.progress = $0 }
     }
 
-    func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "", retryOf: String = "") async -> SendOutcome {
+    func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "", retryOf: String = "", sendAnyway: Bool = false) async -> SendOutcome {
         #if DEBUG
         if demo {
-            return await demoSendOutcome(text, msgID: msgID, retryOf: retryOf)
+            return await demoSendOutcome(text, msgID: msgID, retryOf: retryOf, sendAnyway: sendAnyway)
         }
         #endif
         do {
@@ -610,6 +619,7 @@ final class SessionModel {
                 $0.clientMsgID = msgID
                 $0.clearDraft_p = clearDraft
                 if !retryOf.isEmpty { $0.retryOf = retryOf }
+                if sendAnyway { $0.sendAnyway = true }
             }
             let r: Envelope
             if let sendTransport {
@@ -675,6 +685,7 @@ final class SessionModel {
     func performOutgoing(
         id: UUID,
         clearDraft: String = "",
+        sendAnyway: Bool = false,
         queuedTexts: @escaping () -> [String] = { [] },
         isWorking: (() -> Bool)? = nil,
         agent: @escaping () -> String = { "" },
@@ -684,7 +695,7 @@ final class SessionModel {
         onUnknown: @escaping () -> Void = {}
     ) async {
         guard let initial = outgoing.first(where: { $0.id == id }) else { return }
-        let outcome = await send(initial.text, attachments: initial.attachments, msgID: initial.latestMsgID, clearDraft: clearDraft)
+        let outcome = await send(initial.text, attachments: initial.attachments, msgID: initial.latestMsgID, clearDraft: clearDraft, sendAnyway: sendAnyway)
         cancelSendingTimer(for: id)
         applySendOutcome(
             outcome,
@@ -705,6 +716,7 @@ final class SessionModel {
     func retryOutgoing(
         id: UUID,
         clearDraft: String = "",
+        sendAnyway: Bool = false,
         queuedTexts: @escaping () -> [String] = { [] },
         isWorking: (() -> Bool)? = nil,
         agent: @escaping () -> String = { "" },
@@ -725,7 +737,8 @@ final class SessionModel {
             attachments: snapshot.attachments,
             msgID: retryMsgID,
             clearDraft: clearDraft,
-            retryOf: snapshot.originalMsgID
+            retryOf: snapshot.originalMsgID,
+            sendAnyway: sendAnyway
         )
         applySendOutcome(
             outcome,
@@ -992,7 +1005,8 @@ final class SessionModel {
 
 func refusalText(_ r: Bonfire_V1_SendRefusal) -> String {
     switch r.refusal {
-    case .dialogOpen: "终端里有对话框挡着，先处理它"
+    case .dialogOpen:
+        r.screenUnrecognized ? "认不出终端现在的画面，可能有菜单或对话框开着" : "终端里有对话框挡着，先处理它"
     case .inputDraft: "电脑上的输入框里有没发出去的字"
     case .paneChanged: "那个窗格里已经换成别的程序或会话了"
     case .sessionOffline: "agent 没在运行"

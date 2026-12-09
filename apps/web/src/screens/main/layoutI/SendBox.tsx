@@ -4,9 +4,10 @@ import { attachmentSendBlock } from "@/model/draftFiles";
 import { useTransport } from "@/model/hub";
 import { outgoingMessagesFor } from "@/model/outgoingMessages";
 import type { Delivery, SessionView as Session } from "@/model/types";
-import { appendWithdrawn, failureText, interruptFailureText, putBack } from "@/model/transport";
+import { ScreenUnrecognizedError, appendWithdrawn, failureText, interruptFailureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
 import { useSessionDraft } from "@/model/useSessionDraft";
+import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import type { ComposerHandle } from "@/ui/Composer";
 import {
@@ -43,6 +44,8 @@ export const SENT_WORDS: Record<Sent, string> = {
 export interface SendBoxHandle extends ComposerHandle {
   /** Puts a withdrawn queued message back without clobbering an unsaved draft. */
   appendDraft: (text: string) => void;
+  /** Surfaces a screen-unrecognized refusal notice with 「看终端」 and 「仍然发送」. */
+  showScreenUnrecognized: (text: string) => void;
 }
 
 /**
@@ -69,14 +72,15 @@ export const SendBox = forwardRef<SendBoxHandle, {
   onSentBubble?: () => void;
   onSent?: (how: Sent) => void;
   onCancel?: () => void;
+  onOpenTerminal?: () => void;
   files?: ReturnType<typeof useSessionAttachments>;
-}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, files }, ref) {
+}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, onOpenTerminal, files }, ref) {
   const transport = useTransport();
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
   const [value, setValue, setDraftComposing] = useSessionDraft(transport, session.id, `sendbox:${line ? "line:" : ""}${session.id}`);
   const [said, setSaid] = useState<Sent | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; screenUnrecognized?: { now: boolean } } | null>(null);
   const { field, focus, insertPaths } = useComposerField(value, setValue, line ? 72 : undefined);
   const composition = useComposerComposition(value, setDraftComposing);
   useImperativeHandle(
@@ -87,6 +91,9 @@ export const SendBox = forwardRef<SendBoxHandle, {
       appendDraft: (text: string) => {
         setValue((cur) => appendWithdrawn(cur, text));
         focus();
+      },
+      showScreenUnrecognized: (text: string) => {
+        setError({ text, screenUnrecognized: { now: false } });
       },
     }),
   );
@@ -108,7 +115,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
     setError(null);
     setSaid(null);
     return transport.interrupt(session.id).catch((e: unknown) => {
-      setError(interruptFailureText(e));
+      setError({ text: interruptFailureText(e) });
       throw e;
     });
   };
@@ -123,21 +130,26 @@ export const SendBox = forwardRef<SendBoxHandle, {
     sessionKey: session.id,
   });
 
-  const send = (now: boolean) => {
+  const send = (now: boolean, sendAnyway = false) => {
     const text = value.trim();
     if (sendBlocked || (!text && !attachments.length)) return;
     const way: Delivery = now && canSteer && !files?.queueOnly ? "steer" : "after_turn";
     const how: Sent = working ? way : "idle";
     const delivery = working ? way : undefined;
+    if (!files && sendAnyway) draftId.sent();
     const id = files ? undefined : draftId.for(text);
+    const sendOptions = sendAnyway ? { sendAnyway: true } : undefined;
     const tracked = files
-      ? files.startSend(text, delivery)
+      ? files.startSend(text, delivery, sendOptions)
       : id
         ? {
             messageId: id,
             uploaded: [],
             attachments: [],
-            promise: transport.send(session.id, text, delivery, id).then(
+            promise: (sendOptions
+              ? transport.send(session.id, text, delivery, id, undefined, sendOptions)
+              : transport.send(session.id, text, delivery, id)
+            ).then(
               () => {
                 draftId.sent(id);
               },
@@ -173,7 +185,10 @@ export const SendBox = forwardRef<SendBoxHandle, {
         const outcome = localId ? store?.failSend(localId, e) : "restore";
         if (outcome === "restore") {
           if (putBack(e)) setValue((current) => appendWithdrawn(current, text));
-          setError(failureText("没发出去", e));
+          setError({
+            text: failureText("没发出去", e),
+            ...(e instanceof ScreenUnrecognizedError && !sendAnyway ? { screenUnrecognized: { now } } : {}),
+          });
         }
       },
     );
@@ -215,8 +230,25 @@ export const SendBox = forwardRef<SendBoxHandle, {
   const feedback =
     files?.uploadNotice ??
     (error ? (
-      <Notice tone="error" onDismiss={() => setError(null)}>
-        {error}
+      <Notice
+        tone="error"
+        action={
+          error.screenUnrecognized ? (
+            <>
+              {onOpenTerminal ? (
+                <Button size="sm" variant="ghost" onClick={onOpenTerminal}>
+                  看终端
+                </Button>
+              ) : null}
+              <Button size="sm" variant="ghost" onClick={() => send(error.screenUnrecognized!.now, true)}>
+                仍然发送
+              </Button>
+            </>
+          ) : undefined
+        }
+        onDismiss={() => setError(null)}
+      >
+        {error.text}
       </Notice>
     ) : said ? (
       <Notice tone="done">{SENT_WORDS[said]}</Notice>

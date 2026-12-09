@@ -4,6 +4,7 @@ import { droppedFiles, hasFileDrag, routeComposerFiles } from "@/model/composerF
 import { useDraftFiles } from "@/model/draftFiles";
 import { useTransport } from "@/model/hub";
 import { runsOnMachine, useLocalMachine } from "@/model/localMachine";
+import type { SendOptions } from "@/model/transport";
 import type { Delivery, SessionView } from "@/model/types";
 import { cn } from "@/ui/cn";
 import type { ComposerHandle } from "@/ui/Composer";
@@ -87,12 +88,12 @@ export function useSessionAttachments(
     uploadNotice: uploadError ? <Notice tone="error" live={false}>{uploadError}</Notice> : null,
     sending,
     queueOnly,
-    send: (text: string, way?: Delivery) => files.length && !canUpload
+    send: (text: string, way?: Delivery, options?: SendOptions) => files.length && !canUpload
       ? undefined
-      : draft.send(transport, sessionId, text, queueOnly ? "after_turn" : way),
-    startSend: (text: string, way?: Delivery) => files.length && !canUpload
+      : draft.send(transport, sessionId, text, queueOnly ? "after_turn" : way, options),
+    startSend: (text: string, way?: Delivery, options?: SendOptions) => files.length && !canUpload
       ? undefined
-      : draft.startSend(transport, sessionId, text, queueOnly ? "after_turn" : way),
+      : draft.startSend(transport, sessionId, text, queueOnly ? "after_turn" : way, options),
     showPicker,
     imagesOnly: Boolean(session?.caps.images && !session.caps.files),
     onAddFiles: editable ? (picked: File[], how: "picker" | "paste") =>

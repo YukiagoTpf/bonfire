@@ -63,6 +63,8 @@ struct SessionView: View {
     @State private var remoteDraftNonce = 0
     /// Draft on computer blocking a bubble retry (`input_draft` with `clearable`).
     @State private var retryDraftAlert: (bubbleID: UUID, text: String, clearable: String)?
+    /// Unrecognized terminal screen blocking a bubble retry (`dialog_open` with `screen_unrecognized`).
+    @State private var retryUnrecognizedAlert: UUID?
     /// The page's one line of feedback, above the box (docs/ui-guidelines.md 5.10).
     @State private var board = NoticeBoard()
     /// The photo picker hangs here, on the page, not on the bar that
@@ -175,6 +177,7 @@ struct SessionView: View {
     }
     /// What its environment does: herdr all of it, a plugin what it says (docs/protocol.md §11.11).
     private var caps: EnvCaps { summary.map { hub.fleet.caps($0) } ?? .all }
+    private var canOpenTerminal: Bool { summary?.hostStatus != .notRunning && caps.terminal }
     /// The agent's own command works only where it runs in a terminal.
     private var resumeCommand: String? { caps.herdr ? summary?.resumeCommand : nil }
     /// The accounts of the session's agent on its computer.
@@ -214,7 +217,6 @@ struct SessionView: View {
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
                 let queued = summary.map(TurnFold.queued) ?? (yours: [], team: 0, teamAt: 0)
                 let queueEmpty = queued.yours.isEmpty && queued.team == 0 && model.pending.isEmpty
-                let canOpenTerminal = summary?.hostStatus != .notRunning && caps.terminal
                 if chat {
                     // The Fire Keeper: a chat, not an agent's turns (docs/layout.md 12.4).
                     ChatTimeline(
@@ -440,6 +442,19 @@ struct SessionView: View {
             Button("取消", role: .cancel) {}
         } message: { d in
             Text("输入框里现在是：\n\(d.text)\n\n清空它再发你的消息？")
+        }
+        .alert(
+            "认不出终端现在的画面",
+            isPresented: Binding(get: { retryUnrecognizedAlert != nil }, set: { if !$0 { retryUnrecognizedAlert = nil } }),
+            presenting: retryUnrecognizedAlert
+        ) { bubbleID in
+            Button("仍然发送") { retryOutgoing(bubbleID, sendAnyway: true) }
+            if canOpenTerminal {
+                Button("看终端") { terminal = true }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("可能有菜单或对话框开着，也可能只是没认出来。先看一眼终端，没挡着再发。")
         }
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
@@ -759,6 +774,7 @@ struct SessionView: View {
                              nearBottom = true
                              position.scrollTo(edge: .bottom)
                          },
+                         onOpenTerminal: canOpenTerminal ? { terminal = true } : nil,
                          hideResume: hideResume)
                     .background { BarFade() }
             }
@@ -1036,19 +1052,23 @@ struct SessionView: View {
         }
     }
 
-    private func retryOutgoing(_ id: UUID, clearDraft: String = "") {
+    private func retryOutgoing(_ id: UUID, clearDraft: String = "", sendAnyway: Bool = false) {
         board.clear()
         Task {
             await model.retryOutgoing(
                 id: id,
                 clearDraft: clearDraft,
+                sendAnyway: sendAnyway,
                 queuedTexts: { summary.map(TurnFold.queued)?.yours.map(\.1) ?? [] },
                 agent: { summary?.agent ?? "" },
                 onRefused: { refusal, msg in
                     if !refusal.clearable.isEmpty {
                         retryDraftAlert = (id, refusal.draft, refusal.clearable)
+                    } else if refusal.refusal == .dialogOpen && refusal.screenUnrecognized && !sendAnyway {
+                        retryUnrecognizedAlert = id
                     } else {
-                        board.fail(msg + (!refusal.draft.isEmpty ? "：「\(refusal.draft)」" : ""))
+                        let text = refusal.refusal == .dialogOpen && refusal.screenUnrecognized ? "没发出去：" + msg : msg
+                        board.fail(text + (!refusal.draft.isEmpty ? "：「\(refusal.draft)」" : ""))
                     }
                 },
                 onFailed: { msg in
@@ -1305,6 +1325,7 @@ private struct Composer: View {
     var quick: [String] = []
     var remoteDraftNonce = 0
     var onSendStarted: () -> Void = {}
+    var onOpenTerminal: (() -> Void)? = nil
     var hideResume = false
 
     @State private var focusedFirst = false
@@ -1314,6 +1335,8 @@ private struct Composer: View {
     @Environment(NoticeBoard.self) private var board
     /// A draft on the computer that blocks sending, and the key that clears it.
     @State private var draft: (text: String, clearable: String)?
+    /// Unrecognized terminal screen blocking sending (`dialog_open` + `screen_unrecognized`).
+    @State private var screenUnrecognized = false
     @State private var msgID = UUID().uuidString
     @State private var sent = 0
     /// The message just sent and when: dictation still going when send was
@@ -1454,6 +1477,16 @@ private struct Composer: View {
         .onAppear {
             outgoing.upload = { [model] in try await model.upload($0) }
             outgoing.fail = { [board] in board.fail($0) }
+            #if DEBUG
+            if model.demo,
+               ProcessInfo.processInfo.environment["BONFIRE_DEMO_DELIVER"] == "unrecognized-alert" {
+                let filter = ProcessInfo.processInfo.environment["BONFIRE_DEMO_DELIVER_SESSION"] ?? ""
+                if filter.isEmpty || model.ref.key.hasSuffix(filter) {
+                    if text.isEmpty { text = "继续跑登录回归测试" }
+                    screenUnrecognized = true
+                }
+            }
+            #endif
         }
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
@@ -1476,6 +1509,15 @@ private struct Composer: View {
             Button("取消", role: .cancel) {}
         } message: { d in
             Text("输入框里现在是：\n\(d.text)\n\n清空它再发你的消息？")
+        }
+        .alert("认不出终端现在的画面", isPresented: $screenUnrecognized) {
+            Button("仍然发送") { send(sendAnyway: true) }
+            if let onOpenTerminal {
+                Button("看终端") { onOpenTerminal() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("可能有菜单或对话框开着，也可能只是没认出来。先看一眼终端，没挡着再发。")
         }
     }
 
@@ -1583,7 +1625,7 @@ private struct Composer: View {
         }
     }
 
-    private func send(clear: String = "") {
+    private func send(clear: String = "", sendAnyway: Bool = false) {
         board.clear()
         let message = text
         let sentAttachments = outgoing.sent
@@ -1608,6 +1650,7 @@ private struct Composer: View {
             await model.performOutgoing(
                 id: bubbleID,
                 clearDraft: clear,
+                sendAnyway: sendAnyway,
                 queuedTexts: { session.map(TurnFold.queued)?.yours.map(\.1) ?? [] },
                 agent: { session?.agent ?? "" },
                 onSent: {
@@ -1617,8 +1660,14 @@ private struct Composer: View {
                 },
                 onRefused: { refusal, msg in
                     restoreDraft(message, files: savedFiles)
-                    if !refusal.clearable.isEmpty { draft = (refusal.draft, refusal.clearable) }
-                    board.fail(msg + (!refusal.draft.isEmpty && refusal.clearable.isEmpty ? "：「\(refusal.draft)」" : ""))
+                    let unrecognized = refusal.refusal == .dialogOpen && refusal.screenUnrecognized
+                    if !refusal.clearable.isEmpty {
+                        draft = (refusal.draft, refusal.clearable)
+                    } else if unrecognized && !sendAnyway {
+                        screenUnrecognized = true
+                    }
+                    let text = unrecognized ? "没发出去：" + msg : msg
+                    board.fail(text + (!refusal.draft.isEmpty && refusal.clearable.isEmpty ? "：「\(refusal.draft)」" : ""))
                     failed += 1
                 },
                 onFailed: { msg in

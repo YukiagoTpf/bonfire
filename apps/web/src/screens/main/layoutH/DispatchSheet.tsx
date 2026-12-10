@@ -90,6 +90,11 @@ interface DefaultKeeperResolution {
   fallbackNote?: string;
 }
 
+/** Full location key (`proj@machine/env`) so even the first location of a project never loses its machine on fallback. */
+function keeperLocationKey(target: StartProjectTarget): string {
+  return `${target.projectId}@${target.machineKey}`;
+}
+
 /**
  * Pick default Keeper target preserving full `proj@machine/env` location:
  * explicit > remembered last Keeper (with visible fallback if that location is gone/offline) > most recent Keeper session.
@@ -126,14 +131,14 @@ function resolveDefaultKeeperTarget(
     const exact = (seedMachineId
       ? targets.find((t) => t.projectId === given && t.machineId === seedMachineId)
       : undefined)
-      ?? targets.find((t) => t.key === given)
+      ?? targets.find((t) => t.key === given || keeperLocationKey(t) === given)
       ?? targets.find((t) => t.projectId === given && t.online)
       ?? targets.find((t) => t.projectId === given);
     return { target: exact, legacyProjectId: exact?.projectId ?? given };
   }
 
   if (lastKeeperKey) {
-    const exact = targets.find((t) => t.key === lastKeeperKey);
+    const exact = targets.find((t) => keeperLocationKey(t) === lastKeeperKey || t.key === lastKeeperKey);
     if (exact) {
       if (exact.online) return { target: exact, legacyProjectId: exact.projectId };
       const fallback =
@@ -581,7 +586,7 @@ function DispatchSheetBody({
       setKeeperResult({ tone: "error", text: "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件" });
       return;
     }
-    const targetKey = activeTarget?.key ?? project;
+    const targetKey = activeTarget ? keeperLocationKey(activeTarget) : project;
     setKeeperBusy(true);
     setKeeperResult(null);
     start.setDraft("");

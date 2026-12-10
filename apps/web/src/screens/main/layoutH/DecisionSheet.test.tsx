@@ -125,4 +125,145 @@ describe("DecisionSheet", () => {
     });
     expect(document.body.querySelector("[data-decision-empty]")?.textContent).toContain("全部处理完毕");
   });
+
+  it("keeps a card marked answered when respond resolves before the fleet updates, and does not re-show a word-answered card while waiting (item 5)", async () => {
+    vi.useFakeTimers();
+    const snap = SCENARIOS.default.snapshot();
+    // Keep exactly two waiting sessions: one interaction card (grok:l-ci) and one word-only escalation (claude:s-plan).
+    snap.sessions = snap.sessions.map((s) => {
+      if (s.id === "grok:l-ci") return s;
+      if (s.id === "claude:s-plan") {
+        return { ...s, attention: "waiting" as const, escalation: { text: "要不要先发一版？", at: snap.now - 10_000 } };
+      }
+      return { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined };
+    });
+    snap.details = { "grok:l-ci": snap.details["grok:l-ci"]! };
+    transport = new FakeTransport({ title: "double-answer-guard", snapshot: () => snap });
+    // Both respond and send resolve immediately WITHOUT mutating the snapshot (simulating stale fleet).
+    const respondSpy = vi.spyOn(transport, "respond").mockResolvedValue(undefined);
+    const sendSpy = vi.spyOn(transport, "send").mockResolvedValue(undefined);
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    // Card 1/2 is grok:l-ci; item 15: only ONE waiting status mark inside the card (no duplicate ring in sheet header).
+    expect(counterText()).toBe("1/2");
+    expect(document.body.querySelector('[data-decision-card="grok:l-ci"]')).not.toBeNull();
+    expect(document.body.querySelectorAll('[data-decision-card="grok:l-ci"] [data-status-mark="needs"]').length).toBe(1);
+
+    // Answer card 1/2 while fleet stays stale -> receipt -> advances to card 2 (claude:s-plan), never re-showing grok:l-ci.
+    const ownBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("自己写"),
+    );
+    if (ownBtn) act(() => ownBtn.click());
+    const ownInput = document.body.querySelector<HTMLInputElement>("input[type='text']")!;
+    act(() => setInputValue(ownInput, "保留缓存"));
+    const submitBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "提交回答",
+    )!;
+    await act(async () => {
+      submitBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(respondSpy).toHaveBeenCalledTimes(1);
+    act(() => {
+      vi.advanceTimersByTime(DECISION_RECEIPT_MS + 50);
+    });
+    expect(document.body.querySelector('[data-decision-card="grok:l-ci"]')).toBeNull();
+    expect(document.body.querySelector('[data-decision-card="claude:s-plan"]')).not.toBeNull();
+
+    // Send word answer on claude:s-plan while session remains waiting -> must stay marked answered, never re-show empty field.
+    const wordInput = document.body.querySelector<HTMLTextAreaElement | HTMLInputElement>('textarea, input[type="text"]')!;
+    act(() => setInputValue(wordInput, "先发一版"));
+    const sendWordBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="发送回复"]')!;
+    await act(async () => {
+      sendWordBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(sendSpy).toHaveBeenCalledWith("claude:s-plan", "先发一版", undefined, expect.any(String));
+    act(() => {
+      vi.advanceTimersByTime(DECISION_RECEIPT_MS + 50);
+    });
+    expect(document.body.querySelector('[data-decision-card="claude:s-plan"]')).toBeNull();
+    expect(document.body.querySelector("[data-decision-empty]")?.textContent).toContain("全部处理完毕");
+  });
+
+  it("uses ApprovalCard two-step 「核对并允许…」 for destructive commands instead of one-tap allow (item 16)", async () => {
+    const snap = SCENARIOS.default.snapshot();
+    snap.sessions = snap.sessions.map((s) =>
+      s.id === "grok:l-ci" ? s : { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined },
+    );
+    snap.details = {
+      "grok:l-ci": {
+        sessionId: "grok:l-ci",
+        turns: [
+          {
+            id: "t-danger",
+            user: "清理旧数据",
+            startedAt: snap.now - 5000,
+            blocks: [
+              {
+                kind: "interaction",
+                interaction: {
+                  id: "ix-danger",
+                  kind: "permission",
+                  state: "pending",
+                  tool: "shell",
+                  summary: "rm -rf /tmp/old-cache",
+                  scopes: ["once"],
+                  destructive: true,
+                  destructiveReason: "不可逆删除目录",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    transport = new FakeTransport({ title: "destructive-decision", snapshot: () => snap });
+    const respondSpy = vi.spyOn(transport, "respond").mockResolvedValue(undefined);
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    expect(document.body.querySelector('[data-approval-card="destructive"]')).not.toBeNull();
+    const reviewBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "核对并允许…",
+    )!;
+    expect(reviewBtn).toBeDefined();
+    // Step 1 click only opens inline confirmation, does NOT call transport.respond.
+    act(() => reviewBtn.click());
+    expect(respondSpy).not.toHaveBeenCalled();
+
+    const confirmBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "确认允许这一次",
+    )!;
+    expect(confirmBtn).toBeDefined();
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(respondSpy).toHaveBeenCalledWith("grok:l-ci", "ix-danger", { kind: "permission", allow: true, scope: "once" });
+  });
 });

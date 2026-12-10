@@ -13,14 +13,20 @@ import {
   type ToolCallGroup,
 } from "@/model/process";
 import type { Block, ToolCall, ToolKind, WorkflowStep } from "@/model/types";
-import { Card } from "@/ui/Card";
+import {
+  DiffCounts,
+  TaskList,
+  ThinkingLine,
+  ToolTrail,
+  turnBlocksToToolTrail,
+  workflowStepsToTaskItems,
+} from "@/ui/agent";
 import { cn } from "@/ui/cn";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import {
   AlertIcon,
-  DoneIcon,
   EditFileIcon,
   ForwardIcon,
   ReadFileIcon,
@@ -31,14 +37,13 @@ import {
   TodoIcon,
   ToolIcon,
   WebIcon,
-  WorkflowIcon,
   type Icon,
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { ScrollArea } from "@/ui/ScrollArea";
-import { StatusDot } from "@/ui/StatusDot";
 import { Tooltip } from "@/ui/Tooltip";
 import { copyIconProps, useCopy } from "@/ui/useCopy";
+
+export { DiffCounts };
 
 const SessionCwdContext = createContext<string | undefined>(undefined);
 
@@ -51,17 +56,6 @@ export function SessionCwdProvider({ cwd, children }: { cwd?: string; children: 
 /** Read the enclosing session working directory (`SessionView.cwd`), if provided. */
 export function useSessionCwd(): string | undefined {
   return useContext(SessionCwdContext);
-}
-
-/** `+N −M` diff counts with zero values dimmed in tertiary (not red/green). */
-export function DiffCounts({ added, removed }: { added: number; removed: number }) {
-  if (!added && !removed) return null;
-  return (
-    <span className="shrink-0 text-xs tabular-nums">
-      <span className={added > 0 ? "text-diff-added" : "text-tertiary"}>+{added}</span>{" "}
-      <span className={removed > 0 ? "text-diff-removed" : "text-tertiary"}>−{removed}</span>
-    </span>
-  );
 }
 
 const KIND_ICON: Record<ToolKind, Icon> = {
@@ -375,31 +369,19 @@ export function ToolsBlockView({ calls, activeBatchOpen = false }: { calls: read
   );
 }
 
-/** Thinking step: tail-following 120 px stream while active; folded when done; row-only when empty/redacted. */
+/** Thinking step: tail-following 120 px stream while active; delegates settled state to `ThinkingLine`. */
 export function ThinkingStep({ block }: { block: Extract<ProcessBlock, { kind: "thinking" }> }) {
-  const label = block.streaming ? "思考中" : block.seconds > 0 ? `思考了 ${block.seconds} 秒` : "已思考";
   const hasText = Boolean(block.text.trim());
   const { viewportRef, scrolledTop, onScroll } = useTailScroll(block.text, Boolean(block.streaming));
 
-  if (!hasText) {
-    return (
-      <div className="flex min-h-ctl-xs items-center gap-1.5 rounded-sm px-1.5 py-1 text-xs text-secondary">
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          <ThinkingIcon aria-hidden className="size-3.5 text-tertiary" />
-        </span>
-        <span>{label}</span>
-      </div>
-    );
-  }
-
-  if (block.streaming) {
+  if (block.streaming && hasText) {
     return (
       <div className="flex flex-col gap-1">
         <div className="flex min-h-ctl-xs items-center gap-1.5 rounded-sm px-1.5 py-1 text-xs text-secondary">
           <span className="flex size-4 shrink-0 items-center justify-center">
             <ThinkingIcon aria-hidden className="size-3.5 text-tertiary" />
           </span>
-          <span>{label}</span>
+          <span>思考中</span>
         </div>
         <div className="relative ml-2 border-l border-border pl-3">
           {scrolledTop ? (
@@ -413,24 +395,23 @@ export function ThinkingStep({ block }: { block: Extract<ProcessBlock, { kind: "
     );
   }
 
-  return (
-    <Disclosure
-      defaultOpen={false}
-      summary={
-        <>
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            <ThinkingIcon aria-hidden className="size-3.5 text-tertiary" />
-          </span>
-          <span className="min-w-0 truncate text-xs text-secondary">{label}</span>
-        </>
-      }
-    >
-      <div className="mt-1 ml-2 border-l border-border pl-3">
-        <ScrollArea edgeFade fadeFrom="bg" aria-label="思考过程" viewportClassName="max-h-60">
-          <p className="py-1 text-base break-words whitespace-pre-wrap text-secondary select-text">{block.text}</p>
-        </ScrollArea>
+  if (block.streaming) {
+    return (
+      <div className="flex min-h-ctl-xs items-center gap-1.5 rounded-sm px-1.5 py-1 text-xs text-secondary">
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <ThinkingIcon aria-hidden className="size-3.5 text-tertiary" />
+        </span>
+        <span>思考中</span>
       </div>
-    </Disclosure>
+    );
+  }
+
+  return (
+    <ThinkingLine
+      state="settled"
+      seconds={block.seconds}
+      trace={hasText ? [block.text] : undefined}
+    />
   );
 }
 
@@ -494,9 +475,15 @@ export function ProcessFold({
   autoOpen?: boolean;
   renderBlock?: (block: Block) => ReactNode;
 }) {
+  const cwd = useSessionCwd();
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
   const { header, parts, failed } = processSummary(blocks, durationMs);
   const open = chosen ?? (autoOpen || failed > 0);
+
+  if (blocks.length > 0 && blocks.every((b) => b.kind === "tools")) {
+    const trail = turnBlocksToToolTrail(blocks, durationMs, cwd);
+    return <ToolTrail {...trail} open={open} onOpenChange={setChosen} bare />;
+  }
 
   return (
     <Disclosure
@@ -550,38 +537,14 @@ export function ProcessSteps({
   );
 }
 
-const STEP_ICON = {
-  done: <DoneIcon aria-hidden className="size-3.5 text-new-text" />,
-  running: <StatusDot tone="working" />,
-  pending: <span aria-hidden className="size-1.5 rounded-full bg-tertiary" />,
-  failed: <AlertIcon aria-hidden className="size-3.5 text-danger" />,
-} as const;
-
-const STEP_WORD = { done: "做完", running: "在做", pending: "没开始", failed: "出错" } as const;
-
-/** A workflow's progress checklist inside a flat Card, only from real events (ui-guidelines 5.8): no percentages, no strike-through. */
+/** A workflow's progress checklist backed by `TaskList` (design-system 6, ui-guidelines 5.8). */
 export function WorkflowProgress({ name, steps }: { name: string; steps: WorkflowStep[] }) {
-  const done = steps.filter((s) => s.state === "done").length;
   return (
-    <Card padding="sm">
-      <section aria-label={`工作流 ${name}`} className="flex flex-col gap-2">
-        <header className="flex items-center gap-2">
-          <WorkflowIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
-          <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">工作流 · {name}</h3>
-          <span className="shrink-0 text-xs text-secondary tabular-nums">
-            {done}/{steps.length}
-          </span>
-        </header>
-        <ol className="flex flex-col gap-1.5">
-          {steps.map((step) => (
-            <li key={step.label} className="flex items-center gap-2 text-sm">
-              <span className="flex size-3.5 shrink-0 items-center justify-center">{STEP_ICON[step.state]}</span>
-              <span className={cn("min-w-0 flex-1", step.state === "done" || step.state === "pending" ? "text-secondary" : "text-text")}>{step.label}</span>
-              <span className="sr-only">{STEP_WORD[step.state]}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-    </Card>
+    <TaskList
+      title={`工作流 · ${name}`}
+      ariaLabel={`工作流 ${name}`}
+      items={workflowStepsToTaskItems(steps)}
+      bare
+    />
   );
 }

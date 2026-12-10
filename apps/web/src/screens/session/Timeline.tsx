@@ -1,27 +1,20 @@
-import { useState } from "react";
-
 import { currentActivity } from "@/model/activity";
-import { clock, duration, elapsed } from "@/model/format";
+import { clock } from "@/model/format";
 import {
   mergeAdjacentTools,
   relativeToCwd,
   splitFinishedTurn,
   turnFileEdits,
-  type TurnChanges,
-  type TurnFileEdit,
 } from "@/model/process";
 import type { OutgoingMessage } from "@/model/outgoingMessages";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, Block, SessionView, TurnCause, TurnView } from "@/model/types";
-import { Card } from "@/ui/Card";
+import { Changes, ThinkingLine, turnChangesToProps } from "@/ui/agent";
 import { cn } from "@/ui/cn";
-import { CodeBlock } from "@/ui/CodeBlock";
 import { Disclosure } from "@/ui/Disclosure";
-import { Elapsed } from "@/ui/Elapsed";
 import {
   BackgroundTaskIcon,
   ContinuesIcon,
-  EditFileIcon,
   TeamIcon,
   WakeIcon,
   type Icon,
@@ -29,8 +22,6 @@ import {
 import { IconButton } from "@/ui/IconButton";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
-import { OrbitSpinner } from "@/ui/OrbitSpinner";
-import { Tooltip } from "@/ui/Tooltip";
 import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { InlineLeader } from "./LeaderEntry";
@@ -40,10 +31,8 @@ import { OutgoingBubble } from "./OutgoingBubble";
 import { PortChips } from "./PortChips";
 import { RawNotice } from "./RawNotice";
 import {
-  DiffCounts,
   ProcessFold,
   SessionCwdProvider,
-  StepChevron,
   SubagentStep,
   ThinkingStep,
   ToolsBlockView,
@@ -161,6 +150,7 @@ function TurnBody({
     return node;
   };
 
+  const cwd = useSessionCwd();
   if (finished) {
     const pieces = splitFinishedTurn(turn.blocks);
     const foldCount = pieces.filter((p) => p.kind === "fold").length;
@@ -184,7 +174,7 @@ function TurnBody({
             renderOutside(piece.block)
           ),
         )}
-        {changes.files.length > 0 ? <TurnChangesCard changes={changes} /> : null}
+        {changes.files.length > 0 ? <Changes {...turnChangesToProps(changes, cwd, { maxVisible: 3, bare: true })} /> : null}
         <TurnEnd turn={turn} session={session} live={live} now={now} />
         {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
       </article>
@@ -209,97 +199,9 @@ function TurnBody({
   );
 }
 
-function ChangeFileRow({ file }: { file: TurnFileEdit }) {
-  const [open, setOpen] = useState(false);
-  const cwd = useSessionCwd();
-  const expandable = Boolean(file.diff);
-  const shownPath = relativeToCwd(file.path, cwd);
-
-  const rowClass = cn(
-    "flex w-full min-w-0 items-center gap-2 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover",
-    expandable ? "min-h-ctl-md" : "min-h-ctl-xs",
-  );
-
-  const pathSpan = (
-    <span dir="rtl" className={cn("min-w-0 flex-1 truncate text-left font-mono text-xs text-text", !expandable && "select-text")}>
-      <bdi dir="ltr">{shownPath}</bdi>
-    </span>
-  );
-
-  const content = (
-    <>
-      {!expandable ? <Tooltip label={file.path}>{pathSpan}</Tooltip> : pathSpan}
-      <DiffCounts added={file.added} removed={file.removed} />
-      {expandable ? <StepChevron open={open} /> : null}
-    </>
-  );
-
-  return (
-    <li className="flex flex-col gap-1">
-      {expandable ? (
-        <Tooltip label={file.path}>
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-            className={cn(
-              rowClass,
-              "cursor-pointer outline-none select-none active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-            )}
-          >
-            {content}
-          </button>
-        </Tooltip>
-      ) : (
-        <div className={rowClass}>{content}</div>
-      )}
-      {open && file.diff ? <CodeBlock kind="diff" code={file.diff} label={`${file.path} 的改动`} /> : null}
-    </li>
-  );
-}
-
-/** Compact 「改动」 summary card shown after the final answer of a finished turn with file edits (spec E). */
-function TurnChangesCard({ changes }: { changes: TurnChanges }) {
-  const [showAll, setShowAll] = useState(false);
-  const visible = showAll ? changes.files : changes.files.slice(0, 3);
-  const rest = changes.files.length - visible.length;
-
-  return (
-    <Card padding="sm">
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2">
-          <EditFileIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text tabular-nums">
-            改了 {changes.files.length} 个文件
-          </span>
-          <DiffCounts added={changes.added} removed={changes.removed} />
-        </div>
-        <ul className="flex flex-col gap-0.5">
-          {visible.map((file) => (
-            <ChangeFileRow key={file.id} file={file} />
-          ))}
-        </ul>
-        {rest > 0 ? (
-          <button
-            type="button"
-            onClick={() => setShowAll(true)}
-            className="flex min-h-ctl-md w-full cursor-pointer items-center rounded-sm px-1.5 text-left text-xs text-secondary tabular-nums transition-colors duration-fast outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
-          >
-            还有 {rest} 个
-          </button>
-        ) : null}
-      </div>
-    </Card>
-  );
-}
-
-/** Over a minute: the turn's own time, after the step's. */
-const turnTotal = (ms: number) => (ms >= 60_000 ? `这一轮 ${duration(ms)}` : "");
-
 /**
- * The turn's last line. Running: what it does now (「运行 `npm test` · 12 秒」),
- * using the orbital working indicator (ui-guidelines 9.7) beside plain secondary
- * text, the step's time by the second and, past a minute, the turn's. Interrupted:
+ * The turn's last line. Running: delegates to `ThinkingLine` (`OrbitSpinner` +
+ * rolling stage text + elapsed step/turn time, design-system 6). Interrupted:
  * when, muted; the user stopped it, so it is not an error (5.5).
  */
 function TurnEnd({ turn, session, live, now }: { turn: TurnView; session?: SessionView; live: boolean; now: number }) {
@@ -311,21 +213,14 @@ function TurnEnd({ turn, session, live, now }: { turn: TurnView; session?: Sessi
   const activity = turn.blocks.length === 0 && session?.activity ? { verb: session.activity } : currentActivity(turn);
   const subject = activity.subject ? relativeToCwd(activity.subject, cwd) : undefined;
   return (
-    <p className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
-      <OrbitSpinner />
-      <span className="min-w-0 truncate">
-        {activity.verb}
-        {subject ? <span className="ml-1 font-mono text-xs">{subject}</span> : null}
-      </span>
-      {activity.since !== undefined ? (
-        <span className="shrink-0 text-xs text-tertiary tabular-nums">
-          · <Elapsed since={activity.since} now={now} format={elapsed} />
-        </span>
-      ) : null}
-      <span className="ml-auto shrink-0 text-xs text-tertiary tabular-nums">
-        <Elapsed since={turn.startedAt} now={now} every="minute" format={turnTotal} />
-      </span>
-    </p>
+    <ThinkingLine
+      state="live"
+      stage={activity.verb}
+      subject={subject}
+      since={activity.since}
+      turnStartedAt={turn.startedAt}
+      now={now}
+    />
   );
 }
 

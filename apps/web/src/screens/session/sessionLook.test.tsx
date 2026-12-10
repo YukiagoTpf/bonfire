@@ -329,7 +329,8 @@ describe("Session screens restyling", () => {
     );
     expect(html).not.toContain("border-waiting");
     expect(html).not.toContain("ring-waiting");
-    expect(html).toContain("bg-waiting");
+    expect(html).toContain('data-status-mark="needs"');
+    expect(html).toContain("border-needs");
     expect(html).toContain("要你回答");
     expect(html).toContain("text-base font-medium");
     expect(html).toContain("$ ");

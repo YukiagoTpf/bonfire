@@ -1,4 +1,4 @@
-import { DoneIcon } from "@/ui/icons";
+import { StatusMark } from "@/ui/agent";
 
 /**
  * A card once answered, in one line with a check (ui-guidelines 5.11):
@@ -9,7 +9,7 @@ import { DoneIcon } from "@/ui/icons";
 export function AnsweredLine({ text, size = "xs" }: { text: string; size?: "xs" | "sm" }) {
   return (
     <p className={size === "sm" ? "flex min-w-0 items-center gap-1.5 text-sm text-secondary" : "flex min-w-0 items-center gap-1.5 text-xs text-secondary"}>
-      <DoneIcon aria-hidden className={size === "sm" ? "size-4 shrink-0" : "size-3.5 shrink-0"} />
+      <StatusMark state="done" />
       <span className="min-w-0 truncate">{text}</span>
     </p>
   );

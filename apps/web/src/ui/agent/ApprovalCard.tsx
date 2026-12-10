@@ -10,7 +10,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { SCOPE_WORDS, scopesOffered } from "@/model/permission";
+import { destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { permissionToolWords } from "@/model/words";
 
@@ -203,7 +203,7 @@ export function ApprovalDestructiveWarning({ reason }: { reason?: string }) {
   return (
     <div className="flex items-start gap-2 rounded-md bg-danger-tint px-3 py-2 text-xs leading-4.5 text-danger">
       <AlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-danger" />
-      <span>这一步改不回来：{reason || "操作无法撤销，请核对完整命令后再确认"}</span>
+      <span>{destructiveLine(reason)}</span>
     </div>
   );
 }

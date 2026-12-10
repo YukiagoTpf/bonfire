@@ -3,11 +3,12 @@ import { createContext, use, useEffect, useRef, useState, type KeyboardEvent, ty
 import { answerText, answerWords, answered, choicesOf, questionHasPreviews, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
 import { useNames } from "@/model/names";
-import { allowNeedsConfirm, destructiveConfirm, destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
+import { allowNeedsConfirm, destructiveConfirm, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import { relativeToCwd } from "@/model/process";
 import { InteractionUnconfirmedError, MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { permissionModeName, permissionToolWords } from "@/model/words";
+import { ApprovalDestructiveWarning, ApprovalReceipt, StatusMark } from "@/ui/agent";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -25,13 +26,11 @@ import { Menu, MenuChoices, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Pill } from "@/ui/Pill";
 import { ScrollArea } from "@/ui/ScrollArea";
-import { StatusDot } from "@/ui/StatusDot";
 import { Textarea } from "@/ui/Textarea";
 import { Tooltip } from "@/ui/Tooltip";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 import { copyIconProps, useCopy } from "@/ui/useCopy";
 
-import { AnsweredLine } from "../cards/AnsweredLine";
 import { FormCard } from "./FormCard";
 import { RunBox, useSessionCwd } from "./ToolCalls";
 
@@ -188,12 +187,12 @@ function PendingCard({
   }
 }
 
-/** Single red dot waiting cue with screen-reader label; neutral card header. */
+/** Single red ring waiting cue with screen-reader label; neutral card header. */
 function CardHeader({ title, header }: { title: string; header?: InteractionHeader }) {
   const names = useNames();
   return (
     <div className="flex items-center gap-2">
-      <StatusDot tone="waiting" />
+      <StatusMark state="needs" />
       <span className="sr-only">{names.waiting}</span>
       <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? title}</h3>
       {header?.action}
@@ -275,9 +274,7 @@ function PermissionCard({
       {interaction.reason ? <p className="mt-2 text-sm text-secondary">{interaction.reason}</p> : null}
       {interaction.destructive ? (
         <div className="mt-2">
-          <Notice tone="warning" live={false}>
-            {destructiveLine(interaction.destructiveReason)}
-          </Notice>
+          <ApprovalDestructiveWarning reason={interaction.destructiveReason} />
         </div>
       ) : null}
       {explaining ? (
@@ -479,7 +476,7 @@ function QuestionCard({
         ) : null}
         {hasCustomHeader ? (
           <div className="flex items-center gap-2">
-            <StatusDot tone="waiting" />
+            <StatusMark state="needs" />
             <span className="sr-only">{names.waiting}</span>
             <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title}</span>
             {header?.action}
@@ -488,7 +485,7 @@ function QuestionCard({
         ) : null}
         {!onlyOne ? (
           <div className="flex min-h-ctl-sm items-center gap-2 text-xs text-secondary">
-            {!hasCustomHeader ? <StatusDot tone="waiting" /> : null}
+            {!hasCustomHeader ? <StatusMark state="needs" /> : null}
             {!hasCustomHeader ? <span className="sr-only">{names.waiting}</span> : null}
             {step > 0 ? <IconButton icon={BackIcon} label="上一题" size="sm" variant="ghost" onClick={() => go(step - 1)} /> : null}
             <span className="min-w-0 flex-1 tabular-nums">{step < count ? `第 ${step + 1} / ${count} 题` : "核对答案"}</span>
@@ -500,7 +497,7 @@ function QuestionCard({
             <div className="flex items-center gap-2">
               {onlyOne && !hasCustomHeader ? (
                 <>
-                  <StatusDot tone="waiting" />
+                  <StatusMark state="needs" />
                   <span className="sr-only">{names.waiting}</span>
                 </>
               ) : null}
@@ -706,7 +703,7 @@ function PlanBody({ markdown }: { markdown: string }) {
   );
 }
 
-/** The card once answered: one line where it was (5.11), in the same words as the home page's cards. */
+/** The card once answered: one line where it was (5.11), using the shared `ApprovalReceipt`. */
 function Resolved({ interaction }: { interaction: InteractionView }) {
-  return <AnsweredLine text={answeredLine(interaction)} />;
+  return <ApprovalReceipt size="xs" text={answeredLine(interaction)} />;
 }

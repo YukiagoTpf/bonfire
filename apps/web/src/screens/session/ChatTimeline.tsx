@@ -1,16 +1,15 @@
 import type { ReactNode } from "react";
 
 import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/model/chat";
-import { clock, elapsed } from "@/model/format";
+import { clock } from "@/model/format";
 import { mergeAdjacentTools } from "@/model/process";
 import type { OutgoingMessage } from "@/model/outgoingMessages";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, HandoffView, SessionView, TurnView } from "@/model/types";
-import { Elapsed } from "@/ui/Elapsed";
+import { ThinkingLine } from "@/ui/agent";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
-import { OrbitSpinner } from "@/ui/OrbitSpinner";
 
 import { HandoffCard, handoffFromBlock } from "./HandoffCard";
 import { InlineLeader } from "./LeaderEntry";
@@ -175,20 +174,10 @@ function AgentBubble({ text, streaming }: { text: string; streaming: boolean }) 
   );
 }
 
-/** 「在想」「在查 · 3 秒」「正在写」, with the page's one orbit spinner (9.7). */
+/** 「在想」「在查 · 3 秒」「正在写」, backed by `ThinkingLine` (`OrbitSpinner`, design-system 6). */
 function Doing({ turn, now }: { turn: TurnView; now: number }) {
   const doing = doingNow(turn);
-  return (
-    <span className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
-      <OrbitSpinner />
-      <span className="min-w-0 truncate">{doing.text}</span>
-      {doing.since !== undefined ? (
-        <span className="shrink-0 text-xs text-tertiary tabular-nums">
-          · <Elapsed since={doing.since} now={now} format={elapsed} />
-        </span>
-      ) : null}
-    </span>
-  );
+  return <ThinkingLine state="live" stage={doing.text} since={doing.since} now={now} />;
 }
 
 function ReplyPortRow({ children }: { children: ReactNode }) {

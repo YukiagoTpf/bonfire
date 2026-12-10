@@ -1,4 +1,4 @@
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useDesktopToolbar, useRegisterDesktopSearch } from "@/desktop/toolbarContext";
 import { canAddProject } from "@/model/addProject";
@@ -26,6 +26,7 @@ import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { SessionView } from "../../session/SessionView";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { AddProjectSheet } from "../AddProjectSheet";
+import { type AddedProjectRequest } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { ManagePage } from "../ManagePage";
@@ -58,7 +59,8 @@ import { RepoSidebar, type View } from "./Sidebar";
 export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const transport = useTransport();
-  const localMachine = useLocalMachine()?.machineId;
+  const local = useLocalMachine();
+  const localMachine = local?.machineId;
   const inElectronToolbar = use(SpaceSwitcherInToolbar);
   const desktopToolbar = useDesktopToolbar();
   const repos = treeReposOf(hub, localMachine);
@@ -72,7 +74,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
     if (initial?.board) return { kind: "board", id: initial.board, sessionId: initial.session };
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
-    if (given && initial?.page === "agents" && given.role !== "super") {
+    if (given?.role === "super") return { kind: "fire-keeper" };
+    if (given && initial?.page === "agents") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
       if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
       return { kind: "session", id: given.id };
@@ -116,6 +119,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [webLocalDrawer, setWebLocalDrawer] = useState(false);
   const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
   const [dispatchSheet, setDispatchSheet] = useState<{ mode?: DesktopDispatchMode; seed?: StartPageSeed } | null>(null);
+  const [addedProject, setAddedProject] = useState<AddedProjectRequest>();
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [pendingOpen, setPendingOpen] = useState<string>();
@@ -263,7 +267,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       return;
     }
     if (dispatchSheet) {
-      setDispatchSheet({ mode: "start", seed: { ...dispatchSheet.seed, projectId } });
+      setAddedProject((prev) => ({ projectId, seq: (prev?.seq ?? 0) + 1 }));
       return;
     }
     const latest = transport.getSnapshot();
@@ -384,8 +388,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     setView(next);
   };
 
-  const overviewSelection = pickOverviewMachine(hub, localMachine);
-  const overviewHealth = localHealthSummary(hub, overviewSelection.machine);
+  const overviewSelection = useMemo(
+    () => pickOverviewMachine(hub, localMachine, { inDesktop: local?.inDesktop }),
+    [hub, local?.inDesktop, localMachine],
+  );
+  const overviewHealth = useMemo(
+    () => localHealthSummary(hub, overviewSelection.machine),
+    [hub, overviewSelection.machine],
+  );
   const localNavLabel = overviewSelection.machine
     ? overviewSelection.isLocal
       ? `本机 · ${overviewSelection.machine.name}`
@@ -398,7 +408,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       <LocalOverviewPage
         onOpenSession={openSession}
         onOpenFireKeeper={() => setView({ kind: "fire-keeper" })}
-        onStartFolder={canLaunch ? (seed) => openDispatch("start", seed) : undefined}
+        onStartFolder={canLaunch ? (seed) => openDispatch("manual", seed) : undefined}
         onOpenLocalDrawer={openLocalDrawer}
       />
     );
@@ -642,6 +652,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         >
           {showInspector ? (
             <IInspector
+              key={view.kind === "project" ? `project:${activeRepo?.key ?? ""}` : `session:${focusedSession?.id ?? ""}`}
               open={showInspector}
               project={view.kind === "project" ? activeRepo : undefined}
               session={focusedSession}
@@ -690,6 +701,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onOpen={openSession}
         initialMode={dispatchSheet?.mode}
         seed={dispatchSheet?.seed}
+        addedProject={addedProject}
         onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
       />
       {!inElectronToolbar ? (

@@ -111,6 +111,7 @@ function resolveDefaultKeeperTarget(
   targets: readonly StartProjectTarget[],
   given: string | undefined,
   seedMachineId: string | undefined,
+  seedEnvId: string | undefined,
   lastKeeperKey: string | undefined,
 ): DefaultKeeperResolution {
   const mostRecentKeeperTarget = (onlineOnly = false): StartProjectTarget | undefined => {
@@ -135,9 +136,17 @@ function resolveDefaultKeeperTarget(
   };
 
   if (given) {
-    const exact = (seedMachineId
-      ? targets.find((t) => t.projectId === given && t.machineId === seedMachineId)
+    const exact = (seedMachineId && seedEnvId
+      ? targets.find(
+          (t) =>
+            t.projectId === given
+            && t.machineId === seedMachineId
+            && machineScopeKey(t.machineId, t.envId) === machineScopeKey(seedMachineId, seedEnvId),
+        )
       : undefined)
+      ?? (seedMachineId
+        ? targets.find((t) => t.projectId === given && t.machineId === seedMachineId)
+        : undefined)
       ?? targets.find((t) => t.key === given || keeperLocationKey(t) === given)
       ?? targets.find((t) => t.projectId === given && t.online)
       ?? targets.find((t) => t.projectId === given);
@@ -205,6 +214,7 @@ export function DispatchSheet({
   seed,
   addedProject,
   onOpenAddProject,
+  belowTitleBar = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -215,6 +225,8 @@ export function DispatchSheet({
   /** Newly added project from AddProjectSheet while DispatchSheet stays open; selects it in place. */
   addedProject?: AddedProjectRequest;
   onOpenAddProject?: () => void;
+  /** Render below the custom Electron desktop title bar when opened inside DesktopFrame. */
+  belowTitleBar?: boolean;
 }) {
   const hub = useHub();
   const canLaunch = canOpenNewSession(hub);
@@ -237,6 +249,7 @@ export function DispatchSheet({
       }}
       side="auto"
       layout="scroll"
+      belowTitleBar={belowTitleBar}
       header={
         <div className="flex h-12 shrink-0 items-center gap-2 border-b-hairline border-border px-4">
           <span className="shrink-0 text-lg font-medium text-text">
@@ -263,7 +276,7 @@ export function DispatchSheet({
     >
       {open ? (
         <DispatchSheetBody
-          key={`${given ?? seed?.projectId ?? ""}|${seed?.machineId ?? ""}|${seed?.role ?? ""}`}
+          key={`${given ?? seed?.projectId ?? ""}|${seed?.machineId ?? ""}|${seed?.envId ?? ""}|${seed?.dir ?? ""}|${seed?.role ?? ""}`}
           mode={canLaunch ? mode : "keeper"}
           given={given}
           seed={seed}
@@ -325,8 +338,16 @@ function DispatchSheetBody({
 
   // Resolve default Keeper target preserving full `proj@machine/env` location.
   const defaultKeeper = useMemo(
-    () => resolveDefaultKeeperTarget(hub, start.targets, given ?? seed?.projectId, seed?.machineId, start.prefs.lastKeeperKey),
-    [given, hub, seed?.machineId, seed?.projectId, start.prefs.lastKeeperKey, start.targets],
+    () =>
+      resolveDefaultKeeperTarget(
+        hub,
+        start.targets,
+        given ?? seed?.projectId,
+        seed?.machineId,
+        seed?.envId,
+        start.prefs.lastKeeperKey,
+      ),
+    [given, hub, seed?.envId, seed?.machineId, seed?.projectId, start.prefs.lastKeeperKey, start.targets],
   );
   const [pickedTargetKey, setPickedTargetKey] = useState<string | undefined>(() => defaultKeeper.target?.key);
   const [userPicked, setUserPicked] = useState(false);

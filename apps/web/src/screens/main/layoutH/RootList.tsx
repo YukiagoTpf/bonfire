@@ -5,7 +5,7 @@ import { ago } from "@/model/format";
 import { fireKeeperForList, type HomeMachine, type HomeModel, type HomeProject, type NeedRow } from "@/model/home";
 import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
-import { runsOnMachine, useLocalMachine } from "@/model/localMachine";
+import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, lastWords, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
@@ -92,24 +92,6 @@ type NeedDisplayEntry =
   | { kind: "batch"; group: BatchInterruptedGroup };
 
 const bySessionStart = (a: SessionView, b: SessionView) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
-
-/** Single source of truth for 「独行 N」 count and expanded list on phone home (live + troubled-but-ended, ledger & non-ledger). */
-function homeSoloSessions(hub: HubSnapshot, localMachine?: string): SessionView[] {
-  const order = localMachine
-    ? (a: SessionView, b: SessionView) => Number(runsOnMachine(b.id, localMachine)) - Number(runsOnMachine(a.id, localMachine)) || bySessionStart(a, b)
-    : bySessionStart;
-  return homeSessions(hub)
-    .filter((s) => {
-      if (!isLiveOrUserTroubled(hub, s) || s.role === "super" || s.role === "worker") return false;
-      if (s.role === "solo") return true;
-      if (hub.hub.caps.ledger) {
-        const key = sessionProjectKey(hub, s);
-        return !key || !hub.projects.some((p) => p.id === key);
-      }
-      return !s.project.trim();
-    })
-    .sort(order);
-}
 
 /** Human-readable title for a 需要你 row; never exposes raw `machine/env/id` keys. */
 export function needRowTitle(hub: HubSnapshot, row: NeedRow, item: NeedYouItem | undefined): string {
@@ -348,7 +330,6 @@ export function RootList({
 
   const runningFk = (model.fireKeeper.sessionId ? sessionById(hub, model.fireKeeper.sessionId) : undefined) ?? fireKeeperForList(hub);
   const repos = useMemo(() => treeReposOf(hub, localMachine), [hub, localMachine]);
-  const soloSessions = useMemo(() => homeSoloSessions(hub, localMachine), [hub, localMachine]);
   const machineExpansion = useMachineExpansion(local?.spaceId ?? activeSpace?.id);
 
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
@@ -417,12 +398,15 @@ export function RootList({
   ) : null;
 
   const soloForMachine = (machine: HomeMachine): SessionView[] =>
-    soloSessions.filter((s) => s.machineId === machine.id || (!s.machineId && s.machine === machine.name));
+    (machine.soloSessionIds ?? [])
+      .map((id) => sessionById(hub, id))
+      .filter((s): s is SessionView => Boolean(s))
+      .sort(bySessionStart);
 
   const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk);
   const fkFilament = runningFk?.attention === "waiting" ? "needs" : model.fireKeeper.working > 0 ? "working" : "idle";
   const hasAnyProjects = model.machines.some((m) => m.projects.length > 0);
-  const hasAnySolo = model.machines.some((m) => soloForMachine(m).length > 0);
+  const hasAnySolo = model.machines.some((m) => m.soloCount > 0);
   const showEmptyHub = !hasAnyProjects && !hasAnySolo && totalNeeds === 0 && !runningFk;
   const navCompact = variant === "fold";
 
@@ -537,7 +521,7 @@ export function RootList({
   };
 
   const renderSoloRow = (machine: HomeMachine, machineSolo: SessionView[]) => {
-    if (machineSolo.length === 0) return null;
+    if (machine.soloCount <= 0) return null;
     const hasNativeEnv = hub.envs.some((e) => e.machineId === machine.id && e.envId === "native");
     const branchScopeKey = hasNativeEnv ? `${machine.id}/native` : machine.id;
     const key = soloBranchKey(branchScopeKey);
@@ -551,10 +535,10 @@ export function RootList({
           size="md"
           muted={!machine.online}
           avatar={<SoloAvatar size="md" />}
-          title={`独行 ${machineSolo.length}`}
+          title={`独行 ${machine.soloCount}`}
           chevron
           expanded={open}
-          label={`独行，${machineSolo.length} 个会话`}
+          label={`独行，${machine.soloCount} 个会话`}
           onOpen={() => machineExpansion.toggle(key, holdsSelected)}
         />
         {open && machineSolo.length > 0 ? (
@@ -602,7 +586,7 @@ export function RootList({
       || machineSolo.some((s) => s.id === selectedSessionId);
     const defaultExpanded = machine.expandedByDefault || holdsSelected;
     const expanded = machineExpansion.isExpanded(machine.id, defaultExpanded);
-    const hasRows = machine.projects.length > 0 || machineSolo.length > 0;
+    const hasRows = machine.projects.length > 0 || machine.soloCount > 0;
     const counts = machineCountsText(machine);
     return (
       <section

@@ -47,6 +47,7 @@ export interface HomeMachine {
   waiting: number;
   projects: HomeProject[];
   soloCount: number;
+  soloSessionIds?: string[];
 }
 
 interface LocalSession {
@@ -329,14 +330,14 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
     return inherited && (!options.ledger || fleet.projects.has(inherited)) ? inherited : undefined;
   };
   const projects = new Map<string, Map<string, HomeProject & { last: number }>>();
-  const machines = new Map<string, HomeMachine & { last: number; seen: number }>();
+  const machines = new Map<string, HomeMachine & { last: number; seen: number; soloIds: string[] }>();
   const ensureMachine = (id: string) => {
     const known = machines.get(id);
     if (known) return known;
     const machine = fleet.machines.get(id);
     const item = {
       id, name: machine?.name || id, online: machine?.online ?? false, seen: Number(machine?.lastSeenMs ?? 0n),
-      expandedByDefault: false, working: 0, waiting: 0, projects: [], soloCount: 0, last: 0,
+      expandedByDefault: false, working: 0, waiting: 0, projects: [], soloCount: 0, soloIds: [], last: 0,
     };
     machines.set(id, item);
     return item;
@@ -365,6 +366,10 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
       if (loc.machineId) ensureProject(loc.machineId, p.id);
     }
   }
+  const userTroubled = (s: SessionSummary) =>
+    options.trouble
+    && !s.trouble?.parentTold
+    && (s.trouble?.kind === SessionTroubleKind.STALLED || s.trouble?.kind === SessionTroubleKind.INTERRUPTED);
   for (const session of inHome) {
     const machine = ensureMachine(session.ref!.machineId);
     machine.last = Math.max(machine.last, activityAt(session));
@@ -389,8 +394,9 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
         progress.done += session.todos.filter((todo) => todo.status === TodoStatus.DONE).length;
         item.progress = progress;
       }
-    } else if (live && !isWorker(session)) {
+    } else if ((live || userTroubled(session)) && !isWorker(session)) {
       machine.soloCount++;
+      machine.soloIds.push(sessionKey(session.ref));
     }
   }
   for (const row of rows) {
@@ -414,12 +420,13 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
       working: inHome.filter((s) => running(s) && baseMark(s) === "working").length,
       waiting: rows.length,
     },
-    machines: sorted.map(({ last: _last, seen: _seen, ...machine }) => ({
+    machines: sorted.map(({ last: _last, seen: _seen, soloIds, ...machine }) => ({
       ...machine,
       expandedByDefault: machine.id === local || machine.id === phoneDefault || machine.waiting > 0,
       projects: [...(projects.get(machine.id)?.values() ?? [])]
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.last - a.last || compare(a.id, b.id))
         .map(({ last: _projectLast, ...project }) => project),
+      ...(soloIds.length ? { soloSessionIds: [...soloIds].sort(compare) } : {}),
     })),
   };
   if (local) {

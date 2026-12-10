@@ -85,6 +85,7 @@ struct HomeModel: Encodable {
         var waiting = 0
         var projects: [Project] = []
         var soloCount = 0
+        var soloSessionIds: [String]? = nil
     }
 
     struct LocalOverview: Encodable {
@@ -304,6 +305,7 @@ private struct HomeMachineAccumulator {
     var activityAt: Int64 = 0
     var seenAt: Int64 = 0
     var projects: [String: HomeProjectAccumulator] = [:]
+    var soloIds: [String] = []
     var recentAt: Int64 { activityAt == 0 ? seenAt : activityAt }
 }
 
@@ -387,6 +389,7 @@ func buildHomeModel(
         let live = session.homeRunning
         if live && session.homeBaseMark == .working { machines[id]?.machine.working += 1 }
         if session.isFireKeeper { continue }
+        let userTroubled = trouble && session.activeTrouble.map { !$0.parentTold } == true
         let team = session.role == .leader || session.role == .keeper || session.role == .worker
         if let pid = projectId(session), team {
             ensureProject(pid, on: id)
@@ -408,8 +411,9 @@ func buildHomeModel(
                 item.project.progress = progress
             }
             machines[id]?.projects[pid] = item
-        } else if live && session.role != .worker {
+        } else if (live || userTroubled) && session.role != .worker {
             machines[id]?.machine.soloCount += 1
+            machines[id]?.soloIds.append(session.ref.key)
         }
     }
     for row in rows {
@@ -441,6 +445,7 @@ func buildHomeModel(
                 if a.activityAt != b.activityAt { return a.activityAt > b.activityAt }
                 return homeOrder(a.project.id, b.project.id)
             }.map(\.project)
+            m.soloSessionIds = item.soloIds.isEmpty ? nil : item.soloIds.sorted(by: homeOrder)
             return m
         },
         localOverview: local.map { id in

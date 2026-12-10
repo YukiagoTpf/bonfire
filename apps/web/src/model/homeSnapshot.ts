@@ -396,6 +396,7 @@ function mapIds(model: HomeModel, idOf: (key: string) => string): HomeModel {
         ...p,
         ...(p.keeperSessionId ? { keeperSessionId: idOf(p.keeperSessionId) } : {}),
       })),
+      ...(m.soloSessionIds ? { soloSessionIds: m.soloSessionIds.map(idOf) } : {}),
     })),
     ...(model.localOverview
       ? {

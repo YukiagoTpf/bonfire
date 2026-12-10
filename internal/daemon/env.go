@@ -31,6 +31,8 @@ const (
 	snapshotEvery = 10 * time.Second
 	tailEvery     = 500 * time.Millisecond
 	tailBudget    = 1 << 20
+	// A temporary identity conflict can disappear and recur between snapshots.
+	ambiguityWarnEvery = 5 * time.Minute
 	// Text limits for reported items; the full text is fetched on demand.
 	maxToolText = 4 << 10
 	maxText     = 24 << 10
@@ -64,6 +66,7 @@ type Env struct {
 	watched      []string
 	expected     map[string]string // session id or "pane:<id>" -> launcher, for our launches
 	ambiguous    map[string]bool   // sessions seen in more than one pane
+	ambiguityLog map[string]time.Time
 	// Working folder of each workspace in the last herdr snapshot.
 	workspaceDirs []string
 	// Agent session id of each pane we launched an agent in, kept in
@@ -152,6 +155,7 @@ func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *E
 		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
 		kick: make(chan struct{}, 1), requests: make(chan func(), 16), stopped: make(chan struct{}),
 		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{}, paneSession: map[string]string{},
+		ambiguityLog: map[string]time.Time{},
 	}
 }
 
@@ -484,9 +488,13 @@ func (e *Env) reconcile(ctx context.Context) {
 	if gone {
 		e.saveLaunchesLocked()
 	}
+	maps.DeleteFunc(e.ambiguityLog, func(_ string, warnedAt time.Time) bool {
+		return now.Sub(warnedAt) >= ambiguityWarnEvery
+	})
 	for sid := range ambiguous {
-		if !e.ambiguous[sid] {
+		if _, recent := e.ambiguityLog[sid]; !recent && !e.ambiguous[sid] {
 			e.log.Warn("session seen in several panes; not tracking it", "session", sid)
+			e.ambiguityLog[sid] = now
 		}
 	}
 	e.ambiguous = ambiguous

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -85,23 +86,24 @@ func ProbeAll(ctx context.Context, host runtime.Host, adapters []runtime.Adapter
 		launchers = DefaultLaunchers()
 	}
 	out := make([]AgentProbeSummary, 0, len(launchers))
+	var probes sync.WaitGroup
 	for _, l := range launchers {
 		ad := byKind[l.Agent]
 		if ad == nil {
 			continue
 		}
-		res, err := ad.Probe(ctx, host, l)
-		if res.MinVersion == "" {
-			res.MinVersion = ad.MinVersion()
-		}
 		redacted := cloneLauncher(l)
 		redacted.Env = nil
-		out = append(out, AgentProbeSummary{
-			Launcher: redacted,
-			Result:   res,
-			Err:      err,
+		out = append(out, AgentProbeSummary{Launcher: redacted})
+		summary := &out[len(out)-1]
+		probes.Go(func() {
+			summary.Result, summary.Err = ad.Probe(ctx, host, l)
+			if summary.Result.MinVersion == "" {
+				summary.Result.MinVersion = ad.MinVersion()
+			}
 		})
 	}
+	probes.Wait()
 	return out
 }
 
@@ -145,16 +147,12 @@ func BuildSetupCheck(probes []AgentProbeSummary, now time.Time) *pb.SetupCheck {
 			HooksOk: res.OK,
 		})
 		if res.Found && !res.OK {
-			if len(res.Notes) > 0 {
-				slog.Warn("runtime agent probe not ready", "launcher", name, "agent", p.Launcher.Agent, "version", res.Version, "notes", res.Notes)
-			}
+			slog.Warn("runtime agent probe not ready", "launcher", name, "agent", p.Launcher.Agent, "version", res.Version, "notes", res.Notes)
 			ver := strings.TrimSpace(res.Version)
 			var line string
 			switch {
 			case res.MinVersion != "" && ver != "":
 				line = fmt.Sprintf("%s 版本过低（当前 %s，需要 %s 及以上），请在电脑上升级 %s", name, ver, res.MinVersion, string(p.Launcher.Agent))
-			case res.MinVersion != "":
-				line = fmt.Sprintf("%s 版本未就绪（需要 %s 及以上），请在电脑上升级 %s", name, res.MinVersion, string(p.Launcher.Agent))
 			default:
 				line = fmt.Sprintf("%s 环境未就绪，请在电脑上运行 bonfire doctor 查看详情", name)
 			}

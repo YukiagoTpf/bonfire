@@ -673,12 +673,16 @@ func (a *Actions) openTab(ctx context.Context, cwd, workspace string, env map[st
 func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []string, text string, atts []*pb.Attachment) {
 	ctx, cancel := context.WithTimeout(ctx, firstPromptWait)
 	defer cancel()
+	var input *sessionInput
 	for {
-		if s := a.env.sessionInPane(pane); s != "" {
-			sid = s // follows a rename, too
+		if current := a.env.sessionInPane(pane); current != "" {
+			currentInput := a.env.sessionInput(current)
+			if sid == "" || sid == current || input != nil && currentInput == input {
+				sid, input = current, currentInput // follow a rename of the same session
+			}
 		}
 		paneID, ad, _, live := a.env.lookup(sid)
-		if live && ad != nil && sid != "" {
+		if live && ad != nil && paneID == pane {
 			if st, err := a.readScreen(ctx, paneID, ad); err == nil && st.Dialog == nil && st.InputVisible && st.Draft == "" {
 				if len(commands) > 0 {
 					if _, err := a.env.host.AgentPrompt(ctx, paneID, commands[0]); err != nil {
@@ -695,14 +699,28 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []
 				a.env.files.Adopt(sid, atts)
 				_, err := a.SendMessage(ctx, &pb.SendMessage{Session: &pb.SessionRef{EnvId: a.env.ID, SessionId: sid},
 					Text: text, Attachments: atts, ClientMsgId: "first-" + sid})
-				if err != nil {
-					a.log.Warn("first prompt not sent", "session", sid, "err", err)
+				if err == nil {
+					return
 				}
-				return
+				var pe *protocol.Error
+				if !errors.As(err, &pe) || pe.Msg.GetRefusal().GetRefusal() != pb.Refusal_REFUSAL_DIALOG_OPEN || !typedNothing(err) {
+					a.log.Warn("first prompt not sent", "session", sid, "err", err)
+					return
+				}
+				// The screen changed since the readiness check. Wait for the
+				// normal input gate again with the same message ID.
 			}
 		}
 		select {
 		case <-ctx.Done():
+			// Restore only text for a session this launch actually found.
+			// The hub can decline if another device already has a draft.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && input != nil && a.env.sessionInput(sid) == input && text != "" && len(atts) == 0 {
+				if taken, _ := a.requestDraftRestore(context.WithoutCancel(ctx), sid, text); taken {
+					a.log.Info("first prompt saved as a draft after the readiness timeout", "session", sid)
+					return
+				}
+			}
 			a.log.Warn("first prompt dropped: the session never became ready", "session", sid)
 			return
 		case <-a.env.stopped:

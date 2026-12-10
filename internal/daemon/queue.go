@@ -152,6 +152,18 @@ func (a *Actions) emptyBoxMatching(ctx context.Context, paneID string, ad agent.
 		if st, err = a.readScreen(ctx, paneID, ad); err != nil {
 			return err
 		}
+		if expected != "" && st.Dialog == nil && st.InputVisible && st.Draft == previous {
+			// The key RPC can return before the terminal repaints. Give
+			// the screen time to catch up before sending another clear.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+			if st, err = a.readScreen(ctx, paneID, ad); err != nil {
+				return err
+			}
+		}
 		if expected != "" && !strings.HasPrefix(previous, st.Draft) {
 			return errors.New("the draft changed while clearing")
 		}

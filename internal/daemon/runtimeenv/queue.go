@@ -93,8 +93,8 @@ type queuedMsg struct {
 	// SentText is what went to the agent when it differs from Text (a
 	// pending system prompt joined in front), while "sending".
 	SentText string `json:"sent_text,omitempty"`
-	// A closed runner cannot settle an in-flight send. This is local to
-	// its attachment and is never written to the queue file.
+	// A send on a closed runner still needs to be settled by recovery.
+	// This is never written to the queue file.
 	closedRunner runtime.Runner
 }
 
@@ -554,7 +554,9 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			return
 		}
 		head := s.queue[0]
-		if head.State == queueStateSending && head.closedRunner != nil && head.closedRunner == s.runner {
+		// A replayed turn end can schedule a drain before recovery runs,
+		// either during startup or while reattaching a closed runner.
+		if head.State == queueStateSending && (!e.started || head.closedRunner != nil) {
 			e.mu.Unlock()
 			return
 		}
@@ -1473,7 +1475,6 @@ func (e *Env) verifyQueueAfterReattach(ctx context.Context, s *rtSession) {
 // "sending" whose turn did not show up is queued again and the drain runs.
 func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 	e.mu.Lock()
-	s.queueVerifying = false
 	var head queuedMsg
 	var sending bool
 	verdict := headNotTaken
@@ -1488,14 +1489,18 @@ func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 	case sending && verdict == headUnsure:
 		e.log.Warn("queued message may have reached the agent; asking the user", "session", s.id)
 		e.failQueueHead(ctx, s, head, msgQueueUnknownSent, msgQueueUnknownNotice)
-		return
 	case sending:
 		e.log.Info("queued message did not reach the agent before restart; sending it again", "session", s.id)
 		if err := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); err != nil {
 			e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 		}
 	}
-	e.reportSessions(ctx)
+	e.mu.Lock()
+	s.queueVerifying = false
+	e.mu.Unlock()
+	if !sending || verdict != headUnsure {
+		e.reportSessions(ctx)
+	}
 	e.kickDrain(s)
 }
 

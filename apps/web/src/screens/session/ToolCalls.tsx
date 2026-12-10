@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { elapsed } from "@/model/format";
-import { useHub } from "@/model/hub";
+import { useHub, useOptionalTransport } from "@/model/hub";
 import {
   batchToolCalls,
   relativeToCwd,
@@ -474,10 +474,10 @@ export function ProcessFold({
   autoOpen?: boolean;
   renderBlock?: (block: Block) => ReactNode;
 }) {
-  const hub = useHub();
+  const now = useOptionalTransport()?.getSnapshot().now;
   const cwd = useSessionCwd();
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
-  const trail = turnBlocksToToolTrail(blocks, durationMs, cwd, hub.now);
+  const trail = turnBlocksToToolTrail(blocks, durationMs, cwd, now);
   const open = chosen ?? (autoOpen || (trail.failedCount ?? 0) > 0);
   const pureTools = blocks.length > 0 && blocks.every((b) => b.kind === "tools");
 

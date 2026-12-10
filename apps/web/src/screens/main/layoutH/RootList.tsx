@@ -344,15 +344,16 @@ export function RootList({
         <button
           type="button"
           data-machine-toggle={group.key}
+          data-list-row=""
           aria-expanded={expanded}
           aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${expanded ? "收起" : "展开"}`}
           onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
           className="flex min-h-ctl-row items-center gap-2 px-1 text-left text-xs font-medium text-secondary outline-none select-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         >
-          <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", expanded && "rotate-90")}>
+          <span data-row-leading="" aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", expanded && "rotate-90")}>
             <ForwardIcon className="size-3" />
           </span>
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <span data-row-title="" className="min-w-0 flex-1 truncate">{label}</span>
           <span className="shrink-0 font-normal text-tertiary">{group.projectCount} 个项目</span>
           {group.waitingCount > 0 ? (
             <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
@@ -483,10 +484,10 @@ export function RootList({
                             active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                           )}
                         >
-                          <StateMark state="asks" />
+                          <StateMark state="asks" leading />
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex min-w-0 items-center gap-2">
-                              <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{item.title}</span>
+                              <span data-row-title="" className="min-w-0 flex-1 truncate text-base font-medium text-text">{item.title}</span>
                               {hasSessionDraft(item.session) ? <DraftMark /> : null}
                             </span>
                             <span className="truncate text-sm text-secondary">
@@ -515,8 +516,8 @@ export function RootList({
                             active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                           )}
                         >
-                          <BoardIcon aria-hidden className="size-4 shrink-0 text-waiting-text" />
-                          <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{label}</span>
+                          <BoardIcon data-row-leading="" aria-hidden className="size-4 shrink-0 text-waiting-text" />
+                          <span data-row-title="" className="min-w-0 flex-1 truncate text-base font-medium text-text">{label}</span>
                           <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                         </button>
                       </li>
@@ -535,7 +536,7 @@ export function RootList({
               inset
             />
             {machineGroups.length > 0 ? (
-              <div className="flex flex-col gap-4">{machineGroups.map(renderMachineGroup)}</div>
+              <div data-list="Machine groups" className="flex flex-col gap-4">{machineGroups.map(renderMachineGroup)}</div>
             ) : hub.boards.length === 0 && !runningFk ? (
               <NoSessionsH onDispatch={onDispatch} onAddProject={onAddProject} />
             ) : (

@@ -530,6 +530,12 @@
     scrollbar-color: var(--border-strong) transparent;
   }
 
+  @media (pointer: coarse) {
+    * {
+      scrollbar-width: none;
+    }
+  }
+
   body {
     min-height: 100dvh;
     overscroll-behavior: none;

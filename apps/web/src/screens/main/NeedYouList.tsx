@@ -72,7 +72,7 @@ export function NeedYouList({
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
+                  <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
                   {hasSessionDraft(item.session) ? <DraftMark /> : null}
                 </span>
                 <span className="truncate text-xs text-tertiary">
@@ -101,8 +101,8 @@ export function NeedYouList({
                       active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                     )}
                   >
-                    <BoardIcon aria-hidden className="size-3.5 shrink-0 text-waiting-text" />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{title}</span>
+                    <BoardIcon data-row-leading="" aria-hidden className="size-3.5 shrink-0 text-waiting-text" />
+                    <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">{title}</span>
                     <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                   </button>
                 </li>

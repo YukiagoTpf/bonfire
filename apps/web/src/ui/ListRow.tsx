@@ -105,6 +105,7 @@ export function ListRow({
         : "rounded-md in-[.divide-y]:rounded-none in-[[data-card]]:rounded-none";
   return (
     <div
+      data-list-row=""
       className={cn(
         rowShell({ selected, look, size, previewState }),
         inset && (look === "auto" ? "pl-8 in-[.divide-y]:pl-8 in-[[data-card]]:pl-8" : "pl-8"),
@@ -122,13 +123,13 @@ export function ListRow({
           bleedClass,
         )}
       />
-      {avatar ? <span className="pointer-events-none">{avatar}</span> : null}
+      {avatar ? <span data-row-leading="" className="pointer-events-none">{avatar}</span> : null}
       {/* Large text in a narrow row (under 16 rem of it): the time and dot go
           below the title, which may take two lines (ui-guidelines 3.5). */}
       <span className={cn("pointer-events-none @container flex min-w-0 flex-1 flex-col", lg ? "gap-1" : "gap-0.5")}>
         <span className="flex min-w-0 items-center gap-2 @max-3xs:flex-col @max-3xs:items-start @max-3xs:gap-0.5">
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
-            <span className={cn("min-w-0 truncate text-base text-text @max-3xs:line-clamp-2 @max-3xs:whitespace-normal", lg && "font-medium")}>
+            <span data-row-title="" className={cn("min-w-0 truncate text-base text-text @max-3xs:line-clamp-2 @max-3xs:whitespace-normal", lg && "font-medium")}>
               {title}
             </span>
             {qualifier ? <span className={cn("shrink-0 text-secondary", lg ? "text-sm" : "text-xs")}>· {qualifier}</span> : null}

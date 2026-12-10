@@ -411,16 +411,8 @@ func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Me
 			}
 		}
 		sum.State = h.stateLocked(sum)
-		if !back[s] || h.cardHandlerLocked(sessionKey(sum.Ref)) == nil {
-			continue
-		}
-		for _, it := range h.ixs {
-			ix := it.ix
-			if ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && ix.HandledBy == nil &&
-				sessionKey(ix.Session) == sessionKey(sum.Ref) && !h.escalatedLocked(ix.Id) {
-				h.routeCardLocked(ix, now)
-				changed = append(changed, ix)
-			}
+		if back[s] {
+			changed = h.routeUnassignedWorkerCardsLocked(changed, sessionKey(sum.Ref), now)
 		}
 	}
 	return changed

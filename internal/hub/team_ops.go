@@ -242,7 +242,8 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 			return nil, err
 		}
 	} else {
-		h.publishLocked([]proto.Message{s.sum}, nil)
+		changed := h.routeUnassignedWorkerCardsLocked([]proto.Message{s.sum}, sessionKey(ref), h.now())
+		h.publishLocked(changed, nil)
 	}
 	return s, nil
 }
@@ -335,6 +336,9 @@ func (h *Hub) teamSpawn(caller string, op *pb.TeamSpawn) (*pb.TeamReply, error) 
 	}
 	if role == pb.SessionRole_SESSION_ROLE_WORKER {
 		m.ParentPaneId = c.sum.PaneId
+		// A runtime can ask for permission during its first message, before
+		// it replies to StartSession. Record the Worker before sending the task.
+		m.Prompt = ""
 	}
 	parent := cloneRef(c.sum.Ref)
 	h.mu.Unlock()
@@ -344,13 +348,21 @@ func (h *Hub) teamSpawn(caller string, op *pb.TeamSpawn) (*pb.TeamReply, error) 
 		return nil, err
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	// Its task is the team's words (docs/protocol.md §11.12).
-	skey := sessionKey(s.sum.Ref)
+	ref := cloneRef(s.sum.Ref)
+	skey := sessionKey(ref)
 	h.spawnedLocked(skey)
 	h.noteSaidLocked(skey, op.Prompt)
 	h.markFirstTurnLocked(skey, s)
+	h.mu.Unlock()
+	if role == pb.SessionRole_SESSION_ROLE_WORKER && strings.TrimSpace(op.Prompt) != "" {
+		if _, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: op.Prompt, ClientMsgId: "first-" + ref.SessionId}); err != nil {
+			h.log.Warn("initial prompt failed", "session", skey, "err", err)
+		}
+	}
+	h.mu.Lock()
 	mem := h.memberLocked(s)
+	h.mu.Unlock()
 	return &pb.TeamReply{
 		Members: []*pb.TeamMember{mem},
 		Message: fmt.Sprintf("started %s %s (%s)", roleName(role), orElse(title, mem.Title), mem.Ref.SessionId),

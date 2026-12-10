@@ -2245,6 +2245,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 **Worker 的卡片**（hub 管）：
 
+- hub 在 `StartSession` 应答后先登记 Worker 和上级，再用 `SendMessage` 发送首条任务。登记时，已经开着、还没人管、也没转给用户的普通卡片一并交给上级。
 - Worker（没被接管）开卡片时，它的 Leader 还在运行，`handled_by` 设成 Leader；这种卡片没有 App 在线也不交回终端。
 - Leader 空闲（idle、done）时 hub 往它的输入框送一句「Worker <名字> 问：…（bonfire team answer <卡片> …）」，一张卡片只送一次；忙着的 Leader 在 `wait` 里看到，或者等它空下来再送（hub 每 30 秒看一次）。
 - 交给一级以后超过 `escalate_after_minutes`（默认 10 分钟）没人答，或者那一级结束了，往上一级转：Leader → Keeper → 用户，规则同 `escalate`。

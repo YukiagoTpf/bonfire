@@ -24,6 +24,8 @@ type sanitizeRule struct {
 	name  string
 	re    *regexp.Regexp
 	allow func(match string) bool
+	// A match must contain at least one of these case-sensitive literals.
+	literals []string
 }
 
 var sanitizeRules = []sanitizeRule{
@@ -44,16 +46,18 @@ var sanitizeRules = []sanitizeRule{
 	{
 		// Drive-letter user paths with either separator and any case
 		// (C:\Users\x, c:\users\x, file:///c:/users/x).
-		name: "windows_user_path",
-		re:   regexp.MustCompile(`(?i)[A-Z]:[\\/]+Users[\\/]+([\p{L}\p{N}._-]+)`),
+		name:     "windows_user_path",
+		re:       regexp.MustCompile(`(?i)[A-Z]:[\\/]+Users[\\/]+([\p{L}\p{N}._-]+)`),
+		literals: []string{":/", `:\`},
 		allow: func(m string) bool {
 			parts := strings.FieldsFunc(m, func(r rune) bool { return r == '\\' || r == '/' })
 			return len(parts) > 0 && isPlaceholderUser(parts[len(parts)-1])
 		},
 	},
 	{
-		name: "claude_encoded_user_path",
-		re:   regexp.MustCompile(`(?:^|[^A-Za-z0-9])-(?:Users|home)-([\p{L}\p{N}._]+)`),
+		name:     "claude_encoded_user_path",
+		re:       regexp.MustCompile(`(?:^|[^A-Za-z0-9])-(?:Users|home)-([\p{L}\p{N}._]+)`),
+		literals: []string{"-Users-", "-home-"},
 		allow: func(m string) bool {
 			s := m
 			if idx := strings.Index(s, "-Users-"); idx >= 0 {
@@ -65,8 +69,9 @@ var sanitizeRules = []sanitizeRule{
 		},
 	},
 	{
-		name: "email_address",
-		re:   regexp.MustCompile(`[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})`),
+		name:     "email_address",
+		re:       regexp.MustCompile(`[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})`),
+		literals: []string{"@"},
 		allow: func(m string) bool {
 			local, domain, ok := strings.Cut(strings.ToLower(m), "@")
 			if !ok {
@@ -86,8 +91,9 @@ var sanitizeRules = []sanitizeRule{
 		},
 	},
 	{
-		name: "api_key_or_token",
-		re:   regexp.MustCompile(`(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{20,}|xai-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|bf_[A-Za-z0-9_-]{16,}|Bearer [A-Za-z0-9._-]{20,})`),
+		name:     "api_key_or_token",
+		re:       regexp.MustCompile(`(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-proj-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{20,}|xai-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|bf_[A-Za-z0-9_-]{16,}|Bearer [A-Za-z0-9._-]{20,})`),
+		literals: []string{"sk-", "xai-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "bf_", "Bearer "},
 		allow: func(m string) bool {
 			up := strings.ToUpper(m)
 			return strings.Contains(up, "REDACTED") || strings.Contains(up, "EXAMPLE") || strings.Contains(up, "PLACEHOLDER")
@@ -114,13 +120,27 @@ var sanitizeRules = []sanitizeRule{
 		},
 	},
 	{
-		name: "tailscale_or_cgnat_ip",
-		re:   regexp.MustCompile(`(?:^|[^0-9.])(100\.(?:6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.\d{1,3}\.\d{1,3})(?:[^0-9.]|$)`),
+		name:     "tailscale_or_cgnat_ip",
+		re:       regexp.MustCompile(`(?:^|[^0-9.])(100\.(?:6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.\d{1,3}\.\d{1,3})(?:[^0-9.]|$)`),
+		literals: []string{"100."},
 	},
 	{
-		name: "private_ipv4",
-		re:   regexp.MustCompile(`(?:^|[^0-9.])((?:192\.168\.\d{1,3}\.\d{1,3})|(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3})|(?:172\.(?:1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3}))(?:[^0-9.]|$)`),
+		name:     "private_ipv4",
+		re:       regexp.MustCompile(`(?:^|[^0-9.])((?:192\.168\.\d{1,3}\.\d{1,3})|(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3})|(?:172\.(?:1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3}))(?:[^0-9.]|$)`),
+		literals: []string{"192.168.", "10.", "172."},
 	},
+}
+
+func (r sanitizeRule) matches(s string) []string {
+	for _, literal := range r.literals {
+		if strings.Contains(s, literal) {
+			return r.re.FindAllString(s, -1)
+		}
+	}
+	if len(r.literals) == 0 {
+		return r.re.FindAllString(s, -1)
+	}
+	return nil
 }
 
 func isPlaceholderUser(user string) bool {
@@ -289,8 +309,7 @@ func ScanBytes(name string, data []byte) []Finding {
 		seen := map[string]bool{}
 		for _, variant := range variants {
 			for _, r := range sanitizeRules {
-				matches := r.re.FindAllString(variant, -1)
-				for _, m := range matches {
+				for _, m := range r.matches(variant) {
 					trimmed := strings.TrimSpace(m)
 					if r.allow != nil && r.allow(trimmed) {
 						continue

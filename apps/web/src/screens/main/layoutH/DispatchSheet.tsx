@@ -5,7 +5,7 @@ import { attachmentSendBlock } from "@/model/draftFiles";
 import { prepareDraftFile } from "@/model/draftImage";
 import { modelName } from "@/model/format";
 import { useHub, useTransport } from "@/model/hub";
-import { RUNTIME_DISABLED_MESSAGE, RUNTIME_OFFLINE_MESSAGE } from "@/model/machine";
+import { machineScopeKey, RUNTIME_DISABLED_MESSAGE, RUNTIME_OFFLINE_MESSAGE, scopeForSession } from "@/model/machine";
 import { useDraftId } from "@/model/messageId";
 import { NAMES } from "@/model/names";
 import { canOpenNewSession, projectById, projectKeepers, projectRuntimeIssue, sessionProjectKey, smithMachine } from "@/model/selectors";
@@ -67,7 +67,7 @@ function fileLimitMb(mime: string): number {
   return mime.startsWith("image/") ? 20 : mime.startsWith("video/") ? 500 : 100;
 }
 
-/** Find the live Keeper matching the picked location (never silently picking another machine's Keeper when a location is selected). */
+/** Find the live Keeper matching the exact picked machine + env (never falling back across envs such as WSL -> native). */
 function keeperForTarget(
   hub: HubSnapshot,
   projectId: string,
@@ -77,11 +77,17 @@ function keeperForTarget(
   const keepers = projectKeepers(hub, projectId);
   if (keepers.length === 0) return undefined;
   if (!target) return keepers[0];
-  return (
-    keepers.find((k) => k.machineId === target.machineId && (!k.envId || k.envId === target.envId))
-    ?? keepers.find((k) => k.machineId === target.machineId)
-    ?? keepers.find((k) => !k.machineId && k.machine === target.machineLabel)
-  );
+  return keepers.find((k) => {
+    const scope = scopeForSession(hub, k);
+    if (scope.key !== target.machineKey) return false;
+    if (k.envId && target.envId && k.envId !== target.envId) {
+      const sameScope =
+        machineScopeKey(k.machineId || scope.machineId, k.envId) === machineScopeKey(target.machineId, target.envId);
+      const isStandardEnv = (id: string) => id === "native" || id === "runtime" || id.startsWith("wsl:");
+      if (!sameScope || !isStandardEnv(k.envId) || !isStandardEnv(target.envId)) return false;
+    }
+    return true;
+  });
 }
 
 interface DefaultKeeperResolution {
@@ -512,9 +518,13 @@ function DispatchSheetBody({
   const deliverableUploads = keeper
     ? keeperFiles.filter((f) => f.state === "done" && Boolean(f.uploaded) && f.sessionId === keeper.id)
     : [];
-  const hasUndeliverableFiles = keeperFiles.length > 0 && (!keeper || keeperFiles.some((f) => f.sessionId !== keeper.id));
-  const keeperFileDeliveryBlock = hasUndeliverableFiles
-    ? "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件"
+  const hasStaleSessionFiles = Boolean(keeper && keeperFiles.some((f) => f.sessionId !== keeper.id));
+  const keeperFileDeliveryBlock = keeperFiles.length > 0
+    ? !keeper
+      ? "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件"
+      : hasStaleSessionFiles
+        ? "Keeper 已重启，原有附件无法直接发送，请重新添加附件"
+        : undefined
     : undefined;
 
   const currentDraft = start.effectiveDraft;
@@ -589,7 +599,12 @@ function DispatchSheetBody({
     const uploaded = deliverableUploads.flatMap((f) => (f.uploaded ? [f.uploaded] : []));
     // Never drop attached files via askKeeper (which cannot carry attachments).
     if (keeperFiles.length > 0 && (!keeper || uploaded.length !== keeperFiles.length)) {
-      setKeeperResult({ tone: "error", text: "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件" });
+      setKeeperResult({
+        tone: "error",
+        text: keeper
+          ? "Keeper 已重启，原有附件无法直接发送，请重新添加附件"
+          : "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件",
+      });
       return;
     }
     const targetKey = activeTarget ? keeperLocationKey(activeTarget) : project;

@@ -394,4 +394,83 @@ describe("DispatchSheet", () => {
     });
     expect(document.body.querySelector('[data-nav-layer="top"] [data-root-list]')).not.toBeNull();
   });
+
+  it("does not fall back across envs (wsl -> native) for keeperForTarget (rev2 item 6) and reports Keeper restart when session id changes (rev2 item 7)", async () => {
+    const snap = SCENARIOS.default.snapshot();
+    // Add a live Keeper on dev-box native (m-2/native), while acme-api also has a WSL location (m-2/wsl:Ubuntu).
+    const baseKeeper = snap.sessions.find((s) => s.id === "claude:k-acme")!;
+    snap.sessions = [
+      ...snap.sessions,
+      {
+        ...baseKeeper,
+        id: "m-2/native/claude:k-acme-dev",
+        machineId: "m-2",
+        envId: "native",
+        machine: "dev-box",
+        cwd: "/home/me/acme-api",
+        updatedAt: snap.now,
+      },
+    ];
+    transport = new FakeTransport({ title: "exact-env-and-restart", snapshot: () => snap, fake: { instantLaunchers: true } });
+    const uploadSpy = vi.spyOn(transport, "upload");
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <TooltipProvider>
+            <DispatchSheet open onOpenChange={() => {}} onOpen={() => {}} project="acme-api" />
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+    await flush();
+
+    // Switch to dev-box WSL location (m-2/wsl:Ubuntu): must NOT match dev-box's native Keeper.
+    act(() => document.body.querySelector<HTMLButtonElement>("[data-start-project-trigger]")!.click());
+    await flush();
+    const wslOption = document.body.querySelector<HTMLButtonElement>('[data-start-project-option="acme-api@m-2/wsl:Ubuntu"]')!;
+    expect(wslOption).not.toBeNull();
+    act(() => wslOption.click());
+    await flush();
+    expect(document.body.textContent).toContain("还没有 acme-api Keeper");
+
+    // Switch back to my-mac (claude:k-acme), attach a file, then simulate Keeper restart (new session id).
+    act(() => document.body.querySelector<HTMLButtonElement>("[data-start-project-trigger]")!.click());
+    await flush();
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-start-project-option="acme-api"]')!.click());
+    await flush();
+
+    const fileInput = document.body.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(["log"], "trace.txt", { type: "text/plain" });
+    Object.defineProperty(fileInput, "files", { value: [file], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(uploadSpy).toHaveBeenCalledWith("claude:k-acme", expect.anything(), "trace.txt", expect.anything()));
+
+    // Keeper restarts with a new session id on the same machine/env.
+    const restartedSnap = {
+      ...snap,
+      sessions: snap.sessions.map((s) => (s.id === "claude:k-acme" ? { ...s, id: "claude:k-acme-restarted" } : s)),
+    };
+    const restartedTransport = new FakeTransport({ title: "keeper-restarted", snapshot: () => restartedSnap, fake: { instantLaunchers: true } });
+    act(() => {
+      root.render(
+        <TransportProvider transport={restartedTransport}>
+          <TooltipProvider>
+            <DispatchSheet open onOpenChange={() => {}} onOpen={() => {}} project="acme-api" />
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+    await flush();
+
+    expect(document.body.textContent).toContain("Keeper 已重启");
+    expect(document.body.textContent).toContain("重新添加附件");
+    const sendBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "发送")!;
+    expect(sendBtn.disabled).toBe(true);
+    restartedTransport.dispose();
+  });
 });

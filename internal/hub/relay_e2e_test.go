@@ -26,10 +26,6 @@ import (
 // net/http.Transport uses one TLSClientConfig for both the HTTPS proxy and
 // the inner target, so it cannot pin each certificate separately.
 func TestRelayE2E(t *testing.T) {
-	old := attentionDebounce
-	attentionDebounce = 20 * time.Millisecond
-	t.Cleanup(func() { attentionDebounce = old })
-
 	const marker = "e2e-relay-marker-9c4e1d2a"
 
 	personalLogs, companyLogs := &syncBuf{}, &syncBuf{}

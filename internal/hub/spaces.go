@@ -12,7 +12,7 @@ import (
 )
 
 // How long the remote hub waits to coalesce attention changes.
-var attentionDebounce = 500 * time.Millisecond
+const attentionDebounce = 500 * time.Millisecond
 
 const maxSpaceName = 64
 
@@ -157,17 +157,13 @@ func (h *Hub) pushSpaceWaiting(spaceID, spaceName string, n uint32) {
 }
 
 func (p *linkPeer) kickAttention() {
-	d := attentionDebounce
-	if d <= 0 {
-		d = time.Millisecond
-	}
 	p.attMu.Lock()
 	defer p.attMu.Unlock()
 	if p.attTimer != nil {
-		p.attTimer.Reset(d)
+		p.attTimer.Reset(attentionDebounce)
 		return
 	}
-	p.attTimer = time.AfterFunc(d, p.flushAttention)
+	p.attTimer = time.AfterFunc(attentionDebounce, p.flushAttention)
 }
 
 func (p *linkPeer) stopAttention() {

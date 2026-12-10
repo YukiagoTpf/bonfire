@@ -348,8 +348,8 @@ func (a *scenarioApp) state() string {
 			latest = turn
 		}
 	}
-	return fmt.Sprintf("fleet rev=%d envs=%v session=%v cards=%v turns=%d latest=%v cursor=%d last=%T",
-		a.fleet.Rev, envs, a.summary(), a.pending(), len(a.turns), latest, a.cursor(), a.last.GetBody())
+	return fmt.Sprintf("fleet rev=%d envs=%v session=%v cards=%v turns=%d latest=%v cursor=%d history=%q last=%T",
+		a.fleet.Rev, envs, a.summary(), a.pending(), len(a.turns), latest, a.cursor(), a.history, a.last.GetBody())
 }
 
 func (a *scenarioApp) ready(m scenarioMachine) {
@@ -473,8 +473,9 @@ func TestCoreE2EQueueReconnectInterrupt(t *testing.T) {
 	app := s.app("app")
 	app.ready(machine)
 	app.start(machine, first)
-	app.wait("first turn is working", func() bool {
-		return app.hasTurn(first, "", pb.TurnState_TURN_STATE_RUNNING) && len(scenarioUserItems(app.transcript())) != 0
+	app.wait("first turn is working and transcript history is known", func() bool {
+		return app.history != "" && app.hasTurn(first, "", pb.TurnState_TURN_STATE_RUNNING) &&
+			len(scenarioUserItems(app.transcript())) != 0
 	})
 	original := scenarioUserItems(app.transcript())[0]
 	if original.text != first {

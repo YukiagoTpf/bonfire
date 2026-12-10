@@ -580,6 +580,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 - **事件映射与顺序**：规范 `runtime.Event` 映射为现有 `bonfire.v1` 消息（`ItemsReport`、`SessionsReport`、`LiveTail`、`InteractionOpened`/`InteractionClosed`）。一轮结束时严格**先发 `ItemsReport`（带 `turn_end`）再发 `SessionsReport` 切状态**，防止 hub 误判卡死。可见的原始事件用 `raw:<type>` 提示，正文取事件摘要，JSON 放在 `raw_json`。
 - **兼容老 App**：`EnvInfo.caps` 不声明 `terminal` 与 `focus`；`DaemonSession.workspace_name` 填仓库根名或目录名；`AgentInfo` 同时填结构化 `caps`（`AgentCaps`）与老 `actions`；权限交互同时填动态 `options` 与老 `scopes`/`grants` 并在 `runtimeenv` 维护反查表；交互统一标 `INTERACTION_VIA_RUNTIME`，拒绝 `HandBack`。
 - **进程持有与检查点持久化**：生产路径通过 `ProcessHolderManager` 对接 `bonfire-holder` 与 `internal/holder/client`。适配器不调用 `Transport.Ack`，每帧或连续批次事件发出后发射 `CheckpointEvent`；`runtimeenv` 仅在消费 `CheckpointEvent`、处理完其前所有事件并原子落盘（临时文件 `fsync` + `rename`）**之后**才向 holder 发送 `Ack`（轮边界、交互变化与关闭立刻落盘，流式增量按周期节流并在 `ItemsAck` 后裁剪已确认缓冲）。daemon 退出或更新时先 `Detach()`（绝不关闭 stdin 或杀子进程），排空 `Events()` 至 `CloseDetached` 后落盘最后一个检查点；重启 `Attach` 时丢弃 `Seq <= LastSeq` 重放帧并恢复挂起交互卡片；会话正常退出或崩溃时先 `Ack` 终态序号再 `Detach` 与删记录；启动时自动导入 `completed_unacked` spool 并清理无记录的残留 holder。
+  - holder 按接受连接的顺序判断新旧。较新的连接完成握手后，较旧连接迟到的 `hello` 不会推进确认位置，也不会替换新连接。
 - **并发、幂等与空闲释放**：
   - 运行时环境内，同一 `<agent>:<native_id>` 会话强制单写互斥，并发打开返 `REFUSAL_OPEN_ELSEWHERE`。终端切到无头时，hub 等 herdr 报旧会话已停再启动运行时会话；
   - 交互维护 `pending -> resolving -> closed` 状态机防重答，支持 `ExpiresAt` 按时间收卡；
@@ -591,7 +592,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
   - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
   - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent.Idle`（它自己排的活没跑就走了）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。送没送到说不准的，单独提示「可能已经发出」。
   - 每发出一条就重报一次会话状态（agent 自己处理掉、不开轮的那种也是）。holder 在一轮中途死掉、会话转成休眠或故障时也推一次队列：休眠的唤醒后发队头。
-  - 发队头时 daemon 被停掉、或者 holder 连接断了：不算失败，队头留在 `sending`；下次启动或重连上 holder 后按下一条处理（重连后也先等 3 秒让重放说话，再推一次队列）。
+  - 发队头时 daemon 被停掉、或者 holder 连接断了：不算失败，队头留在 `sending`。断掉的连接不会再尝试发这条消息。下次启动或重连上 holder 后按下一条处理（重连后也先等 3 秒让重放说话，再推一次队列）。
   - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；agent 的轮不带 `client_msg_id` 的，看标成 `sending` 之后记下的轮里有没有同样的话（不算重放的旧轮）；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
   - 中途补充 agent 没接住（`QueueDiscarded`、`QueueRefused`，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队头并说明（排在已经在队头等着的插话后面、按交还的先后，`queue` 文件里标 `steer`）；只认 runtimeenv 自己发出的插话（按 `client_msg_id`，没带的发之前补一个），agent 或扩展自己排的条目只记日志、不当成用户的话重发。发出的插话连 id 带原文存在会话记录里（最多 256 条、原文合计 1 MiB），重启后才交还的、交还时没带原文的也认得、能放回；交还过的立刻从记录里删掉，holder 重放同一条交还不会再排一次；agent 表示已经读到的（`QueueStarted`、`QueueCompleted`、带这个 `client_msg_id` 的插话消息或 `TurnStarted`）也删掉；那一轮结束时还留着的只留 id、不留原文（之后才交还的用 agent 带回的原文）。Pi 可能先交还（`QueueDiscarded`）、后来又报已经读到（`QueueStarted`）：以后到的为准，放回队头的那条拿掉（还在等着处理的交还直接作废），对话里说一声，不再发；正在发的那条由它自己的发送结果决定。`QueueCancelled` 是用户自己取消的（打断、清空）：不再发，对话里说一声。
   - Grok ACP 补跑插话时，如果输出先到，适配器先开一轮续跑。`queue/changed` 后到时，用原生 `promptId` 和提示文字核对补跑开始前发出的插话。轮还在跑就报一条插话，轮已结束就报 `QueueCompleted`。确认过的插话从发送记录里删掉。

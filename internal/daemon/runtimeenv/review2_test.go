@@ -1005,16 +1005,19 @@ func TestReview2PersistNeverMixesStaleAdapterStateWithNewerLastSeq(t *testing.T)
 	// wait for its CheckpointEvent to be persisted/acked, then run out-of-band
 	// SetSessionOptions concurrently with more checkpoints and verify disk never
 	// mixes a newer LastSeq with a stale/empty AdapterState.
-	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "race"})
-	seqPerm := pushWire(h.tr, wireMsg{Type: "perm_req", TurnID: "t1", NativeKey: "perm-race", Tool: "Bash", Summary: "Run ls"})
-	deadline := time.After(3 * time.Second)
-	for h.tr.AckedSeq() < seqPerm {
-		select {
-		case <-deadline:
-			t.Fatalf("timed out waiting for perm-race checkpoint Ack >= %d (got %d)", seqPerm, h.tr.AckedSeq())
-		case <-time.After(10 * time.Millisecond):
+	waitForCheckpointAck := func(seq uint64) {
+		deadline := time.After(3 * time.Second)
+		for h.tr.AckedSeq() < seq {
+			select {
+			case <-deadline:
+				t.Fatalf("timed out waiting for checkpoint Ack >= %d (got %d)", seq, h.tr.AckedSeq())
+			case <-time.After(10 * time.Millisecond):
+			}
 		}
 	}
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "race"})
+	seqPerm := pushWire(h.tr, wireMsg{Type: "perm_req", TurnID: "t1", NativeKey: "perm-race", Tool: "Bash", Summary: "Run ls"})
+	waitForCheckpointAck(seqPerm)
 
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -1034,6 +1037,9 @@ func TestReview2PersistNeverMixesStaleAdapterStateWithNewerLastSeq(t *testing.T)
 		seqLast = pushWire(h.tr, wireMsg{Type: "tool_start", TurnID: "t1", ID: "tool-race", Name: "Bash", Kind: "command", Summary: "ls"})
 	}
 	wg.Wait()
+	// Shutdown detaches the transport. Make sure the tool frames reached
+	// the durable checkpoint before they can be left for the next attach.
+	waitForCheckpointAck(seqLast)
 	env.Shutdown(ctx)
 
 	rec := readOnlySessionRecord(t, stateDir)

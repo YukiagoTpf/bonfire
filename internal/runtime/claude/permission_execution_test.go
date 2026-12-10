@@ -28,7 +28,12 @@ func TestBypassPermissionClosesWhenCommandStarts(t *testing.T) {
 	if card.ToolUseID == "" || r.State().Options.PermissionMode != "bypassPermissions" {
 		t.Fatalf("expected a correlated card in bypass mode, got %+v in %q", card, r.State().Options.PermissionMode)
 	}
-	checkpoint := r.State()
+	// InteractionOpened is published before the checkpoint for its frame.
+	// Restore from the checkpoint that actually contains this card.
+	evs := until[runtime.CheckpointEvent](t, ctx, r, func(cp runtime.CheckpointEvent) bool {
+		return adapterState(t, cp.State).Pending[card.ID] != nil
+	})
+	checkpoint := evs[len(evs)-1].(runtime.CheckpointEvent).State
 	tr.PushStdoutLine(`{"type":"system","subtype":"task_started","task_id":"other","tool_use_id":"other-tool","is_backgrounded":false,"task_type":"local_bash"}`)
 	tr.PushStdoutLine(`{"type":"prompt_suggestion","suggestion":"unrelated task is running"}`)
 	if closed := find[runtime.InteractionClosedEvent](until[runtime.PromptSuggestionEvent](t, ctx, r, nil)); len(closed) != 0 {
@@ -62,7 +67,7 @@ func TestBypassPermissionClosesWhenCommandStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evs := until[runtime.InteractionClosedEvent](t, ctx, resumed, nil)
+	evs = until[runtime.InteractionClosedEvent](t, ctx, resumed, nil)
 	if restored := find[runtime.InteractionOpenedEvent](evs); len(restored) != 0 {
 		t.Fatalf("restored an already executing command's card: %+v", restored)
 	}

@@ -217,12 +217,24 @@ func TestR5SteerStartedFastRunLeavesBusy(t *testing.T) {
 		if _, err := r.Send(ctx, runtime.TurnInput{Text: "go", ClientMsgID: "c1"}); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.MessageEvent); return ok })
-		time.Sleep(20 * time.Millisecond)
+		lastSeq := tr.LastSeq()
+		waitFor(t, r.Events(), func(ev runtime.Event) bool {
+			cp, ok := ev.(runtime.CheckpointEvent)
+			return ok && cp.State.LastSeq >= lastSeq
+		})
 		if _, err := r.Send(ctx, runtime.TurnInput{Text: "steer", When: runtime.WhenSteer, ClientMsgID: "c2"}); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(60 * time.Millisecond)
+		// agent_settled starts the native-anchor lookup. The steer's turn
+		// ends only once that lookup finishes.
+		var steerTurn string
+		waitFor(t, r.Events(), func(ev runtime.Event) bool {
+			if start, ok := ev.(runtime.TurnStartedEvent); ok && start.ClientMsgID == "c2" {
+				steerTurn = start.TurnID
+			}
+			end, ok := ev.(runtime.TurnEndedEvent)
+			return ok && steerTurn != "" && end.TurnID == steerTurn
+		})
 		var st adapterState
 		_ = json.Unmarshal(r.State().AdapterState, &st)
 		ok, why := r.CanIdleRelease()

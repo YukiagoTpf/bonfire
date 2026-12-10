@@ -238,6 +238,16 @@ func r13BacklogSteer(t *testing.T, behind time.Duration) ([]string, string) {
 	file := newSessionFile(t)
 	p := &r13Pi{t: t, file: file, deferred: map[string]bool{"and the tests": true}}
 	r, tr, lt, evs := r13Run(t, p)
+	// Consume the initial prompt's frames before withholding the answer.
+	// Otherwise these frames can arrive after the steer and start its
+	// expiry clock, even though this fixture has not released any output.
+	initialSeq := tr.LastSeq()
+	if !evs.wait(t, 3*time.Second, func(ev runtime.Event) bool {
+		cp, ok := ev.(runtime.CheckpointEvent)
+		return ok && cp.State.LastSeq >= initialSeq
+	}) {
+		t.Fatalf("initial prompt checkpoint: want sequence %d, got %d", initialSeq, r.State().LastSeq)
+	}
 	lt.failAfterNextWrite(holderclient.ErrAnswerBehindOutput)
 	if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "and the tests", ClientMsgID: "c-steer", When: runtime.WhenSteer}); !errors.Is(err, holderclient.ErrAnswerBehindOutput) {
 		t.Fatalf("steer err = %v", err)
@@ -249,8 +259,7 @@ func r13BacklogSteer(t *testing.T, behind time.Duration) ([]string, string) {
 	if !evs.wait(t, 3*time.Second, isTurnEnded) {
 		t.Fatal("turn never ended")
 	}
-	// Answer the settle clear, if one was written.
-	time.Sleep(100 * time.Millisecond)
+	// The runner writes the clear before the lookup that ends the turn.
 	p.mu.Lock()
 	clears := append([]string(nil), p.clears...)
 	p.mu.Unlock()
@@ -258,9 +267,10 @@ func r13BacklogSteer(t *testing.T, behind time.Duration) ([]string, string) {
 		tr.PushStdoutLine(queueUpdate(nil))
 		tr.PushStdoutLine(resp(cmdClearQueue, id, `{"steering":["and the tests"],"followUp":[]}`))
 	}
-	time.Sleep(200 * time.Millisecond)
 	tr.PushExit(137, "killed")
-	evs.wait(t, 3*time.Second, func(ev runtime.Event) bool { _, ok := ev.(runtime.SessionClosedEvent); return ok })
+	if !evs.wait(t, 3*time.Second, func(ev runtime.Event) bool { _, ok := ev.(runtime.SessionClosedEvent); return ok }) {
+		t.Fatalf("runner did not process exit (last checkpoint %d of %d)", r.State().LastSeq, tr.LastSeq())
+	}
 	out, seq := r9Outcomes(evs.all())
 	return out["c-steer"], seq
 }

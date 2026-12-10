@@ -737,6 +737,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		return nil
 	}
 	st := s.stream
+	historyStarted := st.History == "" && r.History != ""
 	follows := r.PrevCursor == st.Cursor && (st.History == "" || st.History == r.History)
 	if !r.Rewritten && !follows {
 		return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, Resync: true, NextSeq: max(st.NextSeq, 1)}
@@ -858,6 +859,12 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 			if err == nil {
 				s.pushLocked(snap)
 			}
+		} else if historyStarted {
+			// Subscribers who opened before the first report need the
+			// history identity for reconnect, without replaying turns.
+			s.pushLocked(&pb.Envelope{Body: &pb.Envelope_SessionSnapshot{SessionSnapshot: &pb.SessionSnapshot{
+				Session: ref, History: st.History, ToSeq: from - 1,
+			}}})
 		}
 		if len(items) > 0 {
 			s.pushLocked(&pb.Envelope{Body: &pb.Envelope_SessionItems{SessionItems: &pb.SessionItems{
@@ -871,6 +878,9 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		// items that hold them.
 		if r.Rewritten || ended || hasAnswer(items) {
 			h.clearLiveLocked(s)
+		} else if historyStarted && s.live != nil {
+			// Clients clear live output when they receive a snapshot.
+			s.pushLocked(&pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: s.live}})
 		}
 	}
 	return &pb.ItemsAck{EnvId: r.EnvId, SessionId: r.SessionId, History: st.History, Cursor: st.Cursor, NextSeq: st.NextSeq}

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -257,6 +258,62 @@ func TestNewConnectionReplacesOldConnection(t *testing.T) {
 	waitHolder(t, h)
 }
 
+func TestDelayedHelloDoesNotReplaceANewerConnection(t *testing.T) {
+	h := startHolder(t, holderOptions{mode: "echo"})
+	old, err := net.DialTimeout("unix", h.metadata.Socket, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := old.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(old)
+	var greeting protocol.Greeting
+	if err := decoder.Decode(&greeting); err != nil {
+		t.Fatal(err)
+	}
+
+	current := connect(t, h, 0, "")
+	defer current.Detach()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := current.Write(ctx, nil); err != nil {
+		t.Fatalf("wait for the newer client to attach: %v", err)
+	}
+
+	encoder := json.NewEncoder(old)
+	if err := encoder.Encode(protocol.ClientMessage{Type: "hello", ProtocolVersion: protocol.Version, Capabilities: []string{"input_result"}}); err != nil {
+		t.Fatal(err)
+	}
+	// An active connection would answer this input. A stale connection may
+	// already have closed, so check the read either way.
+	_ = encoder.Encode(protocol.ClientMessage{Type: "input", Data: []byte("stale"), WriteID: 1})
+	var answer protocol.WriteAccepted
+	if err := decoder.Decode(&answer); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+		t.Fatalf("expected the stale connection to close, got answer %+v, err=%v", answer, err)
+	}
+
+	if err := current.Write(ctx, []byte("current")); err != nil {
+		t.Fatalf("the newer client lost its connection: %v", err)
+	}
+	if err := current.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	frames := receiveAllAndAck(t, current)
+	assertExitLast(t, frames)
+	var stdout bytes.Buffer
+	for _, frame := range frames {
+		if frame.Stream == client.StreamStdout {
+			stdout.Write(frame.Data)
+		}
+	}
+	if stdout.String() != "echo:current" {
+		t.Fatalf("agent output %q, want only the newer client's input", stdout.String())
+	}
+	waitHolder(t, h)
+}
+
 func TestLivenessProbeDoesNotReplaceAttachedClient(t *testing.T) {
 	h := startHolder(t, holderOptions{mode: "ignore-stdin", pipeDrainTimeout: 200 * time.Millisecond})
 	transport := connect(t, h, 0, "")
@@ -296,8 +353,9 @@ func TestSlowDaemonAndLargeOutputStayBounded(t *testing.T) {
 		t.Fatalf("holder retained %d bytes of heap for %d bytes of output", growth, outputSize)
 	}
 	transport := connect(t, h, 0, "")
-	// Let the client's 64-frame buffer and the socket fill before consuming.
-	time.Sleep(200 * time.Millisecond)
+	// Establish backpressure before consuming any replay frames.
+	output := transport.Frames()
+	waitFor(t, 30*time.Second, func() bool { return len(output) == cap(output) })
 	frames := receiveAllAndAck(t, transport)
 	var got int
 	for _, frame := range frames {
@@ -531,13 +589,14 @@ func TestTerminateWorksWhileTheDaemonIsSlowToRead(t *testing.T) {
 	}
 
 	// Read it all now; the three inputs were answered among the records.
-	accepted := 0
+	answered := map[uint64]bool{}
 	for {
 		var message struct {
 			Type    string `json:"type"`
 			Seq     uint64 `json:"seq"`
 			Stream  string `json:"stream"`
 			WriteID uint64 `json:"write_id"`
+			Kind    string `json:"kind"`
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 		if err := decoder.Decode(&message); err != nil {
@@ -545,7 +604,15 @@ func TestTerminateWorksWhileTheDaemonIsSlowToRead(t *testing.T) {
 		}
 		switch message.Type {
 		case "write_accepted", "holder_error":
-			accepted++
+			// Termination can break stdin after an input was accepted.
+			// That error is separate from the answer to the input.
+			if message.Type == "holder_error" && !protocol.AnswersInput(message.Kind) {
+				continue
+			}
+			if message.WriteID < 1 || message.WriteID > 3 || answered[message.WriteID] {
+				t.Fatalf("unexpected input answer: %+v, answered IDs: %v", message, answered)
+			}
+			answered[message.WriteID] = true
 			continue
 		}
 		if err := encoder.Encode(protocol.ClientMessage{Type: "ack", Seq: message.Seq}); err != nil {
@@ -555,8 +622,8 @@ func TestTerminateWorksWhileTheDaemonIsSlowToRead(t *testing.T) {
 			break
 		}
 	}
-	if accepted != 3 {
-		t.Fatalf("%d of 3 inputs answered", accepted)
+	if len(answered) != 3 {
+		t.Fatalf("expected answers for input IDs 1, 2, 3, got %v", answered)
 	}
 	waitHolder(t, h)
 }
@@ -1171,6 +1238,7 @@ func TestDetachDoesNotCloseAgentStdin(t *testing.T) {
 		t.Fatal(err)
 	}
 	frames := receiveAllAndAck(t, second)
+	assertExitLast(t, frames)
 	var stdout bytes.Buffer
 	for _, frame := range frames {
 		if frame.Stream == client.StreamStdout {
@@ -1431,7 +1499,8 @@ func receiveFrame(t *testing.T, transport *client.Client, timeout time.Duration)
 func receiveAllAndAck(t *testing.T, transport *client.Client) []client.Frame {
 	t.Helper()
 	var frames []client.Frame
-	timer := time.NewTimer(30 * time.Second)
+	const stallTimeout = 30 * time.Second
+	timer := time.NewTimer(stallTimeout)
 	defer timer.Stop()
 	for {
 		select {
@@ -1446,8 +1515,9 @@ func receiveAllAndAck(t *testing.T, transport *client.Client) []client.Frame {
 			if err := transport.Ack(frame.Seq); err != nil {
 				t.Fatal(err)
 			}
+			timer.Reset(stallTimeout)
 		case <-timer.C:
-			t.Fatal("timed out reading frames")
+			t.Fatalf("no replay progress for %s after %d frames (reader error: %v)", stallTimeout, len(frames), transport.Err())
 		}
 	}
 }

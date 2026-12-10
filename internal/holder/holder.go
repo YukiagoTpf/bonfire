@@ -98,6 +98,7 @@ type server struct {
 type clientManager struct {
 	mu         sync.Mutex
 	nextID     uint64
+	promotedID uint64
 	current    *connectedClient
 	candidates map[uint64]net.Conn
 	// undelivered are holder errors from while no client was attached,
@@ -631,11 +632,12 @@ func (s *server) serveClient(client *connectedClient) {
 		s.logger.Warn("client requested an unavailable replay point", "last_seq", hello.LastSeq, "oldest", oldest, "newest", newest)
 		return
 	}
-	if err := s.store.Ack(hello.LastSeq); err != nil {
+	client.highestSent.Store(hello.LastSeq)
+	promoted, replacedAttached := s.clients.promote(client, func() error { return s.store.Ack(hello.LastSeq) })
+	if !promoted {
 		return
 	}
-	client.highestSent.Store(hello.LastSeq)
-	if s.clients.replace(client) {
+	if replacedAttached {
 		s.clientDisconnected()
 	}
 	if attached, stderr := s.clients.attach(client.id); attached {
@@ -907,20 +909,27 @@ func (m *clientManager) candidate(conn net.Conn) *connectedClient {
 	return &connectedClient{id: m.nextID, conn: conn, controlWake: make(chan struct{}, 1)}
 }
 
-// replace promotes a client only after it completed the hello handshake. A
+// promote installs the client only after it completed the hello handshake. A
 // socket liveness probe connects and closes before hello, so it cannot evict
-// the daemon that is already attached.
-func (m *clientManager) replace(client *connectedClient) bool {
+// the daemon that is already attached. Older handshakes cannot acknowledge
+// output or replace a newer client, even after that client disconnects.
+func (m *clientManager) promote(client *connectedClient, ack func() error) (promoted, replacedAttached bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, pending := m.candidates[client.id]; !pending || client.id <= m.promotedID {
+		return false, false
+	}
+	if err := ack(); err != nil {
+		return false, false
+	}
 	delete(m.candidates, client.id)
-	replacedAttached := false
 	if m.current != nil {
 		replacedAttached = m.current.attached
 		_ = m.current.conn.Close()
 	}
+	m.promotedID = client.id
 	m.current = client
-	return replacedAttached
+	return true, replacedAttached
 }
 
 func (m *clientManager) isCurrent(id uint64) bool {

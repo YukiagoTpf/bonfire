@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -71,6 +70,7 @@ func TestR3EndSessionOnAttachFailedLeavesHolderRunning(t *testing.T) {
 	if err := env1.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	defer env1.Shutdown(ctx)
 	rep, err := env1.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
 	})
@@ -79,19 +79,6 @@ func TestR3EndSessionOnAttachFailedLeavesHolderRunning(t *testing.T) {
 	}
 	sid := rep.GetSessionSummary().GetRef().GetSessionId()
 	ref := &pb.SessionRef{EnvId: "runtime", SessionId: sid}
-
-	// Produce > 8 MiB of acked output so the real holder compacts its spool
-	// (DefaultCompactThreshold) and Connect(holderID, 0) fails with ErrReplayGap.
-	big := strings.Repeat("x", 5<<19) // 2.5 MiB
-	for i := 0; i < 4; i++ {
-		if _, err := env1.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: big}},
-		}); err != nil {
-			t.Fatalf("send %d: %v", i, err)
-		}
-		time.Sleep(1200 * time.Millisecond) // > PersistInterval so Ack lands and compacts
-	}
-	env1.Shutdown(ctx)
 
 	hs, err := mgr.Scan(ctx)
 	if err != nil || len(hs) != 1 {
@@ -109,6 +96,9 @@ func TestR3EndSessionOnAttachFailedLeavesHolderRunning(t *testing.T) {
 			_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		}
 	})
+
+	compactTestHolderSpool(t, ctx, env1, ref, hs[0].SessionDir)
+	env1.Shutdown(ctx)
 
 	// Confirm Connect(holder, 0) fails with ErrReplayGap (reproducing the exact bug condition).
 	if tr, err := mgr.Connect(ctx, meta.HolderID, 0); err == nil {

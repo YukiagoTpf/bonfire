@@ -455,24 +455,29 @@ func TestRelayLimitsAndIdle(t *testing.T) {
 		t.Fatalf("second CONNECT %d, want 429", code2)
 	}
 	conn.Close()
+	var idle net.Conn
 	waitFor(t, "slot free", func() bool {
 		code, _, c := bonfireCONNECT(t, srv.URL, space+":443", token)
+		if code == http.StatusOK {
+			idle = c
+			return true
+		}
 		c.Close()
-		return code == http.StatusOK
+		if code != http.StatusTooManyRequests {
+			t.Fatalf("waiting for relay slot: CONNECT %d, want 429 or 200", code)
+		}
+		return false
 	})
-
-	code, _, idle := bonfireCONNECT(t, srv.URL, space+":443", token)
-	if code != http.StatusOK {
-		idle.Close()
-		t.Fatalf("idle CONNECT %d", code)
+	// The successful probe occupies the slot. Check idle closure on that
+	// tunnel, since closing it locally would release the slot asynchronously.
+	defer idle.Close()
+	if err := idle.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	idle.SetReadDeadline(time.Now().Add(time.Second))
 	buf := make([]byte, 8)
-	_, err := idle.Read(buf)
-	if err == nil {
-		t.Fatal("idle tunnel stayed open")
+	if n, err := idle.Read(buf); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("idle tunnel: read %d bytes, err=%v, want EOF from the server", n, err)
 	}
-	idle.Close()
 }
 
 func TestByteRate(t *testing.T) {

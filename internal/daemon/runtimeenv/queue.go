@@ -93,6 +93,9 @@ type queuedMsg struct {
 	// SentText is what went to the agent when it differs from Text (a
 	// pending system prompt joined in front), while "sending".
 	SentText string `json:"sent_text,omitempty"`
+	// A closed runner cannot settle an in-flight send. This is local to
+	// its attachment and is never written to the queue file.
+	closedRunner runtime.Runner
 }
 
 type queueFile struct {
@@ -415,6 +418,7 @@ func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) err
 	s.queue[i].TurnsAtSend = nil
 	s.queue[i].LastTurnAtSend = ""
 	s.queue[i].SentText = ""
+	s.queue[i].closedRunner = nil
 	if state == queueStateSending {
 		markTurnsAtSendLocked(s, i)
 	}
@@ -458,6 +462,7 @@ func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string, atHead boo
 	}
 	s.queue[i].State = queueStateSending
 	s.queue[i].Error = ""
+	s.queue[i].closedRunner = nil
 	markTurnsAtSendLocked(s, i)
 	s.queue[i].SentText = ""
 	if sent != s.queue[i].Text {
@@ -549,6 +554,10 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			return
 		}
 		head := s.queue[0]
+		if head.State == queueStateSending && head.closedRunner != nil && head.closedRunner == s.runner {
+			e.mu.Unlock()
+			return
+		}
 		sleeping := s.sleeping
 		e.mu.Unlock()
 
@@ -654,6 +663,11 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			// (or the next start) settles it from the replay
 			// (verifyQueueAfterReattach); if the session ends, so does the
 			// queue.
+			e.mu.Lock()
+			if i := queueIndexLocked(s, head.ClientMsgID); i >= 0 && s.queue[i].State == queueStateSending {
+				s.queue[i].closedRunner = runner
+			}
+			e.mu.Unlock()
 			e.log.Info("queue drain: session closed during the send; head stays sending", "session", s.id)
 			return
 		case isAnswerBehindOutput(err):

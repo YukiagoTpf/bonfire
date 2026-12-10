@@ -11,6 +11,7 @@ import { DraftId } from "@/model/messageId";
 import { projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { failureText, type Resolution } from "@/model/transport";
 import type { HubSnapshot, InteractionView, PermissionScope, SessionView } from "@/model/types";
+import { ApprovalCard, ApprovalReceipt, permissionInteractionToApprovalProps } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { BackIcon, CloseIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
@@ -20,17 +21,20 @@ import { useAnnounce } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
 import { OverlaySheet, OverlaySheetClose, OverlaySheetTitle } from "@/ui/Overlay";
 
+import { boardEntryTitle } from "../../board/boardState";
 import { InteractionCard, InteractionDraftProvider, type InteractionDraftStore } from "../../session/InteractionCard";
 import { SessionTroubleNotice } from "../../session/TroubleNotice";
 import { WorktreeAskCard } from "../../session/WorktreeCard";
 import { pendingOf } from "../layoutI/model";
 import { NeedMark } from "./HomeMarks";
 import { nameOf } from "./names";
-import { needRowKey } from "./RootList";
+import { needRowKey, needRowTitle } from "./RootList";
 import { CARD_NOW } from "./useAsks";
 
 /** Hold time for the one-line receipt before advancing to the next decision card (design-system 6, 7.3). */
 export const DECISION_RECEIPT_MS = 900;
+
+const EMPTY_NEEDS: readonly NeedRow[] = [];
 
 interface TextDraftEntry {
   questionKey: string;
@@ -38,7 +42,13 @@ interface TextDraftEntry {
   ids: DraftId;
 }
 
+/** Local answer-tracking key combining the row's need key and interaction id so a new card on the same session is never suppressed. */
+function answeredRowKey(row: Pick<NeedRow, "targetSessionId" | "interactionId" | "kind">): string {
+  return `${needRowKey(row)}|${row.interactionId ?? ""}`;
+}
+
 function findPendingInteraction(hub: HubSnapshot, row: NeedRow, session: SessionView | undefined): InteractionView | undefined {
+  if (row.kind === "board") return undefined;
   if (row.interactionId) {
     const ownerId = row.interactionSessionId ?? row.targetSessionId;
     for (const turn of hub.details[ownerId]?.turns ?? []) {
@@ -84,33 +94,62 @@ function createDraftStore(): InteractionDraftStore {
 }
 
 /**
- * Phone & Fold decision sheet (design-system 7.3):
- * - One card at a time (`1/N`) across all pending `needYou` items from `buildHomeModel`.
- * - Reuses `InteractionCard`, `WorktreeAskCard`, and `SessionTroubleNotice`.
- * - Shows a one-line receipt after each decision, then advances to the next card.
+ * Phone & Fold decision sheet (design-system 6, 7.3):
+ * - Computes `homeModelOf` only while open (or reuses `rows` shared from parent memo).
+ * - One card at a time (`1/N`) across all pending `needYou` items.
+ * - Destructive permissions use `ApprovalCard`'s two-step 「核对并允许…」 confirmation.
+ * - Keeps resolved cards marked answered locally until the fleet drops them or changes their interaction id.
  * - Preserves per-card drafts across paging and sheet close/reopen.
- * - Drag-to-dismiss bottom sheet on narrow widths (OverlaySheet).
  */
 export function DecisionSheet({
   open,
   initialKey,
+  rows: externalRows,
   onOpenChange,
   onOpenSession,
+  onOpenBoard,
 }: {
   open: boolean;
   initialKey?: string;
+  /** Optional precomputed needYou rows shared with RootList to avoid running buildHomeModel twice per hub tick. */
+  rows?: readonly NeedRow[];
   onOpenChange: (open: boolean) => void;
   onOpenSession: (sessionId: string) => void;
+  onOpenBoard?: (boardId: string) => void;
 }) {
   const hub = useHub();
   const transport = useTransport();
   const announce = useAnnounce();
   const localMachine = useLocalMachine()?.machineId;
 
-  const model = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
+  const rawQueue = useMemo<readonly NeedRow[]>(() => {
+    if (!open) return EMPTY_NEEDS;
+    if (externalRows) return externalRows;
+    const model = homeModelOf(hub, { localMachineId: localMachine });
+    return [...model.needYou.visible, ...model.needYou.overflow];
+  }, [externalRows, hub, localMachine, open]);
+
+  // Track cards answered locally until the fleet drops them or changes their interaction id.
+  const [answeredMap, setAnsweredMap] = useState<ReadonlyMap<string, string>>(() => new Map());
+
+  useEffect(() => {
+    if (!open) return;
+    const liveKeys = new Set(rawQueue.map(answeredRowKey));
+    setAnsweredMap((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Map<string, string>();
+      for (const [k, text] of prev) {
+        if (liveKeys.has(k)) next.set(k, text);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [open, rawQueue]);
+
   const queue = useMemo(
-    () => [...model.needYou.visible, ...model.needYou.overflow],
-    [model.needYou.visible, model.needYou.overflow],
+    () => rawQueue.filter((row) => !answeredMap.has(answeredRowKey(row))),
+    [answeredMap, rawQueue],
   );
   const queueKeys = useMemo(() => queue.map(needRowKey), [queue]);
 
@@ -162,8 +201,9 @@ export function DecisionSheet({
 
   const currentRow = currentIndex >= 0 ? queue[currentIndex] : undefined;
   const currentKey = currentRow ? needRowKey(currentRow) : undefined;
-  const session = currentRow ? sessionById(hub, currentRow.targetSessionId) : undefined;
+  const session = currentRow && currentRow.kind !== "board" ? sessionById(hub, currentRow.targetSessionId) : undefined;
   const interaction = currentRow ? findPendingInteraction(hub, currentRow, session) : undefined;
+  const board = currentRow?.kind === "board" ? hub.boards.find((b) => b.id === currentRow.targetSessionId) : undefined;
 
   const projectKey = session ? sessionProjectKey(hub, session) : undefined;
   const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? session?.project ?? "";
@@ -180,8 +220,10 @@ export function DecisionSheet({
     setSelectedKey(queueKeys[nextIndex]);
   };
 
-  const showReceiptThenNext = (text: string, resolvedIndex: number, resolvedTotal: number) => {
+  const showReceiptThenNext = (text: string, resolvedIndex: number, resolvedTotal: number, row: NeedRow) => {
     clearTimer();
+    const resolvedKey = answeredRowKey(row);
+    setAnsweredMap((prev) => new Map(prev).set(resolvedKey, text));
     setReceipt({ text, index: resolvedIndex, total: resolvedTotal });
     announce(text);
     timerRef.current = setTimeout(() => {
@@ -197,9 +239,10 @@ export function DecisionSheet({
     const ownerSessionId = currentRow.interactionSessionId ?? currentRow.targetSessionId;
     const resolvedIndex = currentIndex;
     const resolvedTotal = queue.length;
+    const resolvedRow = currentRow;
     await transport.respond(ownerSessionId, interaction.id, resolution);
     cardDraftStore.clear(interaction.id);
-    showReceiptThenNext(resolutionLine(interaction, resolution), resolvedIndex, resolvedTotal);
+    showReceiptThenNext(resolutionLine(interaction, resolution), resolvedIndex, resolvedTotal, resolvedRow);
   };
 
   const questionKey = currentRow ? `${currentKey}|${currentRow.subtitle ?? ""}` : "";
@@ -229,6 +272,7 @@ export function DecisionSheet({
     const ids = existing && existing.questionKey === questionKey ? existing.ids : new DraftId();
     const resolvedIndex = currentIndex;
     const resolvedTotal = queue.length;
+    const resolvedRow = currentRow;
     setReplyBusy(true);
     setReplyError(null);
     try {
@@ -239,7 +283,7 @@ export function DecisionSheet({
         next.delete(currentKey);
         return next;
       });
-      showReceiptThenNext(`已回答：${trimmed}`, resolvedIndex, resolvedTotal);
+      showReceiptThenNext(`已回答：${trimmed}`, resolvedIndex, resolvedTotal, resolvedRow);
     } catch (cause: unknown) {
       setReplyError(failureText("没发出去", cause));
     } finally {
@@ -249,6 +293,8 @@ export function DecisionSheet({
 
   const displayIndex = receipt ? receipt.index : currentIndex;
   const displayTotal = receipt ? receipt.total : queue.length;
+  // Drop the sheet-header ring when the embedded card already renders its own waiting ring (design-system 4.2, 7.3).
+  const cardOwnsMark = Boolean(interaction || currentRow?.kind === "worktree");
 
   return (
     <OverlaySheet
@@ -304,19 +350,44 @@ export function DecisionSheet({
       {open ? (
         <InteractionDraftProvider store={cardDraftStore}>
           {receipt ? (
-            <div
-              data-decision-receipt=""
-              className="motion-appear flex min-h-ctl-lg items-center gap-2 rounded-lg bg-surface-sunken px-4 py-3 text-sm text-text"
-            >
-              <span className="motion-pop inline-flex shrink-0">
-                <DoneIcon aria-hidden className="size-4 text-ink" />
-              </span>
-              <span className="min-w-0 flex-1 truncate">{receipt.text}</span>
+            <div data-decision-receipt="" className="px-1 py-2">
+              <ApprovalReceipt text={receipt.text} fresh />
+            </div>
+          ) : currentRow?.kind === "board" ? (
+            <div key={currentKey} data-decision-card={currentRow.targetSessionId} className="motion-appear flex flex-col gap-3">
+              <div className="flex items-center gap-2 px-1">
+                <NeedMark kind="board" />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm font-medium text-text">
+                    {board ? boardEntryTitle(board) : needRowTitle(hub, currentRow, undefined)}
+                  </span>
+                  <span className="truncate text-xs text-secondary">看板审批</span>
+                </div>
+              </div>
+              <Card padding="sm">
+                <div className="flex flex-col gap-3">
+                  <p className="text-sm text-secondary">{currentRow.subtitle ?? "看板里有待审批项"}</p>
+                  {onOpenBoard ? (
+                    <div className="flex justify-end">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          onOpenChange(false);
+                          onOpenBoard(currentRow.targetSessionId);
+                        }}
+                      >
+                        打开看板
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              </Card>
             </div>
           ) : currentRow && session ? (
             <div key={currentKey} data-decision-card={currentRow.targetSessionId} className="motion-appear flex flex-col gap-3">
               <div className="flex items-center gap-2 px-1">
-                <NeedMark kind={currentRow.kind} />
+                {cardOwnsMark ? null : <NeedMark kind={currentRow.kind} />}
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-sm font-medium text-text">{nameOf(session)}</span>
                   {whereLabel || currentRow.worker ? (
@@ -337,7 +408,19 @@ export function DecisionSheet({
                 </Button>
               </div>
 
-              {interaction ? (
+              {interaction?.kind === "permission" && interaction.destructive ? (
+                <ApprovalCard
+                  key={interaction.id}
+                  {...permissionInteractionToApprovalProps(
+                    interaction,
+                    {
+                      onAllow: (scope) => handleInteractionRespond({ kind: "permission", allow: true, scope }),
+                      onDeny: () => handleInteractionRespond({ kind: "permission", allow: false }),
+                    },
+                    { bare: true, holdMs: 0 },
+                  )}
+                />
+              ) : interaction ? (
                 <InteractionCard interaction={interaction} onRespond={handleInteractionRespond} />
               ) : currentRow.kind === "worktree" ? (
                 <WorktreeAskCard session={session} />

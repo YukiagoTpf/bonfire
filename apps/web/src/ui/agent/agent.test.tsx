@@ -2,6 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FakeTransport } from "@/dev/FakeTransport";
+import { SCENARIOS } from "@/dev/fixtures/scenarios";
+import { TransportProvider } from "@/model/hub";
+import { turnFileEdits } from "@/model/process";
+import { ProcessFold } from "@/screens/session/ToolCalls";
 import { Composer } from "../Composer";
 import { TooltipProvider } from "../Tooltip";
 import {
@@ -25,6 +30,7 @@ import {
   ThinkingLine,
   todosToProgress,
   todosToTaskItems,
+  toolCallToTrailRow,
   ToolTrail,
   turnBlocksToToolTrail,
   turnChangesToProps,
@@ -149,35 +155,82 @@ describe("ThinkingLine", () => {
     expect(container.querySelector("[data-leaving='正在分析上下文']")).toBeTruthy();
   });
 
-  it("renders settled 「思考了 N 秒」 and toggles expandable trace", () => {
-    renderUi(<ThinkingLine state="settled" seconds={12} trace={["先核对锁粒度", "再补并发单测"]} />);
+  it("renders settled 「思考了 N 秒」 and toggles expandable trace inside capped ScrollArea", () => {
+    const { container } = renderUi(<ThinkingLine state="settled" seconds={12} trace={["先核对锁粒度", "再补并发单测"]} />);
     const btn = screen.getByRole("button", { name: /思考了 12 秒/u });
     expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[hidden="until-found"]')).toBeTruthy();
     fireEvent.click(btn);
     expect(btn.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("先核对锁粒度")).toBeTruthy();
+    expect(screen.getByLabelText("思考过程")).toBeTruthy();
+    expect(container.innerHTML).toContain("max-h-60");
+  });
+});
+
+describe("Folded content a11y & tab order (rev1 #1)", () => {
+  it("keeps folded panels hidden='until-found' (content-visibility: hidden), skips folded rows in tab order, and opens on beforematch", () => {
+    const { container } = renderUi(
+      <div>
+        <ToolTrail
+          summary="已处理 5 秒 · 1 次工具调用"
+          rows={[
+            { id: "r1", kind: "run", chip: "npm test", detail: "PASS ok" },
+          ]}
+        />
+        <button type="button">after-trail</button>
+      </div>,
+    );
+    const trigger = screen.getByRole("button", { name: /已处理 5 秒/u });
+    const after = screen.getByRole("button", { name: "after-trail" });
+    const panel = container.querySelector('[hidden="until-found"]');
+    expect(panel).toBeTruthy();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(getComputedStyle(panel!).contentVisibility).toBe("hidden");
+
+    // Every folded row button lives inside a `content-visibility: hidden` subtree,
+    // so browser Tab order moves directly from trigger to `after-trail`.
+    const visibleButtons = Array.from(container.querySelectorAll("button")).filter((btn) => {
+      for (let el: Element | null = btn; el; el = el.parentElement) {
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.contentVisibility === "hidden") {
+          return false;
+        }
+      }
+      return true;
+    });
+    expect(visibleButtons).toEqual([trigger, after]);
+
+    // Browser find-in-page fires `beforematch`, which Base UI Collapsible uses to open the fold.
+    act(() => {
+      panel!.dispatchEvent(new Event("beforematch", { bubbles: true }));
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(panel!.hasAttribute("hidden")).toBe(false);
   });
 });
 
 describe("ToolTrail & Changes", () => {
-  it("auto-expands error rows in ToolTrail with 220px log cap and renders file pills", () => {
+  it("auto-expands error rows in ToolTrail with 220px log cap, copy, command toggle, wrap and unique file pill keys", () => {
+    const longCmd = `go test -race -count=10 ${Array.from({ length: 12 }, (_, i) => `./internal/pkg${i}`).join(" ")}`;
     const props = turnBlocksToToolTrail(
       [
         {
           id: "b1",
           kind: "tools",
           calls: [
-            { id: "c1", kind: "read", summary: "/home/me/acme-api/internal/auth/token.go", startedAt: 0, endedAt: 150 },
+            { id: "c1", kind: "read", summary: "/home/me/acme-api/internal/auth/token.go", startedAt: 0, endedAt: 1500 },
             {
               id: "c2",
               kind: "run",
-              summary: "go test -race ./internal/auth",
+              summary: longCmd,
               failed: true,
               output: "WARNING: DATA RACE",
-              startedAt: 200,
-              endedAt: 700,
+              startedAt: 2000,
+              endedAt: 4000,
             },
-            { id: "c3", kind: "edit", summary: "/home/me/acme-api/internal/auth/token.go", added: 34, removed: 9 },
+            { id: "c3", kind: "edit", summary: "/home/me/acme-api/a/index.ts", added: 10, removed: 2 },
+            { id: "c4", kind: "edit", summary: "/home/me/acme-api/b/index.ts", added: 5, removed: 1 },
           ],
         },
       ],
@@ -188,42 +241,137 @@ describe("ToolTrail & Changes", () => {
     expect(screen.getByText(/1 个出错/u)).toBeTruthy();
     expect(screen.getByText("WARNING: DATA RACE")).toBeTruthy();
     expect(container.innerHTML).toContain("max-h-55");
-    expect(screen.getByText("token.go")).toBeTruthy();
+    expect(container.innerHTML).toContain("surface-error-log");
+    expect(container.innerHTML).toContain("whitespace-pre-wrap");
+    expect(screen.getByRole("button", { name: "展开命令" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `复制${longCmd} 的输出` })).toBeTruthy();
+    expect(screen.getAllByText("index.ts")).toHaveLength(2);
     expect(screen.getByText("还有 2 个")).toBeTruthy();
   });
 
-  it("parses unified diff and toggles inline mini diff rows in Changes", () => {
-    const parsed = parseUnifiedDiff(
-      "@@ -78,2 +78,3 @@ func Refresh\n func Refresh() {\n-  old()\n+  lock()\n+  new()",
-    );
-    expect(parsed.hunk).toContain("@@ -78,2 +78,3 @@");
-    expect(parsed.lines.map((l) => l.type)).toEqual(["ctx", "del", "add", "add"]);
+  it("batches 60 reads in turnBlocksToToolTrail, uses Chinese stepTime, and auto-opens live running rows (rev1 #6)", () => {
+    const reads = Array.from({ length: 60 }, (_, i) => ({
+      id: `r-${i}`,
+      kind: "read" as const,
+      summary: `/home/me/acme-api/src/file-${i}.ts`,
+      startedAt: 0,
+      endedAt: 2000,
+    }));
+    const row = toolCallToTrailRow(reads[0]!, "/home/me/acme-api");
+    expect(row.duration).toBe("2 秒");
 
+    const props = turnBlocksToToolTrail([{ id: "t-many", kind: "tools", calls: reads }], 5000, "/home/me/acme-api");
+    expect(props.entries).toHaveLength(1);
+    expect(props.entries?.[0]?.entryKind).toBe("batch");
+    renderUi(<ToolTrail {...props} defaultOpen />);
+    expect(screen.getByText("查看了 60 个文件")).toBeTruthy();
+
+    renderUi(
+      <ToolTrail
+        summary="处理中"
+        defaultOpen
+        rows={[
+          {
+            id: "live-run",
+            kind: "run",
+            chip: "npm test",
+            status: "running",
+            startedAt: 1000,
+            now: 6000,
+            detail: "running suite...",
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText(/在跑/u)).toBeTruthy();
+    expect(screen.getByText("running suite...")).toBeTruthy();
+  });
+
+  it("uses ToolTrail look in ProcessFold even for mixed thinking+tools turns (rev1 #6)", () => {
+    const transport = new FakeTransport(SCENARIOS.default);
+    const { container } = renderUi(
+      <TransportProvider transport={transport}>
+        <ProcessFold
+          blocks={[
+            { id: "th", kind: "thinking", text: "分析问题", seconds: 4 },
+            {
+              id: "tl",
+              kind: "tools",
+              calls: [
+                { id: "r1", kind: "read", summary: "a.ts" },
+                { id: "r2", kind: "read", summary: "b.ts" },
+              ],
+            },
+          ]}
+          autoOpen
+        />
+      </TransportProvider>,
+    );
+    expect(container.querySelector("[data-tool-trail]")).toBeTruthy();
+    expect(screen.getByText("思考了 4 秒")).toBeTruthy();
+    expect(screen.getByText("查看了 2 个文件")).toBeTruthy();
+  });
+
+  it("parses unified diffs without fake line numbers, renders bare @@ gaps and joined edits, lazy-mounts and caps at 320px (rev1 #3)", () => {
+    // 1. Bare @@ gap with no line numbers: never invents 1, 2, 3.
+    const bare = parseUnifiedDiff("-old1\n+new1\n@@\n-old2\n+new2");
+    expect(bare.hasLineNumbers).toBe(false);
+    expect(bare.lines.map((l) => [l.type, l.ln, l.code])).toEqual([
+      ["del", "", "old1"],
+      ["add", "", "new1"],
+      ["gap", "", "…"],
+      ["del", "", "old2"],
+      ["add", "", "new2"],
+    ]);
+
+    // 2. Two edits joined by turnFileEdits with numbered hunk followed by bare @@ gap.
+    const joined = turnFileEdits([
+      {
+        id: "t1",
+        kind: "tools",
+        calls: [
+          { id: "e1", kind: "edit", summary: "a.go", added: 1, removed: 1, diff: "@@ -10,1 +10,1 @@\n-first\n+firstNew" },
+          { id: "e2", kind: "edit", summary: "a.go", added: 1, removed: 1, diff: "@@\n-second\n+secondNew" },
+        ],
+      },
+    ]);
+    const joinedParsed = parseUnifiedDiff(joined.files[0]!.diff!);
+    expect(joinedParsed.lines.map((l) => [l.type, l.ln, l.code])).toEqual([
+      ["del", "10", "first"],
+      ["add", "10", "firstNew"],
+      ["gap", "", "…"],
+      ["del", "", "second"],
+      ["add", "", "secondNew"],
+    ]);
+
+    // 3. Lazy mount + 320px cap + expand footer + copy button.
+    const longDiff = ["@@", ...Array.from({ length: 20 }, (_, i) => `+line-${i + 1}`)].join("\n");
     const changesProps = turnChangesToProps(
       {
-        added: 10,
-        removed: 2,
+        added: 20,
+        removed: 0,
         files: [
-          {
-            id: "f1",
-            path: "/home/me/acme-api/a.go",
-            added: 5,
-            removed: 1,
-            diff: "@@ -1,1 +1,2 @@\n-old\n+new",
-          },
-          { id: "f2", path: "/home/me/acme-api/b.go", added: 5, removed: 1 },
+          { id: "f1", path: "/home/me/acme-api/a.go", added: 20, removed: 0, diff: longDiff },
+          { id: "f2", path: "/home/me/acme-api/b.go", added: 2, removed: 1 },
         ],
       },
       "/home/me/acme-api",
       { maxVisible: 1 },
     );
-    renderUi(<Changes {...changesProps} />);
+    const { container } = renderUi(<Changes {...changesProps} />);
     expect(screen.getByText("改了 2 个文件")).toBeTruthy();
+    // Folded row does not mount table until first opened.
+    expect(container.querySelector("table")).toBeNull();
+
     const rowBtn = screen.getByRole("button", { name: /a\.go/u });
     expect(rowBtn.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(rowBtn);
     expect(rowBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("new")).toBeTruthy();
+    expect(container.querySelector("table")).toBeTruthy();
+    expect(container.querySelector("[data-diff-gap]")).toBeTruthy();
+    expect(container.innerHTML).toContain("max-h-80");
+    expect(screen.getByRole("button", { name: "展开全部" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "复制a.go 的改动" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "还有 1 个" }));
     expect(screen.getByText("b.go")).toBeTruthy();
@@ -231,9 +379,9 @@ describe("ToolTrail & Changes", () => {
 });
 
 describe("TaskRing & TaskList", () => {
-  it("maps todos and renders TaskRing and TaskList without strike-through", () => {
+  it("maps todos and renders TaskRing and TaskList with wrapping labels and no strike-through (rev1 #5)", () => {
     const todos = [
-      { text: "复现竞态", status: "done" as const },
+      { text: "复现竞态并验证所有长步骤标题能够完整换行不被截断", status: "done" as const },
       { text: "跑回归测试", status: "in_progress" as const },
       { text: "沉淀账本", status: "pending" as const },
     ];
@@ -260,6 +408,9 @@ describe("TaskRing & TaskList", () => {
     expect(screen.getByText("3/5")).toBeTruthy();
     expect(screen.getByText("1/4")).toBeTruthy();
     expect(container.innerHTML).not.toContain("line-through");
+    const longStep = screen.getByText("复现竞态并验证所有长步骤标题能够完整换行不被截断");
+    expect(longStep.className).toContain("break-words");
+    expect(longStep.className).not.toContain("truncate");
     const errBtn = screen.getByRole("button", { name: /基准压测/u });
     fireEvent.click(errBtn);
     expect(screen.getByText("p99 超出阈值")).toBeTruthy();
@@ -489,8 +640,15 @@ describe("ApprovalCard", () => {
       vi.advanceTimersByTime(APPROVAL_HOLD_MS);
     });
     expect(within(container).getByText("已让 Leader 重试：go test -race ./internal/auth")).toBeTruthy();
+    const liveReceipt = container.querySelector("[data-approval-receipt]");
+    expect(liveReceipt?.className).toContain("motion-appear");
+    expect(liveReceipt?.className).not.toContain("border-hairline");
 
     const settled = renderUi(<ApprovalReceipt text="已处理" />);
+    const staticReceipt = settled.container.querySelector("[data-approval-receipt]");
     expect(settled.getByText("已处理")).toBeTruthy();
+    expect(staticReceipt?.className).not.toContain("border-hairline");
+    expect(staticReceipt?.className).not.toContain("motion-appear");
+    expect(staticReceipt?.innerHTML).not.toContain("motion-pop");
   });
 });

@@ -2,10 +2,11 @@
  * Agent approval, destructive permission, question and error cards (design-system 6).
  *
  * Question option rows and ring-dot pager adapted from beautifului
- * (https://www.beautifului.dev, components/approval-card.tsx; MIT License,
- * Copyright (c) 2026 Turbo). 900 ms resolution confirmation hold before
- * collapsing to a 1-line receipt adapted from affectui
- * (https://www.affectui.com, components/decision-inbox-clean.tsx; MIT License,
+ * (https://github.com/TurboKach/ai-native-react-components,
+ * components/approval-card.tsx; MIT License, Copyright (c) 2026 Turbo).
+ * 900 ms resolution confirmation hold before collapsing to a 1-line receipt
+ * adapted from affectui (https://github.com/flohoeller/affectui,
+ * components/decision-inbox-clean.tsx; MIT License,
  * Copyright (c) 2026 Florian Höller (adfects)).
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -157,39 +158,40 @@ export function permissionInteractionToApprovalProps(
   };
 }
 
-/** Single-line settled receipt after an approval, question, or error action resolves (design-system 6). */
-export function ApprovalReceipt({ text, size = "sm" }: { text: string; size?: "xs" | "sm" }) {
+/**
+ * Single-line settled receipt after an approval, question, or error action resolves
+ * (ui-guidelines 5.11, design-system 6): check + text line, no bordered box, and
+ * no pop animation on remount (`fresh` animates only when resolved in this view).
+ */
+export function ApprovalReceipt({
+  text,
+  size = "sm",
+  fresh = false,
+}: {
+  text: string;
+  size?: "xs" | "sm";
+  /** True only when transitioning live from an open card in this mount. */
+  fresh?: boolean;
+}) {
   return (
-    <div
+    <p
       data-approval-receipt=""
       className={cn(
-        "flex min-w-0 items-center gap-2 rounded-md border-hairline border-border bg-surface-sunken px-3 py-2 text-secondary motion-appear",
+        "flex min-w-0 items-center gap-1.5 text-secondary",
         size === "xs" ? "text-xs" : "text-sm",
+        fresh && "motion-appear",
       )}
     >
-      <StatusMark state="done" pop />
+      <StatusMark state="done" pop={fresh} />
       <span className="min-w-0 flex-1 truncate">{text}</span>
-    </div>
+    </p>
   );
 }
 
 /** Shared monospace command display block for permission, destructive, and error cards. */
-export function ApprovalCommand({
-  command,
-  tone = "default",
-}: {
-  command: string;
-  tone?: "default" | "danger";
-}) {
+export function ApprovalCommand({ command }: { command: string }) {
   return (
-    <pre
-      className={cn(
-        "m-0 overflow-x-auto rounded-md border-hairline px-3 py-2 font-mono text-xs leading-5 break-all whitespace-pre-wrap select-text",
-        tone === "danger"
-          ? "border-danger bg-danger-tint text-text"
-          : "border-border bg-surface-sunken text-text",
-      )}
-    >
+    <pre className="m-0 overflow-x-auto rounded-md border-hairline border-border bg-surface-sunken px-3 py-2 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-text select-text">
       <span aria-hidden className="text-tertiary select-none">
         ${" "}
       </span>
@@ -198,10 +200,13 @@ export function ApprovalCommand({
   );
 }
 
-/** Shared destructive warning callout box. */
+/**
+ * Shared destructive warning callout (design-system 4.2, 6):
+ * calm neutral sunken surface; danger red only on the triangle icon and warning text.
+ */
 export function ApprovalDestructiveWarning({ reason }: { reason?: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-md bg-danger-tint px-3 py-2 text-xs leading-4.5 text-danger">
+    <div className="flex items-start gap-2 rounded-md border-hairline border-border bg-surface-sunken px-3 py-2 text-xs leading-4.5 text-danger">
       <AlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-danger" />
       <span>{destructiveLine(reason)}</span>
     </div>
@@ -289,7 +294,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
   }
 
   if (phase.kind === "settled") {
-    return <ApprovalReceipt text={phase.receipt} />;
+    return <ApprovalReceipt text={phase.receipt} fresh />;
   }
 
   const locked = phase.kind !== "open";
@@ -328,9 +333,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
           </div>
           {props.headerTrailing}
         </div>
-        {props.command ? <ApprovalCommand command={props.command} tone="danger" /> : null}
+        {props.command ? <ApprovalCommand command={props.command} /> : null}
         {props.outputPreview ? (
-          <pre className="m-0 max-h-28 overflow-y-auto rounded-md border-hairline border-border bg-surface-sunken px-3 py-2 font-mono text-xs leading-4.5 whitespace-pre-wrap text-secondary select-text">
+          <pre className="m-0 max-h-28 overflow-y-auto rounded-md px-3 py-2 font-mono text-xs leading-4.5 break-words whitespace-pre-wrap text-secondary select-text surface-error-log">
             {props.outputPreview}
           </pre>
         ) : null}

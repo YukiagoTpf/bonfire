@@ -57,7 +57,7 @@ export function useSessionCwd(): string | undefined {
 export function DiffCounts({ added, removed }: { added: number; removed: number }) {
   if (!added && !removed) return null;
   return (
-    <span className="shrink-0 font-mono text-xs tabular-nums">
+    <span className="shrink-0 text-xs tabular-nums">
       <span className={added > 0 ? "text-diff-added" : "text-tertiary"}>+{added}</span>{" "}
       <span className={removed > 0 ? "text-diff-removed" : "text-tertiary"}>−{removed}</span>
     </span>

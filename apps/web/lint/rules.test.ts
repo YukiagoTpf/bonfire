@@ -70,6 +70,61 @@ const SAMPLES: Record<string, Sample> = {
     path: "src/ui/OffScale.tsx",
     source: `export const pad = "px-[13px] py-10";\n`,
   },
+  "type-scale (variant and arbitrary size)": {
+    code: "bonfire(type-scale)",
+    path: "src/ui/Tiny.tsx",
+    source: `export const X = () => <span className="hover:text-[10px]">x</span>;\n`,
+  },
+  "type-scale (dynamic inline size)": {
+    code: "bonfire(type-scale)",
+    path: "src/ui/InlineSize.tsx",
+    source: `export const X = ({ size }: { size: number }) => <span style={{ fontSize: size }}>x</span>;\n`,
+  },
+  "type-scale (out of range named size)": {
+    code: "bonfire(type-scale)",
+    path: "src/ui/Huge.tsx",
+    source: `export const X = () => <span className="text-4xl">x</span>;\n`,
+  },
+  "type-scale (inline size in a local style object)": {
+    code: "bonfire(type-scale)",
+    path: "src/ui/LocalSize.tsx",
+    source: `const labelStyle = { fontSize: 10 };\nexport const X = () => <span style={labelStyle}>x</span>;\n`,
+  },
+  "font-weight (semibold outside allowlist)": {
+    code: "bonfire(font-weight)",
+    path: "src/ui/HeavyLabel.tsx",
+    source: `export const X = () => <span className="font-semibold">x</span>;\n`,
+  },
+  "font-weight (bold)": {
+    code: "bonfire(font-weight)",
+    path: "src/ui/HeavyHeading.tsx",
+    source: `export const X = () => <h2 className="text-lg font-bold">x</h2>;\n`,
+  },
+  "mono-numeral (same string)": {
+    code: "bonfire(mono-numeral)",
+    path: "src/ui/MonoText.tsx",
+    source: `export const X = () => <span className="font-mono tabular-nums">1</span>;\n`,
+  },
+  "mono-numeral (joined on one element)": {
+    code: "bonfire(mono-numeral)",
+    path: "src/ui/JoinedNumbers.tsx",
+    source: `import { cn } from "./cn";\nexport const X = () => <span className={cn("font-mono", "tabular-nums")}>1</span>;\n`,
+  },
+  "mono-numeral (interpolated const)": {
+    code: "bonfire(mono-numeral)",
+    path: "src/ui/NumberTemplate.tsx",
+    source: 'const digits = "tabular-nums";\nexport const style = `font-mono ${digits}`;\n',
+  },
+  "no-opacity-text (whole element)": {
+    code: "bonfire(no-opacity-text)",
+    path: "src/ui/FadedText.tsx",
+    source: `export const X = () => <span className="hover:opacity-50">x</span>;\n`,
+  },
+  "no-opacity-text (colour alpha)": {
+    code: "bonfire(no-opacity-text)",
+    path: "src/ui/TextAlpha.tsx",
+    source: `export const X = () => <span className="text-secondary/60">x</span>;\n`,
+  },
   "shadcn no-raw-colors": {
     code: "shadcn(no-raw-colors)",
     path: "src/screens/RawColor.tsx",
@@ -112,10 +167,44 @@ const SAMPLES: Record<string, Sample> = {
   },
 };
 
-const CLEAN: Sample = {
+const CLEAN_PAGE: Sample = {
   code: "",
   path: "src/screens/Clean.tsx",
   source: `import { Button } from "@/ui/Button";\nexport const where = "my-mac";\nexport const X = ({ go }: { go: () => void }) => (\n  <div className="-mx-2 mt-0.5 flex gap-2 bg-surface p-4 text-secondary pointer-coarse:px-3">\n    <Button variant="primary" onClick={go}>发送消息</Button>\n  </div>\n);\n`,
+};
+
+const CLEAN: Record<string, Sample> = {
+  "a clean page": CLEAN_PAGE,
+  "type-scale keeps the ladder, line height, and colour": {
+    code: "",
+    path: "src/ui/TypeLadder.tsx",
+    source: `export const X = () => <span className="text-2xs sm:text-md/6 text-secondary">1</span>;\n`,
+  },
+  "font-weight keeps normal and medium": {
+    code: "",
+    path: "src/ui/TwoWeights.tsx",
+    source: `export const X = () => <div className="font-normal"><span className="font-medium">x</span></div>;\n`,
+  },
+  "font-weight permits semibold markdown headings and table headers": {
+    code: "",
+    path: "src/ui/Markdown.tsx",
+    source: `export const X = () => <><h3 className="text-md font-semibold">x</h3><table><tbody><tr><th className="text-sm font-semibold">x</th></tr></tbody></table></>;\n`,
+  },
+  "mono-numeral keeps mutually exclusive choices": {
+    code: "",
+    path: "src/ui/SeparateNumbers.tsx",
+    source: `import { cn } from "./cn";\nexport const X = ({ code }: { code: boolean }) => <span className={cn("text-xs", code ? "font-mono" : "tabular-nums")}>1</span>;\n`,
+  },
+  "no-opacity-text keeps disabled and animation states": {
+    code: "",
+    path: "src/ui/StateOpacity.tsx",
+    source: `export const X = () => <button type="button" className="text-secondary disabled:opacity-45 transition-opacity starting:opacity-0">x</button>;\n`,
+  },
+  "a documented S1 suppression passes": {
+    code: "",
+    path: "src/ui/LegacyGroup.tsx",
+    source: `// lint-allow:no-opacity-text design-system slice S1\n// oxlint-disable-next-line bonfire/no-opacity-text\nexport const offline = "opacity-60";\n`,
+  },
 };
 
 interface Diagnostic {
@@ -133,7 +222,7 @@ beforeAll(() => {
   config.jsPlugins = config.jsPlugins.map((p) => (p.startsWith("./") ? join(webRoot, p) : p));
   delete config.$schema;
   writeFileSync(join(probe, ".oxlintrc.json"), JSON.stringify(config));
-  const files = [...Object.values(SAMPLES), CLEAN].map((sample) => {
+  const files = [...Object.values(SAMPLES), ...Object.values(CLEAN)].map((sample) => {
     const file = join(probe, sample.path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, sample.source);
@@ -165,7 +254,9 @@ describe("each lint rule reports its broken sample", () => {
       expect(codesFor(sample)).toContain(sample.code);
     });
   }
-  it("a clean page passes", () => {
-    expect(codesFor(CLEAN)).toEqual([]);
-  });
+  for (const [name, sample] of Object.entries(CLEAN)) {
+    it(name, () => {
+      expect(codesFor(sample)).toEqual([]);
+    });
+  }
 });

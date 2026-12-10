@@ -495,7 +495,7 @@ function FieldsShowcaseBody() {
                 {AUDIT_LOGS.map((entry) => (
                   <div key={entry.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 font-mono text-xs text-tertiary tabular-nums">{entry.time}</span>
+                      <span className="shrink-0 text-xs text-tertiary tabular-nums">{entry.time}</span>
                       <span className="truncate text-text">{entry.action}</span>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

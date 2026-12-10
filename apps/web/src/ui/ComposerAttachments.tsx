@@ -70,6 +70,7 @@ export function AttachmentStrip({
                 className={cn(
                   "press block size-14 cursor-pointer overflow-hidden rounded-lg border outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
                   border,
+                  // oxlint-disable-next-line bonfire/no-opacity-text -- The uploading preview contains only an image.
                   uploading && "opacity-60",
                 )}
               >

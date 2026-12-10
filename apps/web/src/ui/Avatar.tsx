@@ -148,7 +148,7 @@ const AGENT_TEXT: Record<string, string> = { codex: ">_", pi: "π", grok: "x", a
 
 export function AgentMark({ agent }: { agent: AgentKind }) {
   if (agent === "claude") return <ClaudeMark />;
-  return <span className="font-mono text-[9px] leading-none">{AGENT_TEXT[agent] ?? agent.slice(0, 2)}</span>;
+  return <span className="font-mono text-2xs leading-none">{AGENT_TEXT[agent] ?? agent.slice(0, 2)}</span>;
 }
 
 /**

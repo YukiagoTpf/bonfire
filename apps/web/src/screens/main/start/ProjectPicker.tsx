@@ -195,7 +195,16 @@ export function ProjectPicker({
 
           {groups.length > 0 ? (
             groups.map((group) => (
-              <section key={group.key} aria-label={group.label} className={cn("flex flex-col gap-0.5", !group.online && "opacity-60")}>
+              <section
+                key={group.key}
+                aria-label={group.label}
+                className={cn(
+                  "flex flex-col gap-0.5",
+                  // lint-allow:no-opacity-text design-system slice S1
+                  // oxlint-disable-next-line bonfire/no-opacity-text
+                  !group.online && "opacity-60",
+                )}
+              >
                 <h3 className="flex items-center gap-1.5 px-2 text-xs font-medium text-secondary">
                   <ComputerIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                   <span className="min-w-0 truncate">{group.label}</span>

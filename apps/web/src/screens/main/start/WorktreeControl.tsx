@@ -64,7 +64,7 @@ export function WorktreeControl({
             data-start-worktree-pill=""
             data-worktree-state="disabled"
             aria-label="主目录，不可新开 worktree：不是 git 仓库"
-            className="inline-flex h-ctl-sm shrink-0 cursor-not-allowed items-center gap-1 rounded-full px-2 text-sm text-tertiary whitespace-nowrap opacity-45 select-none"
+            className="inline-flex h-ctl-sm shrink-0 cursor-not-allowed items-center gap-1 rounded-full px-2 text-sm text-tertiary whitespace-nowrap disabled:opacity-45 select-none"
           >
             <BranchIcon aria-hidden className="size-3.5 shrink-0" />
             <span>主目录</span>

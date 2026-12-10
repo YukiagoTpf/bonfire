@@ -408,7 +408,7 @@ function ProjectDiffTab({
       {edits.length > 0 ? (
         <ul aria-label="改动的文件" className="flex flex-col gap-1.5">
           {edits.map((e) => (
-            <li key={e.path} className="flex min-w-0 items-center gap-2 font-mono text-xs">
+            <li key={e.path} className="flex min-w-0 items-center gap-2 text-xs">
               <TruncatedPath tone="text" className="min-w-0 flex-1">
                 {e.path}
               </TruncatedPath>

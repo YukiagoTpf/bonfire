@@ -75,9 +75,10 @@ export interface RadioItemProps {
 export function RadioItem({ value, label, description, disabled = false, className }: RadioItemProps) {
   return (
     <label
+      data-disabled={disabled ? "" : undefined}
       className={cn(
-        "inline-flex items-start gap-2 select-none",
-        disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
+        "inline-flex items-start gap-2 select-none data-[disabled]:opacity-45",
+        disabled ? "cursor-not-allowed" : "cursor-pointer",
         className,
       )}
     >

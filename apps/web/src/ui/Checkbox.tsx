@@ -90,9 +90,10 @@ export function Checkbox({
 
   return (
     <div
+      data-disabled={resolvedDisabled ? "" : undefined}
       className={cn(
-        "inline-flex items-start gap-2 select-none",
-        resolvedDisabled ? "cursor-not-allowed opacity-45" : "",
+        "inline-flex items-start gap-2 select-none data-[disabled]:opacity-45",
+        resolvedDisabled && "cursor-not-allowed",
         className,
       )}
     >

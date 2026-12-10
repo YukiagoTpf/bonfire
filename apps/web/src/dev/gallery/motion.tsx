@@ -321,7 +321,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
                 {DURATION_TOKENS.map((item) => (
                   <tr key={item.token} className="border-b border-border last:border-b-0">
                     <td className="py-1.5 pr-2 font-mono text-text">{item.token}</td>
-                    <td className="py-1.5 pr-2 font-mono text-secondary tabular-nums whitespace-nowrap">
+                    <td className="py-1.5 pr-2 text-secondary tabular-nums whitespace-nowrap">
                       {reduced ? "1 ms" : `${item.ms * factor} ms`}
                     </td>
                     <td className="py-1.5 text-secondary">{item.use}</td>

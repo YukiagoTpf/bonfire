@@ -89,7 +89,7 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
                     {many ? <span className="text-secondary">{e.projectId} · </span> : null}
                     {e.text}
                   </span>
-                  <span className="shrink-0 font-mono text-xs text-secondary tabular-nums">{rowTime(e.at, hub.now)}</span>
+                  <span className="shrink-0 text-xs text-secondary tabular-nums">{rowTime(e.at, hub.now)}</span>
                 </li>
               );
             })}

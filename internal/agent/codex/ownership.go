@@ -82,7 +82,7 @@ func (a *Adapter) PaneIdentityConfigured() bool {
 	_, err = toml.DecodeFile(path, &config)
 	items := config.TUI.StatusLine
 	cache.path, cache.modTime, cache.size = path, info.ModTime(), info.Size()
-	cache.enabled = err == nil && len(items) == 1 && (items[0] == "thread-id" || items[0] == "session-id")
+	cache.enabled = err == nil && len(items) == 1 && items[0] == "thread-id"
 	return cache.enabled
 }
 

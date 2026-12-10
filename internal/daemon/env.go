@@ -90,7 +90,7 @@ type Env struct {
 	team teamPlaces
 	// Set during terminal relay construction, before Env.Run.
 	onReconcile      func()
-	terminalBindings atomic.Pointer[map[string]terminalBinding]
+	terminalBindings atomic.Pointer[terminalBindingSnapshot]
 }
 
 // teamPlaces is what the environment asks of the daemon's team record: a
@@ -322,9 +322,6 @@ func (e *Env) reconcile(ctx context.Context) {
 	snap, err := e.host.Snapshot(ctx)
 	if err != nil {
 		e.setHostUp(ctx, false)
-		if e.onReconcile != nil {
-			e.onReconcile()
-		}
 		e.log.Debug("snapshot failed", "err", err)
 		return
 	}
@@ -594,7 +591,7 @@ func (e *Env) reconcile(ctx context.Context) {
 			delete(e.byPane, pane)
 		}
 	}
-	e.publishTerminalBindingsLocked(observed)
+	e.publishTerminalBindingsLocked(observed, footerMode)
 	up := e.uplink
 	e.mu.Unlock()
 	if e.onReconcile != nil {
@@ -763,9 +760,6 @@ func (e *Env) setHostStatus(ctx context.Context, status pb.EnvStatus, fromStarte
 	changed := e.hostStatusLocked() != status
 	e.hostUp = status == pb.EnvStatus_ENV_STATUS_ONLINE
 	e.hostStarting = status == pb.EnvStatus_ENV_STATUS_HOST_STARTING
-	if !e.hostUp {
-		e.terminalBindings.Store(nil)
-	}
 	link := e.uplink
 	e.mu.Unlock()
 	if changed && link != nil {

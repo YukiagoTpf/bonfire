@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -9,6 +12,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -312,17 +316,22 @@ func (p *slowInputProc) Input(data []byte) error {
 
 func TestCodexTerminalQueuesInputAndEndsOnPaneChange(t *testing.T) {
 	const pane = "w1:p1"
-	ref := &pb.SessionRef{SessionId: "codex:example"}
+	ref := &pb.SessionRef{SessionId: "codex:00000000-0000-7000-8000-000000000001"}
 	host := newFakeHost()
 	host.snap.Panes = []herdr.Pane{{PaneID: pane, Agent: "codex", Cwd: "/home/me/project"}}
-	host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 100, Argv0: "codex", Argv: []string{"codex", "resume", "example"}}}}
-	ad := []agent.Adapter{&codex.Adapter{Home: t.TempDir()}}
+	host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 100, Argv0: "codex"}}}
+	host.setScreen(pane, codexScreen(t, "thread_id_composer_border"))
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nstatus_line = [\"thread-id\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ad := []agent.Adapter{&codex.Adapter{Home: home}}
 	env := NewEnv("native", host, ad, nil)
 	action := NewActions(env, &Config{}, ad, "", "", nil)
 	checks := 0
 	terms := NewTerminals(env, nil, "", "", func(ctx context.Context, sid string) (string, error) {
 		checks++
-		pane, _, err := action.pane(ctx, sid)
+		pane, _, _, err := action.resolvePane(ctx, sid, "", true)
 		return pane, err
 	}, nil)
 	env.onReconcile = terms.wake
@@ -372,6 +381,17 @@ func TestCodexTerminalQueuesInputAndEndsOnPaneChange(t *testing.T) {
 	if checks != 1 {
 		t.Fatalf("ownership checked %d times, want once at take", checks)
 	}
+	host.setScreen(pane, "")
+	if _, err := terms.Open(t.Context(), &pb.TerminalOpen{Session: ref, Control: &pb.TerminalSize{Cols: 80, Rows: 24}}); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("second take without footer: %v", err)
+	}
+	deliver("still driving")
+	want := []string{"a", "b", "still driving"}
+	waitFor(t, "original controller still forwards input", func() bool {
+		in, _, _ := p.state()
+		return slices.Equal(in, want)
+	})
+	host.setScreen(pane, codexScreen(t, "thread_id_composer_border"))
 	host.procs[pane].Foreground[0].PID++
 	env.reconcile(t.Context())
 	waitFor(t, "terminal ownership refusal", func() bool {
@@ -383,7 +403,7 @@ func TestCodexTerminalQueuesInputAndEndsOnPaneChange(t *testing.T) {
 		return false
 	})
 	deliver("c")
-	if in, _, _ := p.state(); !slices.Equal(in, []string{"a", "b"}) {
+	if in, _, _ := p.state(); !slices.Equal(in, want) {
 		t.Fatalf("stale stream received %q", in)
 	}
 }
@@ -428,8 +448,9 @@ func TestTerminalPasteSurvivesLockedReconcile(t *testing.T) {
 	}
 	t.Cleanup(func() { r.t.Close(s1.SessionId) })
 	s := &stack{env: r.t.env, terms: r.t}
-	const chunk = "a123456789"
-	paste := strings.Repeat(chunk, 400)
+	paste := strings.Repeat("a123456789", 400)
+	const largeChunk = 128
+	largePaste := strings.Repeat("0123456789abcdef", (1<<20)/16)
 	done := make(chan struct{})
 	// Simulate reconcile holding its state lock across a slow read.
 	r.t.env.mu.Lock()
@@ -440,6 +461,14 @@ func TestTerminalPasteSurvivesLockedReconcile(t *testing.T) {
 				Session: s1, Data: []byte(paste[offset : offset+1]),
 			}}})
 		}
+		for offset := 0; offset < len(largePaste); offset += largeChunk {
+			s.HandleEvent(t.Context(), &pb.Envelope{Body: &pb.Envelope_TerminalInput{TerminalInput: &pb.TerminalInput{
+				Session: s1, Data: []byte(largePaste[offset : offset+largeChunk]),
+			}}})
+		}
+		s.HandleEvent(t.Context(), &pb.Envelope{Body: &pb.Envelope_TerminalInput{TerminalInput: &pb.TerminalInput{
+			Session: s1, Data: []byte(largePaste[:1_000_000]),
+		}}})
 		close(done)
 	}()
 	select {
@@ -455,11 +484,11 @@ func TestTerminalPasteSurvivesLockedReconcile(t *testing.T) {
 	unblock()
 	waitFor(t, "entire paste written in order", func() bool {
 		got, _, _ := p.state()
-		return strings.Join(got, "") == paste
+		return strings.Join(got, "") == paste+largePaste+largePaste[:1_000_000]
 	})
 }
 
-func TestTerminalFailedTakeoverLeavesCurrentController(t *testing.T) {
+func TestTerminalDefaultRetakeSkipsCheck(t *testing.T) {
 	r := newTermRig(t)
 	r.t.check = func(context.Context, string) (string, error) { return "w1:p1", nil }
 	result := make(chan error, 1)
@@ -474,8 +503,8 @@ func TestTerminalFailedTakeoverLeavesCurrentController(t *testing.T) {
 	}
 	t.Cleanup(func() { r.t.Close(s1.SessionId) })
 	r.t.check = func(context.Context, string) (string, error) { return "", context.DeadlineExceeded }
-	if _, err := r.t.Open(t.Context(), control(90, 30)); err != context.DeadlineExceeded {
-		t.Fatalf("takeover = %v", err)
+	if st, err := r.t.Open(t.Context(), control(90, 30)); err != nil || st.GetCols() != 90 || st.GetRows() != 30 {
+		t.Fatalf("takeover = %v, %v", st, err)
 	}
 	r.t.checkControllers()
 	r.t.Input(&pb.TerminalInput{Session: s1, Data: []byte("still driving")})
@@ -483,6 +512,111 @@ func TestTerminalFailedTakeoverLeavesCurrentController(t *testing.T) {
 		got, _, _ := p.state()
 		return slices.Equal(got, []string{"still driving"})
 	})
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Equal(p.resizes, [][2]int{{90, 30}}) {
+		t.Fatalf("controller resizes = %v", p.resizes)
+	}
+}
+
+type failingTerminalHost struct {
+	*fakeHost
+	snapshotErr error
+	processErr  error
+}
+
+func (h *failingTerminalHost) Snapshot(ctx context.Context) (*herdr.Snapshot, error) {
+	if h.snapshotErr != nil {
+		return nil, h.snapshotErr
+	}
+	return h.fakeHost.Snapshot(ctx)
+}
+
+func (h *failingTerminalHost) ProcessInfo(ctx context.Context, pane string) (*herdr.ProcessInfo, error) {
+	if h.processErr != nil {
+		return nil, h.processErr
+	}
+	return h.fakeHost.ProcessInfo(ctx, pane)
+}
+
+func TestTerminalDefaultSurvivesSessionAndSnapshotChanges(t *testing.T) {
+	const pane, cwd = "w1:p1", "/home/me/project"
+	const oldID = "00000000-0000-7000-8000-000000000001"
+	const newID = "00000000-0000-7000-8000-000000000002"
+	for _, kind := range []string{"claude", "codex"} {
+		t.Run(kind, func(t *testing.T) {
+			var adapter agent.Adapter = &claude.Adapter{ConfigDir: t.TempDir()}
+			if kind == "codex" {
+				adapter = &codex.Adapter{Home: defaultCodexRollouts(t, cwd, oldID, newID)}
+			}
+			hint := func(id string) *herdr.AgentSession {
+				return &herdr.AgentSession{Agent: kind, Kind: "id", Value: id, Source: "herdr:" + kind}
+			}
+			host := &failingTerminalHost{fakeHost: newFakeHost()}
+			host.snap.Panes = []herdr.Pane{{PaneID: pane, TerminalID: "t1", Agent: kind, Cwd: cwd, AgentSession: hint(oldID)}}
+			host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 100, Argv0: kind}}}
+			adapters := []agent.Adapter{adapter}
+			env := NewEnv("native", host, adapters, nil)
+			actions := NewActions(env, &Config{}, adapters, "", "", nil)
+			terms := NewTerminals(env, nil, "", "", func(ctx context.Context, sid string) (string, error) {
+				pane, _, _, err := actions.resolvePane(ctx, sid, "", true)
+				return pane, err
+			}, nil)
+			up := &fakeUplink{}
+			terms.SetUplink(up)
+			p := &fakeProc{msgs: make(chan herdr.TerminalMessage, 8), done: make(chan struct{})}
+			terms.start = func(context.Context, herdr.TerminalOptions) (termProc, error) { return p, nil }
+			env.reconcile(t.Context())
+			ref := &pb.SessionRef{SessionId: kind + ":" + oldID}
+			p.frame(true, "terminal")
+			if st, err := terms.Open(t.Context(), &pb.TerminalOpen{Session: ref, Control: &pb.TerminalSize{Cols: 80, Rows: 24}}); err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_CONTROL {
+				t.Fatalf("initial control = %v, %v", st, err)
+			}
+			t.Cleanup(func() { terms.Close(ref.SessionId) })
+
+			var want []string
+			verifyInput := func(data string) {
+				t.Helper()
+				env.reconcile(t.Context())
+				terms.checkControllers()
+				terms.Input(&pb.TerminalInput{Session: ref, Data: []byte(data)})
+				want = append(want, data)
+				waitFor(t, data, func() bool {
+					got, _, _ := p.state()
+					return slices.Equal(got, want)
+				})
+			}
+			host.processErr = errors.New("process info unavailable")
+			verifyInput("input after a missed identification")
+			host.processErr = nil
+			verifyInput("input after identification recovers")
+			host.snapshotErr = errors.New("snapshot unavailable")
+			verifyInput("input after a failed snapshot")
+			host.snapshotErr = nil
+			verifyInput("input after snapshot recovers")
+			host.procs[pane].Foreground[0].PID++
+			verifyInput("input after a process change in the same terminal")
+			// Claude /clear and Codex /new change the reported session ID
+			// without replacing the terminal or its attached controller.
+			host.snap.Panes[0].AgentSession = hint(newID)
+			verifyInput("input after switching conversations")
+			if got := env.sessionInPane(pane); got != kind+":"+newID {
+				t.Fatalf("pane session = %q", got)
+			}
+			host.snap.Panes[0].AgentSession = hint(oldID)
+			host.snap.Panes[0].TerminalID = "t2"
+			env.reconcile(t.Context())
+			terms.checkControllers()
+			waitFor(t, "controller ends when the terminal is replaced", func() bool {
+				for _, ev := range up.snapshot() {
+					if st := ev.GetTerminalState(); st.GetMode() == pb.TerminalMode_TERMINAL_MODE_ENDED && st.GetReason() == "session_gone" {
+						return true
+					}
+				}
+				return false
+			})
+		})
+	}
 }
 
 func TestTerminalQueueGivesStalledWriterGrace(t *testing.T) {

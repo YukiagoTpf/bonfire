@@ -31,9 +31,9 @@ const (
 	termMaxRestarts = 3
 	termInputQueue  = 64
 	// Keep bounded burst space while a live writer drains the normal FIFO.
-	termInputBurst = 8192
-	termInputBytes = 256 << 10
-	termInputGrace = 250 * time.Millisecond
+	termInputBurst = 32 << 10
+	termInputBytes = 2 << 20
+	termInputGrace = 2 * time.Second
 )
 
 // termProc is a running herdr terminal stream (herdr.Terminal).
@@ -171,10 +171,10 @@ func (t *Terminals) Open(ctx context.Context, m *pb.TerminalOpen) (*pb.TerminalS
 	s := t.lockStream(sid)
 	defer s.mu.Unlock()
 	t.mu.Lock()
-	stopping := s.failure != ""
+	failure := s.failure
 	t.mu.Unlock()
-	if stopping {
-		return nil, paneUnverified()
+	if failure != "" {
+		return nil, terminalStreamError(failure)
 	}
 	if t.env.unverifiedCodexPane(sid) {
 		t.drop(s)
@@ -255,10 +255,10 @@ func (t *Terminals) startObserver(ctx context.Context, s *termStream, paneID str
 		return protocol.Errorf(protocol.CodeInternal, "terminal stream: %v", err)
 	}
 	t.mu.Lock()
-	if s.failure != "" {
+	if failure := s.failure; failure != "" {
 		t.mu.Unlock()
 		p.Close()
-		return paneUnverified()
+		return terminalStreamError(failure)
 	}
 	old := s.proc
 	s.proc, s.control, s.paneID, s.epoch, s.cols, s.rows = p, nil, paneID, newEpoch(), cols, rows
@@ -274,36 +274,37 @@ func (t *Terminals) startObserver(ctx context.Context, s *termStream, paneID str
 
 // takeControl starts a controller, or resizes the one we have.
 func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID string, c *pb.TerminalSize, force bool) (*pb.TerminalState, error) {
+	binding := t.env.terminalBinding(s.sessionID)
+	t.mu.Lock()
+	if !binding.footer && binding.paneID == paneID && s.failure == "" && s.commands != nil && s.binding.endReason(binding) == "" {
+		st, err := t.retakeLocked(s, c)
+		t.mu.Unlock()
+		return st, err
+	}
+	t.mu.Unlock()
+
 	if t.check != nil {
 		current, err := t.check(ctx, s.sessionID)
 		if err != nil {
 			return nil, err
 		}
 		if current != paneID {
-			return nil, paneUnverified()
+			return nil, terminalBindingError(binding.footer)
 		}
 	}
-	binding := t.env.terminalBinding(s.sessionID)
+	binding = t.env.terminalBinding(s.sessionID)
 	if binding.paneID != paneID {
-		return nil, paneUnverified()
+		return nil, terminalBindingError(binding.footer)
 	}
 	t.mu.Lock()
-	if s.failure != "" {
+	if failure := s.failure; failure != "" {
 		t.mu.Unlock()
-		return nil, paneUnverified()
+		return nil, terminalStreamError(failure)
 	}
-	if s.control != nil && s.proc != nil && s.binding == binding {
-		// Another device drives now. Keep the resize in the same queue as
-		// the accepted input for this controller generation.
-		cols, rows := int(c.Cols), int(c.Rows)
-		if !t.queueLocked(s, t.resizeControl(s.sessionID, c), 0) {
-			t.mu.Unlock()
-			return nil, protocol.Errorf(protocol.CodeInternal, "terminal input queue is full")
-		}
-		st := t.state(s, pb.TerminalMode_TERMINAL_MODE_CONTROL, "")
-		st.Cols, st.Rows = uint32(cols), uint32(rows)
+	if s.commands != nil && s.binding == binding {
+		st, err := t.retakeLocked(s, c)
 		t.mu.Unlock()
-		return st, nil
+		return st, err
 	}
 	t.mu.Unlock()
 	p, err := t.start(context.WithoutCancel(ctx), herdr.TerminalOptions{Target: paneID, Cols: int(c.Cols), Rows: int(c.Rows), Control: true, Takeover: force})
@@ -312,10 +313,10 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 	}
 	commands := make(chan queuedTerminalCommand, termInputBurst)
 	t.mu.Lock()
-	if s.failure != "" {
+	if failure := s.failure; failure != "" {
 		t.mu.Unlock()
 		p.Close()
-		return nil, paneUnverified()
+		return nil, terminalStreamError(failure)
 	}
 	old := s.proc
 	s.proc, s.control, s.paneID, s.epoch, s.cols, s.rows = p, c, paneID, newEpoch(), int(c.Cols), int(c.Rows)
@@ -343,8 +344,8 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 	if msg.Type == "terminal.frame" {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if s.failure != "" {
-			return nil, paneUnverified()
+		if failure := s.failure; failure != "" {
+			return nil, terminalStreamError(failure)
 		}
 		return t.state(s, pb.TerminalMode_TERMINAL_MODE_CONTROL, ""), nil
 	}
@@ -368,6 +369,34 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 		reason = msg.Type
 	}
 	return nil, protocol.Errorf(protocol.CodeInternal, "taking control failed: %s", reason)
+}
+
+// Another device drives now. Keep its resize ordered with accepted input.
+func (t *Terminals) retakeLocked(s *termStream, c *pb.TerminalSize) (*pb.TerminalState, error) {
+	if !t.queueLocked(s, t.resizeControl(s.sessionID, c), 0) {
+		return nil, protocol.Errorf(protocol.CodeInternal, "terminal input queue is full")
+	}
+	st := t.state(s, pb.TerminalMode_TERMINAL_MODE_CONTROL, "")
+	st.Cols, st.Rows = c.Cols, c.Rows
+	return st, nil
+}
+
+func terminalBindingError(footer bool) error {
+	if footer {
+		return paneUnverified()
+	}
+	return refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs something else now")
+}
+
+func terminalStreamError(reason string) error {
+	switch reason {
+	case "pane_unverified":
+		return paneUnverified()
+	case "session_gone":
+		return refused(pb.Refusal_REFUSAL_PANE_CHANGED, "pane is gone")
+	default:
+		return protocol.Errorf(protocol.CodeInternal, "terminal stream ended: %s", reason)
+	}
 }
 
 // pump forwards a stream's frames, merging those that come close
@@ -578,33 +607,60 @@ func (t *Terminals) Keepalive(refs []*pb.SessionRef) {
 
 type terminalCommand func(termProc) error
 
-// A control stream is pinned to its initial pane and process. Reconcile
-// refreshes the cached identity on pane events and on its periodic tick.
+// A control stream is pinned to its pane and terminal. Only a Codex footer
+// binding also names a foreground process.
 type terminalBinding struct {
 	paneID     string
 	terminalID string
 	pid        int
-	verified   bool
+	footer     bool
 }
 
-// publishTerminalBindingsLocked replaces the immutable view of ownership.
-func (e *Env) publishTerminalBindingsLocked(observed map[string]*agent.Identity) {
-	if !e.hostUp {
-		e.terminalBindings.Store(nil)
-		return
+func (b terminalBinding) endReason(current terminalBinding) string {
+	if current.footer {
+		if b != current {
+			return "pane_unverified"
+		}
+	} else if current.paneID != "" && (b.paneID != current.paneID || b.terminalID != current.terminalID) {
+		return "session_gone"
 	}
+	// A missed identification or a new conversation can remove the old
+	// session from discovery while its herdr stream is still attached.
+	return ""
+}
+
+type terminalBindingSnapshot struct {
+	bySession   map[string]terminalBinding
+	codexFooter bool
+}
+
+// Publish only after a successful host snapshot. A failed read leaves the
+// last view available while the herdr process and lease govern the stream.
+func (e *Env) publishTerminalBindingsLocked(observed map[string]*agent.Identity, footerMode bool) {
 	bindings := make(map[string]terminalBinding, len(e.byPane))
 	for _, s := range e.byPane {
-		if id := observed[s.paneID]; s.live && !e.footerUnverified[s.id] && id != nil {
-			bindings[s.id] = terminalBinding{paneID: s.paneID, terminalID: s.pane.TerminalID, pid: id.PID, verified: id.PaneVerified}
+		if !s.live {
+			continue
 		}
+		b := terminalBinding{paneID: s.paneID, terminalID: s.pane.TerminalID}
+		if footerMode && s.adapter.Kind() == "codex" {
+			id := observed[s.paneID]
+			if id == nil || !id.PaneVerified || e.footerUnverified[s.id] {
+				continue
+			}
+			b.pid, b.footer = id.PID, true
+		}
+		bindings[s.id] = b
 	}
-	e.terminalBindings.Store(&bindings)
+	e.terminalBindings.Store(&terminalBindingSnapshot{bySession: bindings, codexFooter: footerMode})
 }
 
 func (e *Env) terminalBinding(sid string) terminalBinding {
-	if bindings := e.terminalBindings.Load(); bindings != nil {
-		return (*bindings)[sid]
+	if snapshot := e.terminalBindings.Load(); snapshot != nil {
+		if b, ok := snapshot.bySession[sid]; ok {
+			return b
+		}
+		return terminalBinding{footer: snapshot.codexFooter && strings.HasPrefix(sid, "codex:")}
 	}
 	return terminalBinding{}
 }
@@ -632,6 +688,7 @@ func (t *Terminals) enqueue(sid string, command terminalCommand, bytes int) {
 
 func (t *Terminals) queueLocked(s *termStream, command terminalCommand, bytes int) bool {
 	if len(s.commands) == cap(s.commands) || s.queuedBytes+bytes > termInputBytes {
+		t.log.Warn("terminal input queue limit exceeded", "session", s.sessionID, "queued_commands", len(s.commands), "queued_bytes", s.queuedBytes, "incoming_bytes", bytes)
 		s.failure = "terminal_input_failed"
 		t.wake()
 		return false
@@ -661,6 +718,7 @@ func (t *Terminals) watchInputProgressLocked(s *termStream, commands chan queued
 			t.watchInputProgressLocked(s, commands, s.writeProgress)
 			return
 		}
+		t.log.Warn("terminal input queue stalled", "session", s.sessionID, "queued_commands", len(commands), "queued_bytes", s.queuedBytes, "grace", termInputGrace)
 		s.failure = "terminal_input_failed"
 		t.wake()
 	})
@@ -672,14 +730,13 @@ func (t *Terminals) writeControl(s *termStream, p termProc, commands <-chan queu
 		case <-p.Done():
 			return
 		case command := <-commands:
-			binding := t.env.terminalBinding(s.sessionID)
 			t.mu.Lock()
 			if s.proc != p || s.failure != "" {
 				t.mu.Unlock()
 				return
 			}
-			if s.binding != binding {
-				s.failure = "pane_unverified"
+			if reason := s.binding.endReason(t.env.terminalBinding(s.sessionID)); reason != "" {
+				s.failure = reason
 				t.wake()
 				t.mu.Unlock()
 				return
@@ -722,11 +779,10 @@ func (t *Terminals) checkControllers() {
 	t.mu.Unlock()
 	for _, c := range checks {
 		s := c.stream
-		binding := t.env.terminalBinding(s.sessionID)
 		t.mu.Lock()
 		if t.streams[s.sessionID] == s && s.epoch == c.epoch {
-			if s.failure == "" && s.commands != nil && s.binding != binding {
-				s.failure = "pane_unverified"
+			if s.failure == "" && s.commands != nil {
+				s.failure = s.binding.endReason(t.env.terminalBinding(s.sessionID))
 			}
 			if s.failure != "" && !s.finishing {
 				s.finishing = true

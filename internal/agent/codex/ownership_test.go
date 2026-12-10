@@ -70,13 +70,17 @@ func TestPaneIdentityConfigCache(t *testing.T) {
 	if !ad.PaneIdentityConfigured() || !ad.PaneIdentityConfigured() {
 		t.Fatal("initial footer config was not enabled")
 	}
-	write("something", first.Add(time.Second))
+	write("thread-title", first.Add(time.Second))
 	if ad.PaneIdentityConfigured() {
 		t.Fatal("cache retained a config after its timestamp changed")
 	}
-	write("session-id", first.Add(time.Second))
+	write("thread-id", first.Add(time.Second))
 	if !ad.PaneIdentityConfigured() {
 		t.Fatal("cache retained a config after its size changed")
+	}
+	write("session-id", first.Add(time.Second))
+	if ad.PaneIdentityConfigured() {
+		t.Fatal("session-id enabled thread footer verification")
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

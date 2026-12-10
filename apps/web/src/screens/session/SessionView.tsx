@@ -757,7 +757,7 @@ function SessionComposer({
   ));
 
   if (session.paneUnverified) {
-    return <Notice tone="warning">暂时无法确认这个会话所在的窗格。可在 Codex 状态栏显示 thread-id。</Notice>;
+    return <Notice tone="warning">暂时无法确认窗格。修改 thread-id 设置后，请重启已打开的 Codex。</Notice>;
   }
 
   if (session.ended) {

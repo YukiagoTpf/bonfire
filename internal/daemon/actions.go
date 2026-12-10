@@ -111,7 +111,7 @@ func refused(r pb.Refusal, msg string) error {
 }
 
 func paneUnverified() error {
-	return refused(pb.Refusal_REFUSAL_PANE_UNVERIFIED, "the session's terminal pane could not be confirmed. In Codex, enable the thread-id status line")
+	return refused(pb.Refusal_REFUSAL_PANE_UNVERIFIED, "the session's terminal pane could not be confirmed. Restart any running Codex TUI after changing the thread-id status line")
 }
 
 // pane resolves a live session to its pane after checking that the pane

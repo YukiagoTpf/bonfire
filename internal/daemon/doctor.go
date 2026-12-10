@@ -293,7 +293,6 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 		for _, p := range probes {
 			name := "runtime:" + p.Launcher.Name
 			if p.Err != nil {
-				slog.Warn("runtime agent probe failed", "launcher", name, "agent", p.Launcher.Agent, "err", p.Err)
 				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: "检测失败，请查看本机日志"})
 				continue
 			}
@@ -308,18 +307,13 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 				}
 				r.Items = append(r.Items, CheckItem{State: "ok", Name: name, Detail: detail})
 			default:
-				if len(res.Notes) > 0 {
-					slog.Warn("runtime agent probe not ready", "launcher", name, "agent", p.Launcher.Agent, "version", res.Version, "notes", res.Notes)
-				}
 				detail := strings.TrimSpace(res.Version)
+				fix := ""
 				if res.MinVersion != "" && detail != "" {
 					detail += " (requires >= " + res.MinVersion + ")"
+					fix = "upgrade " + string(p.Launcher.Agent) + " to " + res.MinVersion + " or newer"
 				} else if detail == "" {
 					detail = "版本检测未通过"
-				}
-				fix := ""
-				if res.MinVersion != "" {
-					fix = "upgrade " + string(p.Launcher.Agent) + " to " + res.MinVersion + " or newer"
 				}
 				r.Items = append(r.Items, CheckItem{State: "fail", Name: name, Detail: detail, Fix: fix})
 			}
@@ -433,13 +427,12 @@ func runDoctor(ctx context.Context, d *Doctor, e *Env, rtEnv *runtimeenv.Env, lo
 		e.SetSetup(ctx, r.Setup)
 		if rtEnv != nil {
 			pctx, cancel := context.WithTimeout(ctx, doctorTimeout)
-			rtSetup := rtEnv.RefreshSetup(pctx)
+			probes := rtEnv.ProbeAgents(pctx)
 			cancel()
-			if rtSetup != nil {
-				for _, n := range rtSetup.Notes {
-					log.Warn("runtime setup check", "problem", n)
-				}
+			if ctx.Err() != nil {
+				return
 			}
+			rtEnv.SetSetup(ctx, runtimeenv.BuildSetupCheck(probes, time.Now()))
 		}
 		select {
 		case <-ctx.Done():

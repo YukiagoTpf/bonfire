@@ -21,6 +21,7 @@
 
 - `TestFirstPrompt*` 用假的 herdr 模拟启动读屏。输入框在发送前消失时继续等，写入结果不明时停止。启动等到超时后，已识别会话的纯文字首条消息交给 hub 存为草稿，已有不同草稿时由 hub 拒绝。
 - `TestClearRestoredPromptWaitsForTerminalRepaint` 模拟 Claude 清理按键先返回、输入框稍后刷新。屏幕没变时等一次重读，再决定是否继续清理。
+- `TestSlowRuntimeProbeDoesNotConsumeOtherLaunchersBudget` 让一个启动器等到取消，验证另一个启动器仍能在同一轮完成探测。只有读到低于要求的版本才提示升级。
 
 ## Android 外壳冒烟测试
 

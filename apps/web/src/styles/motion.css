@@ -252,6 +252,42 @@
   animation: var(--animate-spin);
 }
 
+/* Signature hearth filament (design-system 5.3): 1.5 px top ember glow breathing at 3.2 s while working; solid red when waiting. */
+@keyframes bonfire-filament {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
+@utility hearth-filament {
+  position: absolute;
+  top: 0;
+  left: 1rem;
+  right: 1rem;
+  height: 1.5px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, var(--ember) 50%, transparent 100%);
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-out);
+  &[data-filament="working"] {
+    opacity: 0.55;
+    animation: bonfire-filament 3.2s ease-in-out infinite;
+  }
+  &[data-filament="waiting"] {
+    background: linear-gradient(90deg, transparent 0%, var(--needs) 50%, transparent 100%);
+    opacity: 0.85;
+  }
+}
+
+[data-app-hidden="true"] .hearth-filament[data-filament="working"] {
+  animation-play-state: paused;
+}
+
 /* Stream arrivals fade once, without moving the text already on screen. */
 @utility motion-stream-in {
   & > :not([hidden]) {
@@ -552,6 +588,10 @@
     display: none;
     animation: none !important;
   }
+
+  .hearth-filament[data-filament="working"] {
+    animation: none !important;
+  }
 }
 
 :root[data-motion-reduce="true"] .press:active:not(:disabled, [data-disabled], [aria-disabled="true"]),
@@ -630,5 +670,9 @@
 
 :root[data-motion-reduce="true"] .motion-context-spin {
   display: none;
+  animation: none !important;
+}
+
+:root[data-motion-reduce="true"] .hearth-filament[data-filament="working"] {
   animation: none !important;
 }

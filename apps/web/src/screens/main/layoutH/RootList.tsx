@@ -1,65 +1,69 @@
-import { use, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ago } from "@/model/format";
-import { fireKeeperForList } from "@/model/home";
-import { useHub } from "@/model/hub";
+import { fireKeeperForList, type HomeMachine, type HomeProject, type NeedRow } from "@/model/home";
+import { homeModelOf } from "@/model/homeSnapshot";
+import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
-import { hasSessionDraft, lastWords, projectById } from "@/model/selectors";
-import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
-import type { HubSnapshot, ProjectView } from "@/model/types";
-import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
+import { hasSessionDraft, lastWords, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
+import { failureText } from "@/model/transport";
+import { hasUserTrouble, isLiveOrUserTroubled, troubleLineText } from "@/model/trouble";
+import type { HubSnapshot, ProjectView, SessionView } from "@/model/types";
+import { liveHubPluginApprovals } from "@/net/hubPluginData";
+import { SpaceBadge, useActiveSpace, useSpaces } from "@/spaces";
+import { useSelectSpace } from "@/spaces/context";
+import { SpaceSwitcherInToolbar } from "@/spaces/SpaceSwitcher";
 import { useMachineExpansion } from "@/spaces/useMachineExpansion";
 import { ProjectAvatar, SoloAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
+import { CountBadge } from "@/ui/CountBadge";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, AskKeeperIcon, BoardIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
+import { AddIcon, AskKeeperIcon, DoneIcon, ExpandIcon, ForwardIcon, MoreIcon, SettingsIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
-import { ContextMenu } from "@/ui/Menu";
+import { useAnnounce } from "@/ui/LiveRegion";
+import { ContextMenu, Menu, MenuItem } from "@/ui/Menu";
+import { Notice } from "@/ui/Notice";
 import { SectionHeader } from "@/ui/SectionHeader";
-import { StateLabel } from "@/ui/StatusDot";
+import { StatusDot } from "@/ui/StatusDot";
 
 import { BoardEntryRow } from "../../board/BoardEntryRow";
-import { boardEntryTitle, boardsWaitingTotal } from "../../board/boardState";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "../../project/ProjectDialogs";
-import { PairRequestCards } from "../PairRequests";
+import { BatchInterruptedNotice } from "../../session/TroubleNotice";
 import { DraftMark } from "../DraftMark";
-import {
-  machineGroupsOf,
-  projectTreeState,
-  runningLeaders,
-  soloBranchKey,
-  soloBranchState,
-  soloSessionsOf,
-  treeReposOf,
-  type MachineGroup,
-  type Repo,
-} from "../layoutI/model";
-import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
+import { PairRequestCards } from "../PairRequests";
+import { soloBranchKey, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { PlatformSettings } from "../platformSettings";
 import type { StartRole } from "../start/startPrefs";
-import { fleetLine } from "./FireKeeperPage";
-import "./safeArea.css";
+import { InlineTaskRing, MachineOnlineMark, NeedMark, ProjectRollupMark } from "./HomeMarks";
+import { nameOf } from "./names";
 import { SoloRow, type AskControls } from "./rows";
-import { askSpoken, needYouItems, partitionNeedYou, type NeedYouItem } from "./useAsks";
-import { BatchInterruptedNotice, TroubleText } from "../../session/TroubleNotice";
+import "./safeArea.css";
+import { askSpoken, type BatchInterruptedGroup, type NeedYouItem } from "./useAsks";
 import { useScreenScroll } from "./useScreenScroll";
 import { useScrollEdgeKey } from "./useScrollEdge";
 
 const SHOW_SOLO_LIMIT = 6;
+const QUICK_ALLOW_RECEIPT_MS = 900;
+
+/** Stable key for a NeedRow across the Home list and DecisionSheet. */
+export function needRowKey(row: Pick<NeedRow, "targetSessionId" | "interactionId" | "kind">): string {
+  return row.interactionId ? `ix:${row.interactionId}` : `${row.targetSessionId}:${row.kind}`;
+}
 
 /** No sessions anywhere except the Fire Keeper. */
 export function nothingAtAll(hub: HubSnapshot): boolean {
   return hub.sessions.every((s) => s.role === "super" || s.role === "worker" || !isLiveOrUserTroubled(hub, s));
 }
 
-/** Empty hub prompt (ui-guidelines 5.1, 1.6). */
+/** Empty hub prompt (ui-guidelines 5.1, design-system 2.3: secondary actions when the FAB carries the one primary). */
 export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => void; onAddProject?: () => void }) {
   return (
     <EmptyState
@@ -72,7 +76,7 @@ export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => vo
             派活
           </Button>
           {onAddProject ? (
-            <Button variant="secondary" onClick={onAddProject}>
+            <Button variant="secondary" aria-label="添加项目" onClick={onAddProject}>
               添加项目
             </Button>
           ) : null}
@@ -82,15 +86,136 @@ export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => vo
   );
 }
 
+type NeedDisplayEntry =
+  | { kind: "row"; row: NeedRow; key: string }
+  | { kind: "batch"; group: BatchInterruptedGroup };
+
+function buildNeedItem(hub: HubSnapshot, row: NeedRow): NeedYouItem | undefined {
+  const session = sessionById(hub, row.targetSessionId);
+  if (!session) return undefined;
+  const worker = row.worker ? sessionById(hub, row.worker.id) : undefined;
+  const projectKey = sessionProjectKey(hub, session);
+  const hasProject = Boolean(projectKey && projectById(hub, projectKey));
+  const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? session.project;
+  const trouble = hasUserTrouble(hub, session) ? session.trouble : undefined;
+  const where =
+    session.role === "super"
+      ? ""
+      : session.role === "worker"
+        ? projectName
+          ? `${projectName} · Worker`
+          : "Worker"
+        : session.role === "solo" || (hub.hub.caps.ledger && !hasProject)
+          ? "独行"
+          : projectName || "独行";
+  const question = trouble
+    ? troubleLineText(trouble, hub.now)
+    : row.subtitle || session.brief?.ask || session.brief?.now || "要你回答";
+  return {
+    session,
+    worker,
+    title: nameOf(session),
+    where,
+    question,
+    ...(trouble ? { trouble } : {}),
+  };
+}
+
+function groupBatchInterrupted(hub: HubSnapshot, rows: readonly NeedRow[]): { entries: NeedDisplayEntry[]; overflowCount: number } {
+  if (!hub.hub.caps.trouble) {
+    return {
+      entries: rows.slice(0, 3).map((row) => ({ kind: "row", row, key: needRowKey(row) })),
+      overflowCount: Math.max(0, rows.length - 3),
+    };
+  }
+  const batchKeyOf = (row: NeedRow): string | undefined => {
+    const session = sessionById(hub, row.targetSessionId);
+    const t = session?.trouble;
+    if (!t || t.kind !== "interrupted") return undefined;
+    if (t.batchId) return `batch:${t.batchId}`;
+    if ((t.batchSize ?? 0) > 1) return "batch:__unnamed__";
+    return undefined;
+  };
+  const membersByBatch = new Map<string, NeedYouItem[]>();
+  for (const row of rows) {
+    const key = batchKeyOf(row);
+    if (!key) continue;
+    const item = buildNeedItem(hub, row);
+    if (!item) continue;
+    membersByBatch.set(key, [...(membersByBatch.get(key) ?? []), item]);
+  }
+  const emitted = new Set<string>();
+  const allEntries: NeedDisplayEntry[] = [];
+  for (const row of rows) {
+    const key = batchKeyOf(row);
+    const members = key ? membersByBatch.get(key) : undefined;
+    if (!key || !members || members.length <= 1) {
+      allEntries.push({ kind: "row", row, key: needRowKey(row) });
+      continue;
+    }
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    allEntries.push({ kind: "batch", group: { key, count: members.length, items: members } });
+  }
+  return {
+    entries: allEntries.slice(0, 3),
+    overflowCount: Math.max(0, allEntries.length - 3),
+  };
+}
+
+function projectLiveSubtitle(hub: HubSnapshot, repo: Repo | undefined, proj: HomeProject): string {
+  if (repo) {
+    const activeLeader = repo.leaders.find((l) => !l.ended && (l.attention === "waiting" || l.attention === "working"));
+    if (activeLeader) {
+      const step = activeLeader.activity || activeLeader.brief?.now;
+      return step ? `${nameOf(activeLeader)} · ${step}` : nameOf(activeLeader);
+    }
+    const liveKeeper = repo.smith ?? repo.smiths?.[0];
+    if (liveKeeper) {
+      const line = liveKeeper.brief?.now || lastWords(hub, liveKeeper.id);
+      if (line) return line;
+      if (liveKeeper.attention === "working") return `${NAMES.keeperWord} 工作中`;
+    }
+  }
+  if (proj.runningLeaders > 0) return `${proj.runningLeaders} 个任务在跑`;
+  return `${NAMES.keeperWord} 空闲`;
+}
+
+function fireKeeperSummaryText(
+  hub: HubSnapshot,
+  fk: { sessionId?: string; working: number; waiting: number },
+  runningFk: SessionView | undefined,
+): string {
+  const parts: string[] = [];
+  if (fk.working > 0) parts.push(`${fk.working} 个在跑`);
+  if (fk.waiting > 0) parts.push(`${fk.waiting} 个等你`);
+  if (parts.length > 0) return parts.join(" · ");
+  if (!runningFk && hub.hub.caps.ledger && hub.hub.role === "owner") {
+    return "还没有开启，点这里开启";
+  }
+  const fkLast = runningFk ? lastWords(hub, runningFk.id) || runningFk.brief?.now : undefined;
+  return fkLast || "全部项目空闲 · 随时可派活";
+}
+
+function machineCountsText(machine: HomeMachine): string {
+  if (!machine.online) {
+    return machine.projects.length > 0 ? `离线 · ${machine.projects.length} 项目` : "离线";
+  }
+  const parts = [`${machine.projects.length} 项目`];
+  if (machine.working > 0) parts.push(`${machine.working} 在跑`);
+  if (machine.waiting > 0) parts.push(`${machine.waiting} 等你`);
+  return parts.join(" · ");
+}
+
 /**
- * Root list screen for Phone (< 600 px) and Fold left pane (600–1100 px):
- * - Large title (「Bonfire」 or active space name) + sticky compact bar on scroll
- * - Nav actions: 派活, 新建会话 (owner), 管理/设置
- * - Sections in hairline-free inset groups:
- *   1. Fire Keeper (avatar + last line)
- *   2. 需要你 (red ring + title + 「project · question」, tap = jump to question)
- *   3. 项目 by computer: project rows (avatar + name + 「N 个任务在跑」 or 空闲, tap = Project screen),
- *      then one 「独行」 row folding that computer's solo sessions in place (past 6: 「全部 N 个」)
+ * Phone & Fold home list (design-system 7.1, driven by buildHomeModel):
+ * 1. Toolbar: space switcher (plain title when single space) + one-word status when offline, one settings icon.
+ * 2. At most one banner (disconnected > pair request > hub plugin approval > platform notice).
+ * 3. 需要你: hidden when empty, max 3 visible rows + 「还有 N 项」, quick allow only where model.canAllowOnce allows.
+ * 4. Fire Keeper row: avatar, live summary, signature hearth filament while agents work.
+ * 5. Machine sections in model order: disclosure + online mark + name (500) + counts + trailing ⋯ for machine details,
+ *    card of project rows (with rollup mark + task ring) and 「独行 N」.
+ * 6. Bottom-right single solid 「派活」 button.
  */
 export function RootList({
   asks,
@@ -102,13 +227,14 @@ export function RootList({
   selectedBoardId,
   onOpenFireKeeper,
   onJumpAsk,
+  onOpenDecision,
   onOpenProject,
   onProjectRemoved,
   onOpenSession,
   onOpenSolo,
   onOpenBoard,
+  onOpenMachine,
   onDispatch,
-  onNewSession,
   onStartProject,
   onAddProject,
   onManage,
@@ -123,12 +249,15 @@ export function RootList({
   selectedBoardId?: string;
   onOpenFireKeeper: () => void;
   onJumpAsk: (item: NeedYouItem) => void;
+  onOpenDecision?: (initialKey?: string) => void;
   onOpenProject: (repo: Repo) => void;
   onProjectRemoved?: (projectId: string) => void;
   onOpenSession: OpenSession;
   onOpenSolo: () => void;
   onOpenBoard?: (boardId: string) => void;
+  onOpenMachine?: (machineName: string) => void;
   onDispatch: () => void;
+  /** @deprecated Phone unified dispatch/start into DispatchSheet; kept optional for legacy callers. */
   onNewSession?: () => void;
   onStartProject?: (projectId: string, role: StartRole) => void;
   onAddProject?: () => void;
@@ -136,11 +265,15 @@ export function RootList({
   onOpenPlugins: () => void;
 }) {
   const hub = useHub();
+  const transport = useTransport();
+  const announce = useAnnounce();
   const platform = use(PlatformSettings);
+  const inDesktopToolbar = use(SpaceSwitcherInToolbar);
   const local = useLocalMachine();
   const localMachine = local?.machineId;
   const activeSpace = useActiveSpace();
   const spaces = useSpaces();
+  const selectSpace = useSelectSpace();
   const multiSpace = Boolean(spaces && spaces.visible.length > 1);
   const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
 
@@ -155,92 +288,171 @@ export function RootList({
     }
   }, [focus, scroller]);
 
-  const runningFk = fireKeeperForList(hub);
-  const needYou = needYouItems(hub);
-  const needYouEntries = partitionNeedYou(needYou, hub);
-  const waitingBoards = hub.boards.filter((b) => b.waiting > 0);
-  const idleBoards = hub.boards.filter((b) => b.waiting === 0);
-  const waitingCount = needYouEntries.length + boardsWaitingTotal(waitingBoards);
-  const repos = treeReposOf(hub, localMachine);
-  const soloSessions = soloSessionsOf(hub, localMachine);
-  const machineGroups = machineGroupsOf(hub, repos, soloSessions, localMachine);
+  const model = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
+  const allNeeds = useMemo(
+    () => [...model.needYou.visible, ...model.needYou.overflow],
+    [model.needYou.visible, model.needYou.overflow],
+  );
+  const { entries: needEntries, overflowCount } = useMemo(
+    () => groupBatchInterrupted(hub, allNeeds),
+    [hub, allNeeds],
+  );
+  const totalNeeds = allNeeds.length;
+
+  const runningFk = (model.fireKeeper.sessionId ? sessionById(hub, model.fireKeeper.sessionId) : undefined) ?? fireKeeperForList(hub);
+  const repos = useMemo(() => treeReposOf(hub, localMachine), [hub, localMachine]);
+  const soloSessions = useMemo(() => soloSessionsOf(hub, localMachine), [hub, localMachine]);
   const machineExpansion = useMachineExpansion(local?.spaceId ?? activeSpace?.id);
 
-  const isOwner = hub.hub.role === "owner";
-  const hasLedger = hub.hub.caps.ledger;
-  const fkLast = runningFk ? lastWords(hub, runningFk.id) || runningFk.brief?.now : undefined;
-  const fleet = fleetLine(hub);
-  const fkTroubled = Boolean(runningFk && hasUserTrouble(hub, runningFk));
-  const fkSubtitle = runningFk ? (
-    fkTroubled && runningFk.trouble ? (
-      <span className="text-waiting-text">
-        <TroubleText trouble={runningFk.trouble} />
-      </span>
-    ) : runningFk.attention === "working" ? (
-      <StateLabel tone="working">{runningFk.activity || "正在回复"}</StateLabel>
-    ) : (
-      fkLast || fleet || `随手记、问问题，由你确认后转交给 ${NAMES.keeperWord}`
-    )
-  ) : hasLedger && isOwner ? (
-    "还没有开启，点这里开启"
-  ) : (
-    fleet || "随手记、问问题"
-  );
-
-  const navCompact = variant === "fold";
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
   const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
 
-  const renderRepoRow = (repo: Repo, muted = false) => {
-    const runningCount = runningLeaders(repo);
-    const liveKeeper = repo.smith ?? repo.smiths?.[0];
+  // Quick-allow state per NeedRow key: busy -> done receipt -> cleared.
+  const [allowState, setAllowState] = useState<Record<string, "busy" | "done">>({});
+  const [allowError, setAllowError] = useState<string | null>(null);
+  const allowTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const pending = allowTimers.current;
+    return () => pending.forEach(clearTimeout);
+  }, []);
+
+  const handleQuickAllow = (row: NeedRow) => {
+    if (!row.canAllowOnce || !row.interactionId) return;
+    const key = needRowKey(row);
+    if (allowState[key]) return;
+    setAllowError(null);
+    setAllowState((prev) => ({ ...prev, [key]: "busy" }));
+    const targetSessionId = row.interactionSessionId ?? row.targetSessionId;
+    void transport.respond(targetSessionId, row.interactionId, { kind: "permission", allow: true, scope: "once" }).then(
+      () => {
+        setAllowState((prev) => ({ ...prev, [key]: "done" }));
+        announce("已允许这一次");
+        const timer = setTimeout(() => {
+          allowTimers.current.delete(timer);
+          setAllowState((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        }, QUICK_ALLOW_RECEIPT_MS);
+        allowTimers.current.add(timer);
+      },
+      (cause: unknown) => {
+        setAllowState((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        setAllowError(failureText("没允许成", cause));
+      },
+    );
+  };
+
+  // Enforce max 1 banner (design-system 2.3, 7.1): disconnected > pair request > hub plugin approval > platform notice.
+  const hasPendingPairRequest = Boolean(
+    hub.hub.connected
+      && hub.hub.role === "owner"
+      && hub.hub.caps.pairRequests
+      && hub.pairRequests?.some((req) => req.expiresAt > hub.now),
+  );
+  const hasPluginApproval = liveHubPluginApprovals(hub.pluginApprovals, hub.now).length > 0;
+  const banner = !hub.hub.connected ? (
+    <div className="-mx-3">
+      <ConnectionLine />
+    </div>
+  ) : hasPendingPairRequest ? (
+    <PairRequestCards />
+  ) : hasPluginApproval ? (
+    <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
+  ) : platform?.rootNotice ? (
+    platform.rootNotice
+  ) : null;
+
+  const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk);
+  const fkFilament = runningFk?.attention === "waiting" ? "waiting" : model.fireKeeper.working > 0 ? "working" : undefined;
+  const hasAnyProjects = model.machines.some((m) => m.projects.length > 0);
+  const hasAnySolo = model.machines.some((m) => m.soloCount > 0);
+  const showEmptyHub = !hasAnyProjects && !hasAnySolo && hub.boards.length === 0 && !runningFk;
+  const navCompact = variant === "fold";
+
+  const waitingByProjectMachine = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of allNeeds) {
+      const s = sessionById(hub, row.targetSessionId);
+      if (!s) continue;
+      const pid = sessionProjectKey(hub, s);
+      const mid = s.machineId ?? hub.machines.find((m) => m.name === s.machine)?.id ?? s.machine;
+      if (!pid || !mid) continue;
+      const k = `${mid}::${pid}`;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    return counts;
+  }, [allNeeds, hub]);
+
+  const findRepoForProject = (machine: HomeMachine, proj: HomeProject): Repo => {
+    const byIdAndMachine = repos.find(
+      (r) =>
+        (r.projectId === proj.id || r.key === proj.id)
+        && (r.machine.includes(machine.name) || r.smith?.machine === machine.name || r.smith?.machineId === machine.id),
+    );
+    if (byIdAndMachine) return byIdAndMachine;
+    const byId = repos.find((r) => r.projectId === proj.id || r.key === proj.id);
+    if (byId) return byId;
+    const canonical = projectById(hub, proj.id);
+    return {
+      key: proj.id,
+      project: canonical?.name ?? proj.name,
+      projectId: canonical?.id ?? proj.id,
+      machine: machine.name,
+      leaders: [],
+    };
+  };
+
+  const renderProjectRow = (machine: HomeMachine, proj: HomeProject) => {
+    const repo = findRepoForProject(machine, proj);
+    const liveKeeper = (proj.keeperSessionId ? sessionById(hub, proj.keeperSessionId) : undefined) ?? repo.smith ?? repo.smiths?.[0];
     const hasDraft = Boolean(liveKeeper && hasSessionDraft(liveKeeper));
-    const treeState = projectTreeState(hub, repo);
-    const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? liveKeeper?.repoAvatar ?? repo.lastSmith?.repoAvatar;
-    const statusText =
-      runningCount > 0
-        ? `${runningCount} 个任务在跑`
-        : liveKeeper?.attention === "working"
-          ? `${NAMES.keeperWord} 工作中`
-          : "空闲";
-    const subtitle = repo.where ? `${repo.where} · ${statusText}` : statusText;
-    const mark =
-      treeState === "asks" || treeState === "error" || treeState === "working" || treeState === "unseen" ? (
-        <StateMark state={treeState} />
-      ) : undefined;
-    const rowMeta =
-      hasDraft || mark ? (
-        <>
-          {hasDraft ? <DraftMark /> : null}
-          {mark}
-        </>
-      ) : undefined;
+    const repoAvatar = projectById(hub, proj.id)?.repoAvatar ?? liveKeeper?.repoAvatar ?? repo.lastSmith?.repoAvatar;
+    const subtitle = projectLiveSubtitle(hub, repo, proj);
+    const projWaiting = waitingByProjectMachine.get(`${machine.id}::${proj.id}`) ?? 0;
+    const hasMeta = hasDraft || proj.mark !== "none" || Boolean(proj.progress);
+    const rowMeta = hasMeta ? (
+      <>
+        {hasDraft ? <DraftMark /> : null}
+        <ProjectRollupMark mark={proj.mark} waitingCount={projWaiting} />
+        {proj.progress ? (
+          <InlineTaskRing done={proj.progress.done} total={proj.progress.total} active={proj.mark === "working"} />
+        ) : null}
+      </>
+    ) : undefined;
     const spokenParts = [
-      repo.where ?? "",
-      statusText,
-      treeState === "idle" ? "" : STATE_WORDS[treeState],
+      proj.name,
+      subtitle,
+      projWaiting > 0 ? askSpoken(projWaiting) : "",
+      proj.progress ? `进度 ${proj.progress.done}/${proj.progress.total}` : "",
       hasDraft ? "草稿" : "",
     ].filter(Boolean);
-    const canonical = hub.hub.caps.ledger ? projectById(hub, repo.projectId) : undefined;
-    const rowItem = (
-      <li data-repo={repo.key}>
+    const canonical = hub.hub.caps.ledger ? projectById(hub, proj.id) : undefined;
+    const rowEl = (
+      <li key={`${machine.id}:${proj.id}`} data-repo={repo.key}>
         <ListRow
-          look="inset"
+          look="bleed"
           size="md"
-          muted={muted}
-          avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
-          title={repo.project}
+          muted={!machine.online}
+          avatar={<ProjectAvatar project={proj.name} projectId={proj.id} repoAvatar={repoAvatar} size="md" />}
+          title={proj.name}
           subtitle={subtitle}
           meta={rowMeta}
           chevron
           selected={selectedProjectKey === repo.key}
-          label={`${repo.project}，${spokenParts.join("，")}`}
+          label={spokenParts.join("，")}
           onOpen={() => onOpenProject(repo)}
         />
       </li>
     );
     return canonical ? (
-      <ContextMenu key={repo.key} trigger={rowItem}>
+      <ContextMenu key={`${machine.id}:${proj.id}`} trigger={rowEl}>
         <ProjectMenuItems
           project={canonical}
           onStart={onStartProject ? (role) => onStartProject(canonical.id, role) : undefined}
@@ -248,78 +460,57 @@ export function RootList({
           onRemove={() => setMenuTarget({ project: canonical, sheet: "remove" })}
         />
       </ContextMenu>
-    ) : (
-      <li key={repo.key} data-repo={repo.key}>
-        <ListRow
-          look="inset"
-          size="md"
-          muted={muted}
-          avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
-          title={repo.project}
-          subtitle={subtitle}
-          meta={rowMeta}
-          chevron
-          selected={selectedProjectKey === repo.key}
-          label={`${repo.project}，${spokenParts.join("，")}`}
-          onOpen={() => onOpenProject(repo)}
-        />
-      </li>
-    );
+    ) : rowEl;
   };
 
-  // One row like a project's (docs/layout.md 12.1): this computer's solo sessions fold under it in place,
-  // closed until opened (remembered per computer and space) or holding the selected session.
-  const renderSoloBranch = (group: MachineGroup) => {
-    if (group.solo.length === 0) return null;
-    const key = soloBranchKey(group.key);
-    const holdsSelected = group.solo.some((s) => s.id === selectedSessionId);
+  const renderSoloRow = (machine: HomeMachine) => {
+    if (machine.soloCount <= 0) return null;
+    const machineSolo = soloSessions.filter(
+      (s) => s.machineId === machine.id || (!s.machineId && s.machine === machine.name),
+    );
+    const hasNativeEnv = hub.envs.some((e) => e.machineId === machine.id && e.envId === "native");
+    const branchScopeKey = hasNativeEnv ? `${machine.id}/native` : machine.id;
+    const key = soloBranchKey(branchScopeKey);
+    const holdsSelected = machineSolo.some((s) => s.id === selectedSessionId);
     const open = machineExpansion.isExpanded(key, holdsSelected);
-    const { state, asks: asking, working } = soloBranchState(hub, group.solo);
-    const shownSolo = group.solo.length > SHOW_SOLO_LIMIT ? group.solo.slice(0, SHOW_SOLO_LIMIT - 1) : group.solo;
-    const status = asking > 0 ? `${asking} 件等你` : working > 0 ? `${working} 个在跑` : "空闲";
-    const mark = !open && state !== "idle" ? <StateMark state={state} /> : null;
-    const spoken = [
-      "独行",
-      `${group.solo.length} 个会话`,
-      asking > 0 ? askSpoken(asking) : status,
-      !open && state !== "idle" && state !== "asks" && state !== "working" ? STATE_WORDS[state] : "",
-    ].filter(Boolean);
+    const shownSolo = machineSolo.length > SHOW_SOLO_LIMIT ? machineSolo.slice(0, SHOW_SOLO_LIMIT - 1) : machineSolo;
     return (
-      <li key="solo" data-solo-branch={group.key}>
+      <li key="solo" data-solo-branch={branchScopeKey}>
         <ListRow
-          look="inset"
+          look="bleed"
           size="md"
-          muted={!group.online}
+          muted={!machine.online}
           avatar={<SoloAvatar size="md" />}
-          title="独行"
-          subtitle={asking > 0 ? <span className="text-waiting-text">{status}</span> : status}
-          meta={
-            <>
-              <span className="text-xs text-tertiary tabular-nums">{group.solo.length}</span>
-              {mark}
-            </>
-          }
+          title={`独行 ${machine.soloCount}`}
           chevron
           expanded={open}
-          label={spoken.join("，")}
+          label={`独行，${machine.soloCount} 个会话`}
           onOpen={() => machineExpansion.toggle(key, holdsSelected)}
         />
-        {open ? (
-          <ul aria-label={`${group.label} 的独行会话`} className="flex flex-col gap-0.5 pt-0.5">
+        {open && machineSolo.length > 0 ? (
+          <ul aria-label={`${machine.name} 的独行会话`} className="flex flex-col gap-0.5 border-t border-border bg-surface-sunken py-1">
             {shownSolo.map((s) => (
               <li key={s.id}>
-                <SoloRow session={s} asks={asks} look="inset" inset muted={!group.online} selected={selectedSessionId === s.id} onOpen={onOpenSession} />
+                <SoloRow
+                  session={s}
+                  asks={asks}
+                  look="inset"
+                  inset
+                  muted={!machine.online}
+                  selected={selectedSessionId === s.id}
+                  onOpen={onOpenSession}
+                />
               </li>
             ))}
-            {group.solo.length > SHOW_SOLO_LIMIT ? (
+            {machineSolo.length > SHOW_SOLO_LIMIT ? (
               <li>
                 <ListRow
                   look="inset"
                   inset
-                  muted={!group.online}
-                  title={`全部 ${group.solo.length} 个独行会话`}
+                  muted={!machine.online}
+                  title={`全部 ${machineSolo.length} 个独行会话`}
                   chevron
-                  label={`查看全部 ${group.solo.length} 个独行会话`}
+                  label={`查看全部 ${machineSolo.length} 个独行会话`}
                   onOpen={onOpenSolo}
                 />
               </li>
@@ -330,78 +521,143 @@ export function RootList({
     );
   };
 
-  const renderMachineGroup = (group: MachineGroup, index: number) => {
-    const fallbackExpanded = group.local
-      || (!localMachine && index === 0)
-      || group.repos.some((repo) => repo.key === selectedProjectKey)
-      || group.solo.some((session) => session.id === selectedSessionId);
-    const expanded = machineExpansion.isExpanded(group.key, fallbackExpanded);
-    const label = group.local ? `本机 · ${group.label}` : group.label;
+  const renderMachineSection = (machine: HomeMachine) => {
+    const isLocal = Boolean(localMachine && machine.id === localMachine);
+    const machineLabel = isLocal ? `本机 · ${machine.name}` : machine.name;
+    const holdsSelected =
+      machine.projects.some((p) => findRepoForProject(machine, p).key === selectedProjectKey)
+      || soloSessions.some(
+        (s) => s.id === selectedSessionId && (s.machineId === machine.id || (!s.machineId && s.machine === machine.name)),
+      );
+    const defaultExpanded = machine.expandedByDefault || holdsSelected;
+    const expanded = machineExpansion.isExpanded(machine.id, defaultExpanded);
+    const hasRows = machine.projects.length > 0 || machine.soloCount > 0;
+    const counts = machineCountsText(machine);
     return (
       <section
-        key={group.key}
-        aria-label={label}
-        data-machine-group={group.key}
-        data-machine-offline={group.online ? undefined : ""}
+        key={machine.id}
+        aria-label={machineLabel}
+        data-machine-group={machine.id}
+        data-machine-offline={machine.online ? undefined : ""}
         className="flex flex-col gap-1.5"
       >
-        <button
-          type="button"
-          data-machine-toggle={group.key}
-          data-list-row=""
-          aria-expanded={expanded}
-          aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${expanded ? "收起" : "展开"}`}
-          onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
-          className={cn(
-            "flex min-h-ctl-row items-center gap-2 px-1 text-left text-xs font-medium outline-none select-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-            group.online ? "text-secondary" : "text-tertiary",
-          )}
-        >
-          <span data-row-leading="" aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", expanded && "rotate-90")}>
-            <ForwardIcon className="size-3" />
-          </span>
-          <span data-row-title="" className="min-w-0 flex-1 truncate">{label}</span>
-          <span className="shrink-0 font-normal text-tertiary">{group.projectCount} 个项目</span>
-          {group.waitingCount > 0 ? (
-            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
-              {group.waitingCount} 等你
+        <div className="flex items-center gap-1 px-1">
+          <button
+            type="button"
+            data-machine-toggle={machine.id}
+            aria-expanded={expanded}
+            aria-label={`${machineLabel}，${counts}，${expanded ? "收起" : "展开"}`}
+            onClick={() => machineExpansion.toggle(machine.id, defaultExpanded)}
+            className={cn(
+              "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1 text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+              machine.online ? "text-text" : "text-tertiary",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn("inline-flex size-4 shrink-0 items-center justify-center transition-transform duration-fast ease-out", expanded && "rotate-90")}
+            >
+              <ForwardIcon className="size-3.5 text-tertiary" />
             </span>
+            <MachineOnlineMark online={machine.online} />
+            <span className="min-w-0 truncate text-sm font-medium">{machineLabel}</span>
+            <span className="shrink-0 text-xs text-tertiary tabular-nums">{counts}</span>
+          </button>
+          {onOpenMachine ? (
+            <IconButton
+              icon={MoreIcon}
+              size="sm"
+              variant="ghost"
+              label={`${machine.name} 详情`}
+              onClick={() => onOpenMachine(machine.name)}
+            />
           ) : null}
-        </button>
-        {expanded && (group.repos.length > 0 || group.solo.length > 0) ? (
-          <div className="rounded-lg bg-surface-sunken py-1">
-            <ul className="flex flex-col gap-0.5">
-              {group.repos.map((repo) => renderRepoRow(repo, !group.online))}
-              {renderSoloBranch(group)}
+        </div>
+        {expanded && hasRows ? (
+          <Card padding="none">
+            <ul aria-label={`${machine.name} 的项目`} className="flex flex-col divide-y divide-border">
+              {machine.projects.map((proj) => renderProjectRow(machine, proj))}
+              {renderSoloRow(machine)}
             </ul>
-          </div>
+          </Card>
         ) : null}
       </section>
     );
   };
 
+  const waitingOtherSpace = multiSpace && spaces ? spaces.visible.find((s) => s.id !== spaces.active.id && s.hasWaiting) : undefined;
+  const showToolbarSpaceMenu = Boolean(multiSpace && spaces && !inDesktopToolbar);
+
   return (
-    <div data-root-list="" className="flex h-full min-h-0 flex-col bg-bg">
+    <div data-root-list="" className="relative flex h-full min-h-0 flex-col bg-tray">
       <header
         data-safe-top=""
         className={cn(
-          "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
+          "shrink-0 border-b bg-tray transition-colors duration-fast ease-out",
           edge ? "border-border" : "border-transparent",
         )}
       >
-        <div className="flex h-11 items-center gap-2 px-3">
-          <span
-            aria-hidden={!edge || undefined}
-            className={cn(
-              "min-w-0 flex-1 truncate text-base font-medium text-text transition-opacity duration-fast",
-              edge ? "opacity-100" : "pointer-events-none opacity-0",
+        <div className="flex min-h-12 items-center gap-2 px-4 py-1">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {showToolbarSpaceMenu && spaces ? (
+              <h1 className="flex min-w-0 max-w-full items-center text-xl font-medium text-text">
+                <Menu
+                  align="start"
+                  trigger={
+                    <button
+                      type="button"
+                      data-space-switcher=""
+                      data-active-space={spaces.active.id}
+                      aria-label={`切换空间，当前是 ${spaces.active.name}${waitingOtherSpace ? "，其他空间有待回答" : ""}`}
+                      className="press inline-flex min-h-ctl-sm min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                    >
+                      <span className="min-w-0 truncate">{spaces.active.name}</span>
+                      {waitingOtherSpace ? (
+                        <span
+                          aria-hidden
+                          data-space-dot={waitingOtherSpace.id}
+                          className="size-2 shrink-0 rounded-full border-2 border-waiting"
+                        />
+                      ) : null}
+                      <ExpandIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+                    </button>
+                  }
+                >
+                  {spaces.visible.map((space) => {
+                    const isActive = space.id === spaces.active.id;
+                    return (
+                      <MenuItem
+                        key={space.id}
+                        onSelect={() => {
+                          if (!isActive) selectSpace?.(space.id);
+                        }}
+                      >
+                        <span
+                          data-space-switch={isActive ? undefined : space.id}
+                          className="flex min-w-0 flex-1 items-center gap-2"
+                        >
+                          <SpaceBadge icon={space.icon} color={space.color} size="xs" muted={!isActive} />
+                          <span className="min-w-0 flex-1 truncate">{space.name}</span>
+                          {!isActive && space.hasWaiting ? (
+                            <span aria-hidden data-space-dot={space.id} className="size-2 shrink-0 rounded-full border-2 border-waiting" />
+                          ) : null}
+                          {isActive ? <DoneIcon aria-hidden className="size-3.5 shrink-0 text-ink" /> : null}
+                        </span>
+                      </MenuItem>
+                    );
+                  })}
+                </Menu>
+              </h1>
+            ) : (
+              <h1 className="min-w-0 truncate text-xl font-medium text-text">{rootTitle}</h1>
             )}
-          >
-            {rootTitle}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <IconButton icon={AskKeeperIcon} size="sm" variant="ghost" label="派活给一个 Keeper" onClick={onDispatch} />
-            {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
+            {!hub.hub.connected ? (
+              <span data-hub-status="offline" className="shrink-0 text-xs font-medium text-waiting-text">
+                重连中
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center">
             <IconButton icon={SettingsIcon} size="sm" variant="ghost" label="管理" onClick={onManage} />
           </div>
         </div>
@@ -414,166 +670,203 @@ export function RootList({
         data-root-scroller=""
         className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-8"
       >
-        <div className={cn("mx-auto flex flex-col gap-6", !navCompact && "max-w-chat")}>
-          <div className="flex flex-col gap-2">
-            <h1 className="px-1 text-2xl font-medium text-text">{rootTitle}</h1>
-            <SpaceSwitcher variant="toolbar" />
-          </div>
+        <div className={cn("mx-auto flex flex-col gap-4", !navCompact && "max-w-chat")}>
+          {banner}
 
-          {!hub.hub.connected ? (
-            <div className="-mx-3">
-              <ConnectionLine />
-            </div>
-          ) : null}
-
-          <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
-          {platform?.rootNotice}
-          <PairRequestCards />
-
-          <section aria-label={NAMES.superAgent} data-row={runningFk?.id ?? "fire-keeper"}>
-            <div className="rounded-lg bg-surface-sunken py-1">
-              <ListRow
-                look="inset"
-                size="lg"
-                avatar={<FireKeeperAvatar size="md" />}
-                title={NAMES.superAgent}
-                subtitle={fkSubtitle}
-                meta={runningFk && hasSessionDraft(runningFk) ? <DraftMark /> : undefined}
-                time={runningFk ? ago(runningFk.updatedAt, hub.now) : undefined}
-                tone={fkTroubled ? "waiting" : runningFk?.attention === "working" ? "working" : undefined}
-                chevron={variant === "phone"}
-                selected={selectedFireKeeper}
-                label={
-                  runningFk
-                    ? `${NAMES.superAgent}，${runningFk.attention === "working" ? "正在回复" : fkLast || fleet || "空闲"}${hasSessionDraft(runningFk) ? "，草稿" : ""}`
-                    : `${NAMES.superAgent}，还没有开启`
-                }
-                onOpen={onOpenFireKeeper}
-              />
-            </div>
-          </section>
-
-          {waitingCount > 0 || focus === "needs-you" ? (
+          {totalNeeds > 0 || focus === "needs-you" ? (
             <section aria-label="需要你" className="flex flex-col gap-1.5">
               <div className="flex items-center gap-2 px-1">
-                <h2 ref={needsYouHeading} tabIndex={focus === "needs-you" ? -1 : undefined} className="text-xs font-medium text-secondary">需要你</h2>
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
-                  {waitingCount}
-                </span>
+                <h2
+                  ref={needsYouHeading}
+                  tabIndex={focus === "needs-you" ? -1 : undefined}
+                  className="text-xs font-medium text-text"
+                >
+                  需要你
+                </h2>
+                <CountBadge count={totalNeeds} />
               </div>
-              {waitingCount === 0 ? <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p> : <div className="rounded-lg bg-surface-sunken py-1">
-                <ul className="flex flex-col gap-0.5">
-                  {needYouEntries.map((entry) => {
-                    if (entry.kind === "batch") {
+              {totalNeeds === 0 ? (
+                <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p>
+              ) : (
+                <Card padding="none">
+                  <ul aria-label="需要你列表" className="flex flex-col divide-y divide-border">
+                    {needEntries.map((entry) => {
+                      if (entry.kind === "batch") {
+                        return (
+                          <li key={entry.group.key} data-row={entry.group.key} className="px-2 py-1.5">
+                            <BatchInterruptedNotice
+                              group={entry.group}
+                              variant="list"
+                              selectedSessionId={selectedSessionId}
+                              onSelect={onJumpAsk}
+                            />
+                          </li>
+                        );
+                      }
+                      const { row, key } = entry;
+                      const item = buildNeedItem(hub, row);
+                      const session = item?.session;
+                      const title = item?.title ?? row.targetSessionId;
+                      const where = item?.where ?? "";
+                      const subText = row.worker && row.kind === "error"
+                        ? `${row.worker.title} 出错 · ${row.subtitle ?? "需要处理"}`
+                        : where && item?.question
+                          ? `${where} · ${item.question}`
+                          : item?.question ?? row.subtitle ?? "要你回答";
+                      const active = selectedSessionId === row.targetSessionId;
+                      const hasDraft = Boolean(session && hasSessionDraft(session));
+                      const quickState = allowState[key];
+                      const openDecisionForRow = () => {
+                        if (onOpenDecision) onOpenDecision(key);
+                        else if (item) onJumpAsk(item);
+                      };
+                      const trailing = row.canAllowOnce && row.interactionId ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          busy={quickState === "busy"}
+                          done={quickState === "done" ? "已允许" : undefined}
+                          aria-label={`允许这一次，${title}`}
+                          onClick={() => handleQuickAllow(row)}
+                        >
+                          允许这一次
+                        </Button>
+                      ) : row.kind !== "error" ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          aria-label={`回答 ${title}`}
+                          onClick={openDecisionForRow}
+                        >
+                          回答
+                        </Button>
+                      ) : undefined;
                       return (
-                        <li key={entry.group.key} data-row={entry.group.key} className="py-1">
-                          <BatchInterruptedNotice
-                            group={entry.group}
-                            variant="list"
-                            selectedSessionId={selectedSessionId}
-                            onSelect={onJumpAsk}
+                        <li key={key} data-row={row.targetSessionId} data-need-you={row.targetSessionId}>
+                          <ListRow
+                            look="bleed"
+                            size="md"
+                            leadingSlot="mark"
+                            leading={<NeedMark kind={row.kind} />}
+                            title={title}
+                            subtitle={subText}
+                            meta={hasDraft ? <DraftMark /> : undefined}
+                            trailing={trailing}
+                            chevron={!trailing}
+                            selected={active}
+                            label={`${title}，${subText}${hasDraft ? "，草稿" : ""}`}
+                            onOpen={() => {
+                              if (item) onJumpAsk(item);
+                              else onOpenSession(row.targetSessionId);
+                            }}
                           />
                         </li>
                       );
-                    }
-                    const item = entry.item;
-                    const active = selectedSessionId === item.session.id;
-                    return (
-                      <li key={item.session.id} data-row={item.session.id} className="flex">
-                        <button
-                          type="button"
-                          data-need-you={item.session.id}
-                          aria-current={active ? "true" : undefined}
-                          aria-label={`${item.title}，${item.where ? `${item.where}，` : ""}${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
-                          onClick={() => onJumpAsk(item)}
-                          className={cn(
-                            "mx-1 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-                            active ? "bg-selected" : "hover:bg-hover active:bg-selected",
-                          )}
-                        >
-                          <StateMark state="asks" leading />
-                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="flex min-w-0 items-center gap-2">
-                              <span data-row-title="" className="min-w-0 flex-1 truncate text-base font-medium text-text">{item.title}</span>
-                              {hasSessionDraft(item.session) ? <DraftMark /> : null}
-                            </span>
-                            <span className="truncate text-sm text-secondary">
-                              {item.where ? `${item.where} · ` : null}
-                              {item.trouble ? <TroubleText trouble={item.trouble} /> : item.question}
-                            </span>
-                          </span>
-                          <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-                        </button>
+                    })}
+                    {overflowCount > 0 ? (
+                      <li key="overflow" data-need-you-overflow={overflowCount}>
+                        <ListRow
+                          look="bleed"
+                          size="md"
+                          leadingSlot="mark"
+                          title={`还有 ${overflowCount} 项`}
+                          chevron
+                          label={`还有 ${overflowCount} 项，打开决定面板`}
+                          onOpen={() => onOpenDecision?.()}
+                        />
                       </li>
-                    );
-                  })}
-                  {waitingBoards.map((board) => {
-                    const active = selectedBoardId === board.id;
-                    const label = boardEntryTitle(board);
-                    return (
-                      <li key={`board:${board.id}`} data-board-row={board.id} className="flex">
-                        <button
-                          type="button"
-                          data-need-you-board={board.id}
-                          aria-current={active ? "true" : undefined}
-                          aria-label={`${label}，打开看板`}
-                          onClick={() => onOpenBoard?.(board.id)}
-                          className={cn(
-                            "mx-1 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-                            active ? "bg-selected" : "hover:bg-hover active:bg-selected",
-                          )}
-                        >
-                          <BoardIcon data-row-leading="" aria-hidden className="size-4 shrink-0 text-waiting-text" />
-                          <span data-row-title="" className="min-w-0 flex-1 truncate text-base font-medium text-text">{label}</span>
-                          <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>}
+                    ) : null}
+                  </ul>
+                </Card>
+              )}
+              {allowError ? (
+                <Notice tone="error" onDismiss={() => setAllowError(null)}>
+                  {allowError}
+                </Notice>
+              ) : null}
             </section>
           ) : null}
 
-          <section aria-label="项目" className="flex flex-col gap-1.5">
-            <SectionHeader
-              title="项目"
-              count={repos.length > 0 ? repos.length : undefined}
-              trailing={onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : undefined}
-              inset
-            />
-            {machineGroups.length > 0 ? (
-              <div data-list="Machine groups" className="flex flex-col gap-4">{machineGroups.map(renderMachineGroup)}</div>
-            ) : hub.boards.length === 0 && !runningFk ? (
-              <NoSessionsH onDispatch={onDispatch} onAddProject={onAddProject} />
-            ) : (
-              <div className="flex flex-col items-start gap-2 px-1">
-                <p className="text-sm text-secondary">还没有项目</p>
-                {onAddProject ? (
-                  <Button variant="secondary" size="sm" onClick={onAddProject}>
-                    添加项目
-                  </Button>
-                ) : null}
-              </div>
-            )}
+          <section aria-label={NAMES.superAgent} data-row={runningFk?.id ?? "fire-keeper"}>
+            <Card padding="none">
+              <span aria-hidden data-filament={fkFilament} className="hearth-filament" />
+              <ListRow
+                look="bleed"
+                size="lg"
+                avatar={<FireKeeperAvatar size="md" />}
+                title={NAMES.superAgent}
+                subtitle={<span className="tabular-nums">{fkSummary}</span>}
+                meta={
+                  runningFk && hasSessionDraft(runningFk) ? (
+                    <DraftMark />
+                  ) : model.fireKeeper.working > 0 ? (
+                    <StatusDot tone="working" />
+                  ) : undefined
+                }
+                time={model.fireKeeper.working === 0 && runningFk ? ago(runningFk.updatedAt, hub.now) : undefined}
+                chevron={variant === "phone"}
+                selected={selectedFireKeeper}
+                label={`${NAMES.superAgent}，${fkSummary}${runningFk && hasSessionDraft(runningFk) ? "，草稿" : ""}`}
+                onOpen={onOpenFireKeeper}
+              />
+            </Card>
           </section>
 
-          {idleBoards.length > 0 ? (
+          {showEmptyHub ? (
+            <NoSessionsH onDispatch={onDispatch} onAddProject={onAddProject} />
+          ) : model.machines.length > 0 ? (
+            <section aria-label="项目" className="flex flex-col gap-3">
+              {model.machines.map(renderMachineSection)}
+              {!hasAnyProjects && onAddProject ? (
+                <div className="flex flex-col items-start gap-2 px-1">
+                  <p className="text-sm text-secondary">还没有项目</p>
+                  <Button variant="secondary" size="sm" aria-label="添加项目" onClick={onAddProject}>
+                    添加项目
+                  </Button>
+                </div>
+              ) : null}
+            </section>
+          ) : (
+            <section aria-label="项目" className="flex flex-col items-start gap-2 px-1">
+              <p className="text-sm text-secondary">还没有项目</p>
+              {onAddProject ? (
+                <Button variant="secondary" size="sm" aria-label="添加项目" onClick={onAddProject}>
+                  添加项目
+                </Button>
+              ) : null}
+            </section>
+          )}
+
+          {hub.boards.length > 0 && onOpenBoard ? (
             <section aria-label="看板" className="flex flex-col gap-1.5">
-              <SectionHeader title="看板" count={idleBoards.length} inset />
-              <div className="rounded-lg bg-surface-sunken py-1">
-                <ul className="flex flex-col gap-0.5">
-                  {idleBoards.map((board) => (
+              <SectionHeader title="看板" count={hub.boards.length} inset />
+              <Card padding="none">
+                <ul className="flex flex-col divide-y divide-border">
+                  {hub.boards.map((board) => (
                     <li key={board.id} data-board-row={board.id}>
-                      <BoardEntryRow board={board} selected={selectedBoardId === board.id} onOpen={(id) => onOpenBoard?.(id)} />
+                      <BoardEntryRow board={board} selected={selectedBoardId === board.id} onOpen={onOpenBoard} />
                     </li>
                   ))}
                 </ul>
-              </div>
+              </Card>
             </section>
           ) : null}
+
+          {!showEmptyHub ? <div aria-hidden className="h-16 shrink-0" /> : null}
         </div>
       </div>
+
+      {!showEmptyHub ? (
+        <div data-safe-bottom="" className="pointer-events-none absolute right-4 bottom-4 z-10">
+          <div className="pointer-events-auto rounded-full shadow-dialog">
+            <Button variant="primary" size="lg" shape="pill" onClick={onDispatch}>
+              <AddIcon aria-hidden className="size-4" />
+              派活
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {activeMenuProject && hub.hub.caps.ledger && hub.hub.role === "owner" ? (
         <RenameProjectSheet
           key={`rename-${activeMenuProject.id}-${activeMenuProject.rev}`}

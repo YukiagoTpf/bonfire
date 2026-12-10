@@ -418,15 +418,18 @@ struct HomeS5Tests {
         fkFleet.sessions[fkRef.key]?.attention = .waitingOnYou
         #expect(HomeLayoutRules.fireKeeperFilamentState(.init(sessionId: fkRef.key, working: 2, waiting: 1), fleet: fkFleet) == .needs)
 
-        // HomeModel per-hub cache populates and reuses the cached snapshot when fleetRevision is unchanged.
+        // HomeModel per-hub cache populates and reuses cached snapshots per pin set without clobbering.
         let hubs = Hubs(testHubs: [makeHub(id: "h1", name: "Home", fleet: fkFleet)], defaults: makeDefaults())
         let hub = hubs.hub("h1")!
-        #expect(hub.cachedHomeModel == nil)
-        let firstModel = hubs.homeModel(for: "h1", now: 1_700_000_010_000)
-        #expect(hub.cachedHomeModel != nil)
-        let secondModel = hubs.homeModel(for: "h1", now: 1_700_000_011_000)
+        #expect(hub.cachedHomeModels.isEmpty)
+        let firstModel = hubs.homeModel(for: "h1", pinned: ["p1"], now: 1_700_000_010_000)
+        let unpinnedModel = hubs.homeModel(for: "h1", pinned: [], now: 1_700_000_010_500)
+        #expect(hub.cachedHomeModels.count == 2)
+        #expect(hub.cachedHomeModels[["p1"]]?.revision == hub.fleetRevision)
+        #expect(hub.cachedHomeModels[[]]?.revision == hub.fleetRevision)
+        let secondModel = hubs.homeModel(for: "h1", pinned: ["p1"], now: 1_700_000_011_000)
         #expect(firstModel.machines.count == secondModel.machines.count)
-        #expect(hub.cachedHomeModel?.revision == hub.fleetRevision)
+        #expect(unpinnedModel.machines.count == firstModel.machines.count)
 
         // TroubleViews buttons stay light (zero `answerStyle(primary: true)` calls).
         let troubleURL = URL(fileURLWithPath: #filePath)
@@ -543,8 +546,97 @@ struct HomeS5Tests {
 
         let listed = hubs.listed(hubId: "h1")
         let listedByKey = Dictionary(uniqueKeysWithValues: listed.map { ($0.session.ref.key, $0) })
-        let expanded = HomeLayoutRules.soloSessions(for: machine, listedByKey: listedByKey)
-        #expect(expanded.count == 2)
-        #expect(Set(expanded.map(\.session.ref.key)) == Set([liveSolo.key, troubledSolo.key]))
+        let summary = HomeLayoutRules.soloSummary(for: machine, listedByKey: listedByKey)
+        #expect(summary.count == 2)
+        #expect(summary.count == summary.sessions.count)
+        #expect(Set(summary.sessions.map(\.session.ref.key)) == Set([liveSolo.key, troubledSolo.key]))
+
+        // Parity when `listedByKey` omits an ID present in `soloSessionIds`: title count matches listed rows.
+        var partialListed = listedByKey
+        partialListed.removeValue(forKey: troubledSolo.key)
+        let partialSummary = HomeLayoutRules.soloSummary(for: machine, listedByKey: partialListed)
+        #expect(partialSummary.count == 1)
+        #expect(partialSummary.sessions.map(\.session.ref.key) == [liveSolo.key])
+    }
+
+    // MARK: - S5 rev3: Fallback Question Isolation & Timestamped Answered Key
+
+    @Test func fallbackQuestionDoesNotBorrowAnotherSessionsEscalation() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "leader-x", waitingCount: 0)
+        let leaderRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "leader-x" }
+        let keeperRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "keeper-k" }
+
+        // Leader X is waiting with a fallback question (no interaction card).
+        f.sessions[leaderRef.key]?.state = .needsYou
+        f.sessions[leaderRef.key]?.attention = .waitingOnYou
+        f.sessions[leaderRef.key]?.brief = .with { $0.ask = "是否合并 PR？" }
+        f.sessions[leaderRef.key]?.updatedAtMs = 1_700_000_002_000
+
+        // Keeper K has a cardless escalation with `from = leader-x`.
+        f.sessions[keeperRef.key] = .with {
+            $0.ref = keeperRef
+            $0.projectID = "p1"
+            $0.role = .keeper
+            $0.hostStatus = .working
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.title = "acme-api Keeper"
+            $0.updatedAtMs = 1_700_000_003_000
+            $0.escalation = .with {
+                $0.from = leaderRef
+                $0.atMs = 1_700_000_003_000
+                $0.text = "Keeper 转达的问题"
+                $0.attachments = [.with { $0.blobID = "blob-k"; $0.name = "k.log"; $0.mime = "text/plain" }]
+            }
+        }
+
+        let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let rows = model.needYou.visible + model.needYou.overflow
+        guard let leaderRow = rows.first(where: { $0.targetSessionId == leaderRef.key && $0.kind == .question }) else {
+            Issue.record("Expected fallback .question row for leader-x")
+            return
+        }
+        guard let keeperRow = rows.first(where: { $0.targetSessionId == keeperRef.key && $0.kind == .escalation }) else {
+            Issue.record("Expected .escalation row for keeper-k")
+            return
+        }
+
+        // Leader X's fallback .question must NOT resolve Keeper K's escalation.
+        #expect(HomeLayoutRules.escalationContext(for: leaderRow, in: f) == nil)
+        // Keeper K's .escalation resolves Keeper K and its attachments as expected.
+        let keeperCtx = HomeLayoutRules.escalationContext(for: keeperRow, in: f)
+        #expect(keeperCtx?.session.ref.key == keeperRef.key)
+        #expect(keeperCtx?.text == "Keeper 转达的问题")
+        #expect(keeperCtx?.attachments.map(\.blobID) == ["blob-k"])
+    }
+
+    @Test func answeredKeyWithoutInteractionIdChangesWhenTimestampAdvancesWithSameFirstLine() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 0)
+        let ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "l1" }
+        f.sessions[ref.key]?.state = .needsYou
+        f.sessions[ref.key]?.attention = .waitingOnYou
+        f.sessions[ref.key]?.escalation = .with {
+            $0.atMs = 1_700_000_001_000
+            $0.text = "请确认发布窗口\n第一批细节"
+        }
+
+        let m1 = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let r1 = m1.needYou.visible[0]
+        let store = AnsweredNeedsStore()
+        store.markAnswered(r1)
+        #expect(HomeLayoutRules.filterNeedYou(m1.needYou, answered: store.keys).visible.isEmpty)
+
+        // Later (after app backgrounding), a new escalation arrives with the EXACT SAME first line but newer atMs.
+        f.sessions[ref.key]?.escalation = .with {
+            $0.atMs = 1_700_000_099_000
+            $0.text = "请确认发布窗口\n第二批细节"
+        }
+        let m2 = buildHomeModel(f, now: 1_700_000_100_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let r2 = m2.needYou.visible[0]
+        #expect(r1.subtitle == r2.subtitle)
+        #expect(r1.answeredKey != r2.answeredKey)
+        store.prune(against: m2.needYou.visible)
+        #expect(store.keys.isEmpty)
+        #expect(HomeLayoutRules.filterNeedYou(m2.needYou, answered: store.keys).visible.count == 1)
     }
 }

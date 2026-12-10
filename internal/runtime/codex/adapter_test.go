@@ -34,8 +34,9 @@ func TestContractSuite(t *testing.T) {
 		},
 		Interactions: []runtimetest.InteractionScenario{
 			{
-				Name: "command",
-				Kind: runtime.InteractionPermission,
+				Name:   "command",
+				Kind:   runtime.InteractionPermission,
+				Cancel: &runtimetest.CancelExpectation{Unsupported: true},
 				Build: func(t *testing.T, holderID string) runtimetest.Scenario {
 					return pushAfterOpen(t, "approval.jsonl", holderID, "item/commandExecution/requestApproval")
 				},

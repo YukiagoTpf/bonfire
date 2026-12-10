@@ -321,7 +321,6 @@ func TestAgyContractSuite(t *testing.T) {
 			return runtimetest.Scenario{
 				Transport: tr,
 				Drive: func(_ context.Context, rt *runtimetest.ReplayTransport) {
-					time.Sleep(20 * time.Millisecond)
 					rt.PushExit(137, "killed")
 				},
 			}
@@ -614,7 +613,6 @@ func TestGrokContractSuite(t *testing.T) {
 			return runtimetest.Scenario{
 				Transport: tr,
 				Drive: func(_ context.Context, rt *runtimetest.ReplayTransport) {
-					time.Sleep(20 * time.Millisecond)
 					rt.PushExit(1, "segfault")
 				},
 			}
@@ -807,7 +805,6 @@ func TestGenericContractSuite(t *testing.T) {
 			return runtimetest.Scenario{
 				Transport: tr,
 				Drive: func(_ context.Context, rt *runtimetest.ReplayTransport) {
-					time.Sleep(20 * time.Millisecond)
 					rt.PushExit(2, "crash")
 				},
 			}

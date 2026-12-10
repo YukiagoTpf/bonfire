@@ -1179,8 +1179,14 @@ func (r *fakeRunner) Respond(ctx context.Context, interactionID string, res runt
 	default:
 		return runtime.ErrUnsupported
 	}
+	if res.Kind == runtime.InteractionPermission && !r.adapter.caps.Approval {
+		return runtime.ErrUnsupported
+	}
 	if err := res.CheckCancel(); err != nil {
 		return err
+	}
+	if res.Cancel && res.Kind == runtime.InteractionPermission {
+		return runtime.ErrInvalidOption
 	}
 	r.mu.Lock()
 	_, isOpen := r.openIxs[interactionID]
@@ -1314,6 +1320,7 @@ func makeFakeSuiteConfig(t *testing.T, ad *fakeAdapter) SuiteConfig {
 					t.Errorf("permission write %v did not echo OptionID %q", writes, op.Permission.Options[0].ID)
 				}
 			})
+		interactions[len(interactions)-1].Cancel = &CancelExpectation{Unsupported: true}
 	}
 	if ad.caps.Questions {
 		addIx(runtime.InteractionQuestion,

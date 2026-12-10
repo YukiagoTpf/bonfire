@@ -204,10 +204,11 @@ export function runningMainCheckoutLeader(
   });
 }
 
-/** Synthesize a StartProjectTarget for a recent folder (native or WSL) not yet registered in `hub.projects`. */
+/** Synthesize a StartProjectTarget for a recent folder (native, WSL, or project worktree). */
 export function buildFolderTarget(
   hub: HubSnapshot,
   folder: {
+    projectId?: string;
     machineId?: string;
     envId?: string;
     dir: string;
@@ -218,11 +219,12 @@ export function buildFolderTarget(
 ): StartProjectTarget | undefined {
   const dir = folder.dir.trim();
   if (!dir) return undefined;
-  const machine =
-    (folder.machineId ? hub.machines.find((m) => m.id === folder.machineId || m.name === folder.machineId) : undefined)
-    ?? (localMachineId ? hub.machines.find((m) => m.id === localMachineId) : undefined)
-    ?? hub.machines.find((m) => m.online)
-    ?? hub.machines[0];
+  // When an explicit machineId is provided, never silently fall back to a different computer.
+  const machine = folder.machineId
+    ? hub.machines.find((m) => m.id === folder.machineId || m.name === folder.machineId)
+    : (localMachineId ? hub.machines.find((m) => m.id === localMachineId) : undefined)
+      ?? hub.machines.find((m) => m.online)
+      ?? hub.machines[0];
   if (!machine) return undefined;
 
   const envIdHint = folder.envId ?? "native";
@@ -247,11 +249,13 @@ export function buildFolderTarget(
   const online = resolvedEnv ? resolvedEnv.online : machine.online;
   const cleanDir = dir.replace(/[\\/]+$/u, "");
   const fallbackName = cleanDir.split(/[\\/]/u).at(-1) || dir;
+  const projectId = folder.projectId?.trim() ?? "";
+  const canonical = projectId ? hub.projects.find((p) => p.id === projectId) : undefined;
 
   return {
     key: `folder:${scope.key}:${normalizePathKey(dir)}`,
-    projectId: "",
-    projectName: folder.name?.trim() || fallbackName,
+    projectId: canonical?.id ?? projectId,
+    projectName: folder.name?.trim() || canonical?.name || fallbackName,
     machineId: scope.machineId,
     machineName: scope.machineName,
     machineKey: scope.key,
@@ -264,8 +268,10 @@ export function buildFolderTarget(
     ...(resolvedEnv?.agentPermissionModes ? { agentPermissionModes: resolvedEnv.agentPermissionModes } : {}),
     ...(resolvedEnv?.agentSandboxModes ? { agentSandboxModes: resolvedEnv.agentSandboxModes } : {}),
     dir,
-    isGit: Boolean(folder.branch),
-    branch: folder.branch ?? "",
+    ...(canonical?.repoAvatar ? { repoAvatar: canonical.repoAvatar } : {}),
+    isGit: Boolean(folder.branch || canonical?.git || canonical?.remote),
+    branch: folder.branch ?? canonical?.branch ?? "",
+    ...(canonical?.defaultWorktreeOff !== undefined ? { defaultWorktreeOff: canonical.defaultWorktreeOff } : {}),
     online,
     latestAt: hub.now,
   };

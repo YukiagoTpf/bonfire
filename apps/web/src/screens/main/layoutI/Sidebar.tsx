@@ -160,20 +160,26 @@ export function RepoSidebar({
 
   // D3 / design-system 7.4: use the exact same computer selection as LocalOverviewPage;
   // local WSL groups belong under the pinned 「本机」 section, never under 「其他电脑」.
+  // When the local machine id is not in fleet, keep 「本机」 as an offline/empty section
+  // rather than mislabelling another computer as 「本机 · …」.
   const overviewSelection = pickOverviewMachine(hub, local?.machineId, { inDesktop: local?.inDesktop });
   const pinnedMachineId = overviewSelection.machine?.id ?? local?.machineId;
-  const pinnedGroup =
-    (pinnedMachineId
-      ? allGroups.find((g) => g.machineId === pinnedMachineId && !g.wsl)
-        ?? allGroups.find((g) => g.machineId === pinnedMachineId)
-      : undefined)
-    ?? allGroups[0];
+  const pinnedGroup = pinnedMachineId
+    ? allGroups.find((g) => g.machineId === pinnedMachineId && !g.wsl)
+      ?? allGroups.find((g) => g.machineId === pinnedMachineId)
+    : overviewSelection.isLocal
+      ? undefined
+      : allGroups[0];
   const pinnedWslGroups = pinnedGroup
     ? allGroups.filter((g) => g !== pinnedGroup && g.machineId === pinnedGroup.machineId && Boolean(g.wsl))
-    : [];
+    : pinnedMachineId
+      ? allGroups.filter((g) => g.machineId === pinnedMachineId && Boolean(g.wsl))
+      : [];
   const otherGroups = pinnedGroup
     ? allGroups.filter((g) => g.machineId !== pinnedGroup.machineId)
-    : [];
+    : pinnedMachineId
+      ? allGroups.filter((g) => g.machineId !== pinnedMachineId)
+      : allGroups;
   const pinnedRunningCount =
     (pinnedGroup?.runningCount ?? 0) + pinnedWslGroups.reduce((n, g) => n + g.runningCount, 0);
 
@@ -561,8 +567,8 @@ export function RepoSidebar({
             <section
               aria-label={pinnedLabel}
               data-machine-group={pinnedGroup?.key ?? "local"}
-              data-machine-local={pinnedGroup?.local ? "true" : undefined}
-              data-machine-offline={pinnedGroup && !pinnedGroup.online ? "" : undefined}
+              data-machine-local={overviewSelection.isLocal ? "true" : undefined}
+              data-machine-offline={overviewSelection.daemonOffline || (pinnedGroup && !pinnedGroup.online) ? "" : undefined}
               className="flex flex-col pt-2"
             >
               <div className="flex items-center gap-1 pr-2">
@@ -576,7 +582,7 @@ export function RepoSidebar({
                     "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                     view.kind === "local"
                       ? "bg-selected text-text"
-                      : pinnedGroup && !pinnedGroup.online
+                      : overviewSelection.daemonOffline || (pinnedGroup && !pinnedGroup.online)
                         ? "text-tertiary hover:bg-hover hover:text-text"
                         : "text-secondary hover:bg-hover hover:text-text",
                   )}
@@ -590,9 +596,9 @@ export function RepoSidebar({
                 {onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : null}
               </div>
 
-              {pinnedGroup && (pinnedGroup.repos.length > 0 || pinnedGroup.solo.length > 0 || pinnedWslGroups.length > 0) ? (
+              {(pinnedGroup && (pinnedGroup.repos.length > 0 || pinnedGroup.solo.length > 0)) || pinnedWslGroups.length > 0 ? (
                 <>
-                  {pinnedGroup.repos.length > 0 || pinnedGroup.solo.length > 0 ? (
+                  {pinnedGroup && (pinnedGroup.repos.length > 0 || pinnedGroup.solo.length > 0) ? (
                     <ul aria-label={`${pinnedLabel} 的项目`} className="mt-0.5 flex flex-col gap-0.5">
                       {pinnedGroup.repos.map((repo) => renderProject(repo, !pinnedGroup.online))}
                       {renderSoloBranch(pinnedGroup)}
@@ -619,8 +625,10 @@ export function RepoSidebar({
                 </>
               ) : (
                 <div className="flex flex-col items-start gap-2 px-4 py-1.5">
-                  <p className="text-xs text-tertiary">还没有项目</p>
-                  {onAddProject ? (
+                  <p className="text-xs text-tertiary">
+                    {overviewSelection.daemonOffline ? "本机服务离线" : "还没有项目"}
+                  </p>
+                  {!overviewSelection.daemonOffline && onAddProject ? (
                     <Button variant="secondary" size="sm" onClick={onAddProject}>
                       添加项目
                     </Button>

@@ -143,6 +143,7 @@ export function useStartSession({
     const synthetic = buildFolderTarget(
       hub,
       {
+        projectId: seed.projectId,
         machineId: seed.machineId,
         envId: seed.envId,
         dir: seed.dir,

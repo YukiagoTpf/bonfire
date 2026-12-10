@@ -336,18 +336,21 @@ function DispatchSheetBody({
     },
   });
 
+  // Exclude synthetic folder targets without a canonical projectId when choosing a Keeper target.
+  const keeperTargets = useMemo(() => start.targets.filter((t) => Boolean(t.projectId)), [start.targets]);
+
   // Resolve default Keeper target preserving full `proj@machine/env` location.
   const defaultKeeper = useMemo(
     () =>
       resolveDefaultKeeperTarget(
         hub,
-        start.targets,
+        keeperTargets,
         given ?? seed?.projectId,
         seed?.machineId,
         seed?.envId,
         start.prefs.lastKeeperKey,
       ),
-    [given, hub, seed?.envId, seed?.machineId, seed?.projectId, start.prefs.lastKeeperKey, start.targets],
+    [given, hub, keeperTargets, seed?.envId, seed?.machineId, seed?.projectId, start.prefs.lastKeeperKey],
   );
   const [pickedTargetKey, setPickedTargetKey] = useState<string | undefined>(() => defaultKeeper.target?.key);
   const [userPicked, setUserPicked] = useState(false);
@@ -505,12 +508,13 @@ function DispatchSheetBody({
   }, [appliedAddSeq]);
 
   const keeperTarget =
-    (pickedTargetKey ? start.targets.find((t) => t.key === pickedTargetKey) : undefined)
+    (pickedTargetKey ? keeperTargets.find((t) => t.key === pickedTargetKey) : undefined)
     ?? defaultKeeper.target
-    ?? start.target;
+    ?? (start.target?.projectId ? start.target : undefined)
+    ?? keeperTargets[0];
 
   const activeTarget = mode === "manual" ? start.target : keeperTarget;
-  const project = activeTarget?.projectId ?? legacyProjectId ?? hub.projects[0]?.id ?? "";
+  const project = activeTarget?.projectId || legacyProjectId || hub.projects[0]?.id || "";
   const fallbackNote = !userPicked && mode === "keeper" ? defaultKeeper.fallbackNote : undefined;
 
   const isBusy = keeperBusy || start.sending;
@@ -830,10 +834,10 @@ function DispatchSheetBody({
       className="flex flex-col gap-3"
     >
       <div className="flex flex-col gap-1.5">
-        {start.targets.length > 0 ? (
+        {(mode === "manual" ? start.targets : keeperTargets).length > 0 ? (
           <div className="flex items-center">
             <ProjectPicker
-              targets={start.targets}
+              targets={mode === "manual" ? start.targets : keeperTargets}
               selected={activeTarget}
               recentKeys={start.prefs.recentProjects}
               open={start.pickerOpen}

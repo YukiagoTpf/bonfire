@@ -337,7 +337,7 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
     const machine = fleet.machines.get(id);
     const item = {
       id, name: machine?.name || id, online: machine?.online ?? false, seen: Number(machine?.lastSeenMs ?? 0n),
-      expandedByDefault: false, working: 0, waiting: 0, projects: [], soloCount: 0, soloIds: [], last: 0,
+      expandedByDefault: false, working: 0, waiting: 0, projects: [], soloCount: 0, soloIds: [] as string[], last: 0,
     };
     machines.set(id, item);
     return item;

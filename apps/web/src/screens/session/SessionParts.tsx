@@ -14,6 +14,7 @@ import { failureText } from "@/model/transport";
 import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MoreIcon, SendIcon } from "@/ui/icons";
@@ -69,7 +70,16 @@ export function WorktreeContextLine({ worktree }: { worktree?: SessionView["work
  * outcome, and a red line when something is up to you. No background, not
  * foldable; scrolls away with the conversation.
  */
-export function BriefLines({ session, onOpenSession }: { session: SessionView; onOpenSession?: (id: string) => void }) {
+export function BriefLines({
+  session,
+  onOpenSession,
+  showAsk = true,
+}: {
+  session: SessionView;
+  onOpenSession?: (id: string) => void;
+  /** Hide the brief's inline 「要你定」 row when the card zone above the composer already presents it (0.4). */
+  showAsk?: boolean;
+}) {
   const [answered, setAnswered] = useState<string | null>(null);
   useEffect(() => {
     if (!answered) return;
@@ -79,13 +89,13 @@ export function BriefLines({ session, onOpenSession }: { session: SessionView; o
   const brief = session.brief;
   if (!brief || session.role === "keeper" || session.role === "super") return null;
   const escalation = session.escalation;
-  const ask = escalation?.text ?? brief.ask;
+  const ask = showAsk ? (escalation?.text ?? brief.ask) : undefined;
   // Its own card is further down; one passed up (a Worker's) is answered here.
   const ownCard = !escalation || escalation.card?.sessionId === session.id;
   return (
-    <section aria-label="简报" className="flex flex-col gap-1 pb-2">
+    <section aria-label="简报" className="flex flex-col gap-1 border-b-hairline border-border pb-3">
       <h2 className="text-base font-medium text-text select-text">{brief.goal}</h2>
-      <p className="text-sm text-secondary select-text">{brief.now}</p>
+      {brief.now ? <p className="text-sm text-secondary select-text">{brief.now}</p> : null}
       {brief.outcome ? <p className="text-sm text-text">结果：{brief.outcome}</p> : null}
       {answered ? (
         <AnsweredLine size="sm" text={answered} />
@@ -179,12 +189,17 @@ export function showPendingCard(from: Element | null) {
   card.querySelector<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
 }
 
-/** A Worker's place in its team, and taking it over (11.3). */
+/** A Worker's place in its team, and taking it over via TakeOver (proto CapTeams, 11.3). */
 export function WorkerBanner({ session, onOpenSession }: { session: SessionView; onOpenSession?: (id: string) => void }) {
   const hub = useHub();
-  const [taken, setTaken] = useState(false);
+  const transport = useTransport();
+  const [confirmTakeOver, setConfirmTakeOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (session.role !== "worker") return null;
   const leader = sessionById(hub, session.parentId);
+  const workerName = sessionName(session);
+  const canTakeOver = !session.ended && !session.takenOver && hub.hub.role !== "readonly" && hub.hub.caps.teams;
   return (
     <div className="flex flex-col gap-2 pb-2">
       {leader ? (
@@ -194,19 +209,43 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
           className="press flex min-h-ctl-row min-w-0 cursor-pointer items-center gap-1 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           <span className="truncate">
-            {session.project} › {sessionName(leader)} › Worker：{sessionName(session)}
+            {session.project} › {sessionName(leader)} › Worker：{workerName}
           </span>
           <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         </button>
       ) : null}
-      {taken ? null : (
+      {session.takenOver ? (
         <div className="flex items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm text-secondary">
-          <span className="min-w-0 flex-1">这是 Leader 派的 Worker，你说的话会打断它的安排</span>
-          <Button size="sm" onClick={() => setTaken(true)}>
+          <span className="min-w-0 flex-1">已接管：这个 Worker 的卡片会直接发给你</span>
+        </div>
+      ) : canTakeOver ? (
+        <div className="flex items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm text-secondary">
+          <span className="min-w-0 flex-1">这是 Leader 派的 Worker，接管后它的卡片会直接发给你并通知 Leader</span>
+          <Button size="sm" variant="outline" busy={busy} onClick={() => setConfirmTakeOver(true)}>
             接管
           </Button>
         </div>
-      )}
+      ) : null}
+      <ConfirmDialog
+        open={confirmTakeOver}
+        onOpenChange={setConfirmTakeOver}
+        title={`接管「${workerName}」？`}
+        description="接管后，这个 Worker 的提问和权限卡会直接发给你，同时通知它的 Leader。"
+        confirmLabel="接管"
+        onConfirm={() => {
+          setBusy(true);
+          setError(null);
+          void transport
+            .takeOver(session.id)
+            .catch((e: unknown) => setError(failureText("没接管成", e)))
+            .finally(() => setBusy(false));
+        }}
+      />
+      {error ? (
+        <Notice tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </Notice>
+      ) : null}
     </div>
   );
 }
@@ -680,17 +719,21 @@ export function BackgroundTasks({
   );
 }
 
-/** Title line under the header: state word and where it runs. */
-export function SessionStateLine({ session }: { session: SessionView }) {
+/** Title line under the header: state word and where it runs. `compact` keeps just the state word (plus parent-told/sleeping) for the 44 px phone bar. */
+export function SessionStateLine({ session, compact = false }: { session: SessionView; compact?: boolean }) {
   const hub = useHub();
   const names = useNames();
   const task = taskOfSession(hub, session);
   const parentTold = hasParentToldTrouble(hub, session);
   const userInterrupted = hasUserTrouble(hub, session) && session.trouble?.kind === "interrupted";
+  const machine = session.machineId ? hub.machines.find((m) => m.id === session.machineId) : undefined;
+  const offline = Boolean(machine && !machine.online && !session.ended);
   // Starting: say 「启动中」 without a running timer until the agent is up; working: timer by the minute (ui-guidelines 7.8).
   const state =
     session.starting && !session.ended ? (
       "启动中"
+    ) : offline ? (
+      "离线"
     ) : session.attention === "working" && session.turnStartedAt ? (
       <>
         工作中 · <Elapsed since={session.turnStartedAt} now={hub.now} every="minute" format={duration} />
@@ -702,7 +745,20 @@ export function SessionStateLine({ session }: { session: SessionView }) {
     ) : (
       names.attention(session.attention)
     );
-  const labelTone = userInterrupted ? ATTENTION_TONE.waiting : session.ended ? "offline" : ATTENTION_TONE[session.attention];
+  const labelTone = offline ? "offline" : userInterrupted ? ATTENTION_TONE.waiting : session.ended ? "offline" : ATTENTION_TONE[session.attention];
+  if (compact) {
+    return (
+      <span data-phone-session-state="" className="inline-flex shrink-0 items-center gap-1 text-xs leading-4 text-secondary">
+        <StateLabel tone={labelTone}>{state}</StateLabel>
+        {parentTold ? (
+          <span className="shrink-0">
+            · <ParentToldNote session={session} />
+          </span>
+        ) : null}
+        {session.sleeping && !offline && !session.ended ? <span className="shrink-0 text-tertiary">· 已休眠</span> : null}
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-secondary">
       <span className="shrink-0">

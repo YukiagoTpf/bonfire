@@ -220,6 +220,8 @@ export interface SessionView {
   trouble?: TroubleView;
   /** Offer, progress, or link for moving a terminal session to the headless runtime (proto SessionSummary.headless_move). */
   headlessMove?: HeadlessMoveView;
+  /** The user took this worker over from its leader (TakeOver, proto SessionSummary.taken_over). */
+  takenOver?: boolean;
   /** A leader's workers (proto TeamCounts). */
   workers?: { total: number; working: number; waiting: number; failed: number };
   /** The agent's to-do list as it last wrote it, in its order (proto SessionSummary.todos). */

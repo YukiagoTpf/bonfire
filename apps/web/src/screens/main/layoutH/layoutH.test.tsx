@@ -167,7 +167,7 @@ describe("layoutH components", () => {
     expect(html).toMatch(/<button[^>]*class="[^"]*bg-control [^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*恢复会话/u);
   });
 
-  it("renders ConversationScreen (Leader workers bar + inspector trigger) and read-only WorkerScreen", () => {
+  it("renders ConversationScreen (phone 44 px header, single ⋯, Leader workers sub-bar) and read-only WorkerScreen with 接管", () => {
     const leaderHtml = renderWithDemo(
       <ConversationScreen
         sessionId="claude:l-login"
@@ -181,9 +181,12 @@ describe("layoutH components", () => {
         onOpenProject={noop}
       />,
     );
-    expect(leaderHtml).toContain("acme-api");
+    expect(leaderHtml).toContain("data-phone-session-header=");
+    expect(leaderHtml).toContain("acme-api · Leader");
+    expect(leaderHtml).toContain("data-workers-subbar=");
     expect(leaderHtml).toContain("Worker");
-    expect(leaderHtml).toContain("清单与改动");
+    expect(leaderHtml).toContain('aria-label="修登录超时的更多操作"');
+    expect(leaderHtml).not.toContain('aria-label="清单与改动"');
 
     const workerHtml = renderWithDemo(
       <WorkerScreen
@@ -194,8 +197,8 @@ describe("layoutH components", () => {
         onBack={noop}
       />,
     );
-    expect(workerHtml).toContain("Worker · 只读");
-    expect(workerHtml).toContain("修登录超时");
+    expect(workerHtml).toContain("修登录超时 的 Worker · 只读");
+    expect(workerHtml).toContain(">接管<");
   });
 
   it("renders PhoneH on Root by default and FoldH split pane with RootList + right conversation", () => {

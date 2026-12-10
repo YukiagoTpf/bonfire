@@ -5,7 +5,7 @@
  * (https://github.com/flohoeller/affectui, components/tree-view-clean.tsx;
  * MIT License, Copyright (c) 2026 Florian Höller (adfects)).
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { elapsed } from "@/model/format";
 import type { SessionView } from "@/model/types";
@@ -27,6 +27,10 @@ export interface TeamTreeNode {
   elapsed?: string;
   /** Optional explicit worker count for `compact` mode; defaults to `children?.length`. */
   workerCount?: number;
+  /** Optional second line under the title (e.g. per-Worker trouble or parent-told status). */
+  detail?: ReactNode;
+  /** Tone for `detail`: `"waiting"` highlights user-facing trouble. */
+  detailTone?: "default" | "waiting";
   /** Initial expanded state in `full` mode. Default true. */
   defaultOpen?: boolean;
   children?: readonly TeamTreeNode[];
@@ -191,13 +195,26 @@ function FullTreeNode({
       <span className="inline-grid size-4 shrink-0 place-items-center text-secondary">
         <RoleIcon aria-hidden className="size-3.5" />
       </span>
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate font-medium",
-          node.role === "worker" ? "text-sm" : "text-base",
-        )}
-      >
-        {node.title}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span
+          className={cn(
+            "min-w-0 truncate font-medium",
+            node.role === "worker" ? "text-sm" : "text-base",
+          )}
+        >
+          {node.title}
+        </span>
+        {node.detail ? (
+          <span
+            data-tree-detail=""
+            className={cn(
+              "min-w-0 truncate text-xs",
+              node.detailTone === "waiting" ? "text-waiting-text" : "text-secondary",
+            )}
+          >
+            {node.detail}
+          </span>
+        ) : null}
       </span>
       {rollupParts.length > 0 ? (
         <span className="shrink-0 text-xs text-secondary tabular-nums whitespace-nowrap">

@@ -7,6 +7,8 @@ import {
   AttachmentStrip,
   composerActions,
   composerField,
+  composerFieldRow,
+  composerRow,
   composerShell,
   pasteAttachments,
   useComposerField,
@@ -58,6 +60,8 @@ export function Composer({
   onAddFiles,
   onRemoveAttachment,
   onRetryAttachment,
+  singleRow = false,
+  leading,
   toolbar,
   above,
   notice,
@@ -89,7 +93,11 @@ export function Composer({
   onAddFiles?: (files: File[], how: "picker" | "paste") => void;
   onRemoveAttachment?: (id: string) => void;
   onRetryAttachment?: (id: string) => void;
-  /** The pills in the row under the field: model, effort, permission mode. */
+  /** Single-row session composer: 「+」, field, optional trailing controls, send/stop (design-system 6). */
+  singleRow?: boolean;
+  /** Custom leading control (e.g. phone 「+」 options trigger); replaces the default AttachmentPicker. */
+  leading?: ReactNode;
+  /** The pills/controls beside or under the field. */
   toolbar?: ReactNode;
   /** Optional row rendered between the notice and the input box (e.g. Fire Keeper quick replies, layout.md 12.4). */
   above?: ReactNode;
@@ -124,6 +132,55 @@ export function Composer({
   const remove = onRemoveAttachment && ((id: string) => { onRemoveAttachment(id); focus(); });
   const add = onAddFiles && ((files: File[], how: "picker" | "paste") => { onAddFiles(files, how); focus(); });
 
+  const textareaNode = (
+    <textarea
+      ref={field}
+      rows={1}
+      value={value}
+      aria-label={placeholder}
+      placeholder={placeholder}
+      onChange={(event) => {
+        composition.markEdit(event.currentTarget.value);
+        onChange(event.currentTarget.value);
+      }}
+      onPaste={(event) => pasteAttachments(event, add && ((files) => add(files, "paste")))}
+      {...composition.handlers}
+      onKeyDown={(event) => {
+        const key = composition.keyDown(event);
+        // Esc in the empty field while it works: interrupt (the stop button's shortcut), not the input method's Esc.
+        if (escapeAction(key, { line: false, canStop: interrupt.canEscInterrupt, canFold: false }) === "interrupt") {
+          event.preventDefault();
+          interrupt.trigger();
+          return;
+        }
+        const action = enterAction(key, twoWays);
+        // Otherwise the Enter is a new line, or the input method's.
+        if (action) {
+          event.preventDefault();
+          send(action === "send-other");
+        }
+      }}
+      className={singleRow ? composerFieldRow : composerField}
+    />
+  );
+
+  const sendSlot = (
+    <ComposerSendSlot
+      working={working}
+      canInterrupt={onInterrupt !== undefined}
+      empty={empty}
+      sendLabel={sendLabel}
+      sendHint={sendHint ?? (twoWays ? `${ALT}Enter ${otherLabel}` : undefined)}
+      sendBlocked={sendBlocked}
+      stopping={interrupt.stopping}
+      sessionKey={sessionKey}
+      onSend={() => send()}
+      onInterrupt={interrupt.trigger}
+    />
+  );
+
+  const leadingControl = leading ?? (showPicker && add ? <AttachmentPicker imagesOnly={imagesOnly} onFiles={(files) => add(files, "picker")} /> : null);
+
   return (
     <div className="flex flex-col gap-2">
       {notice}
@@ -131,51 +188,23 @@ export function Composer({
       <div className={cn(composerShell, "border-border")}>
         <HearthFilament state={needs ? "needs" : working ? "working" : "idle"} />
         <AttachmentStrip attachments={attachments} onRemove={remove} onRetry={onRetryAttachment} />
-        <textarea
-            ref={field}
-            rows={1}
-            value={value}
-            aria-label={placeholder}
-            placeholder={placeholder}
-            onChange={(event) => {
-              composition.markEdit(event.currentTarget.value);
-              onChange(event.currentTarget.value);
-            }}
-            onPaste={(event) => pasteAttachments(event, add && ((files) => add(files, "paste")))}
-            {...composition.handlers}
-            onKeyDown={(event) => {
-              const key = composition.keyDown(event);
-              // Esc in the empty field while it works: interrupt (the stop button's shortcut), not the input method's Esc.
-              if (escapeAction(key, { line: false, canStop: interrupt.canEscInterrupt, canFold: false }) === "interrupt") {
-                event.preventDefault();
-                interrupt.trigger();
-                return;
-              }
-              const action = enterAction(key, twoWays);
-              // Otherwise the Enter is a new line, or the input method's.
-              if (action) {
-                event.preventDefault();
-                send(action === "send-other");
-              }
-            }}
-            className={composerField}
-          />
-        <div className={composerActions}>
-          {showPicker && add ? <AttachmentPicker imagesOnly={imagesOnly} onFiles={(files) => add(files, "picker")} /> : null}
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{toolbar}</div>
-          <ComposerSendSlot
-            working={working}
-            canInterrupt={onInterrupt !== undefined}
-            empty={empty}
-            sendLabel={sendLabel}
-            sendHint={sendHint ?? (twoWays ? `${ALT}Enter ${otherLabel}` : undefined)}
-            sendBlocked={sendBlocked}
-            stopping={interrupt.stopping}
-            sessionKey={sessionKey}
-            onSend={() => send()}
-            onInterrupt={interrupt.trigger}
-          />
-        </div>
+        {singleRow ? (
+          <div data-composer-row="" className={composerRow}>
+            {leadingControl ? <div className="flex shrink-0 items-center">{leadingControl}</div> : null}
+            {textareaNode}
+            {toolbar ? <div className="flex shrink-0 items-center gap-1.5">{toolbar}</div> : null}
+            {sendSlot}
+          </div>
+        ) : (
+          <>
+            {textareaNode}
+            <div className={composerActions}>
+              {leadingControl}
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{toolbar}</div>
+              {sendSlot}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

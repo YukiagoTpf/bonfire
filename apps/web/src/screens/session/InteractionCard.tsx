@@ -2,18 +2,18 @@ import { createContext, use, useEffect, useRef, useState, type KeyboardEvent, ty
 
 import { answerText, answerWords, answered, choicesOf, questionHasPreviews, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
+import type { FormValues } from "@/model/formSchema";
 import { useNames } from "@/model/names";
-import { allowNeedsConfirm, destructiveConfirm, SCOPE_WORDS, scopesOffered } from "@/model/permission";
+import { destructiveConfirm, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import { relativeToCwd } from "@/model/process";
 import { InteractionUnconfirmedError, MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { permissionModeName, permissionToolWords } from "@/model/words";
-import { ApprovalDestructiveWarning, ApprovalReceipt, StatusMark } from "@/ui/agent";
+import { ApprovalCard, ApprovalReceipt, StatusMark } from "@/ui/agent";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
-import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { enterAction } from "@/ui/enterToSend";
 import { BackIcon, EditFileIcon } from "@/ui/icons";
@@ -22,9 +22,8 @@ import { Input } from "@/ui/Input";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
-import { Menu, MenuChoices, MenuItem } from "@/ui/Menu";
+import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
-import { Pill } from "@/ui/Pill";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Textarea } from "@/ui/Textarea";
 import { Tooltip } from "@/ui/Tooltip";
@@ -56,10 +55,16 @@ export interface InteractionDraftStore {
   setPermission: (id: string, draft: { scope?: PermissionScope; explaining?: boolean; why?: string }) => void;
   getPlan: (id: string) => { rejecting?: boolean; feedback?: string } | undefined;
   setPlan: (id: string, draft: { rejecting?: boolean; feedback?: string }) => void;
+  getForm?: (id: string) => FormValues | undefined;
+  setForm?: (id: string, draft: FormValues) => void;
   clear: (id: string) => void;
 }
 
 const InteractionDraftContext = createContext<InteractionDraftStore | null>(null);
+
+export function useInteractionDraftStore(): InteractionDraftStore | null {
+  return use(InteractionDraftContext);
+}
 
 /** Optional draft store so reused cards inside DecisionSheet retain per-card drafts across paging (design-system 7.3). */
 export function InteractionDraftProvider({ store, children }: { store: InteractionDraftStore; children: ReactNode }) {
@@ -107,7 +112,7 @@ export function InteractionCard({
       : null,
   );
   const announce = useAnnounce();
-  const act = (key: string, resolution: Resolution) => async () => {
+  const runRespond = async (key: string, resolution: Resolution): Promise<void> => {
     setBusy(key);
     setError(null);
     try {
@@ -122,10 +127,12 @@ export function InteractionCard({
           message: e instanceof MaybeDoneError ? e.message : failedLine(resolution, e instanceof Error ? e.message : String(e)),
         });
       }
+      throw e;
     } finally {
       setBusy(null);
     }
   };
+  const act = (key: string, resolution: Resolution) => () => runRespond(key, resolution).catch(() => undefined);
 
   if (interaction.state !== "pending") return <Resolved interaction={interaction} />;
   const topError =
@@ -146,8 +153,8 @@ export function InteractionCard({
     ) : null;
 
   return (
-    <div key={interaction.id} data-pending-card={interaction.kind} className="motion-appear flex scroll-my-24 flex-col gap-2">
-      <PendingCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} topError={topError} />
+    <div key={interaction.id} data-pending-card={interaction.kind} className="motion-card-needs flex scroll-my-24 flex-col gap-2">
+      <PendingCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} runRespond={runRespond} topError={topError} />
       {error && error.kind === "other" ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
           {error.message}
@@ -162,17 +169,19 @@ function PendingCard({
   header,
   busy,
   act,
+  runRespond,
   topError,
 }: {
   interaction: InteractionView;
   header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
+  runRespond: (key: string, resolution: Resolution) => Promise<void>;
   topError?: ReactNode;
 }) {
   switch (interaction.kind) {
     case "permission":
-      return <PermissionCard interaction={interaction} header={header} busy={busy} act={act} />;
+      return <PermissionCard interaction={interaction} header={header} busy={busy} act={act} runRespond={runRespond} />;
     case "question":
       return (
         <QuestionCard
@@ -211,7 +220,7 @@ function CardHeader({ title, header }: { title: string; header?: InteractionHead
     <div className="flex items-center gap-2">
       <StatusMark state="needs" />
       <span className="sr-only">{names.waiting}</span>
-      <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? title}</h3>
+      <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{header?.title ?? title}</h3>
       {header?.action}
       {header?.trailing}
     </div>
@@ -244,22 +253,23 @@ function PermissionFileRow({ path, label }: { path: string; label: string }) {
 }
 
 /**
- * A permission (ui-guidelines 6.4): the command in a run box (or file row for edits),
- * the reason, then one row: the scope in a pill (「范围：只这一次」, only when
- * there is more than one), the allow button whose words follow the scope,
- * and 「拒绝」. Allowing once is one click; allowing more takes the pill
- * first, on purpose. A destructive action is never allowed for good.
+ * A permission (design-system 6, ui-guidelines 6.4): delegates rendering and
+ * button order (拒绝 left, 允许 right; destructive two-step) to `ApprovalCard`,
+ * while preserving drafts, tool-specific command/file views, unselected wider
+ * scopes, and 「拒绝并说明…」.
  */
 function PermissionCard({
   interaction,
   header,
   busy,
   act,
+  runRespond,
 }: {
   interaction: Extract<InteractionView, { kind: "permission" }>;
   header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
+  runRespond: (key: string, resolution: Resolution) => Promise<void>;
 }) {
   const draftStore = use(InteractionDraftContext);
   const savedDraft = draftStore?.getPermission(interaction.id);
@@ -275,102 +285,109 @@ function PermissionCard({
   useEffect(() => {
     draftStore?.setPermission(interaction.id, { scope: selectedScope, explaining, why });
   }, [draftStore, explaining, interaction.id, selectedScope, why]);
-  // Cannot be undone: a yes first, not one click (6.1, 6.4).
-  const [confirming, setConfirming] = useState(false);
+
   const deny = act("deny", { kind: "permission", allow: false });
-  const allow = act("allow", { kind: "permission", allow: true, scope });
+  const commandNode = hasSubject ? (
+    interaction.tool === "shell" ? (
+      <RunBox command={interaction.summary} lines={6} label={words.codeLabel} />
+    ) : interaction.tool === "edit" ? (
+      <PermissionFileRow path={interaction.summary} label={words.codeLabel} />
+    ) : (
+      <CodeBlock code={interaction.summary} lines={6} label={words.codeLabel} />
+    )
+  ) : null;
+
+  const denySlot = interaction.rejectWithMessage ? (
+    <Menu
+      trigger={
+        <Button size="sm" variant="secondary" busy={busy === "deny"} disabled={busy !== null && busy !== "deny"}>
+          拒绝
+        </Button>
+      }
+    >
+      <MenuItem onSelect={() => void deny()}>拒绝</MenuItem>
+      <MenuItem onSelect={() => setExplaining(true)}>拒绝并说明…</MenuItem>
+    </Menu>
+  ) : undefined;
+
+  const footerOverride = explaining ? (
+    <div className="flex flex-col gap-2">
+      <LineInput
+        value={why}
+        onChange={setWhy}
+        clearOnSend={false}
+        focusOnMount
+        placeholder="为什么拒绝，让它怎么做"
+        sendLabel="拒绝并发出说明"
+        onSend={(text) => void act("deny-why", { kind: "permission", allow: false, message: text })()}
+      />
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={() => setExplaining(false)}>
+          取消
+        </Button>
+      </div>
+    </div>
+  ) : undefined;
+
+  if (interaction.destructive) {
+    const destructiveScope = offered.find((option) => option.scope === "once")?.scope;
+    return (
+      <ApprovalCard
+        variant="destructive"
+        bare
+        holdMs={0}
+        externalBusy={busy}
+        suppressError
+        title={header?.title ?? words.title}
+        subtitle={interaction.reason}
+        command={interaction.summary}
+        commandNode={commandNode}
+        reason={interaction.destructiveReason}
+        confirmPrompt={destructiveConfirm(hasSubject ? interaction : { ...interaction, summary: interaction.tool })}
+        headerAction={header?.action}
+        headerTrailing={header?.trailing}
+        denySlot={denySlot}
+        footerOverride={footerOverride}
+        onDeny={() => runRespond("deny", { kind: "permission", allow: false })}
+        onAllow={
+          destructiveScope
+            ? () => runRespond("allow", { kind: "permission", allow: true, scope: destructiveScope })
+            : undefined
+        }
+      />
+    );
+  }
+
   return (
-    <Card padding="sm">
-      <CardHeader title={words.title} header={header} />
-      {hasSubject ? (
-        <div className="mt-2">
-          {interaction.tool === "shell" ? (
-            <RunBox command={interaction.summary} lines={6} label={words.codeLabel} />
-          ) : interaction.tool === "edit" ? (
-            <PermissionFileRow path={interaction.summary} label={words.codeLabel} />
-          ) : (
-            <CodeBlock code={interaction.summary} lines={6} label={words.codeLabel} />
-          )}
-        </div>
-      ) : null}
-      {interaction.reason ? <p className="mt-2 text-sm text-secondary">{interaction.reason}</p> : null}
-      {interaction.destructive ? (
-        <div className="mt-2">
-          <ApprovalDestructiveWarning reason={interaction.destructiveReason} />
-        </div>
-      ) : null}
-      {explaining ? (
-        <div className="mt-3 flex flex-col gap-2">
-          <LineInput
-            value={why}
-            onChange={setWhy}
-            clearOnSend={false}
-            focusOnMount
-            placeholder="为什么拒绝，让它怎么做"
-            sendLabel="拒绝并发出说明"
-            onSend={(text) => void act("deny-why", { kind: "permission", allow: false, message: text })()}
-          />
-          <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setExplaining(false)}>
-              取消
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-          {offered.length > 0 && (offered.length > 1 || !defaultScope) ? (
-            <span className="mr-auto">
-              <Pill
-                label="范围"
-                tone={scope === "always" ? "warning" : "default"}
-                disabled={busy !== null}
-                menu={
-                  <MenuChoices
-                    label="允许的范围"
-                    value={scope ?? ""}
-                    options={offered.map((o) => ({ value: o.scope, label: SCOPE_WORDS[o.scope].allow, detail: o.detail, warning: o.warning }))}
-                    onChange={(next) => setSelectedScope(next || undefined)}
-                  />
-                }
-              >
-                {scope ? `范围：${SCOPE_WORDS[scope].pill}` : "选择允许范围"}
-              </Pill>
-            </span>
-          ) : null}
-          {scope ? (
-            <Button size="sm" busy={busy === "allow"} onClick={allowNeedsConfirm(interaction) ? () => setConfirming(true) : allow}>
-              {SCOPE_WORDS[scope].allow}
-            </Button>
-          ) : null}
-          {interaction.rejectWithMessage ? (
-            <Menu
-              trigger={
-                <Button size="sm" variant="ghost" busy={busy === "deny"}>
-                  拒绝
-                </Button>
-              }
-            >
-              <MenuItem onSelect={() => void deny()}>拒绝</MenuItem>
-              <MenuItem onSelect={() => setExplaining(true)}>拒绝并说明…</MenuItem>
-            </Menu>
-          ) : (
-            <Button size="sm" variant="ghost" busy={busy === "deny"} onClick={deny}>
-              拒绝
-            </Button>
-          )}
-        </div>
-      )}
-      {scope ? (
-        <ConfirmDialog
-          open={confirming}
-          onOpenChange={setConfirming}
-          title="允许这一步？"
-          description={destructiveConfirm(hasSubject ? interaction : { ...interaction, summary: interaction.tool })}
-          confirmLabel={SCOPE_WORDS[scope].allow}
-          onConfirm={allow}
-        />
-      ) : null}
-    </Card>
+    <ApprovalCard
+      variant="permission"
+      bare
+      holdMs={0}
+      externalBusy={busy}
+      suppressError
+      title={header?.title ?? words.title}
+      subtitle={interaction.reason}
+      command={interaction.summary}
+      commandNode={commandNode}
+      scopes={offered.map((o) => ({
+        id: o.scope,
+        label: SCOPE_WORDS[o.scope].pill,
+        allowText: SCOPE_WORDS[o.scope].allow,
+        detail: o.detail,
+        warning: o.warning,
+      }))}
+      selectedScope={scope}
+      allowUnselectedScope={!defaultScope}
+      onScopeChange={(next) => setSelectedScope(next as PermissionScope | undefined)}
+      headerAction={header?.action}
+      headerTrailing={header?.trailing}
+      denySlot={denySlot}
+      footerOverride={footerOverride}
+      onDeny={() => runRespond("deny", { kind: "permission", allow: false })}
+      onAllow={(pickedScope) =>
+        runRespond("allow", { kind: "permission", allow: true, scope: pickedScope as PermissionScope })
+      }
+    />
   );
 }
 
@@ -530,7 +547,7 @@ function QuestionCard({
                   <span className="sr-only">{names.waiting}</span>
                 </>
               ) : null}
-              <h3 className="min-w-0 flex-1 text-base font-medium text-text">
+              <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 text-base font-medium text-text outline-none">
                 {q.header ? (
                   <span className="mr-2 inline-flex align-middle">
                     <Badge>{q.header}</Badge>
@@ -686,18 +703,18 @@ function PlanCard({
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setRejecting(true)}>
+            打回
+          </Button>
+          <Button size="sm" variant="outline" busy={busy === "approve-each"} onClick={act("approve-each", { kind: "plan", approve: true, mode: "default" })}>
+            批准，逐个确认
+          </Button>
           {/* How it goes on, in the agent's own words (11.2); never left for the agent to pick (iOS PlanForm). */}
           {acceptEditsMode ? (
-            <Button size="sm" busy={busy === "approve-edits"} onClick={act("approve-edits", { kind: "plan", approve: true, mode: acceptEditsMode })}>
+            <Button size="sm" variant="outline" busy={busy === "approve-edits"} onClick={act("approve-edits", { kind: "plan", approve: true, mode: acceptEditsMode })}>
               {`批准，${permissionModeName(acceptEditsMode)}`}
             </Button>
           ) : null}
-          <Button size="sm" busy={busy === "approve-each"} onClick={act("approve-each", { kind: "plan", approve: true, mode: "default" })}>
-            批准，逐个确认
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setRejecting(true)}>
-            打回
-          </Button>
         </div>
       )}
     </Card>

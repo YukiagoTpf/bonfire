@@ -496,7 +496,6 @@ export function ProcessFold({
         moreFiles={moreFiles}
         open={open}
         onOpenChange={setChosen}
-        bare
       />
     );
   }
@@ -509,7 +508,6 @@ export function ProcessFold({
       moreFiles={moreFiles}
       open={open}
       onOpenChange={setChosen}
-      bare
     >
       <div className="flex min-w-0 flex-col gap-2 px-1 py-1">
         <ProcessSteps blocks={blocks} activeBatchOpen={activeBatchOpen} renderBlock={renderBlock} />

@@ -12,11 +12,10 @@ import {
   failureText,
   interruptFailureText,
   putBack,
-  type ModelOption,
   type SessionOption,
   type WorktreeResultView,
 } from "@/model/transport";
-import type { Block, Delivery, SessionView as Session } from "@/model/types";
+import type { Block, Delivery, SessionView as Session, TurnView } from "@/model/types";
 import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
 import { BackButton } from "@/ui/BackButton";
@@ -27,25 +26,27 @@ import { ContextRing } from "@/ui/ContextRing";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import {
+  AddIcon,
+  AttachIcon,
   BackIcon,
   ChangesIcon,
+  CloseIcon,
   ComputerIcon,
   DisbandIcon,
   EndSessionIcon,
+  InspectorIcon,
   MoreIcon,
   ProjectIcon,
   TerminalIcon,
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "@/ui/Menu";
+import { Menu, MenuChoices, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { Sheet } from "@/ui/Sheet";
-import { Spinner } from "@/ui/Spinner";
 import { usePaneVisible } from "@/ui/paneVisible";
 
 import { PinnedAsk, pinnedItems } from "../main/layoutI/PinnedAsk";
-import { workerAsks } from "../main/layoutI/model";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import "../main/layoutH/safeArea.css";
 import { composerIsCompact } from "./compactControls";
@@ -59,12 +60,36 @@ import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
 import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController, type HeadlessMoveController } from "./HeadlessMoveNotice";
+import { SessionModelPill } from "./ModelPill";
 import { Timeline } from "./Timeline";
 import { SessionCwdProvider } from "./ToolCalls";
 import { SessionTroubleNotice } from "./TroubleNotice";
 import { WorkerDisclosure } from "./WorkerDisclosure";
-import { WorkerPane } from "./WorkerPane";
+import { WorkerPane, WorkerTakenOverBar } from "./WorkerPane";
 import { WorktreeAskCard } from "./WorktreeCard";
+
+/** Remove pending interaction cards from turns when the pinned card zone renders them above the composer (0.4). */
+function withoutPending(turns: TurnView[]): TurnView[] {
+  return turns.map((turn) => ({
+    ...turn,
+    blocks: turn.blocks.filter((b) => !(b.kind === "interaction" && b.interaction.state === "pending")),
+  }));
+}
+
+function phoneRoleWord(role: Session["role"]): string {
+  switch (role) {
+    case "leader":
+      return "Leader";
+    case "keeper":
+      return "Keeper";
+    case "worker":
+      return "Worker";
+    case "super":
+      return "Fire Keeper";
+    case "solo":
+      return "独行";
+  }
+}
 
 /**
  * The session page: the one the three layouts share (docs/layout.md 11.3).
@@ -72,6 +97,8 @@ import { WorktreeAskCard } from "./WorktreeCard";
  */
 export function SessionView({
   sessionId,
+  phoneChrome = false,
+  composerMode,
   onBack,
   backLabel,
   onOpenSession,
@@ -81,6 +108,7 @@ export function SessionView({
   showProjectButton = true,
   headerActions,
   topSlot,
+  onOpenInspector,
   onOpenChanges,
   scrollToQuestion,
   showConnection = true,
@@ -102,6 +130,10 @@ export function SessionView({
   chat = false,
 }: {
   sessionId: string;
+  /** Phone & Fold top bar (44 px: back, title + 「project · role」, single ⋯ menu) and 「+」 composer sheet (design-system 6, 7.2). */
+  phoneChrome?: boolean;
+  /** Composer bar layout: phone (settings inside 「+」), desktop (one model pill), or full (all pills inline). */
+  composerMode?: "phone" | "desktop" | "full";
   /** Narrow windows: back to the list. */
   onBack?: () => void;
   /** Custom label next to the back chevron on pushed mobile screens. */
@@ -117,7 +149,9 @@ export function SessionView({
   headerActions?: ReactNode;
   /** Layout-specific bar right under the header (e.g. Phone Leader's Workers summary). */
   topSlot?: ReactNode;
-  /** Wire header 「看改动」 menu item (Phone bottom sheet). */
+  /** Wire phone 「⋯」 menu item 「检视」 (opens Inspector sheet). */
+  onOpenInspector?: () => void;
+  /** Wire header 「改动」 / 「看改动」 menu item (Phone bottom sheet). */
   onOpenChanges?: () => void;
   /** Monotonic trigger or truthy flag to scroll to & focus the pending question. */
   scrollToQuestion?: number | boolean;
@@ -249,10 +283,9 @@ export function SessionView({
   const shownWorker = teamTab ? workers.find((w) => w.id === openWorkerId) : undefined;
   const userTroubled = hasUserTrouble(hub, session);
   const hideDuplicateResume = Boolean(userTroubled && session.trouble?.kind === "interrupted");
-  const showPinnedAsk =
-    !userTroubled &&
-    (session.role === "keeper" || (session.role === "leader" && !session.escalation && !session.brief?.ask && workerAsks(hub, session).length > 0)) &&
-    pinnedItems(hub, session).length > 0;
+  const showPinnedAsk = !userTroubled && pinnedItems(hub, session).length > 0;
+  const visibleTurns = showPinnedAsk ? withoutPending(compaction.turns) : compaction.turns;
+  const effectiveComposerMode: "phone" | "desktop" | "full" = composerMode ?? (phoneChrome ? "phone" : "full");
   const openWorkerOrSession = (id: string) => {
     if (workers.some((w) => w.id === id)) {
       if (teamTab) setOpenWorkerId(id);
@@ -269,11 +302,13 @@ export function SessionView({
         {header ? (
           <SessionHeader
             session={session}
+            phoneChrome={phoneChrome}
             onBack={onBack}
             backLabel={backLabel}
             onOpenProject={onOpenProject}
             showProjectButton={showProjectButton}
             actions={headerActions}
+            onOpenInspector={onOpenInspector}
             onOpenChanges={onOpenChanges}
             onError={fail}
             onNotice={setNotice}
@@ -321,12 +356,12 @@ export function SessionView({
             {intro}
             {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
             <WorktreeContextLine worktree={session.worktree} />
-            <BriefLines session={session} onOpenSession={onOpenSession} />
+            <BriefLines session={session} showAsk={!showPinnedAsk} onOpenSession={onOpenSession} />
             <MovedFromLine session={session} onOpenSession={onOpenSession} />
             <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
             {chat ? (
               <ChatTimeline
-                turns={compaction.turns}
+                turns={visibleTurns}
                 outgoing={outgoing}
                 handoffs={session.handoffs}
                 session={session}
@@ -342,7 +377,7 @@ export function SessionView({
               />
             ) : (
               <Timeline
-                turns={compaction.turns}
+                turns={visibleTurns}
                 outgoing={outgoing}
                 session={session}
                 cwd={session.cwd}
@@ -368,23 +403,20 @@ export function SessionView({
             />
           </div>
         </div>
-        {showPinnedAsk ? (
-          <div className="relative shrink-0 bg-bg">
-            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-            <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
-            <div className="mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-1 pb-2 sm:px-6">
-              <SessionCwdProvider cwd={session.cwd}>
-                <PinnedAsk session={session} onOpenWorker={openWorkerOrSession} />
-              </SessionCwdProvider>
-            </div>
-          </div>
-        ) : null}
-        <div className={showPinnedAsk ? "relative mt-auto bg-bg" : "relative bg-bg"}>
-          {!showPinnedAsk ? (
-            <>
-              <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-              <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
-            </>
+        <div className="relative shrink-0 bg-bg">
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+          <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+          {!userTroubled ? (
+            <SessionCwdProvider cwd={session.cwd}>
+              <PinnedAsk
+                key={session.id}
+                session={session}
+                className="mx-auto w-full max-w-chat px-4 pt-1 pb-2 sm:px-6"
+                onOpenWorker={openWorkerOrSession}
+                onOpenTerminal={terminal.open}
+                onReceiptSettled={() => composer.current?.focus()}
+              />
+            </SessionCwdProvider>
           ) : null}
           <div
             data-safe-composer={safeBottom ? "" : undefined}
@@ -396,6 +428,7 @@ export function SessionView({
               <SessionComposer
                 key={session.id}
                 field={composer}
+                mode={effectiveComposerMode}
                 resumeSecondary={endedComposer !== undefined}
                 files={files}
                 chat={chat}
@@ -414,7 +447,7 @@ export function SessionView({
                 needs={showPinnedAsk || session.attention === "waiting"}
                 stopping={composerStopping}
                 pointer={
-                  pendingOut ? (
+                  !showPinnedAsk && pendingOut ? (
                     // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
                     <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
                       {names.pending[pendingOut]}
@@ -432,7 +465,30 @@ export function SessionView({
       </div>
       {shownWorker ? (
         <div className="motion-fade flex shrink-0 flex-col border-l border-border bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120">
-          <WorkerPane worker={shownWorker} onClose={() => setOpenWorkerId(undefined)} />
+          {shownWorker.takenOver ? (
+            <SessionView
+              sessionId={shownWorker.id}
+              composerMode="desktop"
+              shortHeader
+              showProjectButton={false}
+              teamTab={false}
+              showConnection={false}
+              onOpenSession={onOpenSession}
+              onReplaceSession={onReplaceSession ?? onOpenSession}
+              headerActions={
+                <IconButton
+                  icon={CloseIcon}
+                  size="sm"
+                  variant="ghost"
+                  label={`关掉 Worker ${shownWorker.titleByUser ? shownWorker.title : names.session(shownWorker)}`}
+                  onClick={() => setOpenWorkerId(undefined)}
+                />
+              }
+              topSlot={<WorkerTakenOverBar leaderName={session.titleByUser ? session.title : names.session(session)} />}
+            />
+          ) : (
+            <WorkerPane worker={shownWorker} onClose={() => setOpenWorkerId(undefined)} />
+          )}
         </div>
       ) : null}
     </div>
@@ -492,11 +548,13 @@ function usePendingOutOfView(scroller: RefObject<HTMLDivElement | null>, pending
 
 function SessionHeader({
   session,
+  phoneChrome = false,
   onBack,
   backLabel,
   onOpenProject,
   showProjectButton = true,
   actions,
+  onOpenInspector,
   onOpenChanges,
   onError,
   onNotice,
@@ -506,11 +564,13 @@ function SessionHeader({
   terminal,
 }: {
   session: Session;
+  phoneChrome?: boolean;
   onBack?: () => void;
   backLabel?: string;
   onOpenProject?: (projectId: string) => void;
   showProjectButton?: boolean;
   actions?: ReactNode;
+  onOpenInspector?: () => void;
   onOpenChanges?: () => void;
   onError: (text: string) => void;
   onNotice: (notice: { tone: NoticeTone; text: string }) => void;
@@ -533,6 +593,108 @@ function SessionHeader({
   const resolvedBack = backLabel ?? (isLeader ? projectName : undefined);
   const compactBack = Boolean(onBack && resolvedBack);
   const heading = isKeeper && projectName && !session.titleByUser ? projectName : compactBack ? name : isLeader && projectName ? `${projectName} › ${name}` : name;
+
+  if (phoneChrome) {
+    // Phone & Fold session top bar (design-system 7.2): 44 px — back, avatar, title + 「acme-api · Leader · state」, single ⋯ menu.
+    const phoneTitle = isKeeper && projectName && !session.titleByUser ? projectName : name;
+    const roleLabel = phoneRoleWord(session.role);
+    const phoneSub = [projectName, roleLabel].filter(Boolean).join(" · ");
+
+    return (
+      <header data-safe-top={safeTop ? "" : undefined} data-phone-session-header="" className="shrink-0 border-b-hairline border-border bg-surface">
+        <div className="flex h-11 items-center gap-1.5 px-2">
+          {onBack ? (
+            <IconButton
+              icon={BackIcon}
+              size="sm"
+              variant="ghost"
+              label={resolvedBack ? `回到列表（${resolvedBack}）` : "返回"}
+              onClick={onBack}
+            />
+          ) : (
+            <span className="w-1" />
+          )}
+          {session.role === "super" ? (
+            <FireKeeperAvatar size="sm" />
+          ) : (
+            <SessionAvatar
+              project={session.project}
+              projectId={session.projectId}
+              agent={session.agent}
+              model={session.model}
+              emoji={session.emoji}
+              repoAvatar={session.repoAvatar}
+              size="sm"
+            />
+          )}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1 className="truncate text-base leading-5 font-medium text-text">{phoneTitle}</h1>
+            <div className="flex min-w-0 items-center gap-1 text-xs leading-4 text-secondary">
+              {phoneSub ? (
+                <>
+                  <span className="min-w-0 truncate">{phoneSub}</span>
+                  <span aria-hidden className="shrink-0 text-tertiary">
+                    ·
+                  </span>
+                </>
+              ) : null}
+              <SessionStateLine session={session} compact />
+            </div>
+          </div>
+          <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
+            {onOpenInspector ? (
+              <MenuItem icon={InspectorIcon} onSelect={onOpenInspector}>
+                检视
+              </MenuItem>
+            ) : null}
+            {onOpenChanges ? (
+              <MenuItem icon={ChangesIcon} onSelect={onOpenChanges}>
+                改动
+              </MenuItem>
+            ) : null}
+            {terminal.open ? (
+              <MenuItem icon={TerminalIcon} onSelect={terminal.open}>
+                终端
+              </MenuItem>
+            ) : null}
+            {sessionMenu.items}
+            {projectKey && onOpenProject ? (
+              <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject(projectKey)}>
+                打开项目
+              </MenuItem>
+            ) : null}
+            {terminal.focus ? (
+              <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>
+                回到电脑
+              </MenuItem>
+            ) : null}
+            {!session.ended ? (
+              <>
+                <MenuSeparator />
+                <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
+                  结束
+                </MenuItem>
+              </>
+            ) : null}
+          </Menu>
+        </div>
+        {sessionMenu.sheet}
+        <ConfirmDialog
+          open={confirmEnd}
+          onOpenChange={setConfirmEnd}
+          title={isLeader ? `解散「${name}」的队伍？` : `结束「${name}」？`}
+          description={
+            isLeader
+              ? "Leader 和它的 Worker 都会停下。对话记录还在，能恢复。"
+              : "agent 会停下。对话记录还在，之后能恢复会话。"
+          }
+          confirmLabel={isLeader ? "解散" : "结束"}
+          onConfirm={() => transport.endSession(session.id).catch((e: unknown) => onError(String(e)))}
+        />
+      </header>
+    );
+  }
+
   return (
     <header data-safe-top={safeTop ? "" : undefined} className="shrink-0 border-b border-border bg-bg">
       <div className={short ? "flex min-h-11 items-center gap-2 px-2 py-1" : "flex min-h-11 items-center gap-2 px-2 py-1.5"}>
@@ -623,6 +785,7 @@ const DANGEROUS_MODES = new Set(["auto", "full access", "bypassPermissions"]);
 /** Input bar and the pills above it, each by caps (1.11). */
 function SessionComposer({
   field,
+  mode = "full",
   files,
   session,
   draft,
@@ -643,6 +806,7 @@ function SessionComposer({
   resumeSecondary = false,
 }: {
   field: RefObject<ComposerHandle | null>;
+  mode?: "phone" | "desktop" | "full";
   files: ReturnType<typeof useSessionAttachments>;
   session: Session;
   draft: string;
@@ -672,6 +836,7 @@ function SessionComposer({
   const [target, setTarget] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const working = session.attention === "working";
   const caps = session.caps;
   // How a message sent while it works lands (8.13): it waits for the turn to end
@@ -802,54 +967,71 @@ function SessionComposer({
   const renderContextRing = (autoOpen = false) =>
     compactRing ? <ContextRing {...compactRing} defaultOpen={autoOpen} /> : null;
 
+  const modelPill = (
+    <SessionModelPill
+      key={session.id}
+      session={session}
+      working={working}
+      onPick={(value, relaunch) => change("model")(value, relaunch ? { relaunch: true } : undefined)}
+    />
+  );
+
+  const effortPill =
+    session.effort && session.efforts.length > 0 ? (
+      <Pill
+        label="思考强度"
+        disabled={working}
+        menu={caps.liveEffortSwitch ? <MenuChoices label="思考强度" value={session.effort} options={session.efforts.map((m) => ({ value: m, label: m }))} onChange={change("effort")} /> : undefined}
+      >
+        {session.effort}
+      </Pill>
+    ) : null;
+
+  const permissionPill =
+    caps.permissionModes.length > 0 && session.permissionMode ? (
+      <Pill
+        label="权限模式"
+        tone={DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default"}
+        menu={
+          caps.livePermissionSwitch ? (
+            <MenuChoices
+              label="权限模式"
+              value={session.permissionMode}
+              options={caps.permissionModes.map((m) => ({ value: m, label: permissionModeName(m), warning: DANGEROUS_MODES.has(m) }))}
+              onChange={change("permissionMode")}
+            />
+          ) : undefined
+        }
+      >
+        {permissionModeName(session.permissionMode)}
+      </Pill>
+    ) : null;
+
+  const busyPill = both ? (
+    <Pill
+      label="忙时发话"
+      menu={
+        <MenuChoices
+          label="agent 工作时发的话"
+          value={busyWay}
+          options={[
+            { value: "after_turn", label: BUSY_WAY.after_turn, detail: "这一轮做完再按顺序发" },
+            { value: "steer", label: BUSY_WAY.steer, detail: "插进正在做的这一轮" },
+          ]}
+          onChange={(next: Delivery) => setBusyWay(next)}
+        />
+      }
+    >
+      {`忙时：${BUSY_WAY[busyWay]}`}
+    </Pill>
+  ) : null;
+
   const toolbar = (
     <>
-      <ModelPill key={session.id} session={session} working={working} onPick={(value, relaunch) => change("model")(value, relaunch ? { relaunch: true } : undefined)} />
-      {session.effort && session.efforts.length > 0 ? (
-        <Pill
-          label="思考强度"
-          disabled={working}
-          menu={caps.liveEffortSwitch ? <MenuChoices label="思考强度" value={session.effort} options={session.efforts.map((m) => ({ value: m, label: m }))} onChange={change("effort")} /> : undefined}
-        >
-          {session.effort}
-        </Pill>
-      ) : null}
-      {caps.permissionModes.length > 0 && session.permissionMode ? (
-        <Pill
-          label="权限模式"
-          tone={DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default"}
-          menu={
-            caps.livePermissionSwitch ? (
-              <MenuChoices
-                label="权限模式"
-                value={session.permissionMode}
-                options={caps.permissionModes.map((m) => ({ value: m, label: permissionModeName(m), warning: DANGEROUS_MODES.has(m) }))}
-                onChange={change("permissionMode")}
-              />
-            ) : undefined
-          }
-        >
-          {permissionModeName(session.permissionMode)}
-        </Pill>
-      ) : null}
-      {both ? (
-        <Pill
-          label="忙时发话"
-          menu={
-            <MenuChoices
-              label="agent 工作时发的话"
-              value={busyWay}
-              options={[
-                { value: "after_turn", label: BUSY_WAY.after_turn, detail: "这一轮做完再按顺序发" },
-                { value: "steer", label: BUSY_WAY.steer, detail: "插进正在做的这一轮" },
-              ]}
-              onChange={(next: Delivery) => setBusyWay(next)}
-            />
-          }
-        >
-          {`忙时：${BUSY_WAY[busyWay]}`}
-        </Pill>
-      ) : null}
+      {modelPill}
+      {effortPill}
+      {permissionPill}
+      {busyPill}
       {!compact ? renderContextRing(defaultContextOpen) : null}
     </>
   );
@@ -861,23 +1043,136 @@ function SessionComposer({
   }
   if (both) summary.push({ key: "busy", text: `忙时：${BUSY_WAY[busyWay]}` });
 
-  const controls = compact ? (
-    <div className="flex min-w-0 items-center gap-2">
-      {summary.length > 0 ? <PillSummary items={summary} label="改模型、思考强度和权限模式" onOpen={() => setControlsOpen(true)} /> : null}
-      {renderContextRing(defaultContextOpen)}
-      {summary.length > 0 ? (
-        <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="会话设置">
-          <div className="flex flex-wrap items-center gap-1.5">{toolbar}</div>
+  const hasSheetSettings = Boolean(session.model || caps.liveModelSwitch || effortPill || permissionPill || busyPill);
+  const hasDesktopExtras = Boolean(effortPill || permissionPill || busyPill);
+  const singleRow = mode === "phone" || mode === "desktop";
+
+  const hiddenFileInput =
+    files.showPicker && singleRow ? (
+      <input
+        ref={fileInputRef}
+        hidden
+        type="file"
+        multiple
+        accept={files.imagesOnly ? "image/*" : undefined}
+        onChange={(event) => {
+          const picked = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (picked.length) {
+            files.onAddFiles?.(picked, "picker");
+            field.current?.focus();
+          }
+        }}
+      />
+    ) : null;
+
+  const openFilePicker = () => {
+    setControlsOpen(false);
+    fileInputRef.current?.click();
+  };
+
+  // Phone: model, effort, permission, busy-mode and file attach live in 「+」 (design-system 6).
+  // Desktop: 「+」 holds file attach (+ extra settings when present) and ONE model pill sits beside send.
+  const plusTrigger =
+    mode === "phone" && !chat && (files.showPicker || hasSheetSettings) ? (
+      <>
+        {hiddenFileInput}
+        <IconButton
+          icon={AddIcon}
+          size="sm"
+          shape="round"
+          variant="secondary"
+          label="输入选项"
+          onClick={() => setControlsOpen(true)}
+        />
+        <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="输入选项">
+          <div data-composer-options="" className="flex flex-col gap-3">
+            {files.showPicker ? (
+              <Button size="md" variant="outline" onClick={openFilePicker}>
+                <AttachIcon aria-hidden />
+                {files.imagesOnly ? "添加图片" : "添加图片或文件"}
+              </Button>
+            ) : null}
+            {hasSheetSettings ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {modelPill}
+                {effortPill}
+                {permissionPill}
+                {busyPill}
+              </div>
+            ) : null}
+          </div>
         </Sheet>
-      ) : null}
-    </div>
-  ) : (
-    toolbar
-  );
+      </>
+    ) : mode === "desktop" && !chat && (files.showPicker || hasDesktopExtras) ? (
+      <>
+        {hiddenFileInput}
+        {hasDesktopExtras ? (
+          <>
+            <IconButton
+              icon={AddIcon}
+              size="sm"
+              shape="round"
+              variant="secondary"
+              label="输入选项"
+              onClick={() => setControlsOpen(true)}
+            />
+            <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="输入选项">
+              <div data-composer-options="" className="flex flex-col gap-3">
+                {files.showPicker ? (
+                  <Button size="md" variant="outline" onClick={openFilePicker}>
+                    <AttachIcon aria-hidden />
+                    {files.imagesOnly ? "添加图片" : "添加图片或文件"}
+                  </Button>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  {effortPill}
+                  {permissionPill}
+                  {busyPill}
+                </div>
+              </div>
+            </Sheet>
+          </>
+        ) : (
+          <IconButton
+            icon={AddIcon}
+            size="sm"
+            shape="round"
+            variant="secondary"
+            label={files.imagesOnly ? "添加图片" : "添加图片或文件"}
+            onClick={openFilePicker}
+          />
+        )}
+      </>
+    ) : undefined;
+
+  const controls =
+    mode === "phone" ? (
+      renderContextRing(defaultContextOpen)
+    ) : mode === "desktop" ? (
+      <>
+        {modelPill}
+        {renderContextRing(defaultContextOpen)}
+      </>
+    ) : compact ? (
+      <div className="flex min-w-0 items-center gap-2">
+        {summary.length > 0 ? <PillSummary items={summary} label="改模型、思考强度和权限模式" onOpen={() => setControlsOpen(true)} /> : null}
+        {renderContextRing(defaultContextOpen)}
+        {summary.length > 0 ? (
+          <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="会话设置">
+            <div className="flex flex-wrap items-center gap-1.5">{toolbar}</div>
+          </Sheet>
+        ) : null}
+      </div>
+    ) : (
+      toolbar
+    );
 
   return (
     <Composer
       ref={field}
+      singleRow={singleRow}
+      leading={plusTrigger}
       value={draft}
       onChange={onDraft}
       onCompositionChange={onDraftComposition}
@@ -922,126 +1217,5 @@ function SessionComposer({
       toolbar={chat ? undefined : controls}
       notice={noticeLine}
     />
-  );
-}
-
-/**
- * The model pill (docs/protocol.md §8.3): lists models via ListModels ONLY
- * when the user opens the menu (never on session open, because on a computer
- * it opens the agent's own picker). Shows loading, retryable error, and
- * confirms before relaunching into a gateway model (ui-guidelines 5.2–5.4, 6.1).
- */
-function ModelPill({
-  session,
-  working,
-  onPick,
-}: {
-  session: Session;
-  working: boolean;
-  onPick: (value: string, relaunch: boolean) => Promise<void>;
-}) {
-  const transport = useTransport();
-  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [relaunching, setRelaunching] = useState<ModelOption | null>(null);
-  const reqId = useRef(0);
-
-  useEffect(
-    () => () => {
-      reqId.current++;
-    },
-    [],
-  );
-
-  const load = async () => {
-    const id = ++reqId.current;
-    setStatus("loading");
-    setError(null);
-    try {
-      const list = await transport.listModels(session.id);
-      if (reqId.current !== id) return;
-      setModels(list);
-      setStatus("ready");
-    } catch (e) {
-      if (reqId.current !== id) return;
-      setError(failureText("没读到模型列表", e));
-      setStatus("error");
-    }
-  };
-
-  const canSwitch = session.caps.liveModelSwitch;
-  if (!canSwitch && !session.model) return null;
-
-  const live = models.filter((m) => !m.relaunch);
-  const more = models.filter((m) => m.relaunch);
-  const current =
-    live.find((m) => m.current || (Boolean(session.model) && (m.value === session.model || m.value.endsWith(`/${session.model}`))))?.value ??
-    session.model;
-
-  const menu = canSwitch ? (
-    status === "error" ? (
-      <div className="p-1">
-        <Notice tone="error" onRetry={() => void load()} retryLabel="重试读模型列表">
-          {error}
-        </Notice>
-      </div>
-    ) : status === "ready" ? (
-      models.length === 0 ? (
-        <div className="flex min-h-12 items-center px-2 py-2 text-xs text-secondary">没有可换的模型</div>
-      ) : (
-        <>
-          {live.length > 0 ? (
-            <MenuChoices
-              label="模型"
-              value={current}
-              options={live.map((m) => ({ value: m.value, label: modelName(m.value), detail: m.description }))}
-              onChange={(value) => void onPick(value, false)}
-            />
-          ) : null}
-          {more.length > 0 ? (
-            <>
-              {live.length > 0 ? <MenuSeparator /> : null}
-              <MenuLabel>重开会话才能用</MenuLabel>
-              {more.map((m) => (
-                <MenuItem key={m.value} detail={m.description} onSelect={() => setRelaunching(m)}>
-                  {modelName(m.value)}
-                </MenuItem>
-              ))}
-            </>
-          ) : null}
-        </>
-      )
-    ) : (
-      <output className="flex min-h-12 items-center gap-2 px-2 py-2 text-xs text-secondary">
-        <Spinner size="sm" />
-        <span>正在读模型列表</span>
-      </output>
-    )
-  ) : undefined;
-
-  return (
-    <>
-      <Pill
-        label="模型"
-        disabled={working}
-        onOpenChange={(open) => {
-          if (open) void load();
-        }}
-        menu={menu}
-      >
-        {modelName(session.model) || "模型"}
-      </Pill>
-      <ConfirmDialog
-        open={relaunching !== null}
-        onOpenChange={(open) => {
-          if (!open) setRelaunching(null);
-        }}
-        title={relaunching ? `重开会话换成 ${modelName(relaunching.value)}？` : ""}
-        description="agent 先退出，再带着这个模型接着这段对话。"
-        confirmLabel="重开"
-        onConfirm={() => (relaunching ? onPick(relaunching.value, true) : undefined)}
-      />
-    </>
   );
 }

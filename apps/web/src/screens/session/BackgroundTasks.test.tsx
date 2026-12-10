@@ -288,10 +288,18 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
       );
       await vi.advanceTimersByTimeAsync(20);
     });
-    const inspectBtn = host.querySelector('button[aria-label*="检视"]') as HTMLButtonElement | null;
-    expect(inspectBtn).toBeTruthy();
+    const moreBtn = host.querySelector('button[aria-label*="更多操作"]') as HTMLButtonElement | null;
+    expect(moreBtn).toBeTruthy();
     await act(async () => {
-      inspectBtn?.click();
+      moreBtn?.click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    const inspectItem = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === "检视",
+    );
+    expect(inspectItem).toBeTruthy();
+    await act(async () => {
+      inspectItem?.click();
       await vi.advanceTimersByTimeAsync(20);
     });
     const dialog = document.body.querySelector('[role="dialog"]');
@@ -365,10 +373,18 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
       );
       await vi.advanceTimersByTimeAsync(20);
     });
-    const leaderInspectBtn = host.querySelector('button[aria-label="清单与改动"]') as HTMLButtonElement | null;
-    expect(leaderInspectBtn).toBeTruthy();
+    const leaderMoreBtn = host.querySelector('button[aria-label*="更多操作"]') as HTMLButtonElement | null;
+    expect(leaderMoreBtn).toBeTruthy();
     await act(async () => {
-      leaderInspectBtn?.click();
+      leaderMoreBtn?.click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    const leaderInspectItem = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === "检视",
+    );
+    expect(leaderInspectItem).toBeTruthy();
+    await act(async () => {
+      leaderInspectItem?.click();
       await vi.advanceTimersByTimeAsync(20);
     });
     const leaderDialog = document.body.querySelector('[role="dialog"]');

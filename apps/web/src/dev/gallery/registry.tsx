@@ -151,6 +151,59 @@ const DEMO_PORT_OPENER: PortOpener = {
   async open() {},
 };
 
+const CARD_ZONE_PAGER_SCENARIO: Scenario = {
+  title: "底部卡片区 1/N 翻页（权限卡 + 提问卡）",
+  snapshot() {
+    const snap = SCENARIOS.default.snapshot();
+    const detail = snap.details["claude:l-login"];
+    if (detail) {
+      detail.turns.push({
+        id: "t-dock-pager",
+        cause: "you",
+        prompt: "先核对压测参数再继续",
+        startedAt: snap.now - 10_000,
+        state: "running",
+        blocks: [
+          {
+            kind: "interaction",
+            id: "b-dock-perm",
+            interaction: {
+              kind: "permission",
+              id: "ix-dock-perm",
+              tool: "shell",
+              summary: "npm run bench:login -- --concurrency=32",
+              reason: "用 32 并发验证修复后的登录超时",
+              scopes: ["once", "session"],
+              state: "pending",
+            },
+          },
+          {
+            kind: "interaction",
+            id: "b-dock-q",
+            interaction: {
+              kind: "question",
+              id: "ix-dock-q",
+              state: "pending",
+              questions: [
+                {
+                  header: "范围",
+                  question: "压测结果写进哪份报告？",
+                  multiSelect: false,
+                  options: [
+                    { label: "追加到本次任务验收证据", recommended: true },
+                    { label: "只输出在对话里" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+    }
+    return snap;
+  },
+};
+
 const PORT_CHIPS_SCENARIO: Scenario = {
   title: "本机端口状态（运行中 / 没在运行 / 无标题）",
   snapshot() {
@@ -388,6 +441,12 @@ export const GALLERY: Record<string, GalleryScreen> = {
       }),
       superagent: sessionState("Fire Keeper：聊天（气泡、工具行、转交卡）", "default", "claude:super"),
       "superagent-streaming": sessionState("Fire Keeper 正在回答（先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
+      "card-zone-pager": sessionFixture(
+        "底部卡片区：多张待答卡 1/N 翻页、左拒右许与半屏上限",
+        CARD_ZONE_PAGER_SCENARIO,
+        "claude:l-login",
+      ),
+      "worker-readonly": sessionState("Worker 只读页（<Leader> 的 Worker · 只读 · 接管）", "default", "codex:w-login-1"),
       "leader-asks": sessionState("Leader：Worker 的请求经它转上来", "default", "claude:l-index"),
       streaming: sessionState("正在流式输出", "streaming", "claude:l-login"),
       earlier: sessionState("更早的对话：顶部按钮按需翻页，保持滚动位置", "earlier", "claude:l-login"),

@@ -30,7 +30,8 @@ describe("ContextRing", () => {
     expect(normal).toContain('aria-label="上下文 62%"');
     expect(normal).toContain('data-context-ring="normal"');
     expect(normal).toContain("text-secondary");
-    expect(normal).toContain("size-4.5");
+    expect(normal).toContain("size-3.5");
+    expect(normal).toContain(">62%<");
     expect(normal).not.toContain("data-essential-motion");
 
     const warning = renderToStaticMarkup(<ContextRing used={168_000} window={200_000} />);

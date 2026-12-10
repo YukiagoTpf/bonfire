@@ -660,6 +660,15 @@ export class FakeTransport implements Transport {
     }
   }
 
+  async takeOver(sessionId: string): Promise<void> {
+    await this.pause(200);
+    this.failIfAsked("连不上 Firelink");
+    if (!this.state.hub.caps.teams) throw new Error("这个 Firelink 不支持接管 Worker");
+    this.update(sessionId, (s) => {
+      s.takenOver = true;
+    });
+  }
+
   async endSession(sessionId: string): Promise<void> {
     await this.pause(500);
     this.failIfAsked("连不上 Firelink");

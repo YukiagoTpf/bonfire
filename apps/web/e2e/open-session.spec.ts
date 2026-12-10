@@ -61,12 +61,12 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await expect(page.locator("[data-smith-pane]").getByRole("button", { name: "新建会话" })).toBeVisible();
   });
 
-  // Below 1100 px (layout H) a Leader's Workers fold under its header and open read-only beside/over it.
+  // Below 1100 px (layout H) a Leader's Workers open from the sub-bar sheet (TeamTree + Activity) and push read-only.
   test("a Leader's Workers unfold under its header and open read-only in layout H", async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.goto("/dev/frame/main/default?theme=light&open=claude:l-login");
-    await page.getByRole("button", { name: /2 个 Worker/ }).click();
-    await page.getByRole("list", { name: "Worker" }).getByRole("button").first().click();
+    await page.locator("[data-workers-subbar] button").click();
+    await page.getByRole("dialog", { name: "团队与动态" }).locator('[data-tree-node="worker"] button').first().click();
     await expect(page.getByRole("region", { name: /^Worker .*，只读$/ })).toBeVisible();
   });
 });

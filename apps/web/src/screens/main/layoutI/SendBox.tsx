@@ -7,15 +7,16 @@ import type { Delivery, SessionView as Session } from "@/model/types";
 import { ScreenUnrecognizedError, appendWithdrawn, failureText, interruptFailureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
 import { useSessionDraft } from "@/model/useSessionDraft";
+import { HearthFilament } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import type { ComposerHandle } from "@/ui/Composer";
 import {
   AttachmentPicker,
   AttachmentStrip,
-  composerActions,
-  composerField,
   composerFieldLine,
+  composerFieldRow,
+  composerRow,
   composerShell,
   composerShellLine,
   pasteAttachments,
@@ -27,6 +28,7 @@ import { enterAction, escapeAction } from "@/ui/enterToSend";
 import { Notice } from "@/ui/Notice";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
+import { SessionModelPill } from "../../session/ModelPill";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, type useSessionAttachments } from "../../session/SessionAttachments";
 import type { useSessionCompact } from "../../session/SessionCompaction";
 import { ANSWERED_MS } from "../layoutH/useAsks";
@@ -67,6 +69,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   focusOnMount?: boolean;
   defaultContextOpen?: boolean;
   compactRing?: ReturnType<typeof useSessionCompact>["ring"];
+  needs?: boolean;
   stopping?: boolean;
   showOutgoing?: boolean;
   onSentBubble?: () => void;
@@ -74,7 +77,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   onCancel?: () => void;
   onOpenTerminal?: () => void;
   files?: ReturnType<typeof useSessionAttachments>;
-}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, onOpenTerminal, files }, ref) {
+}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, needs = false, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, onOpenTerminal, files }, ref) {
   const transport = useTransport();
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
@@ -254,13 +257,27 @@ export const SendBox = forwardRef<SendBoxHandle, {
       <Notice tone="done">{SENT_WORDS[said]}</Notice>
     ) : null);
 
+  const modelPill = !line ? (
+    <SessionModelPill
+      key={session.id}
+      session={session}
+      working={working}
+      onPick={(next, relaunch) =>
+        transport
+          .setOption(session.id, "model", next, relaunch ? { relaunch: true } : undefined)
+          .catch((e: unknown) => setError({ text: failureText("没换成功", e) }))
+      }
+    />
+  ) : null;
+
   return (
     <div className="flex flex-col gap-1.5">
       {feedback}
       <div className={cn(line ? composerShellLine : composerShell, "border-border")}>
+        {!line ? <HearthFilament state={needs ? "needs" : working ? "working" : "idle"} /> : null}
         <AttachmentStrip attachments={attachments} onRemove={files && ((id) => { files.onRemoveAttachment(id); focus(); })} onRetry={files?.onRetryAttachment} />
-        <div className={line ? "flex items-end gap-1 p-1" : "contents"}>
-          {line && files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
+        <div className={line ? "flex items-end gap-1 p-1" : composerRow}>
+          {files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
           <textarea
             ref={field}
             rows={1}
@@ -288,17 +305,15 @@ export const SendBox = forwardRef<SendBoxHandle, {
               event.preventDefault();
               send(action === "send-other");
             }}
-            className={line ? composerFieldLine : composerField}
+            className={line ? composerFieldLine : composerFieldRow}
           />
-          {line ? null : (
-            <div className={composerActions}>
-              {files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
+          {!line && (modelPill || contextRing) ? (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {modelPill}
               {contextRing}
-              <span className="flex-1" />
-              {sendOrStop}
             </div>
-          )}
-          {line ? sendOrStop : null}
+          ) : null}
+          {sendOrStop}
         </div>
       </div>
     </div>

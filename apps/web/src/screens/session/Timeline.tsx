@@ -175,7 +175,7 @@ function TurnBody({
             renderOutside(piece.block)
           ),
         )}
-        {changes.files.length > 0 ? <Changes {...turnChangesToProps(changes, cwd, { maxVisible: 3, bare: true })} /> : null}
+        {changes.files.length > 0 ? <Changes {...turnChangesToProps(changes, cwd, { maxVisible: 3 })} /> : null}
         <TurnEnd turn={turn} session={session} live={live} now={now} />
         {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
       </article>

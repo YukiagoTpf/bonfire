@@ -1,9 +1,10 @@
-import { useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 
 import { initialFormValues, parseFormSchema, validateFormValues, type FormField, type FormValues } from "@/model/formSchema";
 import { useNames } from "@/model/names";
 import type { Resolution } from "@/model/transport";
 import type { InteractionView } from "@/model/types";
+import { StatusMark } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Checkbox } from "@/ui/Checkbox";
@@ -11,10 +12,9 @@ import { Field } from "@/ui/Field";
 import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
-import { StatusDot } from "@/ui/StatusDot";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
-import type { InteractionHeader } from "./InteractionCard";
+import { useInteractionDraftStore, type InteractionHeader } from "./InteractionCard";
 
 type FormInteraction = Extract<InteractionView, { kind: "form" }>;
 
@@ -36,8 +36,16 @@ export function FormCard({
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
   const baseId = useId();
+  const draftStore = useInteractionDraftStore();
   const parsed = useMemo(() => parseFormSchema(interaction.schemaJson), [interaction.schemaJson]);
-  const [values, setValues] = useState<FormValues>(() => (parsed.ok ? initialFormValues(parsed.fields) : {}));
+  const [values, setValues] = useState<FormValues>(() => {
+    const saved = draftStore?.getForm?.(interaction.id);
+    if (saved) return saved;
+    return parsed.ok ? initialFormValues(parsed.fields) : {};
+  });
+  useEffect(() => {
+    draftStore?.setForm?.(interaction.id, values);
+  }, [draftStore, interaction.id, values]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -85,9 +93,9 @@ export function FormCard({
   return (
     <Card padding="sm">
       <div className="flex items-center gap-2">
-        <StatusDot tone="waiting" />
+        <StatusMark state="needs" />
         <span className="sr-only">{names.waiting}</span>
-        <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? (interaction.title || "表单")}</h3>
+        <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{header?.title ?? (interaction.title || "表单")}</h3>
         {header?.action}
         {header?.trailing}
       </div>
@@ -122,14 +130,14 @@ export function FormCard({
             />
           ))}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button type="submit" size="sm" busy={busy === "accept"} disabled={busy !== null && busy !== "accept"}>
-              提交表单
-            </Button>
-            <Button size="sm" variant="ghost" busy={busy === "decline"} disabled={busy !== null && busy !== "decline"} onClick={decline}>
-              拒绝
-            </Button>
             <Button size="sm" variant="ghost" busy={busy === "cancel"} disabled={busy !== null && busy !== "cancel"} onClick={cancel}>
               取消
+            </Button>
+            <Button size="sm" variant="secondary" busy={busy === "decline"} disabled={busy !== null && busy !== "decline"} onClick={decline}>
+              拒绝
+            </Button>
+            <Button type="submit" size="sm" variant="outline" busy={busy === "accept"} disabled={busy !== null && busy !== "accept"}>
+              提交表单
             </Button>
           </div>
         </form>

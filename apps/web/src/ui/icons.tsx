@@ -88,6 +88,8 @@ export {
   // TeamTree roles (design-system 6).
   Compass as LeaderIcon,
   Box as WorkerIcon,
+  // Background task row stop button (ghost stop-in-circle glyph, not a bare solid square).
+  CircleStop as StopTaskIcon,
 } from "lucide-react";
 
 export type { LucideIcon as Icon } from "lucide-react";

@@ -1581,6 +1581,7 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
       }
     : undefined;
   return {
+    homeFleet: fleet,
     hub: {
       name: input.hubName,
       connected: input.connected,

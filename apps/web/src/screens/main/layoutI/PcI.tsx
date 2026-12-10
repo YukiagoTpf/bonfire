@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { canAddProject } from "@/model/addProject";
+import { fireKeeperForList } from "@/model/home";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
@@ -347,7 +348,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : canDispatch ? "派活" : "",
       go: smithRepo ? () => goProject(smithRepo.key) : canDispatch ? () => setDispatching({}) : undefined,
     };
-    const activeSuper = hub.sessions.find((session) => session.role === "super" && isLiveOrUserTroubled(hub, session));
+    const activeSuper = fireKeeperForList(hub);
     // The dock wraps the header too, so the terminal buttons sit in it (no extra row under it).
     main = (
       <TerminalDock sessionId={activeSuper?.id}>

@@ -5,6 +5,8 @@
 // the proto (SessionSummary, Brief, Attention, Turn, Interaction, Project,
 // Task, LedgerEntry, LedgerNote, Handoff).
 
+import type { Fleet } from "@/net/fleet";
+
 /** The agents Bonfire runs (docs/redesign.md section 4.2). */
 export type AgentKind = "claude" | "codex" | "pi" | "grok" | "agy";
 
@@ -877,6 +879,8 @@ export interface HubView {
 
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
+  /** Active space's protocol data for selectors that need card routing and native permission options. */
+  homeFleet?: Fleet;
   fireKeeperSwap?: FireKeeperSwapView;
   pairRequests?: readonly PairRequestView[];
   hub: HubView;

@@ -2,7 +2,8 @@
  * Text button primitive (design-system 2.3, 3.6, 4.1, 5.1).
  *
  * Tactile bevel and press shadow inversion adapted from coss-ui
- * (packages/ui/src/components/button.tsx, MIT License).
+ * (https://github.com/cosscom/ui, packages/ui/src/components/button.tsx;
+ * MIT License, Copyright (c) 2025 coss.com and Origin UI).
  */
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";

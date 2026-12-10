@@ -2,7 +2,8 @@
  * Tray & Card surface pairing (design-system 2.7, 3.6, 4.1).
  *
  * Tray + Card nesting and 1px specular top bevel craft adapted from coss-ui
- * (packages/ui/src/components/card.tsx, MIT License).
+ * (https://github.com/cosscom/ui, packages/ui/src/components/card.tsx;
+ * MIT License, Copyright (c) 2025 coss.com and Origin UI).
  */
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ReactNode } from "react";

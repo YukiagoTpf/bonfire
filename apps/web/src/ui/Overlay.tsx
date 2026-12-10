@@ -3,7 +3,8 @@
  * and draggable Sheet / Drawer (design-system 3.6, 5.1, 5.2).
  *
  * Drawer swipe physics and backdrop progress pattern adapted from coss-ui
- * (packages/ui/src/components/drawer.tsx, MIT License).
+ * (https://github.com/cosscom/ui, packages/ui/src/components/drawer.tsx;
+ * MIT License, Copyright (c) 2025 coss.com and Origin UI).
  */
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { Drawer as BaseDrawer } from "@base-ui/react/drawer";

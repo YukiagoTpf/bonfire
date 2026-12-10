@@ -314,7 +314,7 @@ describe("layoutH components", () => {
         title: "中断的独行任务",
         ended: true,
         attention: "waiting",
-        trouble: { kind: "interrupted", sinceMs: snap.now - 10_000, parentTold: false },
+        trouble: { kind: "interrupted", sinceMs: snap.now - 10_000, parentTold: false, step: "跑测试" },
       },
     ];
     snap.details = {};
@@ -406,6 +406,7 @@ describe("layoutH components", () => {
             blocks: [
               {
                 kind: "interaction",
+                id: "b-destr-home",
                 interaction: {
                   id: "ix-destr-home",
                   kind: "permission",

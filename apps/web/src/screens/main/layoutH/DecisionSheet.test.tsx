@@ -215,6 +215,7 @@ describe("DecisionSheet", () => {
             blocks: [
               {
                 kind: "interaction",
+                id: "b-danger",
                 interaction: {
                   id: "ix-danger",
                   kind: "permission",

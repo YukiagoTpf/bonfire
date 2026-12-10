@@ -4,6 +4,7 @@ import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { agoFor, duration, modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
+import { runsOnMachine, useLocalMachine } from "@/model/localMachine";
 import { retryOutgoingMessage, useOutgoingMessages } from "@/model/outgoingMessages";
 import { projectById, sessionById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
@@ -12,6 +13,7 @@ import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
 import { ScreenUnrecognizedError, failureText, putBack, type WorktreeResultView } from "@/model/transport";
 import { useSessionDraft } from "@/model/useSessionDraft";
+import { MachineChip } from "@/ui/agent";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
@@ -173,7 +175,13 @@ function SessionPaneBody({
 }) {
   const hub = useHub();
   const transport = useTransport();
+  const localMachineId = useLocalMachine()?.machineId;
   const detail = hub.details[session.id]!;
+  const isSessionLocal = Boolean(
+    localMachineId && (session.machineId === localMachineId || runsOnMachine(session.id, localMachineId)),
+  );
+  const sessionMachine = hub.machines.find((m) => m.id === session.machineId || m.name === session.machine);
+  const showMachineChip = Boolean(session.machine && !isSessionLocal);
   const compaction = useSessionCompact(hub.hub, session, detail.turns);
   const name = nameOf(session);
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -239,7 +247,7 @@ function SessionPaneBody({
           />
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex min-w-0 items-center gap-1.5">
-              {isLeader && projectName && projectKey && onOpenSmith ? (
+              {projectName && projectKey && onOpenSmith ? (
                 <>
                   <Tooltip label={`回到 ${NAMES.keeper(projectName)}`}>
                     <button
@@ -257,9 +265,14 @@ function SessionPaneBody({
                 </>
               ) : (
                 <h1 className="min-w-0 truncate text-base font-medium text-text">
-                  {isLeader && projectName ? `${projectName} › ${name}` : name}
+                  {projectName ? `${projectName} › ${name}` : name}
                 </h1>
               )}
+              {showMachineChip && session.machine ? (
+                <span className="ml-1 shrink-0">
+                  <MachineChip name={session.machine} online={sessionMachine?.online ?? true} label="" />
+                </span>
+              ) : null}
             </div>
             <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-secondary">
               {isLeader ? (
@@ -270,7 +283,6 @@ function SessionPaneBody({
                   <HeaderPart className="shrink-0 @max-xl/talk:hidden">{agentName(session.agent)}</HeaderPart>
                 </>
               )}
-              {session.machine ? <HeaderPart className="min-w-0 shrink @max-xl/talk:hidden">{session.machine}</HeaderPart> : null}
               {session.model ? <HeaderPart className="max-w-40 min-w-0 shrink @max-2xl/talk:hidden">{modelName(session.model)}</HeaderPart> : null}
               <HeaderPart className="min-w-0 shrink @max-sm/talk:hidden">
                 <SessionStateWords session={session} />
@@ -308,13 +320,9 @@ function SessionPaneBody({
             label={
               inspector
                 ? "收起检视"
-                : isLeader
-                  ? hasBgTasks
-                    ? "打开检视：清单、改动、后台任务"
-                    : "打开检视：清单、改动"
-                  : hasBgTasks
-                    ? "打开检视：改动、后台任务"
-                    : "打开检视：改动"
+                : hasBgTasks
+                  ? "打开检视：任务、团队、改动、后台任务"
+                  : "打开检视：任务、团队、改动"
             }
             hint={`${MOD}I`}
             aria-pressed={inspector}
@@ -331,7 +339,7 @@ function SessionPaneBody({
       />
       {workers.length ? (
         <div className="shrink-0 px-4 pt-3 pb-1">
-          <div className="mx-auto max-w-180">
+          <div className="mx-auto max-w-chat">
             <WorkerDisclosure
               workers={workers}
               openWorkerId={worker}
@@ -347,7 +355,7 @@ function SessionPaneBody({
         data-session-scroller=""
         className={hasPinnedAsk ? "min-h-0 flex-initial overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}
       >
-        <div className={hasPinnedAsk ? "mx-auto flex max-w-180 flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4"}>
+        <div className={hasPinnedAsk ? "mx-auto flex max-w-chat flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex max-w-chat flex-col gap-3 px-4 py-4"}>
           <WorktreeContextLine worktree={session.worktree} />
           <BriefHead session={session} />
           <MovedFromLine session={session} onOpenSession={onOpen} />
@@ -381,7 +389,7 @@ function SessionPaneBody({
         <div className="relative shrink-0 bg-bg">
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
           <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
-          <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-1 pb-2">
+          <div className="mx-auto flex max-w-chat flex-col gap-2 px-4 pt-1 pb-2">
             <SessionCwdProvider cwd={session.cwd}>
               <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
             </SessionCwdProvider>
@@ -395,7 +403,7 @@ function SessionPaneBody({
             <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
           </>
         ) : null}
-        <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
+        <div className="mx-auto flex max-w-chat flex-col gap-2 px-4 pt-2 pb-3">
           {terminalNotice ? <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice> : null}
           {notice ? (
             <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
@@ -494,6 +502,7 @@ function SmithPaneBody({
 }: SmithPaneProps) {
   const hub = useHub();
   const transport = useTransport();
+  const localMachineId = useLocalMachine()?.machineId;
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
@@ -501,6 +510,11 @@ function SmithPaneBody({
 
   const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
   const activeSmith = activeSmithOf(hub, repo, smithId);
+  const smithIsLocal = Boolean(
+    localMachineId && activeSmith && (activeSmith.machineId === localMachineId || runsOnMachine(activeSmith.id, localMachineId)),
+  );
+  const smithMachine = activeSmith ? hub.machines.find((m) => m.id === activeSmith.machineId || m.name === activeSmith.machine) : undefined;
+  const showSmithMachineChip = Boolean(smithList.length <= 1 && activeSmith?.machine && !smithIsLocal);
   const projectId = repo.projectId ?? repo.project;
   const terminal = useTerminalActions(activeSmith, (tone, text) => setTerminalNotice({ tone, text }));
   const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
@@ -533,7 +547,14 @@ function SmithPaneBody({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="sm" />
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-base font-medium text-text">{activeSmith?.titleByUser ? activeSmith.title : repo.project}</h1>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h1 className="min-w-0 truncate text-base font-medium text-text">{activeSmith?.titleByUser ? activeSmith.title : repo.project}</h1>
+              {showSmithMachineChip && activeSmith?.machine ? (
+                <span className="ml-1 shrink-0">
+                  <MachineChip name={activeSmith.machine} online={smithMachine?.online ?? true} label="" />
+                </span>
+              ) : null}
+            </div>
             {smithList.length > 1 && activeSmith ? (
               <div className="flex min-w-0 items-center gap-1.5 text-xs text-secondary">
                 <Tooltip label={smithTooltip}>

@@ -1,19 +1,29 @@
 import { useState } from "react";
 
-import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
 import { useHub } from "@/model/hub";
-import { projectById, sessionById, taskOfSession } from "@/model/selectors";
-import type { SessionView as Session, TodoView } from "@/model/types";
+import { relativeToCwd } from "@/model/process";
+import { projectById, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
+import type { HubSnapshot, SessionView as Session } from "@/model/types";
 import { TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
+import {
+  Activity,
+  Changes as AgentChanges,
+  sessionsToTeamTree,
+  TaskList,
+  TeamTree,
+  todosToTaskItems,
+  type ChangeFileItem,
+  type TaskListItem,
+} from "@/ui/agent";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AlertIcon, CloseIcon, ComputerIcon, DoneIcon } from "@/ui/icons";
+import { AlertIcon, CloseIcon, ComputerIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
-import { TruncatedPath, TruncatedText } from "@/ui/TruncatedText";
+import { TruncatedText } from "@/ui/TruncatedText";
 
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
@@ -22,21 +32,23 @@ import { nameOf } from "../layoutH/names";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { type OpenSession } from "../parts";
 import { MOD } from "./keys";
+import { teamActivityForSession } from "./localOverview";
 import { type Repo } from "./model";
 
-type LeaderInspectorTab = "checklist" | "changes";
+type InspectorTab = "tasks" | "team" | "changes";
 
 /**
- * Layout I's inspector, 332 px, opened with ⌘I (IA-1 UPDATE, ia-common rule 4):
+ * Layout I's inspector, 340 px, opened with ⌘I (design-system 7.4):
  * - In a Keeper chat (project context): the project's ledger / tasks / changes (LazyProjectPage).
- * - In a Leader (or its Worker): its 清单 N/M (checklist/task criteria) and 改动 only (no Workers or 账本).
- * - In a 独行 session: 改动 only.
+ * - In a Leader, Worker, or solo session: 「任务」「团队」「改动」 tabs built with
+ *   TaskList, TeamTree + Activity, and Changes from `@/ui/agent`.
  */
 export function IInspector({
   open = true,
   project,
   session,
   onOpen,
+  onOpenWorker,
   onOpenProject,
   onProjectRemoved,
   onOpenBoard,
@@ -63,7 +75,8 @@ export function IInspector({
   initialProjectSheet?: "rename" | "remove";
 }) {
   const hub = useHub();
-  const [tab, setTab] = useState<LeaderInspectorTab>("checklist");
+  const defaultTab: InspectorTab = session?.role === "solo" ? "changes" : "tasks";
+  const [tab, setTab] = useState<InspectorTab>(defaultTab);
   const targetKey = project ? `project:${project.key}` : session?.id ?? "none";
   const { edge, onScrollCapture } = useScrollEdgeKey(`${targetKey}:${tab}`);
 
@@ -71,7 +84,11 @@ export function IInspector({
   if (project && (!session || session.role === "keeper")) {
     const hasLedger = Boolean(hub.hub.caps.ledger && project.projectId && projectById(hub, project.projectId));
     return (
-      <aside data-sunken="" aria-label={`检视：${project.project}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+      <aside
+        data-inspector=""
+        aria-label={`检视：${project.project}`}
+        className="flex h-full w-85 shrink-0 flex-col overflow-hidden rounded-lg border-hairline border-border bg-surface shadow-card"
+      >
         <div
           className={cn(
             "flex h-11 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 transition-colors duration-fast ease-out",
@@ -87,7 +104,6 @@ export function IInspector({
               key={project.projectId}
               projectId={project.projectId}
               mode="tab"
-              sunken
               initialTab={initialProjectTab}
               initialConflictNoteId={initialProjectConflictNoteId}
               initialSheet={initialProjectSheet}
@@ -104,7 +120,7 @@ export function IInspector({
               className="min-h-0 flex-1"
               viewportClassName="*:min-w-0! *:w-full"
               edgeFade
-              fadeFrom="sunken"
+              fadeFrom="surface"
             >
               <div className="flex flex-col gap-2 py-2">
                 <SectionHeader title="电脑" />
@@ -128,54 +144,15 @@ export function IInspector({
   if (!session) return null;
 
   const edits = editsOf(hub, session);
-  const fileCount = edits.length || session.editedFiles || 0;
-
-  // 2. 独行 session -> 改动 only.
-  if (session.role === "solo") {
-    const soloBgTasks = hub.details[session.id]?.background ?? [];
-    const soloTitle = fileCount === 0 && sessionHasBackgroundTasks(session, soloBgTasks) ? "检视" : "改动";
-    return (
-      <aside data-sunken="" aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
-        <div
-          className={cn(
-            "flex h-11 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 transition-colors duration-fast ease-out",
-            edge ? "border-border" : "border-transparent",
-          )}
-        >
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{soloTitle}</span>
-          <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
-        </div>
-        <div className="px-4 pt-3 pb-1">
-          <TruncatedText as="p" size="xs" tone="secondary" className="w-full">
-            {nameOf(session)}
-          </TruncatedText>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
-          <ScrollArea
-            aria-label="检视内容"
-            className="min-h-0 flex-1"
-            viewportClassName="*:min-w-0! *:w-full"
-            edgeFade
-            fadeFrom="sunken"
-          >
-            <div key={session.id} className="motion-fade pb-4">
-              <Changes session={session} edits={edits} />
-            </div>
-          </ScrollArea>
-        </div>
-        <DockedBackgroundTasks key={session.id} session={session} />
-      </aside>
-    );
-  }
-
-  // 3. Leader (or focused Worker) -> 清单 N/M and 改动 only.
-  const leader = session.role === "worker" ? sessionById(hub, session.parentId) : session;
-  const todos = (leader ?? session).todos ?? [];
-  const doneTodos = todos.filter((t) => t.status === "done").length;
-  const checklistLabel = todos.length > 0 ? `清单 ${doneTodos}/${todos.length}` : "清单";
+  const changeFiles = sessionChangeFiles(hub, session, edits);
+  const fileCount = changeFiles.length || session.editedFiles || 0;
 
   return (
-    <aside data-sunken="" aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+    <aside
+      data-inspector=""
+      aria-label={`检视：${nameOf(session)}`}
+      className="flex h-full w-85 shrink-0 flex-col overflow-hidden rounded-lg border-hairline border-border bg-surface shadow-card"
+    >
       <div
         className={cn(
           "flex h-11 shrink-0 items-center gap-1 border-b pr-2 pl-3 transition-colors duration-fast ease-out",
@@ -186,9 +163,10 @@ export function IInspector({
           <Tabs
             label="检视的内容"
             value={tab}
-            onChange={setTab}
+            onChange={(next) => setTab(next as InspectorTab)}
             items={[
-              { value: "checklist", label: checklistLabel },
+              { value: "tasks", label: "任务" },
+              { value: "team", label: "团队" },
               { value: "changes", label: "改动", ...(fileCount ? { count: fileCount } : {}) },
             ]}
           />
@@ -206,10 +184,16 @@ export function IInspector({
           className="min-h-0 flex-1"
           viewportClassName="*:min-w-0! *:w-full"
           edgeFade
-          fadeFrom="sunken"
+          fadeFrom="surface"
         >
-          <div key={`${session.id}:${tab}`} className="motion-fade pb-4">
-            {tab === "checklist" ? <LeaderChecklist session={session} /> : <Changes session={session} edits={edits} />}
+          <div key={`${session.id}:${tab}`} className="motion-fade flex flex-col gap-4 px-3 pb-4">
+            {tab === "tasks" ? (
+              <LeaderChecklist session={session} />
+            ) : tab === "team" ? (
+              <SessionTeamPanel session={session} onOpen={onOpen} onOpenWorker={onOpenWorker} />
+            ) : (
+              <Changes session={session} edits={edits} />
+            )}
           </div>
         </ScrollArea>
       </div>
@@ -236,19 +220,80 @@ export function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): 
   return [...byPath.values()];
 }
 
+function sessionChangeFiles(hub: HubSnapshot, session: Session, edits: readonly FileEdit[]): ChangeFileItem[] {
+  const byPath = new Map<string, ChangeFileItem>();
+  for (const e of edits) {
+    byPath.set(e.path, {
+      id: e.path,
+      path: relativeToCwd(e.path, session.cwd),
+      fullPath: e.path,
+      added: e.added,
+      removed: e.removed,
+    });
+  }
+  const turns = hub.details[session.id]?.turns ?? [];
+  for (const turn of turns) {
+    for (const block of turn.blocks) {
+      if (block.kind !== "tools") continue;
+      for (const call of block.calls) {
+        if (call.kind !== "edit" || !call.summary) continue;
+        const fullPath = call.summary.trim();
+        const existing = byPath.get(fullPath);
+        const added = call.added ?? 0;
+        const removed = call.removed ?? 0;
+        if (existing) {
+          if (!existing.diff && call.diff) existing.diff = call.diff;
+          if (existing.added === 0 && existing.removed === 0) {
+            existing.added = added;
+            existing.removed = removed;
+          }
+        } else {
+          byPath.set(fullPath, {
+            id: call.id,
+            path: relativeToCwd(fullPath, session.cwd),
+            fullPath,
+            added,
+            removed,
+            diff: call.diff,
+          });
+        }
+      }
+    }
+  }
+  return [...byPath.values()];
+}
+
 export function LeaderChecklist({ session }: { session: Session }) {
   const hub = useHub();
   const leader = session.role === "worker" ? sessionById(hub, session.parentId) : session;
   const task = taskOfSession(hub, leader);
   const todos = (leader ?? session).todos ?? [];
+  const todoItems: TaskListItem[] = todosToTaskItems(todos);
+  const criteriaItems: TaskListItem[] = (task?.acceptance.criteria ?? []).map((c, idx) => ({
+    id: `crit-${idx + 1}`,
+    step: idx + 1,
+    label: c.text,
+    status: c.met ? "done" : "pending",
+  }));
+
+  if (todoItems.length === 0 && !task && !session.brief) {
+    return <EmptyState title="还没有任务" detail="这个会话的待办和验收步骤会列在这里。" />;
+  }
+
   return (
-    <div className="flex flex-col">
-      {todos.length ? <Todos todos={todos} /> : null}
+    <div className="flex flex-col gap-4">
+      {todoItems.length > 0 ? (
+        <TaskList
+          bare
+          title="待办"
+          items={todoItems}
+          active={(leader ?? session).attention === "working"}
+        />
+      ) : null}
       {task ? (
-        <section aria-label="任务">
-          <SectionHeader title="任务" />
-          <div className="flex flex-col gap-2 px-4 pt-1">
-            <p className="text-base text-text">{task.goal}</p>
+        <section aria-label="任务" className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1 px-1">
+            <p className="text-base font-medium text-text">{task.goal}</p>
             <span className="text-xs">
               {task.state === "failed" ? (
                 <span className="inline-flex items-center gap-1.5 text-danger">
@@ -264,91 +309,116 @@ export function LeaderChecklist({ session }: { session: Session }) {
                 <StateLabel tone={TASK_STATE_TONE[task.state]}>{TASK_STATE_WORD[task.state]}</StateLabel>
               )}
             </span>
-            <ul aria-label="验收" className="flex flex-col gap-1.5 pt-1">
-              {task.acceptance.criteria.map((c) => (
-                <li key={c.text} className="flex items-start gap-2 text-sm">
-                  {c.met ? (
-                    <DoneIcon aria-label="已达到" className="mt-0.5 size-4 shrink-0 text-new-text" />
-                  ) : (
-                    <span aria-label="还没达到" className="mt-1.5 size-2.5 shrink-0 rounded-full border border-border-strong" />
-                  )}
-                  <span className={c.met ? "text-text" : "text-secondary"}>{c.text}</span>
-                </li>
-              ))}
-            </ul>
           </div>
+          {criteriaItems.length > 0 ? (
+            <TaskList bare title="验收" items={criteriaItems} />
+          ) : null}
         </section>
       ) : session.brief ? (
-        <section aria-label="简报">
+        <section aria-label="简报" className="flex flex-col gap-1 px-1">
           <SectionHeader title="目标" />
-          <div className="flex flex-col gap-1 px-4 pt-1">
-            <p className="text-base text-text">{session.brief.goal}</p>
-            {session.brief.now ? <p className="text-sm text-secondary">{session.brief.now}</p> : null}
-          </div>
+          <p className="px-3 text-base text-text">{session.brief.goal}</p>
+          {session.brief.now ? <p className="px-3 text-sm text-secondary">{session.brief.now}</p> : null}
         </section>
-      ) : null}
-      {!task && !session.brief && todos.length === 0 ? (
-        <EmptyState title="还没有清单" detail="这个会话的待办和任务会列在这里。" />
       ) : null}
     </div>
   );
 }
 
-function Todos({ todos }: { todos: TodoView[] }) {
-  const done = todos.filter((t) => t.status === "done").length;
+function SessionTeamPanel({
+  session,
+  onOpen,
+  onOpenWorker,
+}: {
+  session: Session;
+  onOpen: OpenSession;
+  onOpenWorker?: (workerId: string) => void;
+}) {
+  const hub = useHub();
+  const leader = session.role === "worker" ? sessionById(hub, session.parentId) ?? session : session;
+  const projectKey = sessionProjectKey(hub, leader);
+  const teamSessions = new Map<string, Session>();
+  if (projectKey) {
+    for (const s of hub.sessions) {
+      if (s.role === "super" || s.attention === "archived") continue;
+      if (sessionProjectKey(hub, s) === projectKey) teamSessions.set(s.id, s);
+    }
+  }
+  teamSessions.set(leader.id, leader);
+  for (const w of workersOf(hub, leader.id)) teamSessions.set(w.id, w);
+
+  const nodes = sessionsToTeamTree([...teamSessions.values()], hub.now);
+  const activities = teamActivityForSession(hub, session);
+
+  const handleSelect = (id: string) => {
+    const picked = sessionById(hub, id);
+    if (picked?.role === "worker" && onOpenWorker) {
+      onOpenWorker(id);
+      return;
+    }
+    onOpen(id);
+  };
+
   return (
-    <section aria-label="待办">
-      <SectionHeader title="待办" trailing={<span className="tabular-nums">{`${done}/${todos.length}`}</span>} />
-      <ul className="flex flex-col gap-1.5 px-4 pt-1">
-        {todos.map((t, i) => (
-          <li key={t.id ?? `${i}-${t.text}`} className="flex items-start gap-2 text-sm">
-            {t.status === "done" ? (
-              <DoneIcon aria-label="做完了" className="mt-0.5 size-4 shrink-0 text-new-text" />
-            ) : (
-              <span
-                aria-label={t.status === "in_progress" ? "在做" : "还没做"}
-                className={cn("mt-1.5 size-2.5 shrink-0 rounded-full border", t.status === "in_progress" ? "border-working bg-working" : "border-border-strong")}
-              />
-            )}
-            <span className={t.status === "done" ? "text-secondary" : "text-text"}>{t.text}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div className="flex flex-col gap-4">
+      <section aria-label="团队结构" className="flex flex-col gap-2">
+        <h3 className="px-1 text-xs font-medium text-secondary">团队结构</h3>
+        {nodes.length > 0 ? (
+          <TeamTree
+            variant="full"
+            bare
+            nodes={nodes}
+            selectedId={session.id}
+            onSelect={handleSelect}
+          />
+        ) : (
+          <EmptyState title="独立会话" detail="这个会话目前没有团队成员。" />
+        )}
+      </section>
+      <section aria-label="团队动态" className="flex flex-col gap-2">
+        <h3 className="px-1 text-xs font-medium text-secondary">团队动态</h3>
+        <Activity bare items={activities} emptyText="还没有团队动态" />
+      </section>
+    </div>
   );
 }
 
 export function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
-  const added = edits.length ? edits.reduce((n, e) => n + e.added, 0) : (session.linesAdded ?? 0);
-  const removed = edits.length ? edits.reduce((n, e) => n + e.removed, 0) : (session.linesRemoved ?? 0);
-  const files = edits.length || session.editedFiles || 0;
-  if (!files && !added && !removed) return <EmptyState title="还没有改动" detail="改过的文件和增删行数会列在这里。" />;
+  const hub = useHub();
+  const files = sessionChangeFiles(hub, session, edits);
+  const added = files.length ? files.reduce((n, e) => n + e.added, 0) : (session.linesAdded ?? 0);
+  const removed = files.length ? files.reduce((n, e) => n + e.removed, 0) : (session.linesRemoved ?? 0);
+  const count = files.length || session.editedFiles || 0;
+
+  if (!count && !added && !removed) {
+    return <EmptyState title="还没有改动" detail="改过的文件和增删行数会列在这里。" />;
+  }
+
+  if (files.length === 0) {
+    return (
+      <section aria-label="改动" className="flex flex-col gap-2">
+        <SectionHeader
+          title="改动"
+          count={count}
+          trailing={
+            <span className="tabular-nums">
+              <span className="text-diff-added">+{added}</span> <span className="text-diff-removed">−{removed}</span>
+            </span>
+          }
+        />
+        <p className="px-3 text-xs text-secondary tabular-nums">{`改了 ${count} 个文件`}</p>
+      </section>
+    );
+  }
+
   return (
-    <section aria-label="改动" className="flex flex-col gap-2">
-      <SectionHeader
-        title="改动"
-        count={files}
-        trailing={
-          <span className="tabular-nums">
-            <span className="text-diff-added">+{added}</span> <span className="text-diff-removed">−{removed}</span>
-          </span>
-        }
-      />
-      {edits.length ? (
-        <ul className="flex flex-col gap-1.5 px-4">
-          {edits.map((e) => (
-            <li key={e.path} className="flex min-w-0 items-center gap-2 text-xs">
-              <TruncatedPath tone="text" className="min-w-0 flex-1">
-                {e.path}
-              </TruncatedPath>
-              <span className="shrink-0 text-diff-added tabular-nums">+{e.added}</span>
-              <span className="shrink-0 text-diff-removed tabular-nums">−{e.removed}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="px-4 text-xs text-secondary tabular-nums">{`改了 ${files} 个文件`}</p>
-      )}
-    </section>
+    <AgentChanges
+      bare
+      truncatePath
+      title={`改动 · ${count} 个文件`}
+      totalAdded={added}
+      totalRemoved={removed}
+      files={files}
+    />
   );
 }

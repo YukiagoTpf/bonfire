@@ -10,7 +10,8 @@ plugins {
 
 // Pushes need your own Firebase project: put its google-services.json here
 // (docs/deploy.md). Without it the app builds and runs without pushes.
-if (file("google-services.json").exists()) {
+val androidSmoke = providers.gradleProperty("bonfire.androidSmoke").orNull == "true"
+if (!androidSmoke && file("google-services.json").exists()) {
     apply(plugin = libs.plugins.google.services.get().pluginId)
 }
 
@@ -30,7 +31,7 @@ val commit = git("rev-parse", "--short", "HEAD")
 // point to it from ~/.gradle/gradle.properties: bonfire.signing.storeFile,
 // .storePassword, .keyAlias, .keyPassword. Debug builds use it too, so
 // that one can be installed over the other.
-val signingStore = providers.gradleProperty("bonfire.signing.storeFile").orNull
+val signingStore = providers.gradleProperty("bonfire.signing.storeFile").orNull?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "app.bonfire"
@@ -61,6 +62,7 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.findByName("debug").takeIf { androidSmoke }
             // Updates download the APK; shrinking takes it from about 50 MB
             // (mostly unused icons) to a few.
             isMinifyEnabled = true

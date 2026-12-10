@@ -99,7 +99,9 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `text-xl` | 20/28 | 20/28 | 对话框标题 |
 | `text-2xl`、`text-3xl` | 24/32、30/36 | 同 | 根列表和项目大标题、登录页 |
 
-- 界面控件字重只有 400、500（3.2）；正文排版里的标题和表头用 600（`font-semibold`）。时间和计数用 `tabular-nums`。图标常用 16 px，Lucide 线宽为 1.75。
+- 界面控件用 `font-normal`（400）和 `font-medium`（500）。`font-semibold`（600）只给白名单里的 17 px 及以上标题或 Markdown 标题和表头（`design-system.md` 第 3.2 节）。当前白名单只有 `Markdown.tsx` 的 `h1`–`h6` 和 `th`。
+- 时间和计数用界面字体加 `tabular-nums`。代码、路径和快捷键用 `font-mono`。
+- 图标常用 16 px，Lucide 线宽为 1.75。
 - 字体先排中文字体再排 Segoe UI：Windows 上中文标点宽度才一致。
 
 | 控件高 | 鼠标 | 手指 | 用在 |
@@ -250,7 +252,12 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
   - `spacing-scale`：间距只用 2.4 那一组（第 3 节），`src/dev/` 和测试除外；
   - `no-legacy-shadow`：不用 `shadow-sm` / `shadow-md` / `shadow-lg`，改用 `shadow-xs`、`shadow-card`、`shadow-popover`、`shadow-dialog`（第 3.2 节）；
   - `no-coarse-size`：页面不写 `pointer-coarse:` 的 `h-` / `min-h-` / `size-` / `w-` / `text-`（第 3.1 节，尺寸跟指针走 token）；`src/ui/` 除外。
+  - `type-scale`：字号用 `text-2xs` 到 `text-3xl`，下限 11 px（`design-system.md` 第 3.1 节）。`text-sm/5` 的斜线后是行高。
+  - `font-weight`：字重用 400 或 500，600 按第 3.1 节白名单（`design-system.md` 第 3.2 节）。
+  - `mono-numeral`：同一处只用 `font-mono` 或 `tabular-nums`（`design-system.md` 第 3.4 节）。
+  - `no-opacity-text`：灰字用文字色阶，检查 `opacity-*` 和 `text-颜色/透明度`（`design-system.md` 第 3.3 节）。允许 `opacity-0` / `opacity-100` 做显隐，以及 `starting:`、`data-[starting-style]:`、`data-[ending-style]:` 上的元素透明度。禁用态允许 `disabled:`、`aria-disabled:`、`aria-[disabled=true]:`、`data-disabled:`、`data-[disabled]:` 和 `has-[input:disabled]:`。
   - 另外：页面不直接引 Base UI、lucide；App 不引 `src/dev/`。
+- 四条排版规则检查 `src/` 下的应用和 gallery 源码，测试文件除外。需等 S1 定样式的旧代码，用 `// lint-allow:<rule> design-system slice S1` 作为紧邻的 `oxlint-disable-next-line bonfire/<rule>` 的理由。纯图标、图片的透明度用单行豁免说明对象。
 - 每条规则在 `lint/rules.test.ts` 里有一个故意违规的例子，确认会报红；加规则时一起加。
 - `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、轮次不折叠（只折「已处理」）、项目色。
 - `make web-check`：类型检查、lint、单测、网页 / Android / 预览 / 审阅构建和包检查。改了 `apps/web` 合并前要过。

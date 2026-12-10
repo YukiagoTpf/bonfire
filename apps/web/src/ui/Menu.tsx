@@ -131,7 +131,7 @@ export function MenuItem({
       )}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {detail ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{detail}</span> : null}
-      {shortcut ? <span className="shrink-0 font-mono text-xs text-tertiary tabular-nums">{shortcut}</span> : null}
+      {shortcut ? <span className="shrink-0 font-mono text-xs text-tertiary">{shortcut}</span> : null}
     </Base.Item>
   );
 }
@@ -214,7 +214,7 @@ export function MenuPreview({
             ) : null}
             <span className="min-w-0 flex-1 truncate">{entry.label}</span>
             {entry.detail ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{entry.detail}</span> : null}
-            {entry.shortcut ? <span className="shrink-0 font-mono text-xs text-tertiary tabular-nums">{entry.shortcut}</span> : null}
+            {entry.shortcut ? <span className="shrink-0 font-mono text-xs text-tertiary">{entry.shortcut}</span> : null}
             {entry.checked ? <DoneIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" /> : null}
           </div>
         ),

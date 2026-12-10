@@ -352,7 +352,12 @@ export function RepoSidebar({
         aria-label={label}
         data-machine-group={group.key}
         data-machine-offline={group.online ? undefined : ""}
-        className={cn("flex flex-col", !group.online && "opacity-60")}
+        className={cn(
+          "flex flex-col",
+          // lint-allow:no-opacity-text design-system slice S1
+          // oxlint-disable-next-line bonfire/no-opacity-text
+          !group.online && "opacity-60",
+        )}
       >
         <button
           type="button"

@@ -25,7 +25,7 @@ const pill = cva(
         false: "",
       },
       disabled: {
-        true: "cursor-not-allowed opacity-45",
+        true: "cursor-not-allowed data-[disabled]:opacity-45",
         false: "",
       },
     },

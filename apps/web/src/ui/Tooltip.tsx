@@ -6,13 +6,13 @@ import { installFocusModalityTracker, isPointerModality } from "./focusModality"
 installFocusModalityTracker();
 
 const tooltipBaseClass =
-  "rounded-md bg-ink px-2 py-1 text-xs text-on-ink tabular-nums shadow-popover";
+  "rounded-md bg-ink px-2 py-1 text-xs text-on-ink shadow-popover";
 
-export const tooltipPanelClass = `max-w-64 ${tooltipBaseClass}`;
+export const tooltipPanelClass = `max-w-64 tabular-nums ${tooltipBaseClass}`;
 
 const TOOLTIP_PANEL_CLASS = {
   default: tooltipPanelClass,
-  wrap: `max-w-64 break-words ${tooltipBaseClass}`,
+  wrap: `max-w-64 break-words tabular-nums ${tooltipBaseClass}`,
   path: `max-w-[min(32rem,90vw)] font-mono break-all ${tooltipBaseClass}`,
 } as const;
 

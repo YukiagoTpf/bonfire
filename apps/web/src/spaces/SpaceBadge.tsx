@@ -59,6 +59,7 @@ export function SpaceBadge({
   className?: string;
 }) {
   return (
+    // oxlint-disable-next-line bonfire/no-opacity-text -- This badge contains only an icon.
     <span aria-hidden className={cn(tile({ size }), COLOR_CLASS[color], muted && "opacity-75", className)}>
       <SpaceGlyph icon={icon} />
     </span>

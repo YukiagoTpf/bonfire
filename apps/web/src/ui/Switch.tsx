@@ -78,9 +78,10 @@ export function Switch({
 
   return (
     <label
+      data-disabled={resolvedDisabled ? "" : undefined}
       className={cn(
-        "inline-flex items-start justify-between gap-3 select-none",
-        resolvedDisabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
+        "inline-flex items-start justify-between gap-3 select-none data-[disabled]:opacity-45",
+        resolvedDisabled ? "cursor-not-allowed" : "cursor-pointer",
         className,
       )}
     >

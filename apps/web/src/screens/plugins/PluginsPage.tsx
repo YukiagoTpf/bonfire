@@ -750,7 +750,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                                 {pluginAuditResultLabel(entry.result)}
                               </Badge>
                             </div>
-                            <span className="shrink-0 font-mono text-xs text-secondary tabular-nums">
+                            <span className="shrink-0 text-xs text-secondary tabular-nums">
                               {rowTime(entry.tsMs, hub.now)}
                             </span>
                           </div>

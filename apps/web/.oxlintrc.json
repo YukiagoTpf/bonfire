@@ -114,6 +114,16 @@
     },
     {
       "files": ["src/**"],
+      "excludeFiles": ["src/**/*.test.{ts,tsx}"],
+      "rules": {
+        "bonfire/type-scale": "error",
+        "bonfire/font-weight": "error",
+        "bonfire/mono-numeral": "error",
+        "bonfire/no-opacity-text": "error"
+      }
+    },
+    {
+      "files": ["src/**"],
       "excludeFiles": ["src/ui/**"],
       "rules": { "bonfire/no-coarse-size": "error" }
     },

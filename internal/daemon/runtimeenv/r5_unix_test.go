@@ -42,6 +42,37 @@ func r5WaitGone(t *testing.T, what string, pid int, limit time.Duration) {
 	}
 }
 
+func r5StopHolder(t *testing.T, meta discovery.Metadata) {
+	t.Helper()
+	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	if goruntime.GOOS != "linux" {
+		return
+	}
+	// SIGSTOP can return before the holder stops accepting requests.
+	statusPath := filepath.Join("/proc", strconv.Itoa(meta.PID), "status")
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		status, err := os.ReadFile(statusPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, state, _ := strings.Cut(string(status), "\nState:")
+		state, _, _ = strings.Cut(state, "\n")
+		if strings.HasPrefix(strings.TrimSpace(state), "T") {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("holder never stopped after SIGSTOP: last state %q", strings.TrimSpace(state))
+		}
+	}
+}
+
 func r5HoldersOnDisk(t *testing.T, mgr *runtimeenv.ProcessHolderManager) int {
 	t.Helper()
 	hs, err := mgr.Scan(context.Background())
@@ -275,9 +306,7 @@ func TestR5StopHolderGivesUpWhenCtxEnds(t *testing.T) {
 	homeDir := r4BuildHolder(t)
 	mgr := runtimeenv.NewProcessHolderManager(homeDir, "")
 	meta := r4SpawnSleep(t, mgr, "s_ctx", []string{"/bin/sleep", "300"})
-	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
+	r5StopHolder(t, meta)
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -333,34 +362,7 @@ func TestR5EndSessionOnWedgedRealHolder(t *testing.T) {
 			_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		}
 	})
-	if err := runtimeenv.SignalTestHolder(t, meta, syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
-
-	if goruntime.GOOS == "linux" {
-		// kill returning does not mean the holder has stopped yet. A
-		// restart that connects in that window exercises the live runner.
-		statusPath := filepath.Join("/proc", strconv.Itoa(meta.PID), "status")
-		deadline := time.After(5 * time.Second)
-		tick := time.NewTicker(10 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			status, err := os.ReadFile(statusPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, state, _ := strings.Cut(string(status), "\nState:")
-			state, _, _ = strings.Cut(state, "\n")
-			if strings.HasPrefix(strings.TrimSpace(state), "T") {
-				break
-			}
-			select {
-			case <-tick.C:
-			case <-deadline:
-				t.Fatalf("holder never stopped after SIGSTOP: last state %q", strings.TrimSpace(state))
-			}
-		}
-	}
+	r5StopHolder(t, meta)
 
 	env2, _ := runtimeenv.New(cfg)
 	_ = env2.Start(ctx) // the attach times out: an attach-failed session

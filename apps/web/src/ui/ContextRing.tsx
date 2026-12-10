@@ -6,7 +6,7 @@ import { Button } from "./Button";
 import { cn } from "./cn";
 import { Popover } from "./Popover";
 
-const RADIUS = 6.5;
+const RADIUS = 5.5;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 const RING_TONE = {
@@ -93,9 +93,10 @@ export function ContextPopoverContent({
 }
 
 /**
- * Quiet 18 px circular progress ring showing context window usage (meterLevel
- * normal / warning / danger, static under reduced motion). Clicking opens a
- * small Popover with exact token counts and optional 「压缩上下文」.
+ * Quiet context gauge pill showing a miniature track + filled arc alongside
+ * its tabular percentage (`43%`) so it reads as context capacity, never as a
+ * loading spinner. Clicking opens a Popover with token counts and optional
+ * 「压缩上下文」.
  */
 export function ContextRing({
   used,
@@ -151,41 +152,44 @@ export function ContextRing({
           aria-busy={compacting || undefined}
           data-context-ring={level}
           className={cn(
-            "relative inline-flex size-ctl-sm shrink-0 cursor-pointer items-center justify-center rounded-full outline-none select-none press press-icon hover:bg-hover active:bg-selected data-[popup-open]:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
+            "relative inline-flex h-ctl-sm shrink-0 cursor-pointer items-center gap-1 rounded-full px-1.5 outline-none select-none press hover:bg-hover active:bg-selected data-[popup-open]:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
             RING_TONE[level],
           )}
         >
-          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className="size-4.5 shrink-0">
-            <circle cx="9" cy="9" r={RADIUS} className="stroke-border-strong" strokeWidth="2" />
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="size-3.5 shrink-0">
+            <circle cx="8" cy="8" r={RADIUS} className="fill-surface-sunken stroke-border-strong" strokeWidth="2.2" />
             {compacting ? (
               <>
                 <circle
-                  cx="9"
-                  cy="9"
+                  cx="8"
+                  cy="8"
                   r={RADIUS}
                   stroke="currentColor"
-                  strokeWidth="2"
+                  strokeWidth="2.2"
                   strokeLinecap="round"
                   strokeDasharray={`${CIRCUMFERENCE * 0.28} ${CIRCUMFERENCE * 0.72}`}
                   className="motion-context-spin"
                 />
-                <circle cx="9" cy="9" r={RADIUS} stroke="currentColor" strokeWidth="2" strokeDasharray="2 2" className="hidden motion-reduce:inline" />
+                <circle cx="8" cy="8" r={RADIUS} stroke="currentColor" strokeWidth="2.2" strokeDasharray="2 2" className="hidden motion-reduce:inline" />
               </>
             ) : fraction > 0 ? (
               <circle
-                cx="9"
-                cy="9"
+                cx="8"
+                cy="8"
                 r={RADIUS}
                 stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
+                strokeWidth="2.2"
+                strokeLinecap="butt"
                 strokeDasharray={CIRCUMFERENCE}
                 strokeDashoffset={dashOffset}
-                transform="rotate(-90 9 9)"
+                transform="rotate(-90 8 8)"
                 className="transition-[stroke-dashoffset,color] duration-base ease-standard"
               />
             ) : null}
           </svg>
+          <span aria-hidden="true" className="text-xs leading-none font-medium tabular-nums">
+            {pct}
+          </span>
         </button>
       }
     >

@@ -13,7 +13,7 @@ import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { IconButton } from "@/ui/IconButton";
-import { BackgroundTaskIcon, MonitorTaskIcon, StopIcon, WakeIcon, WorkflowIcon, type Icon } from "@/ui/icons";
+import { BackgroundTaskIcon, MonitorTaskIcon, StopTaskIcon, WakeIcon, WorkflowIcon, type Icon } from "@/ui/icons";
 import { Notice } from "@/ui/Notice";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { SectionHeader } from "@/ui/SectionHeader";
@@ -96,13 +96,14 @@ export function BackgroundTaskStopButton({
   stopping: string | null;
   onStop: (id: string) => void;
 }) {
+  const title = formatBackgroundTaskTitle(task);
   return (
     <span className="shrink-0 opacity-0 transition-opacity duration-fast group-hover/bg:opacity-100 group-focus-within/bg:opacity-100 pointer-coarse:opacity-100">
       <IconButton
-        icon={StopIcon}
+        icon={StopTaskIcon}
         variant="ghost"
         shape="round"
-        label={`停止后台任务 ${task.description}`}
+        label={`停止 ${title}`}
         size="sm"
         busy={stopping === task.id}
         onClick={() => onStop(task.id)}

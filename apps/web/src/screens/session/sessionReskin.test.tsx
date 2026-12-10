@@ -6,16 +6,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeTransport } from "@/dev/FakeTransport";
 import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { TransportProvider } from "@/model/hub";
+import { MaybeDoneError } from "@/model/transport";
 import { APPROVAL_HOLD_MS } from "@/ui/agent";
+import { ContextRing } from "@/ui/ContextRing";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
 
 import { ConversationScreen } from "../main/layoutH/ConversationScreen";
-import { PinnedAsk } from "../main/layoutI/PinnedAsk";
+import { PinnedAsk, pinnedItems } from "../main/layoutI/PinnedAsk";
 import { SessionPane } from "../main/layoutI/Panes";
 import { TerminalOverlay } from "../terminal/TerminalOverlay";
+import { BackgroundTaskStopButton } from "./BackgroundHistory";
 import { InteractionCard } from "./InteractionCard";
 import { SessionModelPill } from "./ModelPill";
+import { BriefLines } from "./SessionParts";
+import { WorkerPane } from "./WorkerPane";
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
@@ -378,5 +383,415 @@ describe("S7 session reskin: card zone, ApprovalCard integration, phone chrome, 
     expect(sheet).toBeTruthy();
     expect(sheet.querySelector("[data-team-tree]")).toBeTruthy();
     expect(sheet.querySelector("[data-activity-timeline]")).toBeTruthy();
+  });
+
+  it("keeps PermissionCard open with live buttons and error (no false receipt) when respond rejects, and allows retry", async () => {
+    const onRespond = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("连不上 Firelink"))
+      .mockRejectedValueOnce(new MaybeDoneError("可能已经发过去了"))
+      .mockResolvedValueOnce(undefined);
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <InteractionCard
+              interaction={{
+                kind: "permission",
+                id: "ix-fail-perm",
+                tool: "shell",
+                summary: "npm run test",
+                scopes: ["once"],
+                state: "pending",
+              }}
+              onRespond={onRespond}
+            />
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    const allowBtn = () =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+        (b) => b.textContent?.trim() === "允许这一次",
+      );
+
+    // First attempt fails -> no receipt, error shown, button stays live.
+    await act(async () => {
+      allowBtn()!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector("[data-approval-receipt]")).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("连不上 Firelink");
+    expect(allowBtn()).toBeTruthy();
+    expect(allowBtn()!.disabled).toBe(false);
+
+    // Second attempt rejects with MaybeDoneError -> still open, no false receipt.
+    await act(async () => {
+      allowBtn()!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector("[data-approval-receipt]")).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("可能已经发过去了");
+    expect(allowBtn()).toBeTruthy();
+
+    // Third attempt succeeds.
+    await act(async () => {
+      allowBtn()!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onRespond).toHaveBeenCalledTimes(3);
+  });
+
+  it("wires WorkerPane TakeOver to transport, reflects taken_over only from snapshot, and hides button when hub lacks teams cap", async () => {
+    vi.useFakeTimers();
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    transport = new FakeTransport({ title: "takeover-test", snapshot: () => snap });
+    const takeOverSpy = vi.spyOn(transport, "takeOver");
+    const getWorker = () => transport!.getSnapshot().sessions.find((s) => s.id === "codex:w-login-1")!;
+
+    const renderWorker = async (current = getWorker()) => {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <TransportProvider transport={transport!}>
+                <TerminalOverlay>
+                  <WorkerPane worker={current} onClose={() => {}} />
+                </TerminalOverlay>
+              </TransportProvider>
+            </LiveRegionProvider>
+          </TooltipProvider>,
+        );
+      });
+    };
+
+    await renderWorker();
+    expect(host.querySelector("[data-worker-subbar]")?.textContent).toContain("只读");
+    const takeOverBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "接管",
+    )!;
+    expect(takeOverBtn).toBeTruthy();
+
+    await act(async () => {
+      takeOverBtn.click();
+      await Promise.resolve();
+    });
+    const confirmBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')).find(
+      (b) => b.textContent?.trim() === "接管",
+    )!;
+    expect(confirmBtn).toBeTruthy();
+
+    await act(async () => {
+      confirmBtn.click();
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(takeOverSpy).toHaveBeenCalledWith("codex:w-login-1");
+
+    // Re-render with updated snapshot from FakeTransport (takenOver = true).
+    await renderWorker(getWorker());
+    expect(host.querySelector("[data-worker-subbar]")?.textContent).toContain("已接管");
+    expect(
+      Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "接管"),
+    ).toBeUndefined();
+
+    // When hub lacks teams cap, 接管 button is hidden.
+    const noTeamsSnap = structuredClone(SCENARIOS.default.snapshot());
+    noTeamsSnap.hub.caps.teams = false;
+    transport.dispose();
+    transport = new FakeTransport({ title: "no-teams", snapshot: () => noTeamsSnap });
+    await renderWorker(transport.getSnapshot().sessions.find((s) => s.id === "codex:w-login-1")!);
+    expect(
+      Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "接管"),
+    ).toBeUndefined();
+  });
+
+  it("preserves FormCard field values across PinnedAsk paging via InteractionDraftContext", async () => {
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    const leaderId = "claude:l-login";
+    snap.details[leaderId]!.turns.push({
+      id: "t-form-dock",
+      cause: "you",
+      prompt: "填表",
+      startedAt: snap.now - 10_000,
+      state: "running",
+      blocks: [
+        {
+          kind: "interaction",
+          id: "b-form-1",
+          interaction: {
+            kind: "form",
+            id: "ix-form-1",
+            title: "上线确认",
+            state: "pending",
+            schemaJson: JSON.stringify({
+              type: "object",
+              properties: { note: { type: "string", title: "变更说明" } },
+              required: ["note"],
+            }),
+          },
+        },
+        {
+          kind: "interaction",
+          id: "b-perm-2",
+          interaction: {
+            kind: "permission",
+            id: "ix-perm-2",
+            tool: "shell",
+            summary: "npm run lint",
+            scopes: ["once"],
+            state: "pending",
+          },
+        },
+      ],
+    });
+    transport = new FakeTransport({ title: "form-draft", snapshot: () => snap });
+    const leader = transport.getSnapshot().sessions.find((s) => s.id === leaderId)!;
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <TerminalOverlay>
+                <PinnedAsk session={leader} onOpenWorker={() => {}} />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    const input = host.querySelector<HTMLInputElement>("input[type='text']")!;
+    await act(async () => {
+      setInputValue(input, "保留这段表单草稿");
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="下一件"]')!.click();
+    });
+    expect(host.textContent).toContain("npm run lint");
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="上一件"]')!.click();
+    });
+    expect(host.querySelector<HTMLInputElement>("input[type='text']")?.value).toBe("保留这段表单草稿");
+  });
+
+  it("keeps BriefLines brief.now visible when showAsk is false and preserves escalated Worker text when Worker details are unloaded", async () => {
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    const leader = snap.sessions.find((s) => s.id === "claude:l-login")!;
+    leader.brief = { goal: "修登录超时", now: "正在查慢查询索引", ask: "是否重建索引？" };
+    leader.escalation = {
+      text: "Worker 问是否重建索引",
+      card: { sessionId: "codex:w-unloaded", interactionId: "ix-unloaded" },
+      at: snap.now - 5_000,
+    };
+    leader.attention = "waiting";
+    transport = new FakeTransport({ title: "brief-and-escalation", snapshot: () => snap });
+
+    // BriefLines keeps brief.now when showAsk={false}, hiding only the duplicate ask row.
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <BriefLines session={leader} showAsk={false} />
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+    expect(host.textContent).toContain("正在查慢查询索引");
+    expect(host.querySelector("[data-ask-line]")).toBeNull();
+
+    // Unloaded escalated Worker card still produces a message item in pinnedItems.
+    const items = pinnedItems(transport.getSnapshot(), leader);
+    expect(items.some((i) => i.kind === "message")).toBe(true);
+  });
+
+  it("keeps locally answered cards out of PinnedAsk after 900 ms even if hub lags, keys by id, moves focus on settle, and shows new arrivals during receipt hold", async () => {
+    vi.useFakeTimers();
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    const leaderId = "claude:l-login";
+    const turn = {
+      id: "t-pin-state",
+      cause: "you" as const,
+      prompt: "检查",
+      startedAt: snap.now - 10_000,
+      state: "running" as const,
+      blocks: [
+        {
+          kind: "interaction" as const,
+          id: "b-p1",
+          interaction: {
+            kind: "permission" as const,
+            id: "ix-p1",
+            tool: "shell" as const,
+            summary: "cmd-one",
+            scopes: ["once" as const],
+            state: "pending" as const,
+          },
+        },
+        {
+          kind: "interaction" as const,
+          id: "b-p2",
+          interaction: {
+            kind: "permission" as const,
+            id: "ix-p2",
+            tool: "shell" as const,
+            summary: "cmd-two",
+            scopes: ["once" as const],
+            state: "pending" as const,
+          },
+        },
+      ],
+    };
+    snap.details[leaderId]!.turns.push(turn);
+    // Remove pre-existing worker asks so only ix-p1 and ix-p2 are in the dock.
+    snap.details["codex:w-login-1"] = { queued: [], background: [], turns: [] };
+    transport = new FakeTransport({ title: "pin-state", snapshot: () => snap });
+    // Simulate a lagging hub: respond resolves immediately WITHOUT mutating the snapshot!
+    vi.spyOn(transport, "respond").mockResolvedValue(undefined);
+    const onReceiptSettled = vi.fn();
+    const leader = transport.getSnapshot().sessions.find((s) => s.id === leaderId)!;
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <TerminalOverlay>
+                <PinnedAsk session={leader} onOpenWorker={() => {}} onReceiptSettled={onReceiptSettled} />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    // Answer ix-p1 -> receipt holds -> after APPROVAL_HOLD_MS ix-p1 stays answered (never comes back live) and focus moves to ix-p2.
+    const allowBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "允许这一次",
+    )!;
+    await act(async () => {
+      allowBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-pinned-ask="receipt"]')?.textContent).toContain("cmd-one");
+
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS + 50);
+    });
+    const pinnedText = host.querySelector("[data-pinned-ask]")?.textContent ?? "";
+    expect(pinnedText).not.toContain("cmd-one");
+    expect(pinnedText).toContain("cmd-two");
+    expect(host.querySelector("[data-pinned-ask]")?.contains(document.activeElement)).toBe(true);
+
+    // Answer ix-p2 -> during the 900 ms hold, a brand-new card ix-p3 arrives and is visible immediately!
+    const allowTwo = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "允许这一次",
+    )!;
+    await act(async () => {
+      allowTwo.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-pinned-ask="receipt"]')?.textContent).toContain("cmd-two");
+
+    // Inject brand-new ix-p3 during the hold.
+    await act(async () => {
+      const nextSnap = structuredClone(transport!.getSnapshot());
+      nextSnap.details[leaderId]!.turns.at(-1)!.blocks.push({
+        kind: "interaction",
+        id: "b-p3",
+        interaction: {
+          kind: "permission",
+          id: "ix-p3",
+          tool: "shell",
+          summary: "cmd-three-new",
+          scopes: ["once"],
+          state: "pending",
+        },
+      });
+      // Replace transport snapshot via fake update by re-rendering with updated transport.
+      transport!.dispose();
+      transport = new FakeTransport({ title: "pin-state-2", snapshot: () => nextSnap });
+      vi.spyOn(transport, "respond").mockResolvedValue(undefined);
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport}>
+              <TerminalOverlay>
+                <PinnedAsk session={transport.getSnapshot().sessions.find((s) => s.id === leaderId)!} onOpenWorker={() => {}} onReceiptSettled={onReceiptSettled} />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+    expect(host.querySelector('[data-pinned-ask="receipt"]')?.textContent).toContain("cmd-two");
+    expect(host.textContent).toContain("cmd-three-new");
+  });
+
+  it("shows phone header state line, Worker sheet trouble text, ghost background stop button, and ContextRing percentage", async () => {
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    const worker = snap.sessions.find((s) => s.id === "codex:w-login-1")!;
+    worker.trouble = { kind: "stalled", sinceMs: snap.now - 10 * 60_000, step: 1, parentTold: false };
+    transport = new FakeTransport({ title: "phone-state-and-trouble", snapshot: () => snap });
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <TerminalOverlay>
+                <ConversationScreen
+                  sessionId="claude:l-login"
+                  backLabel="acme-api"
+                  onBack={() => {}}
+                  onOpenSession={() => {}}
+                  onOpenWorker={() => {}}
+                  onOpenProject={() => {}}
+                />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    // Phone header shows session state line next to project · role.
+    expect(host.querySelector("[data-phone-session-header] [data-phone-session-state]")).toBeTruthy();
+
+    // Open Worker sheet -> shows per-Worker trouble detail inside TeamTree.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-workers-subbar] button")!.click();
+      await Promise.resolve();
+    });
+    expect(document.body.querySelector("[data-workers-sheet] [data-tree-detail]")?.textContent).toContain("10 分钟没有进展");
+
+    // BackgroundTaskStopButton uses 「停止 <task>」 label; ContextRing shows visible percentage.
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <div>
+            <BackgroundTaskStopButton
+              task={{ id: "bg-1", kind: "shell", description: "go test ./...", state: "running", startedAt: 1000 }}
+              stopping={null}
+              onStop={() => {}}
+            />
+            <ContextRing used={86_000} window={200_000} />
+          </div>
+        </TooltipProvider>,
+      );
+    });
+    expect(host.querySelector('button[aria-label="停止 go test ./..."]')).toBeTruthy();
+    expect(host.querySelector("[data-context-ring]")?.textContent).toContain("43%");
   });
 });

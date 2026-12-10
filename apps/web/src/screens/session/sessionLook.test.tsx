@@ -291,7 +291,7 @@ describe("Session screens restyling", () => {
     );
     expect(bgHtml).not.toContain("bg-surface-sunken");
     expect(bgHtml).toContain("group-hover/bg:opacity-100");
-    expect(bgHtml).toContain("停止后台任务");
+    expect(bgHtml).toContain("停止 ");
     expect(bgHtml).toContain("后台任务 · 1 个在跑");
     expect(bgHtml).not.toContain("k6 压测");
 

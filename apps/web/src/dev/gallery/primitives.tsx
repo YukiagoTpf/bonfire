@@ -150,7 +150,7 @@ export function AgentPrimitivesShowcase() {
               />
             </li>
             <li>
-              <ListRow title="独行 · 3 个会话" chevron label="独行，3 个会话" onOpen={() => {}} />
+              <ListRow leadingSlot="avatar" title="独行 · 3 个会话" chevron label="独行，3 个会话" onOpen={() => {}} />
             </li>
           </ul>
         </Card>
@@ -404,9 +404,11 @@ export function RowsShowcase() {
         </li>
         <li>
           <ListRow title="聚焦态列表行" subtitle="仅键盘可见的 2 像素柔焦环" time="14:20" previewState="focus" label="聚焦态列表行" onOpen={() => {}} />
-        </li>
-        <li>
-          <ListRow title="二级缩进项" subtitle="缩进一档" inset chevron label="二级缩进项" onOpen={() => {}} />
+          <ul aria-label="二级缩进示例" className="flex flex-col">
+            <li>
+              <ListRow title="二级缩进项" subtitle="缩进一档" inset chevron label="二级缩进项" onOpen={() => {}} />
+            </li>
+          </ul>
         </li>
       </ul>
       <Note title="会话行（7.1）：整行可点，尾部最多一个控件" count={rows.length} />

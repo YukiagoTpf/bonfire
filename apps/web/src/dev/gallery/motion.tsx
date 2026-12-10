@@ -979,7 +979,7 @@ function MotionSoloList({ asks }: { asks: AskControls }) {
           </li>
         ))}
         <li>
-          <ListRow look="inset" title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={() => undefined} />
+          <ListRow look="inset" leadingSlot="avatar" title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={() => undefined} />
         </li>
       </ul>
     </section>

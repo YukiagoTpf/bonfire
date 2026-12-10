@@ -278,7 +278,7 @@ export function SurfacesShowcase() {
                     />
                   </li>
                   <li>
-                    <ListRow title="独行 · 3 个会话" chevron label="独行，3 个会话" onOpen={() => {}} />
+                    <ListRow leadingSlot="avatar" title="独行 · 3 个会话" chevron label="独行，3 个会话" onOpen={() => {}} />
                   </li>
                 </ul>
               </Card>

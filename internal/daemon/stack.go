@@ -142,6 +142,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 		paneID, _, err := s.actions.pane(ctx, sid)
 		return paneID, err
 	}, log)
+	s.env.onReconcile = s.terms.wake
 	// A daemon being replaced may hold the socket a moment longer.
 	for try := 0; ; try++ {
 		if s.local, err = ListenLocal(SocketPath(home), s.ix, log); err == nil {
@@ -442,7 +443,7 @@ func (s *stack) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	case *pb.Envelope_TerminalScroll:
 		s.terms.Scroll(b.TerminalScroll)
 	case *pb.Envelope_TerminalClose:
-		s.terms.Close(b.TerminalClose.GetSession().GetSessionId())
+		s.terms.requestClose(b.TerminalClose.GetSession().GetSessionId())
 	case *pb.Envelope_TerminalKeepalive:
 		s.terms.Keepalive(b.TerminalKeepalive.GetSessions())
 	}

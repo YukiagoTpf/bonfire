@@ -109,6 +109,8 @@ struct TerminalView: View {
             switch model.reason {
             case "session_gone": "会话已经不在了。"
             case "env_offline": "那台电脑离线了。"
+            case "pane_unverified": "无法确认会话所在的窗格，终端已关闭。"
+            case "terminal_input_failed": "终端输入失败，连接已关闭。"
             case "lease_expired": "连接超时，终端已关闭。"
             default: "终端已结束。"
             }

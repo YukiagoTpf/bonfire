@@ -2,10 +2,13 @@ package daemon
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -196,9 +199,10 @@ func TestTerminalControlAndRelease(t *testing.T) {
 		t.Fatal("observer kept running next to the controller")
 	}
 	r.t.Input(&pb.TerminalInput{Session: s1, Data: []byte("ls\r")})
-	if in, _, _ := ctl.state(); len(in) != 1 || in[0] != "ls\r" {
-		t.Fatalf("input %q", in)
-	}
+	waitFor(t, "ordered terminal input", func() bool {
+		in, _, _ := ctl.state()
+		return len(in) == 1 && in[0] == "ls\r"
+	})
 	// Another device drives: same controller, new size.
 	if st, _ := r.t.Open(context.Background(), control(60, 40)); st.Cols != 60 {
 		t.Fatalf("resize %v", st)
@@ -288,4 +292,120 @@ func TestTerminalLeaseAndGoneSession(t *testing.T) {
 	if err != nil || st.Mode != pb.TerminalMode_TERMINAL_MODE_ENDED || st.Reason != "session_gone" {
 		t.Fatalf("unknown session %v %v", st, err)
 	}
+}
+
+type slowInputProc struct {
+	*fakeProc
+	started chan struct{}
+	resume  chan struct{}
+	once    sync.Once
+}
+
+func (p *slowInputProc) Input(data []byte) error {
+	p.once.Do(func() {
+		close(p.started)
+		<-p.resume
+	})
+	return p.fakeProc.Input(data)
+}
+
+func TestCodexTerminalQueuesInputAndEndsOnPaneChange(t *testing.T) {
+	const pane = "w1:p1"
+	ref := &pb.SessionRef{SessionId: "codex:example"}
+	host := newFakeHost()
+	host.snap.Panes = []herdr.Pane{{PaneID: pane, Agent: "codex", Cwd: "/home/me/project"}}
+	host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 100, Argv0: "codex", Argv: []string{"codex", "resume", "example"}}}}
+	ad := []agent.Adapter{&codex.Adapter{Home: t.TempDir()}}
+	env := NewEnv("native", host, ad, nil)
+	action := NewActions(env, &Config{}, ad, "", "", nil)
+	checks := 0
+	terms := NewTerminals(env, nil, "", "", func(ctx context.Context, sid string) (string, error) {
+		checks++
+		pane, _, err := action.pane(ctx, sid)
+		return pane, err
+	}, nil)
+	env.onReconcile = terms.wake
+	env.reconcile(t.Context())
+	up := &fakeUplink{}
+	terms.SetUplink(up)
+	go terms.Run(t.Context())
+	s := &stack{env: env, terms: terms}
+	p := &slowInputProc{
+		fakeProc: &fakeProc{msgs: make(chan herdr.TerminalMessage, 8), done: make(chan struct{})},
+		started:  make(chan struct{}), resume: make(chan struct{}),
+	}
+	var release sync.Once
+	unblock := func() { release.Do(func() { close(p.resume) }) }
+	t.Cleanup(unblock)
+	terms.start = func(context.Context, herdr.TerminalOptions) (termProc, error) { return p, nil }
+	p.frame(true, "terminal")
+	st, err := terms.Open(t.Context(), &pb.TerminalOpen{Session: ref, Control: &pb.TerminalSize{Cols: 100, Rows: 30}})
+	if err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_CONTROL {
+		t.Fatalf("take control: %v, %v", st, err)
+	}
+	deliver := func(data string) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			s.HandleEvent(t.Context(), &pb.Envelope{Body: &pb.Envelope_TerminalInput{TerminalInput: &pb.TerminalInput{Session: ref, Data: []byte(data)}}})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("hub event blocked on the terminal")
+		}
+	}
+	deliver("a")
+	select {
+	case <-p.started:
+	case <-time.After(time.Second):
+		t.Fatal("terminal writer did not start")
+	}
+	deliver("b")
+	unblock()
+	waitFor(t, "terminal inputs in order", func() bool {
+		in, _, _ := p.state()
+		return slices.Equal(in, []string{"a", "b"})
+	})
+	if checks != 1 {
+		t.Fatalf("ownership checked %d times, want once at take", checks)
+	}
+	host.procs[pane].Foreground[0].PID++
+	env.reconcile(t.Context())
+	waitFor(t, "terminal ownership refusal", func() bool {
+		for _, ev := range up.snapshot() {
+			if st := ev.GetTerminalState(); st.GetMode() == pb.TerminalMode_TERMINAL_MODE_ENDED && st.GetReason() == "pane_unverified" {
+				return true
+			}
+		}
+		return false
+	})
+	deliver("c")
+	if in, _, _ := p.state(); !slices.Equal(in, []string{"a", "b"}) {
+		t.Fatalf("stale stream received %q", in)
+	}
+}
+
+func TestTerminalCloseCanReopenImmediately(t *testing.T) {
+	r := newTermRig(t)
+	open := func() {
+		t.Helper()
+		st, err := r.t.Open(t.Context(), &pb.TerminalOpen{Session: s1})
+		if err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_MIRROR {
+			t.Fatalf("open = %v, %v", st, err)
+		}
+	}
+	open()
+	first := r.proc(t)
+	r.t.requestClose(s1.GetSessionId())
+	open()
+	second := r.proc(t)
+	if _, _, closed := first.state(); !closed {
+		t.Fatal("old terminal still runs")
+	}
+	if _, _, closed := second.state(); closed {
+		t.Fatal("closing the old generation closed its replacement")
+	}
+	r.t.Close(s1.GetSessionId())
 }

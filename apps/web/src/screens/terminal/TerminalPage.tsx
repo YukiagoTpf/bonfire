@@ -68,6 +68,8 @@ function terminalNotice(status: TerminalStatus) {
     case "ended":
       if (status.reason === "session_gone") return "会话已经不在了。";
       if (status.reason === "env_offline") return "那台电脑离线了。";
+      if (status.reason === "pane_unverified") return "无法确认会话所在的窗格，终端已关闭。";
+      if (status.reason === "terminal_input_failed") return "终端输入失败，连接已关闭。";
       if (status.reason === "lease_expired") return "连接超时，终端已关闭。";
       return "终端已结束。";
   }

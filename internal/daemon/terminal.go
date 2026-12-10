@@ -28,6 +28,7 @@ const (
 	controlWait = 5 * time.Second
 	// A stream that fails this many times in a row ends.
 	termMaxRestarts = 3
+	termInputQueue  = 64
 )
 
 // termProc is a running herdr terminal stream (herdr.Terminal).
@@ -58,21 +59,26 @@ type Terminals struct {
 	mu      sync.Mutex
 	up      Uplink
 	streams map[string]*termStream // by session id
+	changed chan struct{}
 }
 
 type termStream struct {
 	sessionID string
 	mu        sync.Mutex // one change of mode at a time
 	// Guarded by Terminals.mu:
-	paneID   string
-	control  *pb.TerminalSize // nil while observing
-	proc     termProc
-	epoch    string
-	cols     int
-	rows     int
-	lease    time.Time
-	restarts int
-	closed   bool
+	paneID    string
+	control   *pb.TerminalSize // nil while observing
+	proc      termProc
+	epoch     string
+	cols      int
+	rows      int
+	lease     time.Time
+	restarts  int
+	closed    bool
+	binding   terminalBinding
+	commands  chan terminalCommand
+	failure   string
+	finishing bool
 }
 
 // NewTerminals creates the relay. binary is the herdr executable ("" when
@@ -81,7 +87,7 @@ func NewTerminals(env *Env, host *herdr.Client, binary, socket string, check fun
 	if log == nil {
 		log = slog.Default()
 	}
-	t := &Terminals{env: env, check: check, log: log.With("part", "terminal"), now: time.Now, streams: map[string]*termStream{}}
+	t := &Terminals{env: env, check: check, log: log.With("part", "terminal"), now: time.Now, streams: map[string]*termStream{}, changed: make(chan struct{}, 1)}
 	if binary != "" {
 		t.start = func(ctx context.Context, o herdr.TerminalOptions) (termProc, error) {
 			o.Binary, o.Socket = binary, socket
@@ -104,7 +110,10 @@ func (t *Terminals) Run(ctx context.Context) {
 		case <-ctx.Done():
 			t.closeAll()
 			return
+		case <-t.changed:
+			t.checkControllers()
 		case <-tick.C:
+			t.checkControllers()
 			t.sweep(ctx)
 		}
 	}
@@ -151,17 +160,14 @@ func (t *Terminals) Open(ctx context.Context, m *pb.TerminalOpen) (*pb.TerminalS
 	if t.start == nil {
 		return &pb.TerminalState{Session: t.ref(sid), Mode: pb.TerminalMode_TERMINAL_MODE_UNSUPPORTED}, nil
 	}
-	t.mu.Lock()
-	s := t.streams[sid]
-	if s == nil {
-		s = &termStream{sessionID: sid}
-		t.streams[sid] = s
-	}
-	s.lease = t.now().Add(termLease)
-	t.mu.Unlock()
-
-	s.mu.Lock()
+	s := t.lockStream(sid)
 	defer s.mu.Unlock()
+	t.mu.Lock()
+	stopping := s.failure != ""
+	t.mu.Unlock()
+	if stopping {
+		return nil, paneUnverified()
+	}
 	if t.env.unverifiedCodexPane(sid) {
 		t.drop(s)
 		return nil, paneUnverified()
@@ -178,12 +184,39 @@ func (t *Terminals) Open(ctx context.Context, m *pb.TerminalOpen) (*pb.TerminalS
 	return t.observe(ctx, s, paneID)
 }
 
+// lockStream returns the current stream with its mode lock held. An
+// explicit client close can be followed immediately by a new Open.
+func (t *Terminals) lockStream(sid string) *termStream {
+	for {
+		t.mu.Lock()
+		s := t.streams[sid]
+		if s == nil {
+			s = &termStream{sessionID: sid}
+			t.streams[sid] = s
+		}
+		s.lease = t.now().Add(termLease)
+		t.mu.Unlock()
+
+		s.mu.Lock()
+		t.mu.Lock()
+		current, closing := t.streams[sid] == s, s.failure == "client_closed"
+		t.mu.Unlock()
+		if current && !closing {
+			return s
+		}
+		if current {
+			t.drop(s)
+		}
+		s.mu.Unlock()
+	}
+}
+
 // observe makes sure an observer runs, giving back control first.
 func (t *Terminals) observe(ctx context.Context, s *termStream, paneID string) (*pb.TerminalState, error) {
 	t.mu.Lock()
 	proc, controlling := s.proc, s.control != nil
 	if controlling {
-		s.proc, s.control = nil, nil
+		s.proc, s.control, s.commands = nil, nil, nil
 	}
 	t.mu.Unlock()
 	if controlling && proc != nil {
@@ -214,8 +247,14 @@ func (t *Terminals) startObserver(ctx context.Context, s *termStream, paneID str
 		return protocol.Errorf(protocol.CodeInternal, "terminal stream: %v", err)
 	}
 	t.mu.Lock()
+	if s.failure != "" {
+		t.mu.Unlock()
+		p.Close()
+		return paneUnverified()
+	}
 	old := s.proc
 	s.proc, s.control, s.paneID, s.epoch, s.cols, s.rows = p, nil, paneID, newEpoch(), cols, rows
+	s.commands = nil
 	epoch := s.epoch
 	t.mu.Unlock()
 	if old != nil {
@@ -229,23 +268,39 @@ func (t *Terminals) startObserver(ctx context.Context, s *termStream, paneID str
 func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID string, c *pb.TerminalSize, force bool) (*pb.TerminalState, error) {
 	if t.check != nil {
 		current, err := t.check(ctx, s.sessionID)
-		if err != nil {
-			return nil, err
-		}
-		if current != paneID {
+		if err != nil || current != paneID {
+			t.mu.Lock()
+			if s.commands != nil && s.failure == "" {
+				s.failure = "pane_unverified"
+				t.wake()
+			}
+			t.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
 			return nil, paneUnverified()
 		}
 	}
+	binding := t.env.terminalBinding(s.sessionID)
+	if binding.paneID != paneID {
+		return nil, paneUnverified()
+	}
 	t.mu.Lock()
-	if s.control != nil && s.proc != nil && s.paneID == paneID {
-		// Another device drives now: same controller, its size.
-		proc := s.proc
-		s.control, s.cols, s.rows = c, int(c.Cols), int(c.Rows)
-		st := t.state(s, pb.TerminalMode_TERMINAL_MODE_CONTROL, "")
+	if s.failure != "" {
 		t.mu.Unlock()
-		if err := proc.Resize(int(c.Cols), int(c.Rows)); err != nil {
-			return nil, protocol.Errorf(protocol.CodeInternal, "terminal resize: %v", err)
+		return nil, paneUnverified()
+	}
+	if s.control != nil && s.proc != nil && s.binding == binding {
+		// Another device drives now. Keep the resize in the same queue as
+		// the accepted input for this controller generation.
+		cols, rows := int(c.Cols), int(c.Rows)
+		if !t.queueLocked(s, t.resizeControl(s.sessionID, c)) {
+			t.mu.Unlock()
+			return nil, protocol.Errorf(protocol.CodeInternal, "terminal input queue is full")
 		}
+		st := t.state(s, pb.TerminalMode_TERMINAL_MODE_CONTROL, "")
+		st.Cols, st.Rows = uint32(cols), uint32(rows)
+		t.mu.Unlock()
 		return st, nil
 	}
 	t.mu.Unlock()
@@ -253,11 +308,19 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternal, "terminal stream: %v", err)
 	}
+	commands := make(chan terminalCommand, termInputQueue)
 	t.mu.Lock()
+	if s.failure != "" {
+		t.mu.Unlock()
+		p.Close()
+		return nil, paneUnverified()
+	}
 	old := s.proc
 	s.proc, s.control, s.paneID, s.epoch, s.cols, s.rows = p, c, paneID, newEpoch(), int(c.Cols), int(c.Rows)
+	s.binding, s.commands = binding, commands
 	epoch := s.epoch
 	t.mu.Unlock()
+	go t.writeControl(s, p, commands)
 	if old != nil {
 		old.Close()
 	}
@@ -273,12 +336,15 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 	if msg.Type == "terminal.frame" {
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		if s.failure != "" {
+			return nil, paneUnverified()
+		}
 		return t.state(s, pb.TerminalMode_TERMINAL_MODE_CONTROL, ""), nil
 	}
 	// Not ours: keep watching.
 	t.mu.Lock()
 	if s.proc == p {
-		s.proc, s.control = nil, nil
+		s.proc, s.control, s.commands = nil, nil, nil
 	}
 	t.mu.Unlock()
 	p.Close()
@@ -384,7 +450,7 @@ func (t *Terminals) refresh(s *termStream, p termProc) {
 		return
 	}
 	if controlling {
-		p.Resize(cols, rows)
+		t.enqueue(s.sessionID, func(p termProc) error { return p.Resize(cols, rows) })
 		return
 	}
 	if err := t.startObserver(context.Background(), s, paneID); err != nil {
@@ -401,8 +467,13 @@ func (t *Terminals) ended(s *termStream, p termProc, reason string) {
 		t.mu.Unlock()
 		return
 	}
+	if reason := s.failure; reason != "" {
+		t.mu.Unlock()
+		t.finishFailure(s, reason)
+		return
+	}
 	controlling := s.control != nil
-	s.proc, s.control = nil, nil
+	s.proc, s.control, s.commands = nil, nil, nil
 	t.mu.Unlock()
 
 	paneID, _, _, live := t.env.lookup(s.sessionID)
@@ -441,8 +512,8 @@ func (t *Terminals) finish(s *termStream, reason string) {
 // drop stops a stream and forgets it. The caller holds s.mu.
 func (t *Terminals) drop(s *termStream) {
 	t.mu.Lock()
-	proc, controlling := s.proc, s.control != nil
-	s.proc, s.control, s.closed = nil, nil, true
+	proc, graceful := s.proc, s.control != nil && s.failure == ""
+	s.proc, s.control, s.commands, s.closed = nil, nil, nil, true
 	if t.streams[s.sessionID] == s {
 		delete(t.streams, s.sessionID)
 	}
@@ -450,7 +521,7 @@ func (t *Terminals) drop(s *termStream) {
 	if proc == nil {
 		return
 	}
-	if controlling {
+	if graceful {
 		proc.Release()
 	} else {
 		proc.Close()
@@ -494,62 +565,178 @@ func (t *Terminals) Keepalive(refs []*pb.SessionRef) {
 	}
 }
 
-// controller returns the session's controller, if a device drives it.
-func (t *Terminals) controller(sessionID string) termProc {
-	pane, ad, _, live := t.env.lookup(sessionID)
-	if !live {
-		return nil
-	}
-	if ad != nil && ad.Kind() == "codex" && t.check != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
-		current, err := t.check(ctx, sessionID)
-		cancel()
-		if err != nil || current != pane {
-			return nil
-		}
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if s := t.streams[sessionID]; s != nil && s.control != nil && s.paneID == pane {
-		return s.proc
-	}
-	return nil
+type terminalCommand func(termProc) error
+
+// A control stream is pinned to its initial pane and process. Reconcile
+// refreshes the cached identity on pane events and on its periodic tick.
+type terminalBinding struct {
+	paneID     string
+	terminalID string
+	pid        int
+	verified   bool
 }
 
-// Input, Resize and Scroll pass the driver's events on.
-func (t *Terminals) Input(m *pb.TerminalInput) {
-	if p := t.controller(m.GetSession().GetSessionId()); p != nil {
-		if err := p.Input(m.GetData()); err != nil {
-			t.log.Debug("terminal input failed", "err", err)
+func (e *Env) terminalBinding(sid string) terminalBinding {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions[sid]
+	if !e.hostUp || s == nil || s.ident == nil || !s.live || s.approvalRev != "" {
+		return terminalBinding{}
+	}
+	return terminalBinding{paneID: s.paneID, terminalID: s.pane.TerminalID, pid: s.ident.PID, verified: s.ident.PaneVerified}
+}
+
+func (t *Terminals) wake() {
+	select {
+	case t.changed <- struct{}{}:
+	default:
+	}
+}
+
+// enqueue never waits on herdr's pipe or for ownership I/O on the hub link.
+func (t *Terminals) enqueue(sid string, command terminalCommand) {
+	t.mu.Lock()
+	if s := t.streams[sid]; s != nil && s.commands != nil && s.failure == "" {
+		t.queueLocked(s, command)
+	}
+	t.mu.Unlock()
+}
+
+func (t *Terminals) queueLocked(s *termStream, command terminalCommand) bool {
+	select {
+	case s.commands <- command:
+		return true
+	default:
+		s.failure = "terminal_input_failed"
+		t.wake()
+		return false
+	}
+}
+
+func (t *Terminals) writeControl(s *termStream, p termProc, commands <-chan terminalCommand) {
+	for {
+		select {
+		case <-p.Done():
+			return
+		case command := <-commands:
+			binding := t.env.terminalBinding(s.sessionID)
+			t.mu.Lock()
+			if s.proc != p || s.failure != "" {
+				t.mu.Unlock()
+				return
+			}
+			if s.binding != binding {
+				s.failure = "pane_unverified"
+				t.wake()
+				t.mu.Unlock()
+				return
+			}
+			t.mu.Unlock()
+			if err := command(p); err != nil {
+				t.log.Debug("terminal command failed", "err", err)
+				t.mu.Lock()
+				if s.proc == p && s.failure == "" {
+					s.failure = "terminal_input_failed"
+					t.wake()
+				}
+				t.mu.Unlock()
+				return
+			}
 		}
 	}
+}
+
+// checkControllers runs off the hub link. Catch ownership loss even when
+// no input is being sent, and release only the affected stream generation.
+func (t *Terminals) checkControllers() {
+	type generation struct {
+		stream *termStream
+		epoch  string
+	}
+	t.mu.Lock()
+	checks := make([]generation, 0, len(t.streams))
+	for _, s := range t.streams {
+		if s.commands != nil || s.failure != "" {
+			checks = append(checks, generation{stream: s, epoch: s.epoch})
+		}
+	}
+	t.mu.Unlock()
+	for _, c := range checks {
+		s := c.stream
+		binding := t.env.terminalBinding(s.sessionID)
+		t.mu.Lock()
+		if t.streams[s.sessionID] == s && s.epoch == c.epoch {
+			if s.failure == "" && s.commands != nil && s.binding != binding {
+				s.failure = "pane_unverified"
+			}
+			if s.failure != "" && !s.finishing {
+				s.finishing = true
+				reason := s.failure
+				go func() {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					t.finishFailure(s, reason)
+				}()
+			}
+		}
+		t.mu.Unlock()
+	}
+}
+
+// finishFailure is called with s.mu held. An ended old generation cannot
+// clear the hub's replacement stream.
+func (t *Terminals) finishFailure(s *termStream, reason string) {
+	t.mu.Lock()
+	current := t.streams[s.sessionID] == s
+	t.mu.Unlock()
+	if current && reason != "client_closed" {
+		// Publish before dropping the stream, so a later Open cannot be
+		// followed by an ended event from this generation.
+		t.notify(&pb.Envelope{Body: &pb.Envelope_TerminalState{TerminalState: t.state(s, pb.TerminalMode_TERMINAL_MODE_ENDED, reason)}})
+	}
+	t.drop(s)
+}
+
+func (t *Terminals) requestClose(sid string) {
+	t.mu.Lock()
+	if s := t.streams[sid]; s != nil && s.failure == "" {
+		s.failure = "client_closed"
+		t.wake()
+	}
+	t.mu.Unlock()
+}
+
+func (t *Terminals) Input(m *pb.TerminalInput) {
+	t.enqueue(m.GetSession().GetSessionId(), func(p termProc) error { return p.Input(m.GetData()) })
 }
 
 func (t *Terminals) Resize(m *pb.TerminalResize) {
-	sid := m.GetSession().GetSessionId()
 	c := m.GetSize()
 	if c.GetCols() == 0 || c.GetRows() == 0 {
 		return
 	}
-	p := t.controller(sid)
-	if p == nil {
-		return
-	}
-	t.mu.Lock()
-	s := t.streams[sid]
-	current := s != nil && s.control != nil && s.proc == p
-	if current {
-		s.control, s.cols, s.rows = c, int(c.Cols), int(c.Rows)
-	}
-	t.mu.Unlock()
-	if current {
-		p.Resize(int(c.Cols), int(c.Rows))
+	sid := m.GetSession().GetSessionId()
+	t.enqueue(sid, t.resizeControl(sid, c))
+}
+
+func (t *Terminals) resizeControl(sid string, c *pb.TerminalSize) terminalCommand {
+	cols, rows := int(c.Cols), int(c.Rows)
+	return func(p termProc) error {
+		if err := p.Resize(cols, rows); err != nil {
+			return err
+		}
+		t.mu.Lock()
+		if s := t.streams[sid]; s != nil && s.proc == p {
+			s.control, s.cols, s.rows = c, cols, rows
+		}
+		t.mu.Unlock()
+		return nil
 	}
 }
 
 func (t *Terminals) Scroll(m *pb.TerminalScroll) {
-	if p := t.controller(m.GetSession().GetSessionId()); p != nil && m.GetLines() != 0 {
-		p.Scroll(int(m.GetLines()))
+	if lines := int(m.GetLines()); lines != 0 {
+		t.enqueue(m.GetSession().GetSessionId(), func(p termProc) error { return p.Scroll(lines) })
 	}
 }
 

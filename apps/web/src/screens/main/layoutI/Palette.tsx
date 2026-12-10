@@ -39,6 +39,8 @@ interface PaletteProps {
   onBoard?: (boardId: string) => void;
   onSession: (id: string) => void;
   onFireKeeper: () => void;
+  onLocal?: () => void;
+  localLabel?: string;
 }
 
 /**
@@ -71,6 +73,8 @@ function PaletteContent({
   onBoard,
   onSession,
   onFireKeeper,
+  onLocal,
+  localLabel,
   inputRef,
 }: PaletteProps & { inputRef: React.RefObject<HTMLInputElement | null> }) {
   const hub = useHub();
@@ -81,6 +85,7 @@ function PaletteContent({
   const close = () => onOpenChange(false);
 
   const entries: Entry[] = [
+    ...(onLocal ? [{ key: "local", group: "workspaces" as const, label: localLabel ?? "本机", where: "", go: onLocal }] : []),
     { key: "fire-keeper", group: "workspaces", label: NAMES.superAgent, where: "", go: onFireKeeper },
     ...hub.boards.map((board): Entry => ({
       key: `board:${board.id}`,

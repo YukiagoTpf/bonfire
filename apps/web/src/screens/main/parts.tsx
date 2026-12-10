@@ -126,7 +126,7 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
  * Keeper's own conversation is never `session`: it has its page.
  */
 export interface Place {
-  page: "fire-keeper" | "agents";
+  page: "local" | "fire-keeper" | "agents";
   rootFocus?: "top" | "needs-you";
   openFireKeeper?: boolean;
   session?: string;

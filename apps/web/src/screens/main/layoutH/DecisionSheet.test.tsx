@@ -270,4 +270,150 @@ describe("DecisionSheet", () => {
     });
     expect(respondSpy).toHaveBeenCalledWith("grok:l-ci", "ix-danger", { kind: "permission", allow: true, scope: "once" });
   });
+
+  it("shows a new word question on the same session when its subtitle changes (rev2 item 4)", async () => {
+    vi.useFakeTimers();
+    const snap = SCENARIOS.default.snapshot();
+    snap.sessions = snap.sessions.map((s) =>
+      s.id === "claude:s-plan"
+        ? { ...s, attention: "waiting" as const, escalation: { text: "先改后端还是前端？", at: snap.now - 10_000 } }
+        : { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined },
+    );
+    snap.details = {};
+    transport = new FakeTransport({ title: "new-word-question", snapshot: () => snap });
+    vi.spyOn(transport, "send").mockResolvedValue(undefined);
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const input = document.body.querySelector<HTMLTextAreaElement | HTMLInputElement>('textarea, input[type="text"]')!;
+    act(() => setInputValue(input, "先改后端"));
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="发送回复"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => vi.advanceTimersByTime(DECISION_RECEIPT_MS + 50));
+    expect(document.body.querySelector("[data-decision-empty]")).not.toBeNull();
+
+    // A new question with different text arrives on the same session: must NOT be hidden.
+    const nextSnap = {
+      ...snap,
+      sessions: snap.sessions.map((s) =>
+        s.id === "claude:s-plan"
+          ? { ...s, attention: "waiting" as const, escalation: { text: "要不要顺便跑迁移？", at: snap.now } }
+          : s,
+      ),
+    };
+    act(() => {
+      root.render(
+        <TransportProvider transport={new FakeTransport({ title: "new-word-question-2", snapshot: () => nextSnap })}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+    expect(document.body.querySelector('[data-decision-card="claude:s-plan"]')?.textContent).toContain("要不要顺便跑迁移？");
+  });
+
+  it("omits allow when a destructive card offers no allow scope and keeps the card open with an error notice on failure (rev2 item 5)", async () => {
+    const snap = SCENARIOS.default.snapshot();
+    snap.sessions = snap.sessions.map((s) =>
+      s.id === "grok:l-ci" ? s : { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined },
+    );
+    snap.details = {
+      "grok:l-ci": {
+        queued: [],
+        background: [],
+        turns: [
+          {
+            id: "t-danger-err",
+            cause: "you",
+            prompt: "清理",
+            startedAt: snap.now - 5000,
+            state: "running",
+            blocks: [
+              {
+                kind: "interaction",
+                id: "b-danger-err",
+                interaction: {
+                  id: "ix-danger-err",
+                  kind: "permission",
+                  state: "pending",
+                  tool: "shell",
+                  summary: "rm -rf /tmp/old",
+                  scopes: ["once"],
+                  destructive: true,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    transport = new FakeTransport({ title: "destructive-error", snapshot: () => snap });
+    vi.spyOn(transport, "respond").mockRejectedValue(new Error("连接已断开"));
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    act(() => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "核对并允许…")!.click();
+    });
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "确认允许这一次")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Card stays open (no receipt) and shows a visible formatted error notice.
+    expect(document.body.querySelector("[data-decision-receipt]")).toBeNull();
+    expect(document.body.querySelector('[data-approval-card="destructive"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("连接已断开");
+
+    // When a destructive card offers no allow scope, 「核对并允许…」 is hidden (only 拒绝).
+    const noScopeSnap = structuredClone(snap);
+    const block = noScopeSnap.details["grok:l-ci"]!.turns[0]!.blocks[0]!;
+    if (block.kind === "interaction" && block.interaction.kind === "permission") {
+      block.interaction.scopes = [];
+    }
+    act(() => root.unmount());
+    root = createRoot(host);
+    transport.dispose();
+    transport = new FakeTransport({ title: "destructive-no-scope", snapshot: () => noScopeSnap });
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+    expect(Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).some((b) => b.textContent === "核对并允许…")).toBe(false);
+    expect(Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).some((b) => b.textContent === "拒绝")).toBe(true);
+  });
 });

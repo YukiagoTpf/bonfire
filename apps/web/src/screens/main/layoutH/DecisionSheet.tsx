@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { resolutionLine } from "@/model/answered";
+import { failedLine, resolutionLine } from "@/model/answered";
 import { escalationCard } from "@/model/cards";
 import type { QuestionAnswer } from "@/model/choices";
 import type { NeedRow } from "@/model/home";
@@ -8,8 +8,9 @@ import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { DraftId } from "@/model/messageId";
+import { scopesOffered } from "@/model/permission";
 import { projectById, sessionById, sessionProjectKey } from "@/model/selectors";
-import { failureText, type Resolution } from "@/model/transport";
+import { failureText, MaybeDoneError, type Resolution } from "@/model/transport";
 import type { HubSnapshot, InteractionView, PermissionScope, SessionView } from "@/model/types";
 import { permissionToolWords } from "@/model/words";
 import { ApprovalCard, ApprovalReceipt } from "@/ui/agent";
@@ -43,9 +44,11 @@ interface TextDraftEntry {
   ids: DraftId;
 }
 
-/** Local answer-tracking key combining the row's need key and interaction id so a new card on the same session is never suppressed. */
-function answeredRowKey(row: Pick<NeedRow, "targetSessionId" | "interactionId" | "kind">): string {
-  return `${needRowKey(row)}|${row.interactionId ?? ""}`;
+/** Local answer-tracking key: uses interaction id when present, else includes subtitle so a new question in the same session is never hidden. */
+function answeredRowKey(row: Pick<NeedRow, "targetSessionId" | "interactionId" | "kind" | "subtitle">): string {
+  return row.interactionId
+    ? `${needRowKey(row)}|${row.interactionId}`
+    : `${needRowKey(row)}||${row.subtitle ?? ""}`;
 }
 
 function findPendingInteraction(hub: HubSnapshot, row: NeedRow, session: SessionView | undefined): InteractionView | undefined {
@@ -246,6 +249,17 @@ export function DecisionSheet({
     showReceiptThenNext(resolutionLine(interaction, resolution), resolvedIndex, resolvedTotal, resolvedRow);
   };
 
+  const handleDestructiveRespond = async (resolution: Resolution) => {
+    try {
+      await handleInteractionRespond(resolution);
+    } catch (e) {
+      const message = e instanceof MaybeDoneError
+        ? e.message
+        : failedLine(resolution, e instanceof Error ? e.message : String(e));
+      throw new Error(message, { cause: e });
+    }
+  };
+
   const questionKey = currentRow ? `${currentKey}|${currentRow.subtitle ?? ""}` : "";
   const textEntry = currentKey ? textDrafts.get(currentKey) : undefined;
   const activeTextDraft = textEntry && textEntry.questionKey === questionKey ? textEntry.text : "";
@@ -296,6 +310,9 @@ export function DecisionSheet({
   const displayTotal = receipt ? receipt.total : queue.length;
   // Drop the sheet-header ring when the embedded card already renders its own waiting ring (design-system 4.2, 7.3).
   const cardOwnsMark = Boolean(interaction || currentRow?.kind === "worktree");
+  const destructiveAllowScope = interaction?.kind === "permission" && interaction.destructive
+    ? (scopesOffered(interaction).find((o) => o.scope === "once")?.scope ?? scopesOffered(interaction)[0]?.scope)
+    : undefined;
 
   return (
     <OverlaySheet
@@ -419,8 +436,8 @@ export function DecisionSheet({
                   reason={interaction.destructiveReason}
                   bare
                   holdMs={0}
-                  onAllow={() => handleInteractionRespond({ kind: "permission", allow: true, scope: "once" })}
-                  onDeny={() => handleInteractionRespond({ kind: "permission", allow: false })}
+                  onAllow={destructiveAllowScope ? () => handleDestructiveRespond({ kind: "permission", allow: true, scope: destructiveAllowScope }) : undefined}
+                  onDeny={() => handleDestructiveRespond({ kind: "permission", allow: false })}
                 />
               ) : interaction ? (
                 <InteractionCard interaction={interaction} onRespond={handleInteractionRespond} />

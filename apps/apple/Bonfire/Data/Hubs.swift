@@ -7,7 +7,13 @@ final class Hub: Identifiable {
     /// Its name follows the hub's own (rename).
     fileprivate(set) var account: HubAccount
     let link: HubLink
-    fileprivate(set) var fleet: Fleet
+    fileprivate(set) var fleet: Fleet {
+        didSet { fleetRevision &+= 1 }
+    }
+    /// Monotonic counter bumped on every `fleet` change so `Hubs.homeModel` can
+    /// reuse its derived `HomeModel` across Home, iPad sidebar, and DecisionSheet.
+    @ObservationIgnored fileprivate(set) var fleetRevision: UInt64 = 0
+    @ObservationIgnored var cachedHomeModel: CachedHomeModel?
     /// The fleet's persona images, apart: the faces watch them, not every
     /// change of the fleet.
     fileprivate(set) var personas: [String: Persona]

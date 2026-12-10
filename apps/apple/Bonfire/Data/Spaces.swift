@@ -328,6 +328,7 @@ final class SpaceViewMemory {
     private var padDestinations: [String: HPadDestination] = [:]
     private var navigators: [String: Navigator] = [:]
     private var asksBySpace: [String: HAsks] = [:]
+    private var answeredBySpace: [String: AnsweredNeedsStore] = [:]
     private var agentsScrollY: [String: CGFloat] = [:]
 
     func padDestination(for hubId: String) -> HPadDestination {
@@ -352,6 +353,13 @@ final class SpaceViewMemory {
         return created
     }
 
+    func answeredNeeds(for hubId: String) -> AnsweredNeedsStore {
+        if let existing = answeredBySpace[hubId] { return existing }
+        let created = AnsweredNeedsStore()
+        answeredBySpace[hubId] = created
+        return created
+    }
+
     func agentsScrollOffset(for hubId: String) -> CGFloat {
         agentsScrollY[hubId] ?? 0
     }
@@ -365,6 +373,7 @@ final class SpaceViewMemory {
         navigators[hubId] = nil
         asksBySpace[hubId]?.cancelClears()
         asksBySpace[hubId] = nil
+        answeredBySpace[hubId] = nil
         agentsScrollY[hubId] = nil
     }
 

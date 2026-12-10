@@ -432,6 +432,7 @@ final class FleetHold {
 
     /// A hub's fleet as the list shows it.
     func fleet(_ h: Hub) -> Fleet { held?[h.id] ?? h.fleet }
+    var isHolding: Bool { held != nil }
 
     func busy(_ on: Bool, _ hubs: Hubs) {
         release?.cancel()

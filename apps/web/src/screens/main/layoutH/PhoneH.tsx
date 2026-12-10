@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { canAddProject } from "@/model/addProject";
+import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
@@ -20,7 +21,7 @@ import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DecisionSheet } from "./DecisionSheet";
-import { DispatchSheet, type DispatchMode } from "./DispatchSheet";
+import { DispatchSheet, type AddedProjectRequest, type DispatchMode } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
@@ -88,6 +89,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
 
   const repos = treeReposOf(hub, localMachine);
+  const homeModel = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
+  const homeNeeds = useMemo(
+    () => [...homeModel.needYou.visible, ...homeModel.needYou.overflow],
+    [homeModel.needYou.visible, homeModel.needYou.overflow],
+  );
   const asks = useAsks({ announce: true });
   const jumpCounter = useRef(0);
 
@@ -158,6 +164,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const [dispatchMode, setDispatchMode] = useState<DispatchMode>("keeper");
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
   const [dispatchSeed, setDispatchSeed] = useState<StartPageSeed | undefined>();
+  const [dispatchAddedProject, setDispatchAddedProject] = useState<AddedProjectRequest | undefined>();
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [decisionKey, setDecisionKey] = useState<string | undefined>();
   const canAdd = canAddProject(hub.hub, hub.envs);
@@ -315,6 +322,10 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     setAddingProject(false);
+    if (dispatching) {
+      setDispatchAddedProject((cur) => ({ projectId, seq: (cur?.seq ?? 0) + 1 }));
+      return;
+    }
     if (top?.kind === "start") {
       setStack((cur) => cur.map((item) => item.kind === "start" ? { ...item, seed: { ...item.seed, projectId } } : item));
       return;
@@ -339,6 +350,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       node: (
         <RootList
           asks={asks}
+          model={homeModel}
           focus={initial?.rootFocus}
           variant="phone"
           onOpenFireKeeper={() => push({ kind: "fire-keeper", backLabel: rootTitle })}
@@ -611,13 +623,16 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         project={dispatchProject}
         initialMode={dispatchMode}
         seed={dispatchSeed}
+        addedProject={dispatchAddedProject}
         onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
       />
       <DecisionSheet
         open={decisionOpen}
         initialKey={decisionKey}
+        rows={homeNeeds}
         onOpenChange={setDecisionOpen}
         onOpenSession={(id) => openSession(id, { backLabel: rootTitle, jump: true })}
+        onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
       />
       {canAdd ? (
         <AddProjectSheet

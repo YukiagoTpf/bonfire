@@ -1005,7 +1005,21 @@ export function herdrHostSnapshot(hostState: Exclude<EnvHostState, "ready">): Hu
 }
 
 export const SCENARIOS = {
-  default: { title: "平常的一天", snapshot: baseSnapshot },
+  default: {
+    title: "平常的一天",
+    snapshot: () => {
+      const snap = baseSnapshot();
+      return {
+        ...snap,
+        hub: { ...snap.hub, caps: { ...snap.hub.caps, userLeaders: true } },
+        envs: snap.envs.map((env) =>
+          env.hostKind === "runtime" && !env.caps.includes("worktrees")
+            ? { ...env, caps: [...env.caps, "worktrees"] }
+            : env,
+        ),
+      };
+    },
+  },
   "android-parity": { title: "看板、草稿、更新、就绪和人设", snapshot: androidParity },
   "plugins-empty": { title: "插件管理：空列表（无已装插件与来源）", snapshot: pluginsEmpty },
   "plugins-problems": { title: "插件管理：已安装含问题、离线电脑与不支持电脑", snapshot: pluginsWithProblems },

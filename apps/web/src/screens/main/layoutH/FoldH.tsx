@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { canAddProject } from "@/model/addProject";
+import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
@@ -21,7 +22,7 @@ import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DecisionSheet } from "./DecisionSheet";
-import { DispatchSheet } from "./DispatchSheet";
+import { DispatchSheet, type AddedProjectRequest } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
@@ -63,6 +64,11 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
 
   const repos = treeReposOf(hub, localMachine);
+  const homeModel = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
+  const homeNeeds = useMemo(
+    () => [...homeModel.needYou.visible, ...homeModel.needYou.overflow],
+    [homeModel.needYou.visible, homeModel.needYou.overflow],
+  );
   const asks = useAsks({ announce: true });
   const jumpCounter = useRef(0);
   const initialSmithRepo = initial?.openSmith ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
@@ -115,6 +121,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
+  const [dispatchAddedProject, setDispatchAddedProject] = useState<AddedProjectRequest | undefined>();
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [decisionKey, setDecisionKey] = useState<string | undefined>();
   const canAdd = canAddProject(hub.hub, hub.envs);
@@ -232,6 +239,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     setAddingProject(false);
+    if (dispatching) {
+      setDispatchAddedProject((cur) => ({ projectId, seq: (cur?.seq ?? 0) + 1 }));
+      return;
+    }
     if (detail.kind === "start") {
       setDetail({ kind: "start", seed: { ...detail.seed, projectId } });
       return;
@@ -264,6 +275,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       node: (
         <RootList
           asks={asks}
+          model={homeModel}
           focus={initial?.rootFocus}
           variant="fold"
           selectedFireKeeper={detail.kind === "fire-keeper" && !rightOverlay}
@@ -562,13 +574,19 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
         onOpenChange={setDispatching}
         onOpen={(id) => openSession(id)}
         project={dispatchProject}
+        addedProject={dispatchAddedProject}
         onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
       />
       <DecisionSheet
         open={decisionOpen}
         initialKey={decisionKey}
+        rows={homeNeeds}
         onOpenChange={setDecisionOpen}
         onOpenSession={(id) => openSession(id, { jump: true })}
+        onOpenBoard={(id) => {
+          setRightOverlay(null);
+          setDetail({ kind: "board", id });
+        }}
       />
       {canAdd ? (
         <AddProjectSheet

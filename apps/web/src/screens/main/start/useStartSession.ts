@@ -97,11 +97,14 @@ function defaultEffortFrom(efforts: readonly string[]): string {
 export function useStartSession({
   seed,
   enabled = true,
+  externalDraft,
   onStarted,
 }: {
   seed?: StartPageSeed;
   /** Set false while inactive (e.g. DispatchSheet in 「给 Keeper」 mode) to skip remote launcher/folder queries. */
   enabled?: boolean;
+  /** Optional shared draft controlled by the caller (e.g. DispatchSheet keeping one draft across modes). */
+  externalDraft?: { value: string; setValue: (next: string) => void };
   onStarted: (sessionId: string) => void;
 }) {
   const hub = useHub();
@@ -171,10 +174,12 @@ export function useStartSession({
 
   const [spaceDraft, setSpaceDraft] = useSpaceDraft(`start:${projectKey}`);
   const [seededDraftApplied, setSeededDraftApplied] = useState(false);
-  const effectiveDraft = !seededDraftApplied && !spaceDraft && seed?.initialDraft ? seed.initialDraft : spaceDraft;
+  const rawDraft = externalDraft ? externalDraft.value : spaceDraft;
+  const effectiveDraft = !seededDraftApplied && !rawDraft && seed?.initialDraft ? seed.initialDraft : rawDraft;
   const setDraft = (next: string) => {
     if (!seededDraftApplied) setSeededDraftApplied(true);
-    setSpaceDraft(next);
+    if (externalDraft) externalDraft.setValue(next);
+    else setSpaceDraft(next);
   };
 
   const [attachments, setAttachments] = useState<StartAttachment[]>([]);
@@ -463,7 +468,7 @@ export function useStartSession({
     }
   };
 
-  const handleSelectProject = (next: StartProjectTarget) => {
+  const handleSelectProject = (next: StartProjectTarget, opts?: { recordRecent?: boolean }) => {
     setSelectedKey(next.key);
     setFallbackHexByKey((prev) => (prev[next.key] ? prev : { ...prev, [next.key]: randomHex4() }));
     setError(null);
@@ -487,7 +492,9 @@ export function useStartSession({
         && (transport.canUploadForEnv ? transport.canUploadForEnv(next.machineId, next.envId) : true),
     );
     reuploadAttachmentsForEnv(next.machineId, next.envId, allowUpload);
-    updatePrefs((prev) => recordRecentProject(prev, next.key));
+    if (opts?.recordRecent !== false) {
+      updatePrefs((prev) => recordRecentProject(prev, next.key));
+    }
   };
 
   const handleRoleChange = (nextRole: StartRole) => {
@@ -707,7 +714,8 @@ export function useStartSession({
 
     void startPromise
       .then((session) => {
-        setSpaceDraft("");
+        if (externalDraft) externalDraft.setValue("");
+        else setSpaceDraft("");
         setSeededDraftApplied(true);
         for (const item of attachmentsRef.current) {
           uploadControllers.current.get(item.id)?.abort();

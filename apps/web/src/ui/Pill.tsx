@@ -10,7 +10,7 @@ import { MenuHighlightPlane, useMenuHighlight } from "./MenuHighlight";
 installFocusModalityTracker();
 
 const pill = cva(
-  "relative inline-flex h-ctl-sm max-w-48 shrink-0 items-center gap-1 rounded-full px-2 text-sm whitespace-nowrap select-none transition-colors duration-fast ease-out",
+  "relative inline-flex h-ctl-sm shrink-0 items-center gap-1 rounded-full px-2 text-sm whitespace-nowrap select-none transition-colors duration-fast ease-out",
   {
     variants: {
       tone: {
@@ -28,6 +28,10 @@ const pill = cva(
         true: "cursor-not-allowed data-[disabled]:opacity-45",
         false: "",
       },
+      unclamped: {
+        true: "max-w-full",
+        false: "max-w-48",
+      },
     },
     compoundVariants: [
       {
@@ -36,7 +40,7 @@ const pill = cva(
         className: "hover:text-text data-[popup-open]:text-text",
       },
     ],
-    defaultVariants: { tone: "default", interactive: false, disabled: false },
+    defaultVariants: { tone: "default", interactive: false, disabled: false, unclamped: false },
   },
 );
 
@@ -65,6 +69,7 @@ export function Pill({
   tone,
   menu,
   disabled = false,
+  unclamped = false,
   open,
   onOpenChange,
 }: {
@@ -75,13 +80,15 @@ export function Pill({
   menu?: ReactNode;
   /** Can't change now (the agent works): grey but still shows (1.11). */
   disabled?: boolean;
+  /** Allow full container width instead of clamping at 192 px when inside a wrapping pill row. */
+  unclamped?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
   const popup = usePopupBack(menu ? open : false, false, onOpenChange);
   if (!menu) {
     return (
-      <span className={pill({ tone, interactive: false })} aria-label={`${label}：${String(children)}`}>
+      <span className={pill({ tone, interactive: false, unclamped })} aria-label={`${label}：${String(children)}`}>
         <span className="truncate">{children}</span>
       </span>
     );
@@ -89,7 +96,7 @@ export function Pill({
   return (
     <Base.Root disabled={disabled} open={open} {...popup}>
       <Base.Trigger
-        className={pill({ tone, interactive: !disabled, disabled })}
+        className={pill({ tone, interactive: !disabled, disabled, unclamped })}
         aria-label={`换${label}，现在是 ${String(children)}`}
       >
         <span className="truncate">{children}</span>

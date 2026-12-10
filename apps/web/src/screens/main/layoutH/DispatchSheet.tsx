@@ -10,7 +10,7 @@ import { useDraftId } from "@/model/messageId";
 import { NAMES } from "@/model/names";
 import { canOpenNewSession, projectById, projectKeepers, projectRuntimeIssue, sessionProjectKey, smithMachine } from "@/model/selectors";
 import { failureText, putBack, type UploadedFile } from "@/model/transport";
-import type { HubSnapshot } from "@/model/types";
+import type { HubSnapshot, SessionView } from "@/model/types";
 import { permissionModeName } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -43,6 +43,11 @@ import { WorktreeControl } from "../start/WorktreeControl";
 
 export type DispatchMode = "keeper" | "manual";
 
+export interface AddedProjectRequest {
+  projectId: string;
+  seq: number;
+}
+
 interface KeeperAttachment extends ComposerAttachment {
   file: File;
   mime: string;
@@ -62,36 +67,121 @@ function fileLimitMb(mime: string): number {
   return mime.startsWith("image/") ? 20 : mime.startsWith("video/") ? 500 : 100;
 }
 
-/** Pick default project key for 「给 Keeper」: explicit > remembered last Keeper > most recent Keeper session. */
-function defaultKeeperProjectId(
+/** Find the live Keeper matching the picked location (never silently picking another machine's Keeper when a location is selected). */
+function keeperForTarget(
+  hub: HubSnapshot,
+  projectId: string,
+  target: StartProjectTarget | undefined,
+): SessionView | undefined {
+  if (!projectId) return undefined;
+  const keepers = projectKeepers(hub, projectId);
+  if (keepers.length === 0) return undefined;
+  if (!target) return keepers[0];
+  return (
+    keepers.find((k) => k.machineId === target.machineId && (!k.envId || k.envId === target.envId))
+    ?? keepers.find((k) => k.machineId === target.machineId)
+    ?? keepers.find((k) => !k.machineId && k.machine === target.machineLabel)
+  );
+}
+
+interface DefaultKeeperResolution {
+  target?: StartProjectTarget;
+  legacyProjectId?: string;
+  fallbackNote?: string;
+}
+
+/**
+ * Pick default Keeper target preserving full `proj@machine/env` location:
+ * explicit > remembered last Keeper (with visible fallback if that location is gone/offline) > most recent Keeper session.
+ */
+function resolveDefaultKeeperTarget(
   hub: HubSnapshot,
   targets: readonly StartProjectTarget[],
   given: string | undefined,
+  seedMachineId: string | undefined,
   lastKeeperKey: string | undefined,
-): string | undefined {
-  if (given) return given;
-  if (lastKeeperKey) {
-    const match = targets.find((t) => t.key === lastKeeperKey || t.projectId === lastKeeperKey);
-    if (match) return match.projectId;
-    if (hub.projects.some((p) => p.id === lastKeeperKey)) return lastKeeperKey;
+): DefaultKeeperResolution {
+  const mostRecentKeeperTarget = (onlineOnly = false): StartProjectTarget | undefined => {
+    const keepers = hub.sessions
+      .filter((s) => s.role === "keeper")
+      .sort((a, b) => Number(!b.ended) - Number(!a.ended) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    for (const k of keepers) {
+      const pid = sessionProjectKey(hub, k);
+      if (!pid) continue;
+      const exact = targets.find(
+        (t) =>
+          t.projectId === pid
+          && (!onlineOnly || t.online)
+          && ((k.machineId && t.machineId === k.machineId && (!k.envId || t.envId === k.envId))
+            || (!k.machineId && t.machineLabel === k.machine)),
+      );
+      if (exact) return exact;
+      const byProj = targets.find((t) => t.projectId === pid && (!onlineOnly || t.online));
+      if (byProj) return byProj;
+    }
+    return undefined;
+  };
+
+  if (given) {
+    const exact = (seedMachineId
+      ? targets.find((t) => t.projectId === given && t.machineId === seedMachineId)
+      : undefined)
+      ?? targets.find((t) => t.key === given)
+      ?? targets.find((t) => t.projectId === given && t.online)
+      ?? targets.find((t) => t.projectId === given);
+    return { target: exact, legacyProjectId: exact?.projectId ?? given };
   }
-  const keepers = hub.sessions
-    .filter((s) => s.role === "keeper")
-    .sort((a, b) => Number(!b.ended) - Number(!a.ended) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-  for (const k of keepers) {
-    const pid = sessionProjectKey(hub, k);
-    if (pid && (targets.some((t) => t.projectId === pid) || hub.projects.some((p) => p.id === pid))) {
-      return pid;
+
+  if (lastKeeperKey) {
+    const exact = targets.find((t) => t.key === lastKeeperKey);
+    if (exact) {
+      if (exact.online) return { target: exact, legacyProjectId: exact.projectId };
+      const fallback =
+        targets.find((t) => t.projectId === exact.projectId && t.key !== exact.key && t.online)
+        ?? mostRecentKeeperTarget(true)
+        ?? targets.find((t) => t.online);
+      if (fallback) {
+        return {
+          target: fallback,
+          legacyProjectId: fallback.projectId,
+          fallbackNote: `上次的电脑（${exact.machineLabel}）当前不在线，已切到 ${fallback.machineLabel} · ${fallback.projectName}`,
+        };
+      }
+      return { target: exact, legacyProjectId: exact.projectId };
+    }
+
+    const atIdx = lastKeeperKey.indexOf("@");
+    const rememberedProjectId = atIdx > 0 ? lastKeeperKey.slice(0, atIdx) : lastKeeperKey;
+    const sameProjectOnline = targets.find((t) => t.projectId === rememberedProjectId && t.online);
+    const sameProjectAny = targets.find((t) => t.projectId === rememberedProjectId);
+    const fallback = sameProjectOnline ?? sameProjectAny ?? mostRecentKeeperTarget(true) ?? targets.find((t) => t.online) ?? targets[0];
+    if (fallback) {
+      const hadSpecificLocation = atIdx > 0 || fallback.projectId !== rememberedProjectId;
+      return {
+        target: fallback,
+        legacyProjectId: fallback.projectId,
+        ...(hadSpecificLocation
+          ? { fallbackNote: `上次的 Keeper 位置已不可用，已切到 ${fallback.machineLabel} · ${fallback.projectName}` }
+          : {}),
+      };
+    }
+    if (hub.projects.some((p) => p.id === rememberedProjectId)) {
+      return { legacyProjectId: rememberedProjectId };
     }
   }
-  return targets[0]?.projectId ?? hub.projects[0]?.id;
+
+  const recent = mostRecentKeeperTarget(true) ?? mostRecentKeeperTarget(false);
+  if (recent) return { target: recent, legacyProjectId: recent.projectId };
+  const first = targets.find((t) => t.online) ?? targets[0];
+  return { target: first, legacyProjectId: first?.projectId ?? hub.projects[0]?.id };
 }
 
 /**
  * Unified phone & Fold dispatch sheet (design-system 7.3):
  * - Drag-to-dismiss bottom sheet on narrow screens (OverlaySheet).
  * - Mode switch: 「给 Keeper / 自己开」 (「自己开」 hidden when device cannot launch sessions).
- * - Shared target pill (defaults to last Keeper), message field, attach, single solid 「发送」.
+ * - Shared target pill (defaults to last Keeper with full location), ONE shared message field across modes,
+ *   attach, single solid 「发送」.
  * - 「自己开」 reveals role, agent, model/effort/permissions and worktree by reusing `useStartSession`.
  */
 export function DispatchSheet({
@@ -101,6 +191,7 @@ export function DispatchSheet({
   project: given,
   initialMode = "keeper",
   seed,
+  addedProject,
   onOpenAddProject,
 }: {
   open: boolean;
@@ -109,6 +200,8 @@ export function DispatchSheet({
   project?: string;
   initialMode?: DispatchMode;
   seed?: StartPageSeed;
+  /** Newly added project from AddProjectSheet while DispatchSheet stays open; selects it in place. */
+  addedProject?: AddedProjectRequest;
   onOpenAddProject?: () => void;
 }) {
   const hub = useHub();
@@ -162,6 +255,7 @@ export function DispatchSheet({
           mode={canLaunch ? mode : "keeper"}
           given={given}
           seed={seed}
+          addedProject={addedProject}
           onBusyChange={setBusy}
           onClose={() => onOpenChange(false)}
           onOpen={onOpen}
@@ -176,6 +270,7 @@ function DispatchSheetBody({
   mode,
   given,
   seed,
+  addedProject,
   onBusyChange,
   onClose,
   onOpen,
@@ -184,6 +279,7 @@ function DispatchSheetBody({
   mode: DispatchMode;
   given?: string;
   seed?: StartPageSeed;
+  addedProject?: AddedProjectRequest;
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
   onOpen: OpenSession;
@@ -192,7 +288,12 @@ function DispatchSheetBody({
   const hub = useHub();
   const transport = useTransport();
   const draftId = useDraftId();
-  const [keeperDraft, setKeeperDraft] = useDispatchDraft();
+  // Single shared draft across 「给 Keeper」 and 「自己开」 so typed text survives mode switches.
+  const [sharedDraft, setSharedDraft] = useDispatchDraft();
+  const externalDraft = useMemo(
+    () => ({ value: sharedDraft, setValue: setSharedDraft }),
+    [setSharedDraft, sharedDraft],
+  );
 
   const mergedSeed = useMemo<StartPageSeed | undefined>(() => {
     if (seed) return seed;
@@ -203,39 +304,24 @@ function DispatchSheetBody({
   const start = useStartSession({
     seed: mergedSeed,
     enabled: mode === "manual",
+    externalDraft,
     onStarted: (id) => {
       onClose();
       onOpen(id);
     },
   });
 
-  // Resolve default Keeper target (explicit > lastKeeperKey > most recent Keeper session).
-  const initialKeeperId = useMemo(
-    () => defaultKeeperProjectId(hub, start.targets, given ?? seed?.projectId, start.prefs.lastKeeperKey),
-    [given, hub, seed?.projectId, start.prefs.lastKeeperKey, start.targets],
+  // Resolve default Keeper target preserving full `proj@machine/env` location.
+  const defaultKeeper = useMemo(
+    () => resolveDefaultKeeperTarget(hub, start.targets, given ?? seed?.projectId, seed?.machineId, start.prefs.lastKeeperKey),
+    [given, hub, seed?.machineId, seed?.projectId, start.prefs.lastKeeperKey, start.targets],
   );
-  const [pickedTargetKey, setPickedTargetKey] = useState<string | undefined>(() => {
-    if (!initialKeeperId) return undefined;
-    return start.targets.find((t) => t.projectId === initialKeeperId || t.key === initialKeeperId)?.key;
-  });
-  const [legacyProjectId, setLegacyProjectId] = useState<string | undefined>(initialKeeperId);
+  const [pickedTargetKey, setPickedTargetKey] = useState<string | undefined>(() => defaultKeeper.target?.key);
+  const [userPicked, setUserPicked] = useState(false);
+  const [legacyProjectId, setLegacyProjectId] = useState<string | undefined>(defaultKeeper.legacyProjectId);
+  const [appliedAddSeq, setAppliedAddSeq] = useState<number>(addedProject?.seq ?? 0);
 
-  const keeperTarget =
-    (pickedTargetKey ? start.targets.find((t) => t.key === pickedTargetKey) : undefined)
-    ?? (initialKeeperId ? start.targets.find((t) => t.projectId === initialKeeperId || t.key === initialKeeperId) : undefined)
-    ?? start.target;
-
-  const activeTarget = mode === "manual" ? start.target : keeperTarget;
-  const project = activeTarget?.projectId ?? legacyProjectId ?? hub.projects[0]?.id ?? "";
-
-  const handlePickTarget = (next: StartProjectTarget) => {
-    setPickedTargetKey(next.key);
-    setLegacyProjectId(next.projectId);
-    setKeeperResult(null);
-    start.handleSelectProject(next);
-  };
-
-  // Keeper send & optional attachments (when a live Keeper supports uploads).
+  // Keeper send & optional attachments (re-uploaded or cleared on target switch; never sent to a different target).
   const [keeperBusy, setKeeperBusy] = useState(false);
   const [keeperResult, setKeeperResult] = useState<{ tone: "done" | "error"; text: string } | null>(null);
   const [keeperFiles, setKeeperFiles] = useState<KeeperAttachment[]>([]);
@@ -259,39 +345,14 @@ function DispatchSheetBody({
     };
   }, []);
 
-  const isBusy = keeperBusy || start.sending;
-  useEffect(() => {
-    onBusyChange(isBusy);
-    return () => onBusyChange(false);
-  }, [isBusy, onBusyChange]);
-
-  const keeper = project ? projectKeepers(hub, project)[0] : undefined;
-  const projectName = activeTarget?.projectName ?? projectById(hub, project)?.name ?? project;
-  const keeperName = NAMES.keeper(projectName);
-  const keeperWhere = keeper
-    ? `发给 ${keeperName} · ${keeper.machine} · ${keeper.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}`
-    : `还没有 ${keeperName}，会在 ${activeTarget?.machineLabel ?? smithMachine(hub, project) ?? "这台电脑"} 上开一个`;
-
-  const runtimeIssue = project && !keeper ? projectRuntimeIssue(hub, project) : undefined;
-  const keeperBlocking = runtimeIssue === "missing"
-    ? RUNTIME_DISABLED_MESSAGE
-    : runtimeIssue === "offline"
-      ? RUNTIME_OFFLINE_MESSAGE
-      : undefined;
-
-  const canAttachKeeper = Boolean(keeper && transport.canUpload(keeper.id));
-  const keeperUploadBlock = attachmentSendBlock(keeperFiles, keeperBusy);
-  const trimmedKeeper = keeperDraft.trim();
-  const canSendKeeper = Boolean(
-    project
-      && (trimmedKeeper.length > 0 || keeperFiles.some((f) => f.uploaded))
-      && !keeperBusy
-      && !keeperBlocking
-      && !keeperUploadBlock,
-  );
-
-  const currentDraft = mode === "manual" ? start.effectiveDraft : keeperDraft;
-  const composition = useComposerComposition(currentDraft);
+  const clearKeeperFiles = () => {
+    for (const item of keeperFilesRef.current) {
+      keeperUploadControllers.current.get(item.id)?.abort();
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    }
+    keeperUploadControllers.current.clear();
+    setKeeperFiles([]);
+  };
 
   const runKeeperUpload = (item: KeeperAttachment, sessionId: string) => {
     keeperUploadControllers.current.get(item.id)?.abort();
@@ -305,14 +366,18 @@ function DispatchSheetBody({
         const uploaded = await transport.upload(sessionId, blob, name, signal);
         if (signal.aborted) return;
         setKeeperFiles((prev) =>
-          prev.map((att) => (att.id === item.id ? { ...att, state: "done", uploaded, error: undefined } : att)),
+          prev.map((att) =>
+            att.id === item.id && att.sessionId === sessionId ? { ...att, state: "done", uploaded, error: undefined } : att,
+          ),
         );
       } catch (cause) {
         if (signal.aborted) return;
         const reason = cause instanceof Error ? cause.message : String(cause);
         setKeeperFiles((prev) =>
           prev.map((att) =>
-            att.id === item.id ? { ...att, state: "failed", uploaded: undefined, error: `${att.name} 没传上去：${reason}` } : att,
+            att.id === item.id && att.sessionId === sessionId
+              ? { ...att, state: "failed", uploaded: undefined, error: `${att.name} 没传上去：${reason}` }
+              : att,
           ),
         );
       } finally {
@@ -322,6 +387,137 @@ function DispatchSheetBody({
       }
     })();
   };
+
+  const reconcileKeeperFilesForTarget = (nextTarget: StartProjectTarget | undefined, nextProjectId: string) => {
+    const current = keeperFilesRef.current;
+    if (current.length === 0) return;
+    const nextKeeper = keeperForTarget(hub, nextProjectId, nextTarget);
+    const nextSessionId = nextKeeper?.id ?? "";
+    const mismatched = current.filter((item) => item.sessionId !== nextSessionId);
+    if (mismatched.length === 0) return;
+
+    for (const item of mismatched) {
+      keeperUploadControllers.current.get(item.id)?.abort();
+      keeperUploadControllers.current.delete(item.id);
+    }
+
+    if (nextKeeper && transport.canUpload(nextKeeper.id)) {
+      const nextItems = mismatched.map((item) => ({
+        ...item,
+        sessionId: nextKeeper.id,
+        state: "uploading" as const,
+        uploaded: undefined,
+        error: undefined,
+      }));
+      const byId = new Map(nextItems.map((item) => [item.id, item]));
+      setKeeperFiles((prev) => prev.map((item) => byId.get(item.id) ?? item));
+      for (const item of nextItems) {
+        runKeeperUpload(item, nextKeeper.id);
+      }
+      return;
+    }
+
+    clearKeeperFiles();
+    setKeeperResult({ tone: "error", text: "已切换目标，新目标暂不支持发附件，已清空原附件" });
+  };
+
+  const handlePickTarget = (next: StartProjectTarget) => {
+    setPickedTargetKey(next.key);
+    setUserPicked(true);
+    setLegacyProjectId(next.projectId);
+    setKeeperResult(null);
+    reconcileKeeperFilesForTarget(next, next.projectId);
+    // Picking a Keeper target must not pollute 「自己开」 recents.
+    start.handleSelectProject(next, { recordRecent: mode === "manual" });
+  };
+
+  // Select a project added from AddProjectSheet while keeping DispatchSheet open in place.
+  const applyAddedTarget = useRef<(projectId: string) => boolean>(() => false);
+  useEffect(() => {
+    applyAddedTarget.current = (projectId: string) => {
+      const addedTarget =
+        start.targets.find((t) => t.projectId === projectId && t.online)
+        ?? start.targets.find((t) => t.projectId === projectId);
+      if (addedTarget) {
+        setPickedTargetKey(addedTarget.key);
+        setUserPicked(true);
+        setLegacyProjectId(addedTarget.projectId);
+        setKeeperResult(null);
+        reconcileKeeperFilesForTarget(addedTarget, addedTarget.projectId);
+        start.handleSelectProject(addedTarget, { recordRecent: mode === "manual" });
+        return true;
+      }
+      if (hub.projects.some((p) => p.id === projectId)) {
+        setUserPicked(true);
+        setLegacyProjectId(projectId);
+        setKeeperResult(null);
+        reconcileKeeperFilesForTarget(undefined, projectId);
+        return true;
+      }
+      return false;
+    };
+  });
+
+  useEffect(() => {
+    if (!addedProject || addedProject.seq === appliedAddSeq) return;
+    if (applyAddedTarget.current(addedProject.projectId)) {
+      setAppliedAddSeq(addedProject.seq);
+    }
+  }, [addedProject, appliedAddSeq, hub.projects, start.targets]);
+
+  const keeperTarget =
+    (pickedTargetKey ? start.targets.find((t) => t.key === pickedTargetKey) : undefined)
+    ?? defaultKeeper.target
+    ?? start.target;
+
+  const activeTarget = mode === "manual" ? start.target : keeperTarget;
+  const project = activeTarget?.projectId ?? legacyProjectId ?? hub.projects[0]?.id ?? "";
+  const fallbackNote = !userPicked && mode === "keeper" ? defaultKeeper.fallbackNote : undefined;
+
+  const isBusy = keeperBusy || start.sending;
+  useEffect(() => {
+    onBusyChange(isBusy);
+    return () => onBusyChange(false);
+  }, [isBusy, onBusyChange]);
+
+  const keeper = keeperForTarget(hub, project, activeTarget);
+  const projectName = activeTarget?.projectName ?? projectById(hub, project)?.name ?? project;
+  const keeperName = NAMES.keeper(projectName);
+  const keeperWhere = keeper
+    ? `发给 ${keeperName} · ${keeper.machine} · ${keeper.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}`
+    : `还没有 ${keeperName}，会在 ${activeTarget?.machineLabel ?? smithMachine(hub, project, activeTarget?.machineKey) ?? "这台电脑"} 上开一个`;
+
+  const runtimeIssue = project && !keeper ? projectRuntimeIssue(hub, project, activeTarget?.machineKey) : undefined;
+  const keeperBlocking = runtimeIssue === "missing"
+    ? RUNTIME_DISABLED_MESSAGE
+    : runtimeIssue === "offline"
+      ? RUNTIME_OFFLINE_MESSAGE
+      : !keeper && activeTarget && !activeTarget.online
+        ? `${activeTarget.machineLabel} 现在不在线，等它上线后再派活。`
+        : undefined;
+
+  const canAttachKeeper = Boolean(keeper && transport.canUpload(keeper.id));
+  const keeperUploadBlock = attachmentSendBlock(keeperFiles, keeperBusy);
+  const deliverableUploads = keeper
+    ? keeperFiles.filter((f) => f.state === "done" && Boolean(f.uploaded) && f.sessionId === keeper.id)
+    : [];
+  const hasUndeliverableFiles = keeperFiles.length > 0 && (!keeper || keeperFiles.some((f) => f.sessionId !== keeper.id));
+  const keeperFileDeliveryBlock = hasUndeliverableFiles
+    ? "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件"
+    : undefined;
+
+  const currentDraft = start.effectiveDraft;
+  const trimmedKeeper = currentDraft.trim();
+  const canSendKeeper = Boolean(
+    project
+      && (trimmedKeeper.length > 0 || deliverableUploads.length > 0)
+      && !keeperBusy
+      && !keeperBlocking
+      && !keeperUploadBlock
+      && !keeperFileDeliveryBlock,
+  );
+
+  const composition = useComposerComposition(currentDraft);
 
   const handleKeeperFiles = (files: File[]) => {
     if (!keeper || !canAttachKeeper) return;
@@ -379,11 +575,16 @@ function DispatchSheetBody({
   const submitKeeper = () => {
     if (!canSendKeeper) return;
     const text = trimmedKeeper;
-    const uploaded = keeperFiles.flatMap((f) => (f.uploaded ? [f.uploaded] : []));
+    const uploaded = deliverableUploads.flatMap((f) => (f.uploaded ? [f.uploaded] : []));
+    // Never drop attached files via askKeeper (which cannot carry attachments).
+    if (keeperFiles.length > 0 && (!keeper || uploaded.length !== keeperFiles.length)) {
+      setKeeperResult({ tone: "error", text: "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件" });
+      return;
+    }
     const targetKey = activeTarget?.key ?? project;
     setKeeperBusy(true);
     setKeeperResult(null);
-    setKeeperDraft("");
+    start.setDraft("");
 
     const req = keeper && uploaded.length > 0
       ? transport.send(keeper.id, text, undefined, draftId.for(text), uploaded).then(() => {
@@ -395,12 +596,7 @@ function DispatchSheetBody({
     req.then(
       (opened) => {
         start.updatePrefs((prev) => rememberLastKeeper(prev, targetKey));
-        for (const item of keeperFilesRef.current) {
-          keeperUploadControllers.current.get(item.id)?.abort();
-          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-        }
-        keeperUploadControllers.current.clear();
-        setKeeperFiles([]);
+        clearKeeperFiles();
         if (opened && !keeper) {
           onClose();
           onOpen(opened);
@@ -409,7 +605,7 @@ function DispatchSheetBody({
         setKeeperResult({ tone: "done", text: `已发给 ${keeperName}` });
       },
       (cause: unknown) => {
-        if (putBack(cause)) setKeeperDraft(text);
+        if (putBack(cause)) start.setDraft(text);
         setKeeperResult({ tone: "error", text: failureText("没发出去", cause) });
       },
     ).finally(() => setKeeperBusy(false));
@@ -431,13 +627,7 @@ function DispatchSheetBody({
         detail="先添加一个项目文件夹，就能在这里派活或开会话。"
         action={
           onOpenAddProject ? (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                onClose();
-                onOpenAddProject();
-              }}
-            >
+            <Button variant="secondary" onClick={onOpenAddProject}>
               添加项目
             </Button>
           ) : undefined
@@ -453,6 +643,7 @@ function DispatchSheetBody({
   const agentPill = start.activeLauncher ? (
     <Pill
       label="Agent"
+      unclamped
       menu={
         start.launchers.length > 1 ? (
           <MenuChoices
@@ -474,6 +665,7 @@ function DispatchSheetBody({
   const modelPill = start.model ? (
     <Pill
       label="模型"
+      unclamped
       menu={
         start.modelOptions.length > 0 ? (
           <MenuChoices
@@ -496,6 +688,7 @@ function DispatchSheetBody({
   const effortPill = start.effort ? (
     <Pill
       label="思考强度"
+      unclamped
       menu={
         <MenuChoices
           label="思考强度"
@@ -512,6 +705,7 @@ function DispatchSheetBody({
   const permissionsPill = start.permissionMode ? (
     <Pill
       label="权限模式"
+      unclamped
       tone={DANGEROUS_PERMISSION_MODES.has(start.permissionMode) ? "warning" : "default"}
       menu={
         <MenuChoices
@@ -609,8 +803,10 @@ function DispatchSheetBody({
           <Select
             value={project}
             onValueChange={(next) => {
+              setUserPicked(true);
               setLegacyProjectId(next);
               setKeeperResult(null);
+              reconcileKeeperFilesForTarget(undefined, next);
             }}
             options={hub.projects.map((p) => ({ value: p.id, label: p.name }))}
           />
@@ -618,6 +814,13 @@ function DispatchSheetBody({
         <p className="px-1 text-xs text-secondary">
           {mode === "manual" ? projectSubtitleForMode(start.target, start.effectiveRole) : keeperWhere}
         </p>
+        {fallbackNote ? (
+          <div data-keeper-fallback="">
+            <Notice tone="info" live={false}>
+              {fallbackNote}
+            </Notice>
+          </div>
+        ) : null}
       </div>
 
       {mode === "manual" ? (
@@ -674,12 +877,8 @@ function DispatchSheetBody({
         onChange={(event) => {
           const val = event.currentTarget.value;
           composition.markEdit(val);
-          if (mode === "manual") {
-            start.setDraft(val);
-          } else {
-            setKeeperDraft(val);
-            if (keeperResult?.tone === "error") setKeeperResult(null);
-          }
+          start.setDraft(val);
+          if (mode === "keeper" && keeperResult?.tone === "error") setKeeperResult(null);
         }}
         {...composition.handlers}
         onKeyDown={(event) => {
@@ -692,7 +891,9 @@ function DispatchSheetBody({
       />
 
       {mode === "manual" ? manualError ?? manualWarning : null}
-      {mode === "keeper" && keeperBlocking ? <Notice tone="warning">{keeperBlocking}</Notice> : null}
+      {mode === "keeper" && (keeperBlocking ?? keeperFileDeliveryBlock) ? (
+        <Notice tone="warning">{keeperBlocking ?? keeperFileDeliveryBlock}</Notice>
+      ) : null}
       {mode === "keeper" && keeperResult ? (
         <Notice
           tone={keeperResult.tone}

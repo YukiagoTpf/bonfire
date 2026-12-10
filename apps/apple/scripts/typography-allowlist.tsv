@@ -7,7 +7,6 @@ Bonfire/UI/Avatar.swift	case "codex": Text(">_").font(.system(size: s * 0.46, we
 Bonfire/UI/Avatar.swift	case "pi": Text("π").font(.system(size: s * 0.66, weight: .semibold, design: .serif))	avatar art: pi glyph scaled to badge
 Bonfire/UI/Avatar.swift	default: Text(agentLabel(agent).prefix(1).uppercased()).font(.system(size: s * 0.56, weight: .bold, design: .rounded))	avatar art: fallback agent initial scaled to badge
 Bonfire/UI/AvatarPages.swift	Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)	icon art: selection checkmark
-Bonfire/UI/LayoutH/HShell.swift	.font(.system(size: Self.cappedIconSize(actionIcon, max: Self.actionIconMax), weight: .medium))	icon art: 44pt glass circle bar symbol capped for accessibility sizes
 Bonfire/UI/Markdown.swift	Text(inline(s)).font(level <= 1 ? .title2.bold() : level == 2 ? .title3.weight(.semibold) : .headline)	title: semantic heading
 Bonfire/UI/Onboarding.swift	Text("Bonfire").font(.largeTitle.bold())	title: semantic heading
 Bonfire/UI/Onboarding.swift	Text("\(m.name) 连上了").font(.title2.bold())	title: semantic heading

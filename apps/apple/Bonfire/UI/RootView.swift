@@ -67,9 +67,6 @@ final class Inbox {
     }
 }
 
-/// The app's window (docs/layout.md): three tabs, Now, Projects and
-/// Machines. On an iPhone a tab bar; on an iPad a sidebar with the pinned
-/// projects under the tabs, each tab's list beside the open session (§4).
 struct RootView: View {
     let hubs: Hubs
     @Bindable var inbox: Inbox
@@ -83,6 +80,7 @@ struct RootView: View {
         case newSession(NewSessionSeed)
         case notify
         case update
+        case firelinkUpdate(hubId: String)
         case emoji(hubId: String, key: String)
         case rename(hubId: String, key: String)
         case keeper(KeeperAsk)
@@ -95,6 +93,7 @@ struct RootView: View {
             case .newSession(let seed): "new|" + seed.id
             case .notify: "notify"
             case .update: "update"
+            case .firelinkUpdate(let hubId): "firelinkUpdate|\(hubId)"
             case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
             case .rename(let hubId, let key): "rename|\(hubId)|\(key)"
             case .keeper(let a): "keeper|\(a.project ?? "")|\(a.at?.hubId ?? "")|\(a.at?.machineId ?? "")"
@@ -103,19 +102,6 @@ struct RootView: View {
         }
     }
 
-    /// Each tab's pages, made when first shown.
-    private final class Navigators {
-        private var all: [AppTab: Navigator] = [:]
-        func callAsFunction(_ t: AppTab) -> Navigator {
-            if let n = all[t] { return n }
-            let n = Navigator()
-            all[t] = n
-            return n
-        }
-    }
-
-    @State private var tab = AppTab.now
-    @State private var navs = Navigators()
     @State private var spaceMemory = SpaceViewMemory()
     @State private var pins = PinnedProjects()
     @State private var sheet: Sheet?
@@ -154,13 +140,12 @@ struct RootView: View {
                             onDone: { inbox.kindle = nil },
                             onApproveConsumed: { inbox.approveLink = nil; inbox.pairRequest = nil })
             } else if let id = firstMachine, hubs.hub(id) != nil {
-                // The first machine, before the tabs (docs/layout.md §11.6).
+                // The first machine, before Layout H (docs/layout.md §12.3).
                 NavigationStack {
                     AddMachineView(hubs: hubs, hubId: id, first: true) { finishFirst(id, $0) }
                 }
                 .environment(Navigator())
-            } else if AppLayout.current == .h {
-                // Layout H (BONFIRE_LAYOUT=h): split view on iPad, strip on iPhone (docs/layout.md §12.3, §12.7, docs/spaces.md).
+            } else {
                 Group {
                     if sizeClass == .regular {
                         HPadShell(hubs: hubs, updates: updates, memory: spaceMemory, starting: { startings[$0] })
@@ -170,8 +155,6 @@ struct RootView: View {
                 }
                 .environment(pins)
                 .environment(\.appActions, actions)
-            } else {
-                tabs
             }
         }
         .onChange(of: needsFirstMachine, initial: true) { _, id in
@@ -198,6 +181,10 @@ struct RootView: View {
                 NotifySettingsSheet(settings: push) { hubs.refreshPush() }
             case .update:
                 UpdateSheet(hubs: hubs, updates: updates)
+            case .firelinkUpdate(let hubId):
+                if let hub = hubs.hub(hubId) {
+                    FirelinkUpdateSheet(hub: hub, several: hubs.hubs.count > 1)
+                }
             case .emoji(let hubId, let key):
                 if let hub = hubs.hub(hubId) { EmojiSheet(hub: hub, key: key) }
             case .rename(let hubId, let key):
@@ -242,12 +229,7 @@ struct RootView: View {
                !openKey.isEmpty,
                let h = hubs.activeHub {
                 let targetHub = h.id
-                if AppLayout.current == .h {
-                    spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: openKey, openAtAsk: true))
-                } else {
-                    tab = .now
-                    navs(.now).show(.session(hub: targetHub, key: openKey, openAtAsk: true))
-                }
+                spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: openKey, openAtAsk: true))
             }
         }
         #endif
@@ -256,7 +238,7 @@ struct RootView: View {
         }
         .onChange(of: inbox.approveLink, initial: true) { _, a in
             guard let a, !hubs.hubs.isEmpty else { return }
-            if case .matched(let hub) = hubs.matchSpace(for: a), AppLayout.current == .h {
+            if case .matched(let hub) = hubs.matchSpace(for: a) {
                 hubs.selectSpace(hub.id)
             }
             sheet = .pairApproval(.approveLink(a))
@@ -264,7 +246,7 @@ struct RootView: View {
         }
         .onChange(of: inbox.pairRequest, initial: true) { _, ref in
             guard let ref, !hubs.hubs.isEmpty else { return }
-            if hubs.hub(ref.hubId) != nil, AppLayout.current == .h {
+            if hubs.hub(ref.hubId) != nil {
                 hubs.selectSpace(ref.hubId)
             }
             sheet = .pairApproval(.hubRequest(hubId: ref.hubId, requestId: ref.requestId))
@@ -277,13 +259,8 @@ struct RootView: View {
             let parts = w.split(separator: "|", maxSplits: 1).map(String.init)
             if parts.count == 2 {
                 let targetHub = parts[0]
-                if AppLayout.current == .h {
-                    hubs.selectSpace(targetHub)
-                    spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: parts[1]))
-                } else {
-                    tab = .now
-                    navs(.now).show(.session(hub: targetHub, key: parts[1]))
-                }
+                hubs.selectSpace(targetHub)
+                spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: parts[1]))
             }
             inbox.warp = nil
         }
@@ -292,17 +269,12 @@ struct RootView: View {
             sheet = nil
             let name = hubs.hub(link.hubId)?.fleet.projects[link.projectId]?.name ?? link.projectId
             let route = Route.project(name, hubId: link.hubId, projectId: link.projectId, tab: link.tab)
-            if AppLayout.current == .h {
-                hubs.selectSpace(link.hubId)
-                let nav = spaceMemory.navigator(for: link.hubId)
-                if sizeClass == .regular {
-                    nav.detail = route
-                } else {
-                    nav.show(route)
-                }
+            hubs.selectSpace(link.hubId)
+            let nav = spaceMemory.navigator(for: link.hubId)
+            if sizeClass == .regular {
+                nav.detail = route
             } else {
-                tab = .projects
-                navs(.projects).show(route)
+                nav.show(route)
             }
             inbox.projectLink = nil
         }
@@ -319,68 +291,6 @@ struct RootView: View {
             }
             inbox.spaceSwitch = nil
         }
-        // A project unpinned while its tab was open.
-        .onChange(of: pins.names) { _, names in
-            if case .project(let n) = tab, !names.contains(n) { tab = .projects }
-        }
-        // A narrow window has no sidebar: the pinned project goes on in
-        // Projects.
-        .onChange(of: sizeClass) { _, size in
-            if size != .regular, case .project(let n) = tab {
-                tab = .projects
-                navs(.projects).path = [.project(n)]
-            }
-        }
-    }
-
-    private var tabs: some View {
-        let listed = hubs.listed()
-        let projects = pins.names.isEmpty ? [] : Projects.group(listed)
-        return TabView(selection: $tab) {
-            Tab("现在", systemImage: "flame", value: AppTab.now) {
-                page(.now) { NowView(hubs: hubs, updates: updates) }
-            }
-            .badge(HomeSections(listed).waitingCount + hubs.hubs.reduce(0) { $0 + $1.visiblePairRequests.count })
-            Tab("项目", systemImage: "folder", value: AppTab.projects) {
-                page(.projects) { ProjectsView(hubs: hubs) }
-            }
-            Tab("电脑", systemImage: "desktopcomputer", value: AppTab.machines) {
-                page(.machines) { MachinesView(hubs: hubs, updates: updates) }
-            }
-            // Only in an iPad's sidebar (docs/layout.md §4). A phone's tab
-            // bar would show them despite their visibility.
-            if sizeClass == .regular && !pins.names.isEmpty {
-                TabSection("置顶") {
-                    ForEach(pins.names, id: \.self) { name in
-                        Tab(projectTitle(name), systemImage: "folder", value: AppTab.project(name)) {
-                            page(.project(name)) { ProjectPage(hubs: hubs, name: name) }
-                        }
-                        .badge(counts(projects.first { $0.name == name }))
-                    }
-                }
-                .defaultVisibility(.hidden, for: .tabBar)
-            }
-        }
-        .tabViewStyle(.sidebarAdaptable)
-        // The sidebar shows to start with, not the tab bar on top.
-        .defaultAdaptableTabBarPlacement(.sidebar)
-        .environment(pins)
-        .environment(\.appActions, actions)
-    }
-
-    private func page<Root: View>(_ t: AppTab, @ViewBuilder root: @escaping () -> Root) -> some View {
-        TabPage(hubs: hubs, nav: navs(t), wide: sizeClass == .regular, starting: { startings[$0] }, root: root)
-    }
-
-    /// A pinned project's sessions that need you, work and wait unread, in
-    /// the sidebar: "🔴 1  🟠 2". The sidebar draws a badge as plain text,
-    /// without images or colours, so the dots are characters.
-    private func counts(_ p: Project?) -> Text? {
-        guard let p else { return nil }
-        let parts = [("🔴", p.count(.needsYou)), ("🟠", p.count(.working)), ("🟢", p.count(.unread))]
-            .filter { $0.1 > 0 }
-            .map { "\($0.0) \($0.1)" }
-        return parts.isEmpty ? nil : Text(parts.joined(separator: "  "))
     }
 
     private var actions: AppActions {
@@ -389,7 +299,7 @@ struct RootView: View {
             addHub: { sheet = .pair },
             notifySettings: { sheet = .notify },
             updates: { sheet = .update },
-            select: { tab = $0 },
+            firelinkUpdate: { sheet = .firelinkUpdate(hubId: $0) },
             changeAvatar: { sheet = .emoji(hubId: $0, key: $1) },
             rename: { sheet = .rename(hubId: $0, key: $1) },
             askKeeper: { sheet = .keeper($0) },
@@ -400,10 +310,7 @@ struct RootView: View {
     }
 
     private func activeNavigator(for hubId: String? = nil) -> Navigator {
-        if AppLayout.current == .h {
-            return spaceMemory.navigator(for: hubId ?? hubs.activeHub?.id ?? "")
-        }
-        return navs(tab)
+        spaceMemory.navigator(for: hubId ?? hubs.activeHub?.id ?? "")
     }
 
     private func openProject(hubId: String, project: HubProject) {
@@ -413,16 +320,12 @@ struct RootView: View {
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
-            if AppLayout.current == .h {
-                hubs.selectSpace(hubId)
-                let nav = spaceMemory.navigator(for: hubId)
-                if sizeClass == .regular {
-                    nav.detail = route
-                } else {
-                    nav.open(route)
-                }
+            hubs.selectSpace(hubId)
+            let nav = spaceMemory.navigator(for: hubId)
+            if sizeClass == .regular {
+                nav.detail = route
             } else {
-                navs(tab).open(route)
+                nav.open(route)
             }
         }
     }

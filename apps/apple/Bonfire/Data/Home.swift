@@ -109,7 +109,7 @@ struct LeaderGroup: Identifiable, Equatable {
     var waiting: Int { leaders.filter(\.waitsOnYou).count }
 }
 
-/// What the Now tab shows (docs/layout.md §11.2).
+/// Session roles and attention groups shared by Agents and project pages.
 struct HomeSections: Equatable {
     /// One a project and place (hub, machine, environment; docs/layout.md
     /// §11.2): those waiting on you first, then by project, then by place.
@@ -127,10 +127,6 @@ struct HomeSections: Equatable {
     var solo: [HubSession] = []
     /// Sessions under each one, by HubSession.id of the parent.
     var children: [String: [HubSession]] = [:]
-    /// Cards on plugins' boards waiting on you: off the page, but counted
-    /// (docs/layout.md §6).
-    var boardWaiting = 0
-
     init(_ sessions: [HubSession], includeStale: Bool = false) {
         var leaderList: [HubSession] = []
         for s in sessions {
@@ -138,11 +134,8 @@ struct HomeSections: Equatable {
         }
         var keeperByPlace: [String: HubSession] = [:]
         for s in sessions where (s.running || s.keepsAliveForTrouble) && (includeStale || !s.stale) {
+            guard !s.onBoard else { continue }
             let a = s.attention
-            if s.onBoard {
-                if a == .waitingOnYou { boardWaiting += 1 }
-                continue
-            }
             switch s.role {
             case .keeper:
                 // One a project and place; two there: the busier, then the latest.
@@ -170,8 +163,6 @@ struct HomeSections: Equatable {
             if $0.machine != $1.machine { return $0.machine.localizedStandardCompare($1.machine) == .orderedAscending }
             return $0.id < $1.id
         }
-        let counts = Dictionary(grouping: keepers, by: \.project).mapValues(\.count)
-        sharedProjects = Set(counts.filter { $0.value > 1 }.keys)
         leaders = Dictionary(grouping: leaderList, by: \.project)
             .map { LeaderGroup(project: $0.key, leaders: $0.value.sorted(by: leaderOrder)) }
             .sorted { a, b in
@@ -184,12 +175,6 @@ struct HomeSections: Equatable {
         fresh.sort { (finishedAt($0.session), $0.id) > (finishedAt($1.session), $1.id) }
         solo = listOrder(solo)
     }
-
-    /// Projects with keepers in more than one place: theirs say where.
-    var sharedProjects: Set<String> = []
-
-    /// Whether a keeper's row says where it runs: its project has others.
-    func saysPlace(_ k: HubSession) -> Bool { sharedProjects.contains(k.project) }
 
     func team(_ s: HubSession) -> TeamLine { TeamLine(s, children: children[s.id] ?? []) }
 
@@ -204,29 +189,8 @@ struct HomeSections: Equatable {
     }
 
     var leaderCount: Int { leaders.reduce(0) { $0 + $1.leaders.count } }
-    var waitingCount: Int {
-        keepers.filter(\.waitsOnYou).count + leaders.reduce(0) { $0 + $1.waiting } + waiting.count + boardWaiting
-    }
 
-    /// Nothing on the page but the solo row: "都在自己跑，没有等你的".
-    var isEmpty: Bool { keepers.isEmpty && leaders.isEmpty && waiting.isEmpty && fresh.isEmpty && boardWaiting == 0 }
-
-    /// "2 个 Keeper · 4 个 Leader 在跑 · 1 件等你" (docs/ui-guidelines.md
-    /// 11.8). Without teams, what the sessions on their own do.
-    var summary: String {
-        var parts: [String] = []
-        if !keepers.isEmpty { parts.append("\(keepers.count) 个 Keeper") }
-        if leaderCount > 0 { parts.append("\(leaderCount) 个 Leader 在跑") }
-        if keepers.isEmpty && leaderCount == 0 {
-            let working = solo.filter { $0.state == .working }.count
-            if working > 0 { parts.append("\(working) 个工作中") }
-            if !fresh.isEmpty { parts.append("\(fresh.count) 个新进展") }
-        }
-        if waitingCount > 0 { parts.append("\(waitingCount) 件等你") }
-        return parts.joined(separator: " · ")
-    }
-
-    /// What the page's animation follows.
+    /// Changes to the visible groups that Agents animates.
     var shape: [String] {
         keepers.map(\.id) + leaders.flatMap { [$0.id] + $0.leaders.map(\.id) } + waiting.map(\.id) + fresh.map(\.id) + ["\(solo.count)"]
     }
@@ -251,26 +215,6 @@ private func leaderOrder(_ a: HubSession, _ b: HubSession) -> Bool {
 
 func finishedAt(_ s: SessionSummary) -> Int64 {
     s.lastTurnEndedAtMs > 0 ? s.lastTurnEndedAtMs : s.updatedAtMs
-}
-
-/// The solo sessions' page behind "独行 · N 个会话 ›": working, new, quiet.
-struct SoloSections: Equatable {
-    var waiting: [HubSession] = []
-    var working: [HubSession] = []
-    var fresh: [HubSession] = []
-    var quiet: [HubSession] = []
-
-    init(_ sessions: [HubSession]) {
-        for s in listOrder(sessions) where (s.running || s.keepsAliveForTrouble) && !s.stale && s.role == .unspecified && !s.onBoard {
-            switch s.attention {
-            case .waitingOnYou: waiting.append(s)
-            case .running: working.append(s)
-            case .new: fresh.append(s)
-            case .quiet: quiet.append(s)
-            default: break
-            }
-        }
-    }
 }
 
 /// A project's page (docs/layout.md §11.4): its leaders at work, its
@@ -304,22 +248,6 @@ struct ProjectParts: Equatable {
         }
         self.solo = groupsOf(solo) { $0.session.group }
         finished.sort { ($0.session.updatedAtMs, $0.id) > ($1.session.updatedAtMs, $1.id) }
-    }
-}
-
-/// The tree of a wide window's Now (docs/layout.md §11.5).
-enum HomeTree {
-    /// Projects with a keeper or a leader at work: in the leaders' order
-    /// (one waiting first), then those with a keeper alone, A–Z.
-    static func projects(_ home: HomeSections) -> [String] {
-        var out = home.leaders.map(\.project)
-        let waitingKeepers = home.keepers.filter(\.waitsOnYou).map(\.project).filter { !out.contains($0) }
-        out.insert(contentsOf: waitingKeepers, at: 0)
-        out += Set(home.keepers.map(\.project)).filter { !out.contains($0) }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        // A project waiting on you twice over, once.
-        var seen = Set<String>()
-        return out.filter { seen.insert($0).inserted }
     }
 }
 

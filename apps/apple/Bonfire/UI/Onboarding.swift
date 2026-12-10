@@ -1,7 +1,7 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-// The first run (docs/layout.md §11.6): no hub yet, a hub and no machine;
+// The first run (docs/layout.md §12.3): no hub yet, a hub and no machine;
 // and adding machines and devices from the app with a code the hub makes
 // (docs/protocol.md §9.7). A machine's checklist is §5.8's.
 

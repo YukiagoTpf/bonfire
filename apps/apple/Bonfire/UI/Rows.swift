@@ -214,24 +214,6 @@ struct StateCounts: View {
     }
 }
 
-/// What a list says while it has no computer to show (docs/ui-guidelines.md
-/// 5.1, 5.2): connecting, with a spinner, while no hub has answered and
-/// nothing is cached; how to add one once a hub answered with none. A hub
-/// out of reach or turned away says so in its own line.
-struct NoMachinesRow: View {
-    let hubs: Hubs
-
-    var body: some View {
-        if let h = hubs.hubs.first(where: \.canInvite) {
-            AddMachineHint(hub: h)
-        } else if let h = hubs.hubs.first(where: { $0.status.isOnline }) {
-            AddMachineHint(hub: h)
-        } else if hubs.hubs.contains(where: { if case .connecting = $0.status { true } else { false } }) {
-            NoticeLine(kind: .progress, text: "正在连接 Firelink…").font(.subheadline)
-        }
-    }
-}
-
 /// How a computer joins a hub: in the app, with a hub that makes codes
 /// (docs/protocol.md §9.7); else with the hub's command to copy.
 struct AddMachineHint: View {

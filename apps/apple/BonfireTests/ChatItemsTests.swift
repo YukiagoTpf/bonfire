@@ -116,14 +116,14 @@ struct ChatItemsTests {
         #expect(decoded?.hubId == nil && decoded?.machineId == nil && decoded?.project == "acme-api")
     }
 
-    @Test func aHandoffForAFirelinkThatIsGoneIsNotSentElsewhere() {
+    @Test func handoffsStayInTheFireKeepersSpace() {
         var h = ChatHandoff(id: "draft-2", project: "acme-api", machine: "my-mac", text: "加索引")
-        // The Fire Keeper's own: its Firelink.
-        #expect(h.hubId(among: ["home"], fireKeeper: "home") == "home")
+        #expect(h.belongs(to: "home"))
+        h.hubId = ""
+        #expect(h.belongs(to: "home"))
         h.hubId = "work"
-        #expect(h.hubId(among: ["home", "work"], fireKeeper: "home") == "work")
-        // Removed from this device: nowhere, not the Fire Keeper's.
-        #expect(h.hubId(among: ["home"], fireKeeper: "home") == nil)
+        #expect(h.belongs(to: "work"))
+        #expect(!h.belongs(to: "home"))
     }
 
     @Test func aRunningTurnIsOneStreamingBubble() {

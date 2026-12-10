@@ -510,6 +510,11 @@ struct HSidebar: View {
                     if let activeHub, activeHub.canManagePlugins {
                         row("插件", "puzzlepiece.extension") { nav.open(.plugins(hubId: activeHub.id)) }
                     }
+                    if let activeId {
+                        ForEach(hubs.boards(hubId: activeId)) { entry in
+                            row("\(entry.name) 看板", "rectangle.split.3x1") { nav.open(entry.route) }
+                        }
+                    }
                     if activeHub?.hasBriefs == true {
                         row(HNames.agentsRules, "line.3.horizontal.decrease") { nav.open(.homeRules) }
                     }
@@ -524,6 +529,9 @@ struct HSidebar: View {
                     row("通知", "bell", action: actions.notifySettings)
                     row("头像", "face.smiling") { nav.open(.avatars) }
                     row(updates.offer.map { "App 更新 · 有新版本 \($0.build)" } ?? "App 更新", "arrow.down.circle", action: actions.updates)
+                    if let activeHub {
+                        FirelinkManagementRows(hubs: hubs, hub: activeHub)
+                    }
                 } header: { title("管理") }
             }
         }

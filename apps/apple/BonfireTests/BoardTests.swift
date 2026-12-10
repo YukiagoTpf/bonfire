@@ -46,13 +46,41 @@ struct BoardTests {
         #expect(cards.cards("todo").map(\.session.ref.sessionID) == ["a"])
     }
 
-    @Test func boardCardsStayOffTheHomePageButCount() {
-        let home = HomeSections([card("a", column: "todo", waits: true), card("b", column: "doing")])
-        #expect(home.waiting.isEmpty && home.solo.isEmpty && home.fresh.isEmpty)
-        #expect(home.boardWaiting == 1)
-        #expect(home.waitingCount == 1)
-        #expect(!home.isEmpty)
-        #expect(SoloSections([card("b", column: "doing")]).quiet.isEmpty)
+    @Test func boardCardsStayOffAgents() {
+        let home = HHome([card("a", column: "todo", waits: true), card("b", column: "doing")])
+        #expect(home.needYou.isEmpty && home.solo.isEmpty)
+        #expect(home.asking == 0)
+    }
+
+    @MainActor @Test func boardEntriesUseOnlyTheRequestedSpace() {
+        let env = Bonfire_V1_Env.with {
+            $0.machineID = "my-mac"
+            $0.envID = "plugin:plaza"
+            $0.name = "plaza"
+            $0.caps = ["board"]
+            $0.board = .with { $0.columns = columns }
+        }
+        func account(_ id: String) -> HubAccount {
+            HubAccount(url: "wss://hub.example.com", hubId: id, hubName: id,
+                       deviceId: "demo", role: "owner", token: "")
+        }
+        func fleet(column: String) -> Fleet {
+            var fleet = Fleet()
+            fleet.envs["my-mac/plugin:plaza"] = env
+            let session = card("a", column: column, waits: true).session
+            fleet.sessions[session.ref.key] = session
+            return fleet
+        }
+        let suite = "app.bonfire.tests.board.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hubs = Hubs(testHubs: [
+            (account("home"), fleet(column: "todo"), true, false, nil),
+            (account("work"), fleet(column: "doing"), true, false, nil),
+        ], defaults: defaults)
+        let entries = hubs.boards(hubId: "work")
+        #expect(entries.map(\.route) == [.board(hub: "work", env: "my-mac/plugin:plaza", column: "doing")])
+        #expect(hubs.boards(hubId: "missing").isEmpty)
     }
 
     @Test func anEnvShowsABoardWithCapsAndColumns() {

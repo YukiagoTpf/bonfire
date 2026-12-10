@@ -1,244 +1,5 @@
 import SwiftUI
 
-/// The Projects tab (docs/layout.md §3.2): finding a project or a session.
-/// The pinned, the latest active, then all of them A–Z; a search over
-/// projects, sessions, machines and what the app can do.
-struct ProjectsView: View {
-    let hubs: Hubs
-
-    @Environment(PinnedProjects.self) private var pins
-    @Environment(\.appActions) private var actions
-    @Environment(Navigator.self) private var nav
-    @State private var hold = FleetHold()
-    @State private var query = ""
-    /// R4 machine group expand/collapse overrides, persisted per group.
-    @State private var expansion = MachineGroupExpansion()
-    @State private var board = NoticeBoard()
-    @State private var removingProject: Project?
-    @State private var removingProjectId: String?
-    @State private var ending: HubSession?
-
-    var body: some View {
-        let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
-        let listed = hubs.listed(hubId: scopeId, hold.fleet)
-        let projects = hubs.projects(hubId: scopeId, hold.fleet)
-        let scopeHubs = scopeId.flatMap { hubs.hub($0).map { [$0] } } ?? hubs.scopedHubs
-        let allGroups = scopeHubs.flatMap { h in
-            MachineGroups.build(hubId: h.id, fleet: hold.fleet(h), projects: projects, sessions: listed) {
-                hubs.shows(h, machineID: $0)
-            }
-        }
-        // One global R4 order across hubs (online first, latest activity,
-        // offline last) so the default-expanded group is the newest overall.
-        let groups = MachineGroups.order(allGroups)
-        // Machines with no project and no solo session have nothing to show
-        // here; they remain in the Machines tab.
-        let visibleGroups = groups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
-        List {
-            if query.isEmpty && hubs.scopedHubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
-                Section { NoMachinesRow(hubs: hubs) }
-            }
-            if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                browse(projects, groups: visibleGroups)
-            } else {
-                found(projects, listed)
-            }
-        }
-        .listStyle(.insetGrouped)
-        .holdsFleets(hold, hubs)
-        .animation(.smooth, value: projects.map { "\($0.name)\($0.count(.needsYou))\($0.count(.working))\($0.count(.unread))" })
-        .animation(.smooth, value: groups.map { "\($0.id)\($0.projectCount)\($0.waitingCount)\($0.online)" })
-        .overlay {
-            if !query.isEmpty && searchActions.isEmpty && Projects.matching(projects, query).isEmpty
-                        && !listed.contains(where: matches) && foundMachines.isEmpty {
-                ContentUnavailableView.search(text: query)
-            }
-        }
-        .navigationTitle("项目")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索项目、会话、电脑")
-        .refreshable { await hubs.refresh() }
-        .safeAreaInset(edge: .bottom) {
-            if let n = board.current {
-                NoticeLine(kind: n.kind, text: n.text, action: n.action)
-                    .font(.footnote)
-                    .noticeSurface()
-                    .contentShape(.rect)
-                    .onTapGesture { if n.kind != .progress { board.clear() } }
-                    .padding(.horizontal, 16).padding(.bottom, 8)
-                    .transition(.blurReplace)
-                    .id(n.id)
-            }
-        }
-        .animation(.snappy, value: board.shape)
-        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
-        .endConfirmation($ending, hubs: hubs, board: board)
-        .environment(board)
-        .toolbar {
-            if let new = actions.newSession {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("新建会话", systemImage: "plus") { new(NewSessionSeed()) }
-                }
-            }
-        }
-    }
-
-    // MARK: - Browsing (R4: machine first)
-
-    @ViewBuilder private func browse(_ projects: [Project], groups: [MachineGroup]) -> some View {
-        let pinned = pins.names.map { n in projects.first { $0.name == n } ?? Project(name: n, sessions: []) }
-        if !pinned.isEmpty {
-            Section("置顶") {
-                ForEach(pinned) { link($0) }
-            }
-        }
-        // Phone has no local machine: groups arrive ordered by latest
-        // activity and the most recent one starts expanded (spec R4).
-        let defaultExpandedId = groups.first?.id
-        ForEach(groups) { g in
-            machineSection(g, defaultExpanded: g.id == defaultExpandedId)
-        }
-        if groups.isEmpty && pinned.isEmpty && hubs.scopedHubs.contains(where: { !$0.fleet.machines.isEmpty }) {
-            Section {
-                ContentUnavailableView {
-                    Label("还没有项目", systemImage: "folder")
-                } description: {
-                    Text("在一台电脑上添加项目，或新建一个会话。")
-                } actions: {
-                    Button("添加项目", systemImage: "plus") { actions.addProject(nil) }
-                        .buttonStyle(.bordered)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func machineSection(_ g: MachineGroup, defaultExpanded: Bool) -> some View {
-        let expanded = expansion.isExpanded(g.id, defaultExpanded: defaultExpanded)
-        Section {
-            if expanded {
-                ForEach(g.projects) { p in link(p) }
-                ForEach(g.solo) { s in
-                    // SessionItem already attaches sessionActions internally
-                    // and forwards onEnd/board; applying the modifier again
-                    // would duplicate the context menu/swipe actions (review #9).
-                    SessionItem(hubs: hubs, item: s, showProject: false, quiet: s.waiting, onEnd: { ending = $0 })
-                }
-            }
-        } header: {
-            MachineGroupHeader(group: g, expanded: expanded) {
-                withAnimation(.snappy) { expansion.toggle(g.id, defaultExpanded: defaultExpanded) }
-            }
-        }
-    }
-
-    /// A project's row, opening its page; a long press pins it.
-    private func link(_ p: Project) -> some View {
-        let pinned = pins.contains(p.name)
-        return NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) { ProjectRow(project: p) }
-            .contextMenu {
-                ProjectMenu(
-                    project: p,
-                    canStartLeader: hubs.hub(p.hubId ?? "")?.hasUserLeaders == true,
-                    canRemove: hubs.canRemoveProject(p),
-                    isRemoving: removingProjectId == p.projectId
-                ) {
-                    removingProject = p
-                }
-            }
-            // The long press's main action, named for VoiceOver too (10.2).
-            .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { withAnimation(.smooth) { pins.toggle(p.name) } }
-    }
-
-    // MARK: - Searching
-
-    @ViewBuilder private func found(_ projects: [Project], _ listed: [HubSession]) -> some View {
-        let acts = searchActions
-        if !acts.isEmpty {
-            Section {
-                ForEach(acts) { a in
-                    Button(action: a.run) { Label(a.title, systemImage: a.symbol) }
-                }
-            }
-        }
-        let ps = Projects.matching(projects, query)
-        if !ps.isEmpty {
-            Section("项目") { ForEach(ps) { link($0) } }
-        }
-        let ss = listOrder(listed.filter(matches))
-        if !ss.isEmpty {
-            Section("会话") { ForEach(ss.prefix(50)) { SessionItem(hubs: hubs, item: $0) } }
-        }
-        let ms = foundMachines
-        if !ms.isEmpty {
-            Section("电脑") {
-                ForEach(ms, id: \.1.machineID) { h, m in
-                    NavigationLink(value: Route.machine(hub: h.id, machine: m.machineID)) {
-                        Label(m.name, systemImage: "desktopcomputer")
-                    }
-                }
-            }
-        }
-    }
-
-    /// A session a search finds: by its title, project, directory or last
-    /// words. Its machine's name finds the machine (Projects.matching).
-    private func matches(_ s: HubSession) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return [s.session.displayTitle, s.project, s.session.cwd, s.session.lastText]
-            .contains { $0.localizedCaseInsensitiveContains(q) }
-    }
-
-    private var foundMachines: [(Hub, Bonfire_V1_Machine)] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return hubs.scopedHubs.flatMap { h in hubs.machines(h, h.fleet).filter { $0.name.localizedCaseInsensitiveContains(q) }.map { (h, $0) } }
-    }
-
-    /// What a search can do besides finding things (docs/ui-polish.md U10).
-    private struct SearchAction: Identifiable {
-        let id: String
-        let title: String
-        let symbol: String
-        let words: [String]
-        let run: () -> Void
-    }
-
-    private var searchActions: [SearchAction] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return [] }
-        var all: [SearchAction] = []
-        if let new = actions.newSession {
-            all.append(SearchAction(id: "new", title: "新建会话", symbol: "plus", words: ["新建", "会话", "new", "start"]) { new(NewSessionSeed()) })
-            // R2/R3: one search action per machine runtime target (and plugin
-            // env); herdr envs and machines without a runtime are not offered.
-            for h in hubs.hubs where h.account.role == "owner" {
-                let picks = MachinePicks.startPicks(
-                    hubId: h.id,
-                    isHubOnline: h.demo ? !h.debugOffline : h.status.isOnline,
-                    role: h.account.role,
-                    fleet: h.fleet
-                ) { hubs.shows(h, machineID: $0) }
-                for p in picks where p.available {
-                    all.append(SearchAction(
-                        id: "new|\(p.hubId)|\(p.machineId)|\(p.envId)",
-                        title: "在 \(p.label) 上新建会话",
-                        symbol: "desktopcomputer",
-                        words: [p.label.lowercased(), p.machineId.lowercased(), p.envId.lowercased(), "新建"]
-                    ) {
-                        new(NewSessionSeed(hubId: p.hubId, machineId: p.machineId, envId: p.envId))
-                    })
-                }
-            }
-        }
-        all.append(SearchAction(id: "notify", title: "通知", symbol: "bell", words: ["通知", "推送", "notify"], run: actions.notifySettings))
-        all.append(SearchAction(id: "avatars", title: "头像", symbol: "face.smiling", words: ["头像", "人设", "emoji", "avatar"]) {
-            nav.open(.avatars)
-        })
-        all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: actions.updates))
-        all.append(SearchAction(id: "hub", title: "添加 Firelink", symbol: "plus", words: ["firelink", "hub", "配对", "添加"], run: actions.addHub))
-        return all.filter { a in a.title.lowercased().contains(q) || a.words.contains { $0.contains(q) || (q.count > 1 && q.contains($0)) } }
-    }
-}
-
 /// A row that folds the rows under it in its section: what they are, and a
 /// chevron that turns.
 struct FoldRow: View {
@@ -544,7 +305,7 @@ struct ProjectPage: View {
     private var effectiveProjectId: String? { mergedProjectId ?? projectId }
 
     private var missingExplicitKey: String? {
-        let effectiveHubId = hubId ?? (AppLayout.current == .h ? hubs.activeHub?.id : nil)
+        let effectiveHubId = hubId ?? hubs.activeHub?.id
         if case .missingExplicit(let missingHubId, let missingProjectId) = hubs.resolveProjectRoute(
             hubId: effectiveHubId,
             projectId: effectiveProjectId,
@@ -556,7 +317,7 @@ struct ProjectPage: View {
     }
 
     var body: some View {
-        let effectiveHubId = hubId ?? (AppLayout.current == .h ? hubs.activeHub?.id : nil)
+        let effectiveHubId = hubId ?? hubs.activeHub?.id
         Group {
             if let resolved = hubs.resolveCanonicalProject(
                 hubId: effectiveHubId,
@@ -592,7 +353,7 @@ struct ProjectPage: View {
 
     @ViewBuilder
     private var legacyBody: some View {
-        let scopeId = AppLayout.current == .h ? (hubId ?? hubs.activeHub?.id) : nil
+        let scopeId = hubId ?? hubs.activeHub?.id
         let project = Projects.group(hubs.listed(hubId: scopeId, hold.fleet)).first { $0.name == name } ?? Project(name: name, sessions: [])
         let home = HomeSections(project.sessions)
         let parts = ProjectParts(project)
@@ -604,7 +365,7 @@ struct ProjectPage: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             // A platform's board, on top: its cards are its sessions (docs/layout.md §6).
             let boardIDs = Set(project.sessions.filter(\.onBoard).map { $0.hubId + "|" + $0.session.ref.machineID + "/" + $0.session.ref.envID })
-            let boards = hubs.boards(hold.fleet).filter { boardIDs.contains($0.id) }
+            let boards = hubs.boards(hubId: scopeId, hold.fleet).filter { boardIDs.contains($0.id) }
             if !boards.isEmpty {
                 Section {
                     ForEach(boards) { BoardEntryRow(entry: $0) }
@@ -630,7 +391,7 @@ struct ProjectPage: View {
             if keepers.isEmpty || at.map({ !KeeperTargets.has(keepers, at: $0) }) == true,
                actions.newSession != nil, project.sessions.contains(where: { hubs.hub($0.hubId)?.canSteer == true }) {
                 Section {
-                    Button(AppLayout.current == .h ? "派活" : "跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
+                    Button("派活", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
                 }
             }
             if let new = actions.newSession, let seed = newSessionSeed(project, fleet: hubs.hub(project.hubId ?? "").map { hold.fleet($0) }) {

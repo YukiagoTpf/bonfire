@@ -78,8 +78,6 @@ struct HShell: View {
         switch route {
         case .project(let name, let at, let hubId, let projectId, .sessions):
             HProjectPage(hubs: hubs, name: name, at: at, hubId: hubId ?? spaceId, projectId: projectId)
-        case .solo:
-            HSoloAllPage(hubs: hubs, spaceId: spaceId)
         default:
             RouteView(hubs: hubs, route: route, wide: false, starting: starting)
         }

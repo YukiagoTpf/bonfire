@@ -118,9 +118,9 @@ struct ChatTimeline: View {
             )
             .padding(.leading, ChatBubbleRow.inset)
         case .handoff(let h):
-            let there = hubOf(h)
-            HandoffCard(hubs: hubs, hub: there ?? hub, handoff: h, smithKey: there.flatMap { smithKey(h, in: $0) },
-                        hubGone: there == nil, onOpen: { open($0, in: there ?? hub) })
+            let belongsHere = h.belongs(to: hub.id)
+            let keeper = belongsHere ? (store.smith[h.id] ?? h.smithKey(in: hub.fleet)) : nil
+            HandoffCard(hubs: hubs, hub: hub, handoff: h, smithKey: keeper, hubGone: !belongsHere, onOpen: onOpen)
                 .padding(.leading, ChatBubbleRow.inset)
         case .protocolHandoff(let h):
             ProtocolHandoffCard(hubs: hubs, hub: hub, handoff: h, readOnly: readOnly, onOpenSmith: onOpen, onOpenProject: {
@@ -142,27 +142,6 @@ struct ChatTimeline: View {
         let home = HomeSections(hubs.listed(hubId: hub.id))
         var seen = Set<String>()
         return home.keepers.filter { seen.insert($0.projectId.isEmpty ? $0.project : $0.projectId).inserted }
-    }
-
-    /// The Firelink a handoff goes to: strictly the Fire Keeper's own space in Layout H.
-    private func hubOf(_ h: ChatHandoff) -> Hub? {
-        if AppLayout.current == .h {
-            if let hid = h.hubId, !hid.isEmpty, hid != hub.id { return nil }
-            return hub
-        }
-        return h.hubId(among: hubs.hubs.map(\.id), fireKeeper: hub.id).flatMap { hubs.hub($0) }
-    }
-
-    /// The Smith a handoff goes to, on `there`: the project's on that
-    /// machine (by id, else by name), else any of the project's; nil: one
-    /// is to start.
-    private func smithKey(_ h: ChatHandoff, in there: Hub) -> String? {
-        store.smith[h.id] ?? h.smithKey(in: there.fleet)
-    }
-
-    /// Opens a Smith: on the Fire Keeper's Firelink as its page does, on another through the navigator.
-    private func open(_ key: String, in there: Hub) {
-        if there.id == hub.id { onOpen(key) } else { nav?.open(.session(hub: there.id, key: key)) }
     }
 
     /// A bubble's 「交给 X Smith」: a draft card after the conversation, for that Smith where it runs.

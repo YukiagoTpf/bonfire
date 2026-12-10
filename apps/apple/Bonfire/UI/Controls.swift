@@ -939,18 +939,3 @@ func compactionText(_ c: Bonfire_V1_Compaction?) -> String {
     if c.durationMs >= 1000 { s += " · \(duration(c.durationMs))" }
     return s
 }
-
-/// The machine's limits at a glance: "Claude 2/6" (accounts that can be
-/// used), or an agent's own fullest window, "Codex 7d 39%".
-func usageGlance(_ usage: [AgentUsage], now: Int64 = nowMs()) -> String {
-    usage.compactMap { u -> String? in
-        if u.accounts.count > 1 {
-            let ok = u.accounts.filter { $0.state == "available" }.count
-            return "\(agentLabel(u.agent)) \(ok)/\(u.accounts.count)"
-        }
-        let live = u.accounts.flatMap(\.windows).filter { $0.resetsAtMs == 0 || $0.resetsAtMs > now }
-        guard let q = live.max(by: { $0.usedPercent < $1.usedPercent }) else { return nil }
-        return "\(agentLabel(u.agent)) \(windowName(q)) \(Int(q.usedPercent.rounded()))%"
-    }
-    .joined(separator: " · ")
-}

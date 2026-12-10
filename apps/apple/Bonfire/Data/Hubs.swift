@@ -318,9 +318,9 @@ final class Hubs {
         hub(activeHubId) ?? hubs.first
     }
 
-    /// Hubs visible to the current UI: only the active space in Layout H, all hubs in tabs.
+    /// Hubs visible to the current UI: only the active space.
     var scopedHubs: [Hub] {
-        AppLayout.current == .h ? activeHub.map { [$0] } ?? [] : hubs
+        activeHub.map { [$0] } ?? []
     }
 
     /// Switches the active space and persists the choice locally.
@@ -400,7 +400,7 @@ final class Hubs {
         // Connected when the app comes to the foreground, not at launch in
         // the background (a notification's answer).
         #if DEBUG
-        // Screenshots with made-up sessions (docs/layout.md §11.6):
+        // Screenshots with made-up sessions (docs/layout.md §12.3):
         // SIMCTL_CHILD_BONFIRE_DEMO=1 xcrun simctl launch …, on a build of
         // its own bundle id, so no real pairing is touched.
         // BONFIRE_DEMO=old: the same, as a hub before briefs and teams sends it.
@@ -418,7 +418,7 @@ final class Hubs {
                                               deviceId: "demo", role: role, token: ""),
                           fleet: mode == "old" ? DemoFleet.old() : mode == "nomachines" ? Fleet()
                               // Layout H's: a third Smith, Leaders' status, the Fire Keeper.
-                              : AppLayout.current == .h ? DemoFleet.h() : DemoFleet.make())
+                              : DemoFleet.h())
             hub.demo = true
             if hub.demoFireKeeperSwap, var keeper = hub.fleet.sessions.values.first(where: \.isFireKeeper) {
                 keeper.agent = "agy"

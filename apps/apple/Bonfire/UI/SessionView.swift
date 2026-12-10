@@ -1295,7 +1295,7 @@ struct SessionView: View {
         // Layout H: a question passed up to it (a Smith asked by its Leader)
         // waits on the user though the agent itself is done, as its row
         // says (4.3); while it works, it says it works.
-        let state = AppLayout.current == .h && summary?.attention == .waitingOnYou && self.state != .working ? .needsYou : self.state
+        let state = summary?.attention == .waitingOnYou && self.state != .working ? .needsYou : self.state
         let tone = StateTone.of(state)
         let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")

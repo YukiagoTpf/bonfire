@@ -423,9 +423,7 @@ struct PairApprovalBody: View {
                 phase = .failed(PairRequestMatcher.notOwnerMessage, retryable: false)
                 return
             case .matched(let hub):
-                if AppLayout.current == .h {
-                    hubs.selectSpace(hub.id)
-                }
+                hubs.selectSpace(hub.id)
                 let fetched = await hub.fetchPairRequest(id: link.requestID, expectedCode: link.code)
                 switch fetched {
                 case .loaded(let req):

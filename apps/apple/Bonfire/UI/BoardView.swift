@@ -80,7 +80,9 @@ struct BoardPage: View {
             .toolbar {
                 if wide {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("关闭看板", systemImage: "xmark") { nav.detail = nil }
+                        Button("关闭看板", systemImage: "xmark") {
+                            nav.close(.board(hub: hubId, env: envKey, column: column))
+                        }
                     }
                 }
             }

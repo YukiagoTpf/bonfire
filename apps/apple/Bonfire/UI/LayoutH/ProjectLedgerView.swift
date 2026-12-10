@@ -561,7 +561,7 @@ struct ProjectLedgerPage: View {
                     HStack(spacing: 8) {
                         Button { nav.open(.session(hub: k.hubId, key: k.session.ref.key)) } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(HNames.keeper(project.name)).font(.headline)
+                                Text(HNames.projectKeeper(project.name)).font(.headline)
                                 Text(k.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)

@@ -26,10 +26,6 @@ final class Updates {
 
     private(set) var offer: Offer?
     private(set) var checking = false
-    /// A build the home page no longer mentions; the menu still offers it.
-    var dismissed: Int64 = Int64(UserDefaults.standard.integer(forKey: "update.dismissed")) {
-        didSet { UserDefaults.standard.set(Int(dismissed), forKey: "update.dismissed") }
-    }
     @ObservationIgnored private var checked: Date?
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"

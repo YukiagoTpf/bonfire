@@ -1,12 +1,5 @@
 import SwiftUI
 
-/// The app's tabs (docs/layout.md §3): on a phone the tab bar; on an iPad
-/// the sidebar, with the pinned projects under them (§4).
-enum AppTab: Hashable {
-    case now, projects, machines
-    case project(String)
-}
-
 /// Tabs on the L3 Project Page (docs/layout.md §12.7).
 enum ProjectTab: String, Hashable, CaseIterable {
     case sessions, log, notes, tasks
@@ -21,7 +14,7 @@ enum ProjectTab: String, Hashable, CaseIterable {
     }
 }
 
-/// A page a tab can show.
+/// A page in the app's navigation.
 enum Route: Hashable {
     /// A project; opened from a machine or a session, where it runs there:
     /// "跟 Keeper 说" goes to that machine (docs/layout.md §11.2, §12.7).
@@ -147,8 +140,7 @@ enum Route: Hashable {
     }
 }
 
-/// Where a tab is: the pages pushed on its list, and in a wide window the
-/// session beside it.
+/// Pages pushed within a space, including the detail page in a wide window.
 @Observable
 final class Navigator {
     struct ClosedProject: Equatable {
@@ -303,7 +295,7 @@ struct AppActions: Equatable {
     var addHub: () -> Void = {}
     var notifySettings: () -> Void = {}
     var updates: () -> Void = {}
-    var select: (AppTab) -> Void = { _ in }
+    var firelinkUpdate: (String) -> Void = { _ in }
     /// Picks a session's emoji: a hub's id and "machine/env/session".
     var changeAvatar: (_ hubId: String, _ key: String) -> Void = { _, _ in }
     /// Names a session: a hub's id and "machine/env/session".
@@ -324,61 +316,6 @@ extension EnvironmentValues {
     @Entry var appActions = AppActions()
 }
 
-/// One tab's pages: a stack on a phone; in a wide window the list with the
-/// session beside it (docs/layout.md §4).
-struct TabPage<Root: View>: View {
-    let hubs: Hubs
-    @Bindable var nav: Navigator
-    let wide: Bool
-    let starting: (String) -> Starting?
-    @ViewBuilder let root: () -> Root
-    @State private var columns = NavigationSplitViewVisibility.all
-
-    var body: some View {
-        Group {
-            if wide {
-                // Both columns always: the list has no button to come back.
-                NavigationSplitView(columnVisibility: $columns) {
-                    stack
-                        .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
-                } detail: {
-                    if let d = nav.detail {
-                        NavigationStack { page(d) }.id(d)
-                    } else {
-                        ContentUnavailableView("选一个会话", systemImage: "bubble.left.and.text.bubble.right",
-                                               description: Text("在左边点一个会话，在这里看它在做什么、回复它。"))
-                    }
-                }
-                .navigationSplitViewStyle(.balanced)
-                // A board takes the list's room too (docs/layout.md §6).
-                .onChange(of: columns) { columns = wanted }
-                .onChange(of: nav.detail?.isBoard == true, initial: true) { columns = wanted }
-            } else {
-                stack
-            }
-        }
-        .environment(nav)
-        .onChange(of: wide, initial: true) { _, w in nav.wide = w }
-    }
-
-    private var wanted: NavigationSplitViewVisibility { nav.detail?.isBoard == true ? .detailOnly : .all }
-
-    private var stack: some View {
-        // The tabs' sidebar has its own button; the split view's goes, on
-        // every page of the list.
-        NavigationStack(path: $nav.path) {
-            root()
-                .toolbar(removing: .sidebarToggle)
-                .navigationDestination(for: Route.self) { page($0).toolbar(removing: .sidebarToggle) }
-        }
-    }
-
-    private func page(_ r: Route) -> some View {
-        RouteView(hubs: hubs, route: r, wide: wide, starting: starting)
-    }
-}
-
-/// The page a route shows, in any stack: a tab's, or layout H's.
 struct RouteView: View {
     let hubs: Hubs
     let route: Route
@@ -400,14 +337,13 @@ struct RouteView: View {
         case .starting(let id):
             if let st = starting(id) {
                 StartingView(starting: st)
-                    .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
                     // The first message's files are on the hub already.
                     .environment(\.blobSource, hubs.hub(st.hubId).map { BlobSource(link: $0.link, session: "") })
             }
         case .avatars:
             AvatarSettings(hubs: hubs)
         case .solo:
-            SoloView(hubs: hubs)
+            HSoloAllPage(hubs: hubs, spaceId: hubs.activeHub?.id ?? "")
         case .homeRules:
             HomeRulesView(hubs: hubs)
         case .board(let hubId, let env, let column):
@@ -430,8 +366,7 @@ struct RouteView: View {
     }
 }
 
-/// A session's page in a tab: on a phone it covers the tab bar, the box
-/// at the bottom of the screen.
+/// A session's page in the stack or split view.
 struct SessionPage: View {
     let hubs: Hubs
     let hub: Hub
@@ -459,7 +394,6 @@ struct SessionPage: View {
                     onDown: { nav.push(.session(hub: hub.id, key: $0)) },
                     onUp: { nav.up(.session(hub: hub.id, key: $0)) },
                     onNewSession: hub.account.role == "owner" ? actions.newSession : nil)
-            .toolbarVisibility(wide ? .automatic : .hidden, for: .tabBar)
             // Another session in its place is another page, not this one's state.
             .id(key)
     }

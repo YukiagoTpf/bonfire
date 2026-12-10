@@ -60,6 +60,49 @@ struct NotifySettingsSheet: View {
     }
 }
 
+/// Space management shared by the iPhone drawer and iPad sidebar.
+struct FirelinkManagementRows: View {
+    let hubs: Hubs
+    let hub: Hub
+
+    @Environment(\.appActions) private var actions
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var confirmingRemoval = false
+
+    var body: some View {
+        let several = hubs.hubs.count > 1
+        Group {
+            if hub.account.role == "owner", let update = hub.firelinkUpdate {
+                Button { actions.firelinkUpdate(hub.id) } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Firelink 有新版")
+                            Text(update.line(hub: several ? hub.name : nil))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                .truncationMode(.middle)
+                        }
+                    } icon: {
+                        Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if hub.account.role == "owner", !hub.canInvite, hub.status.isOnline, hub.fleet.machines.isEmpty {
+                AddMachineHint(hub: hub)
+            }
+            Button("移除 Firelink", systemImage: "minus.circle", role: .destructive) {
+                confirmingRemoval = true
+            }
+            .confirmationDialog("移除 \(hub.name)？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                Button("移除 Firelink", role: .destructive) { hubs.remove(hub.id) }
+            } message: {
+                Text("这台设备不再连它，也不再收它的通知；要再用得重新配对")
+            }
+        }
+    }
+}
+
 /// A newer firelink on a hub (docs/protocol.md §3.6). The app only says
 /// so: the owner runs the command on the server, which checks the
 /// release's signature first.

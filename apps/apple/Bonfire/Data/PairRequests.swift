@@ -318,9 +318,4 @@ extension Hubs {
             return .notFound
         }
     }
-
-    /// Whether any paired hub is owned by this device (gates "扫码登录电脑" entry).
-    var hasOwnerHub: Bool {
-        hubs.contains { $0.account.role == "owner" }
-    }
 }

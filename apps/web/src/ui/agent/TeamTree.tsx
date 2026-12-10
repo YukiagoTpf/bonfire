@@ -5,7 +5,7 @@
  * (https://github.com/flohoeller/affectui, components/tree-view-clean.tsx;
  * MIT License, Copyright (c) 2026 Florian Höller (adfects)).
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { elapsed } from "@/model/format";
 import type { SessionView } from "@/model/types";
@@ -27,6 +27,8 @@ export interface TeamTreeNode {
   elapsed?: string;
   /** Optional explicit worker count for `compact` mode; defaults to `children?.length`. */
   workerCount?: number;
+  /** Optional inline mark beside the title (e.g. draft mark in sidebar). */
+  badge?: ReactNode;
   /** Initial expanded state in `full` mode. Default true. */
   defaultOpen?: boolean;
   children?: readonly TeamTreeNode[];
@@ -306,20 +308,47 @@ export function TeamTree({
           }
         >
           <div className={cn("flex flex-col", !compact && "ml-4 border-l border-border pl-3")}>
-            {completed.map((item, idx) => (
-              <div
-                key={item.id ?? `${idx}:${item.title}`}
-                className="flex min-h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-tertiary"
-              >
-                <span className="inline-grid size-4 shrink-0 place-items-center">
-                  <DoneIcon aria-hidden className="size-3.5 text-tertiary" />
-                </span>
-                <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                {!compact && item.elapsed ? (
-                  <span className="shrink-0 tabular-nums">{item.elapsed}</span>
-                ) : null}
-              </div>
-            ))}
+            {completed.map((item, idx) => {
+              const key = item.id ?? `${idx}:${item.title}`;
+              const selected = Boolean(item.id && selectedId === item.id);
+              const inner = (
+                <>
+                  <span className="inline-grid size-4 shrink-0 place-items-center">
+                    <DoneIcon aria-hidden className="size-3.5 text-tertiary" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                  {!compact && item.elapsed ? (
+                    <span className="shrink-0 tabular-nums">{item.elapsed}</span>
+                  ) : null}
+                </>
+              );
+              if (onSelect && item.id) {
+                const targetId = item.id;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    data-tree-session={targetId}
+                    aria-current={selected ? "page" : undefined}
+                    onClick={() => onSelect(targetId)}
+                    className={cn(
+                      "flex min-h-ctl-sm w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                      selected ? "bg-selected text-text" : "text-tertiary hover:bg-hover hover:text-text active:bg-selected",
+                    )}
+                  >
+                    {inner}
+                  </button>
+                );
+              }
+              return (
+                <div
+                  key={key}
+                  className="flex min-h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-tertiary"
+                >
+                  {inner}
+                </div>
+              );
+            })}
           </div>
         </FoldSection>
       </div>
@@ -338,7 +367,8 @@ export function TeamTree({
                 key={row.id}
                 type="button"
                 data-tree-node={row.role}
-                aria-current={selected ? "true" : undefined}
+                data-tree-session={row.id}
+                aria-current={selected ? "page" : undefined}
                 onClick={() => onSelect?.(row.id)}
                 className={cn(
                   "flex min-h-ctl-row w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-instant ease-out outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -349,6 +379,7 @@ export function TeamTree({
                   <RoleIcon aria-hidden className="size-3.5" />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.title}</span>
+                {row.badge ? <span className="shrink-0">{row.badge}</span> : null}
                 <span className="inline-flex shrink-0 items-center gap-1">
                   {workerCount > 0 ? (
                     <span

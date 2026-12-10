@@ -109,6 +109,63 @@ func feedSession(t *testing.T, d *fakeDaemon, items []*pb.Item, prev, cur string
 	}
 }
 
+func TestEarlySubscriberGetsHistoryBeforeReconnect(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	key := th.skey("claude:a")
+	waitFor(t, "session", func() bool { return th.fleet.session(key) != nil })
+
+	topic := "session/" + key
+	c := th.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	if _, err := c.call(t, subscribe(topic, 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	if snap := c.take(t, 1)[0].GetSessionSnapshot(); snap == nil || snap.GetHistory() != "" || snap.GetToSeq() != 0 {
+		t.Fatalf("expected empty initial snapshot, got %v", snap)
+	}
+
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_LiveTail{LiveTail: &pb.LiveTail{
+		Session: splitKey(key), Text: "starting",
+	}}})
+	if tail := c.take(t, 1)[0].GetLiveTail(); tail.GetText() != "starting" {
+		t.Fatalf("expected live tail, got %v", tail)
+	}
+	feedSession(t, d, []*pb.Item{{
+		Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "start", TurnStart: true,
+	}}, "", "1")
+	ev := c.take(t, 1)[0]
+	snap := ev.GetSessionSnapshot()
+	if snap == nil || snap.GetHistory() != "h1" || snap.GetToSeq() != 0 || snap.GetRewritten() {
+		t.Fatalf("expected history snapshot before first items, got %T (history %q, to %d, rewritten %t)",
+			ev.GetBody(), snap.GetHistory(), snap.GetToSeq(), snap.GetRewritten())
+	}
+	items := c.take(t, 1)[0].GetSessionItems()
+	if items.GetHistory() != snap.GetHistory() || items.GetFromSeq() != 1 || items.GetToSeq() != 1 {
+		t.Fatalf("expected first items for %q, got %v", snap.GetHistory(), items)
+	}
+	evs := c.take(t, 2)
+	if evs[0].GetTurnUpdate() == nil || evs[1].GetLiveTail().GetText() != "starting" {
+		t.Fatalf("expected live tail to survive the history snapshot, got %v", evs)
+	}
+	c.conn.Close("offline")
+	<-c.gone
+
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: "native", SessionId: "claude:a", History: "h2", Cursor: "2", Rewritten: true,
+	}}})
+	if ack := <-d.acks; ack.GetResync() || ack.GetHistory() != "h2" {
+		t.Fatalf("expected rewritten history acknowledgement, got %v", ack)
+	}
+	reconnected := th.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	if _, err := reconnected.call(t, subscribe(topic, items.GetToSeq(), snap.GetHistory())); err != nil {
+		t.Fatal(err)
+	}
+	if updated := reconnected.take(t, 1)[0].GetSessionSnapshot(); !updated.GetRewritten() || updated.GetHistory() != "h2" {
+		t.Fatalf("expected reconnect to invalidate the old history, got %v", updated)
+	}
+}
+
 func TestClientSubscriptions(t *testing.T) {
 	th := newTestHub(t)
 	d := th.connect(t)

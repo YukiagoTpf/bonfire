@@ -1051,6 +1051,7 @@ ACP 的 `refusal`、`max_tokens`、`max_turn_requests` 结束原因为失败，�
   - 快照里的轮次：带了 since_seq 和 `history`、又没被改写时，只放 `seq_to > since_seq` 的轮次，加上被放弃的（第 6.6 节），加上 `state_seq > since_seq` 的（状态变了但没有新条目，比如卡住的一轮被标成 `interrupted`）。
   - 不带 since_seq 的订阅（第一次打开会话页），和被改写的：快照照旧给最近 20 轮，条目从最新那一轮的第一条补起。带 since_seq、不带 `history` 的：快照给最近 20 轮，条目从 since_seq 后面补。
   - App 断线重连后按这个续：since_seq 是本地轮次里最大的 `seq_to`，`history` 是上次快照的。原来每次都从零订阅，hub 每次重发 20 轮，慢的蜂窝网络上一次几百 KB 发不完、连接被断、重连再发（`ui-polish.md` F14）。
+- 会话已有订阅、hub 首次存下非空的 `history` 时，若本批未改写对话，hub 会先补发一份快照。它不带轮次，`to_seq` 是本批之前的最后一个序号。随后照常推新条目和轮次，并重发仍有效的 `LiveTail`。
 - 实时推的每一批都是 `SessionItems{session, history, from_seq, to_seq, items}`：
   - `from_seq` 等于本地的最后一个 `seq` 加 1：直接接上。
   - 大于：说明中间缺了，用 `after_seq` 补拉（第 6.3 节）。

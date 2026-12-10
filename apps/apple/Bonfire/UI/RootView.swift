@@ -239,6 +239,7 @@ struct RootView: View {
                         }
                     }
                 )
+                .environment(pins)
             case .addProject(let hubId):
                 HAddProjectSheet(hubs: hubs, spaceId: hubId) { targetHubId, proj in
                     openProject(hubId: targetHubId, project: proj)

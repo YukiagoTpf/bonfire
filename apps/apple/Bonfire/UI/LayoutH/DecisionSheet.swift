@@ -109,6 +109,7 @@ struct DecisionSheet: View {
     var onOpenBoard: ((_ route: Route) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(PinnedProjects.self) private var pins: PinnedProjects?
     @State private var queue: DecisionQueueState
     @State private var replyDrafts: [String: ReplyDraft] = [:]
     @State private var replyBusy = false
@@ -143,7 +144,8 @@ struct DecisionSheet: View {
 
     private func rawRows(for hub: Hub?) -> [HomeModel.NeedRow] {
         guard let hub else { return [] }
-        let model = hubs.homeModel(for: hub.id)
+        let pinnedSet = Set(pins?.names ?? [])
+        let model = hubs.homeModel(for: hub.id, pinned: pinnedSet)
         return model.needYou.visible + model.needYou.overflow
     }
 
@@ -382,8 +384,7 @@ struct DecisionSheet: View {
                     .padding(Space.xl)
                     .bonfireCard(cornerRadius: Radius.sheet)
                 } else {
-                    let ctx = escalationCtx ?? HomeLayoutRules.escalationContext(for: row, in: fleet)
-                    escalationCard(row: row, hub: hub, ctx: ctx, fallbackSession: targetSession, subtitle: info.subtitle)
+                    escalationCard(row: row, hub: hub, ctx: escalationCtx, fallbackSession: targetSession, subtitle: info.subtitle)
                 }
             }
             .padding(Space.xl)
@@ -400,7 +401,7 @@ struct DecisionSheet: View {
     ) -> some View {
         let cardId = row.decisionId
         let replyTarget = ctx?.session ?? fallbackSession
-        let fullText = ctx?.text ?? subtitle
+        let fullText = ctx?.text ?? fallbackSession?.brief.ask.trimmed.nonEmpty ?? subtitle
         let attachments = ctx?.attachments ?? []
         let filesKey = ctx?.filesSessionKey
         let draftBinding = Binding<String>(

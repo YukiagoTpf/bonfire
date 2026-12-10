@@ -25,13 +25,13 @@ extension HomeModel.NeedRow {
     }
 
     /// Answer-tracking key that stays distinct across interaction IDs and (for rows without
-    /// an interaction ID) question text, so an answered item stays hidden until the fleet
-    /// drops it or a genuinely new question/interaction arrives.
+    /// an interaction ID) row timestamp (`since` / `escalation.atMs`) plus question text,
+    /// so a new question with the same first line surfaces even after backgrounding.
     var answeredKey: String {
         if let ix = interactionId, !ix.isEmpty {
             return "\(targetSessionId)|ix|\(ix)|\(worker?.id ?? "")"
         }
-        return "\(targetSessionId)|\(kind.rawValue)|\(worker?.id ?? "")|\(subtitle ?? "")"
+        return "\(targetSessionId)|\(kind.rawValue)|\(worker?.id ?? "")|\(since)|\(subtitle ?? "")"
     }
 }
 
@@ -273,9 +273,19 @@ enum HomeLayoutRules {
         (machine.soloSessionIds ?? []).compactMap { listedByKey[$0] }
     }
 
-    /// Resolves the session that owns the escalation (Leader/Keeper for worker escalations,
+    /// Returns the listed 独行 sessions and their exact count so the 「独行 N」 title
+    /// always matches the expanded list.
+    static func soloSummary(for machine: HomeModel.Machine, listedByKey: [String: HubSession]) -> (count: Int, sessions: [HubSession]) {
+        let sessions = soloSessions(for: machine, listedByKey: listedByKey)
+        return (sessions.count, sessions)
+    }
+
+    /// Resolves the session that owns an `.escalation` row (Leader/Keeper for worker escalations,
     /// or `targetSessionId` for self-escalations), along with its full text and attachments.
+    /// Returns `nil` for non-`.escalation` rows so fallback `.question` rows never borrow another
+    /// session's escalation text/files or redirect replies away from `row.targetSessionId`.
     static func escalationContext(for row: HomeModel.NeedRow, in fleet: Fleet) -> HomeEscalationContext? {
+        guard row.kind == .escalation else { return nil }
         func hasContent(_ s: SessionSummary) -> Bool {
             s.hasEscalation && (!s.escalation.text.trimmed.isEmpty || !s.escalation.interactionID.isEmpty)
         }
@@ -610,10 +620,9 @@ extension Hubs {
             canRespond: h.account.role != "readonly"
         )
         if !isHeld,
-           let cached = h.cachedHomeModel,
+           let cached = h.cachedHomeModels[pinned],
            cached.revision == h.fleetRevision,
            cached.flags == flags,
-           cached.pinned == pinned,
            cached.earliestExpiryMs.map({ now < $0 }) ?? true {
             return cached.model
         }
@@ -634,7 +643,10 @@ extension Hubs {
                 .filter { $0.state == .pending && $0.expiresAtMs > now }
                 .map(\.expiresAtMs)
                 .min()
-            h.cachedHomeModel = CachedHomeModel(
+            if h.cachedHomeModels.values.first?.revision != h.fleetRevision {
+                h.cachedHomeModels.removeAll(keepingCapacity: true)
+            }
+            h.cachedHomeModels[pinned] = CachedHomeModel(
                 revision: h.fleetRevision,
                 flags: flags,
                 pinned: pinned,

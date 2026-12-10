@@ -212,7 +212,12 @@ struct HPadShell: View {
         let listedByKey = Dictionary(uniqueKeysWithValues: listed.map { ($0.session.ref.key, $0) })
         let boards = hubs.boards(hubId: spaceId)
         let machines = activeHub.map { h in hubs.machines(h, h.fleet) } ?? []
-        let visibleMachines = model.machines.filter { !$0.projects.isEmpty || !($0.soloSessionIds ?? []).isEmpty || !$0.online }
+        let soloByMachineId = Dictionary(uniqueKeysWithValues: model.machines.map { m in
+            (m.id, HomeLayoutRules.soloSummary(for: m, listedByKey: listedByKey))
+        })
+        let visibleMachines = model.machines.filter { m in
+            !m.projects.isEmpty || (soloByMachineId[m.id]?.count ?? 0) > 0 || !m.online
+        }
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return List(selection: $selection) {
@@ -306,8 +311,9 @@ struct HPadShell: View {
                 ForEach(visibleMachines, id: \.id) { m in
                     let expanded = machineExpansion.isExpanded(m.id, defaultExpanded: m.expandedByDefault)
                     let soloId = HSoloGroup.expansionId(for: m.id)
-                    let soloList = HomeLayoutRules.soloSessions(for: m, listedByKey: listedByKey)
-                    let soloCount = m.soloSessionIds?.count ?? 0
+                    let soloSummary = soloByMachineId[m.id] ?? (count: 0, sessions: [])
+                    let soloList = soloSummary.sessions
+                    let soloCount = soloSummary.count
                     let soloDefaultExpanded = selection?.matchesSolo(soloList) ?? false
                     let soloExpanded = machineExpansion.isExpanded(soloId, defaultExpanded: soloDefaultExpanded)
 

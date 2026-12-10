@@ -71,7 +71,12 @@ struct HHomePage: View {
             let key = ledger ? (p.projectId?.nonEmpty ?? p.name) : p.name
             return (key, p)
         })
-        let visibleMachines = model.machines.filter { !$0.projects.isEmpty || !($0.soloSessionIds ?? []).isEmpty || !$0.online }
+        let soloByMachineId = Dictionary(uniqueKeysWithValues: model.machines.map { m in
+            (m.id, HomeLayoutRules.soloSummary(for: m, listedByKey: listedByKey))
+        })
+        let visibleMachines = model.machines.filter { m in
+            !m.projects.isEmpty || (soloByMachineId[m.id]?.count ?? 0) > 0 || !m.online
+        }
 
         List {
             if let banner {
@@ -100,7 +105,7 @@ struct HHomePage: View {
                     ledger: ledger,
                     duplicateNames: duplicateNames,
                     projectsById: projectsById,
-                    soloSessions: HomeLayoutRules.soloSessions(for: machine, listedByKey: listedByKey)
+                    soloSessions: soloByMachineId[machine.id]?.sessions ?? []
                 )
             }
 
@@ -455,7 +460,7 @@ struct HHomePage: View {
                         project: projectsById[proj.id]
                     )
                 }
-                let soloCount = machine.soloSessionIds?.count ?? 0
+                let soloCount = soloSessions.count
                 if soloCount > 0 {
                     Button {
                         Motion.animate(Motion.snappy) {

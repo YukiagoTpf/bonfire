@@ -14,7 +14,7 @@ import type { HubSnapshot } from "@/model/types";
 import { permissionModeName } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
-import { ComposerAttachments, type ComposerAttachment } from "@/ui/ComposerAttachments";
+import { AttachmentStrip, type ComposerAttachment } from "@/ui/ComposerAttachments";
 import { EmptyState } from "@/ui/EmptyState";
 import { enterAction } from "@/ui/enterToSend";
 import { AskKeeperIcon, AttachIcon, CloseIcon } from "@/ui/icons";
@@ -648,7 +648,7 @@ function DispatchSheetBody({
       ) : null}
 
       {activeAttachments.length > 0 ? (
-        <ComposerAttachments
+        <AttachmentStrip
           attachments={activeAttachments}
           onRemove={mode === "manual" ? start.handleRemoveAttachment : handleRemoveKeeperFile}
           onRetry={mode === "manual" ? start.handleRetryAttachment : handleRetryKeeperFile}

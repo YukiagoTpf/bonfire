@@ -16,6 +16,7 @@ import { SpaceBadge, useActiveSpace, useSpaces } from "@/spaces";
 import { useSelectSpace } from "@/spaces/context";
 import { SpaceSwitcherInToolbar } from "@/spaces/SpaceSwitcher";
 import { useMachineExpansion } from "@/spaces/useMachineExpansion";
+import { HearthFilament, StatusMark } from "@/ui/agent";
 import { ProjectAvatar, SoloAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -30,7 +31,6 @@ import { useAnnounce } from "@/ui/LiveRegion";
 import { ContextMenu, Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { SectionHeader } from "@/ui/SectionHeader";
-import { StatusDot } from "@/ui/StatusDot";
 
 import { BoardEntryRow } from "../../board/BoardEntryRow";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
@@ -352,7 +352,7 @@ export function RootList({
     hub.hub.connected
       && hub.hub.role === "owner"
       && hub.hub.caps.pairRequests
-      && hub.pairRequests?.some((req) => req.expiresAt > hub.now),
+      && hub.pairRequests?.some((req) => req.expiresAtMs > hub.now),
   );
   const hasPluginApproval = liveHubPluginApprovals(hub.pluginApprovals, hub.now).length > 0;
   const banner = !hub.hub.connected ? (
@@ -368,7 +368,7 @@ export function RootList({
   ) : null;
 
   const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk);
-  const fkFilament = runningFk?.attention === "waiting" ? "waiting" : model.fireKeeper.working > 0 ? "working" : undefined;
+  const fkFilament = runningFk?.attention === "waiting" ? "needs" : model.fireKeeper.working > 0 ? "working" : "idle";
   const hasAnyProjects = model.machines.some((m) => m.projects.length > 0);
   const hasAnySolo = model.machines.some((m) => m.soloCount > 0);
   const showEmptyHub = !hasAnyProjects && !hasAnySolo && hub.boards.length === 0 && !runningFk;
@@ -401,9 +401,11 @@ export function RootList({
     return {
       key: proj.id,
       project: canonical?.name ?? proj.name,
+      base: canonical?.name ?? proj.name,
       projectId: canonical?.id ?? proj.id,
       machine: machine.name,
       leaders: [],
+      solo: [],
     };
   };
 
@@ -681,7 +683,7 @@ export function RootList({
                 >
                   需要你
                 </h2>
-                <CountBadge count={totalNeeds} />
+                <CountBadge count={totalNeeds} label={`${totalNeeds} 项需要你`} />
               </div>
               {totalNeeds === 0 ? (
                 <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p>
@@ -787,7 +789,7 @@ export function RootList({
 
           <section aria-label={NAMES.superAgent} data-row={runningFk?.id ?? "fire-keeper"}>
             <Card padding="none">
-              <span aria-hidden data-filament={fkFilament} className="hearth-filament" />
+              <HearthFilament state={fkFilament} />
               <ListRow
                 look="bleed"
                 size="lg"
@@ -798,7 +800,7 @@ export function RootList({
                   runningFk && hasSessionDraft(runningFk) ? (
                     <DraftMark />
                   ) : model.fireKeeper.working > 0 ? (
-                    <StatusDot tone="working" />
+                    <StatusMark state="working" slot={false} />
                   ) : undefined
                 }
                 time={model.fireKeeper.working === 0 && runningFk ? ago(runningFk.updatedAt, hub.now) : undefined}

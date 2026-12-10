@@ -87,7 +87,7 @@ describe("homeModelOf", () => {
             ref: create(SessionRefSchema, { machineId: "m-1", envId: "runtime", sessionId: "fk" }),
             role: SessionRole.FIRE_KEEPER,
             attention: Attention.RUNNING,
-            hostStatus: HostStatus.RUNNING,
+            hostStatus: HostStatus.WORKING,
             updatedAtMs: 1_000n,
           }),
         ],

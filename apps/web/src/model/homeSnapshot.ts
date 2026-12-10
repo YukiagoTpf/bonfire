@@ -162,12 +162,12 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
     return id;
   };
 
-  const boardIds = new Set(hub.boards.map((b) => b.id));
+  const boardByEnvKey = new Map(hub.boards.map((b) => [`${b.machineId}/${b.envId}`, b]));
   const envs = new Map<string, Env>();
   for (const e of hub.envs) {
     const machineId = resolveMachineId(e.machineId, e.machineName);
     const key = `${machineId}/${e.envId}`;
-    const hasBoard = Boolean(e.board?.columns.length) || boardIds.has(e.id);
+    const board = boardByEnvKey.get(key);
     envs.set(
       key,
       create(EnvSchema, {
@@ -175,10 +175,10 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
         envId: e.envId,
         hostKind: e.hostKind ?? "runtime",
         status: e.online ? EnvStatus.ONLINE : EnvStatus.OFFLINE,
-        ...(hasBoard
+        ...(board
           ? {
               board: create(BoardSchema, {
-                columns: (e.board?.columns ?? [{ id: "default", name: "看板", droppable: false, confirm: false }]).map((c) =>
+                columns: (board.columns.length ? board.columns : [{ id: "default", name: "看板", droppable: false, confirm: false }]).map((c) =>
                   create(BoardColumnSchema, { id: c.id, name: c.name, droppable: c.droppable, confirm: c.confirm }),
                 ),
               }),
@@ -253,10 +253,9 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
         projectId: s.projectId ?? "",
         role: ROLE_MAP[s.role],
         parent: parentRef,
-        takenOver: Boolean(s.takenOver),
         attention: ATTENTION_MAP[s.attention],
         state,
-        hostStatus: s.ended ? HostStatus.NOT_RUNNING : HostStatus.RUNNING,
+        hostStatus: s.ended ? HostStatus.NOT_RUNNING : s.attention === "working" ? HostStatus.WORKING : HostStatus.IDLE,
         doneAtMs: s.ended ? toBigIntMs(s.updatedAt || hub.now) : 0n,
         updatedAtMs: toBigIntMs(s.updatedAt),
         turnStartedAtMs: toBigIntMs(s.turnStartedAt),
@@ -297,7 +296,7 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
           : undefined,
         team: s.workers
           ? create(TeamCountsSchema, {
-              total: s.workers.total,
+              workers: s.workers.total,
               working: s.workers.working,
               waiting: s.workers.waiting,
               failed: s.workers.failed,

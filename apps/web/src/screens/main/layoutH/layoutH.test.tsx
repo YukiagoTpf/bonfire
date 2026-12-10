@@ -67,7 +67,7 @@ describe("layoutH components", () => {
     expect(rootHtml).toContain("bg-tray");
     expect(rootHtml).toContain("Bonfire");
     expect(rootHtml).toContain("Fire Keeper");
-    expect(rootHtml).toContain("hearth-filament");
+    expect(rootHtml).toContain("data-hearth-filament=");
     expect(rootHtml).toContain("需要你");
     expect(rootHtml).toContain("还有 ");
     expect(rootHtml).toContain("回答");

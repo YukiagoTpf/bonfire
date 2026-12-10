@@ -413,6 +413,7 @@ export function SessionView({
                 className="mx-auto w-full max-w-chat px-4 pt-1 pb-2 sm:px-6"
                 onOpenWorker={openWorkerOrSession}
                 onOpenTerminal={terminal.open}
+                onReceiptSettled={() => composer.current?.focus()}
               />
             </SessionCwdProvider>
           ) : null}
@@ -570,13 +571,10 @@ function SessionHeader({
   const heading = isKeeper && projectName && !session.titleByUser ? projectName : compactBack ? name : isLeader && projectName ? `${projectName} › ${name}` : name;
 
   if (phoneChrome) {
-    // Phone & Fold session top bar (design-system 7.2): 44 px — back, title + 「acme-api · Leader」, single ⋯ menu.
+    // Phone & Fold session top bar (design-system 7.2): 44 px — back, avatar, title + 「acme-api · Leader · state」, single ⋯ menu.
     const phoneTitle = isKeeper && projectName && !session.titleByUser ? projectName : name;
     const roleLabel = phoneRoleWord(session.role);
-    const subParts = [projectName, roleLabel];
-    if (session.starting && !session.ended) subParts.push("启动中");
-    else if (session.ended) subParts.push("已结束");
-    const phoneSub = subParts.filter(Boolean).join(" · ");
+    const phoneSub = [projectName, roleLabel].filter(Boolean).join(" · ");
 
     return (
       <header data-safe-top={safeTop ? "" : undefined} data-phone-session-header="" className="shrink-0 border-b-hairline border-border bg-surface">
@@ -606,8 +604,18 @@ function SessionHeader({
             />
           )}
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-base font-medium text-text">{phoneTitle}</h1>
-            <p className="truncate text-xs text-secondary">{phoneSub}</p>
+            <h1 className="truncate text-base leading-5 font-medium text-text">{phoneTitle}</h1>
+            <div className="flex min-w-0 items-center gap-1 text-xs leading-4 text-secondary">
+              {phoneSub ? (
+                <>
+                  <span className="min-w-0 truncate">{phoneSub}</span>
+                  <span aria-hidden className="shrink-0 text-tertiary">
+                    ·
+                  </span>
+                </>
+              ) : null}
+              <SessionStateLine session={session} compact />
+            </div>
           </div>
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {onOpenInspector ? (

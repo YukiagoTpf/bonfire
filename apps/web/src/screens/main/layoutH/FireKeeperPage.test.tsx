@@ -18,7 +18,7 @@ describe("FireKeeperPage herdr swap errors", () => {
       <Demo scenario={SCENARIOS[scenarioName]}>
         <LiveRegionProvider>
           <TooltipProvider>
-            <FireKeeperPage newChat={false} onDismissNewChat={() => {}} />
+            <FireKeeperPage />
           </TooltipProvider>
         </LiveRegionProvider>
       </Demo>,

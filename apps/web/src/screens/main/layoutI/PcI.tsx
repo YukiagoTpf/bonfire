@@ -366,8 +366,6 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           <div className="min-h-0 flex-1" onScrollCapture={fkEdge.onScrollCapture}>
             <FireKeeperPage
               terminalInHeader
-              newChat={false}
-              onDismissNewChat={() => undefined}
               onOpen={openSession}
               onOpenProject={openProjectPage}
               elsewhere={elsewhere}

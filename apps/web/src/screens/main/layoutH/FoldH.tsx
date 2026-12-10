@@ -116,7 +116,6 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
-  const [newChat, setNewChat] = useState(false);
 
   const reportedPlace = useMemo<Place>(() => {
     if (rightOverlay?.kind === "worker" || rightOverlay?.kind === "board-session") return { page: "agents", session: rightOverlay.id };
@@ -374,8 +373,6 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     case "fire-keeper":
       rightBase = (
         <FireKeeperPage
-          newChat={newChat}
-          onDismissNewChat={() => setNewChat(false)}
           onOpen={(id) => openSession(id)}
           onOpenProject={(id) => openProjectPage(id)}
           elsewhere={NO_FIRE_KEEPER_H}

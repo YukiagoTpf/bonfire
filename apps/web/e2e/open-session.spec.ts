@@ -26,13 +26,14 @@ test.describe("layout I: start and open Smiths and sessions", () => {
   test("「新建会话」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
     await page.getByRole("navigation").getByRole("button", { name: "新建会话" }).click();
-    const sheet = page.getByRole("dialog", { name: "新建会话" });
-    await expect(sheet).toBeVisible();
-    const dir = sheet.getByRole("textbox", { name: "工作目录" });
-    await expect(dir).not.toHaveValue("");
-    await sheet.getByRole("button", { name: "开启会话" }).click();
-    await expect(sheet).toHaveCount(0);
-    await expect(page.locator("[data-pane][data-focused] textarea")).toBeVisible();
+    const heading = page.getByRole("heading", { name: "在 notes 里做什么？" });
+    await expect(heading).toBeVisible();
+    const composer = page.getByRole("textbox", { name: "输入首条消息" });
+    const message = "整理下周的读书计划";
+    await composer.fill(message);
+    await page.getByRole("button", { name: "启动会话" }).click();
+    await expect(heading).toHaveCount(0);
+    await expect(page.locator("[data-session-scroller]").getByText(message).first()).toBeVisible();
   });
 
   test("the light 「新建会话」 button on NoSmith opens NewSessionForm prefilled with the project's location", async ({ page }) => {

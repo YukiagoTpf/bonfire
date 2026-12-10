@@ -136,6 +136,9 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `danger` | `#D1242F` | `#FF6B63` | 出错状态与文字 |
 | `bubble-out` | `#EFECE6` | `#272623` | 用户消息气泡 |
 
+- 桌面和 Android 的窗口底色、配对页底色用 `tray`。两份 HTML 入口在脚本加载前按系统主题绘制 `tray`，之后跟随 CSS token。Windows 标题栏和 React 标题栏共用 `tray` 与 `text`（`design-system.md` 7.4）。
+- 改 `tokens.css` 中的外壳颜色时，同步更新 Electron、Android 的浅深资源和 HTML 首帧配色。`shellColors.test.ts` 检查这些颜色。
+
 - 线色三档：`border`（墨色 8.5% / 白 8%）、`border-input`（12% / 12%）、`border-strong`（18% / 18%）。2 倍及以上屏幕通过 `--hairline` 与 `border-hairline` 自动切到 `0.5 px`。
 - 悬停和选中用 `hover`（4.5% / 5.5%）、`selected`（8% / 9.5%）填色。次按钮用 `control`、`control-hover`、`control-pressed`。
 - 主按钮用 `ink`（`#171615` / `#F3F2EE`）、`ink-hover`、`ink-pressed` 配 `bevel-primary`。危险按钮用 `danger-solid` 深红底白字。遮罩用 `scrim`。

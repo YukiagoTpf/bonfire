@@ -7,7 +7,6 @@ import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,7 +23,6 @@ import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
-import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -39,8 +37,10 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import app.bonfire.BonfireApp
 import app.bonfire.MainActivity
+import app.bonfire.R
 import app.bonfire.push.Notifier
 
 /**
@@ -119,7 +119,7 @@ class SummaryWidget : GlanceAppWidget() {
             Spacer(GlanceModifier.width(8.dp))
             if (e.state == "needs_you") {
                 Text("等你", maxLines = 1, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                    color = ColorProvider(Color(0xFFC4282E), Color(0xFFFF8F92))))
+                    color = ColorProvider(R.color.widget_waiting_text)))
             } else {
                 Text(e.machine, maxLines = 1, style = TextStyle(fontSize = 12.sp, color = GlanceTheme.colors.onSurfaceVariant))
             }
@@ -128,14 +128,12 @@ class SummaryWidget : GlanceAppWidget() {
 
     @Composable
     private fun Dot(state: String) {
-        val c = dot(state)
-        Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(ColorProvider(c, c))) {}
-    }
-
-    private fun dot(state: String): Color = when (state) {
-        "needs_you" -> Color(0xFFE5484D)
-        "working" -> Color(0xFFF5A524)
-        else -> Color(0xFF30A46C)
+        val color = when (state) {
+            "needs_you" -> R.color.widget_waiting_dot
+            "working" -> R.color.shell_ember
+            else -> R.color.widget_new_dot
+        }
+        Box(GlanceModifier.size(8.dp).cornerRadius(4.dp).background(ColorProvider(color))) {}
     }
 
     /** The app, on what needs you when something does. */

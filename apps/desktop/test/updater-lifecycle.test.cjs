@@ -393,7 +393,7 @@ function desktopMain({ startHidden = false, hasTray = true } = {}) {
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn), on() {} },
     Menu: { setApplicationMenu() {}, buildFromTemplate() {} },
     nativeImage: { createFromPath: () => ({ resize: () => ({ isEmpty: () => !hasTray }) }) },
-    nativeTheme: {},
+    nativeTheme: new EventEmitter(),
     Notification: class extends EventEmitter {
       static isSupported() { return true; }
       show() { notices.push(this); }

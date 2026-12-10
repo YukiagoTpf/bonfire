@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="shell_background">#FFFFFF</color>
+    <!-- Match the corresponding tokens in web/src/styles/tokens.css. -->
+    <color name="shell_background">#F1F0EC</color>
+    <color name="shell_ember">#D97028</color>
+    <color name="widget_waiting_dot">#E5484D</color>
+    <color name="widget_waiting_text">#C4282E</color>
+    <color name="widget_new_dot">#171615</color>
     <style name="Theme.Bonfire" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/shell_background</item>
     </style>

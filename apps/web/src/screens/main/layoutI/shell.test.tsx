@@ -158,7 +158,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toMatch(/<button[^>]*class="[^"]*bg-control [^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*恢复会话/u);
   });
 
-  it("renders DesktopFrame sunken title bar with toolbar space pills and sm ghost 本机 button", () => {
+  it("renders the DesktopFrame title bar with tray and text colors and keeps its controls", () => {
     const personal: SpaceSwitcherEntry = { id: "personal", name: "个人空间", icon: "laptop", color: "blue", hasWaiting: false };
     const work: SpaceSwitcherEntry = { id: "work", name: "团队空间", icon: "work", color: "teal", hasWaiting: true };
     const html = renderToStaticMarkup(
@@ -177,7 +177,7 @@ describe("Layout I shell & desktop title bar", () => {
         <div>body</div>
       </DesktopFrame>,
     );
-    expect(html).toContain("bg-surface-sunken");
+    expect(html).toContain('<header data-desktop-toolbar="" class="bg-tray text-text">');
     expect(html).toContain("h-ctl-sm");
     expect(html).toContain("bg-selected");
     expect(html).toContain("个人空间");

@@ -31,7 +31,7 @@ export interface ReviewItem {
 }
 
 export interface ReviewSection {
-  id: "controls" | "cards" | "start" | "pages" | "render" | "desktop" | "android" | "motion";
+  id: "controls" | "agent" | "cards" | "start" | "pages" | "render" | "desktop" | "android" | "motion";
   title: string;
   items: readonly ReviewItem[];
 }
@@ -51,6 +51,17 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
       { screen: "primitives", state: "markdown", label: "代码与 Markdown" },
       { screen: "primitives", state: "loading", label: "加载与空态" },
       { screen: "primitives", state: "agent", label: "Agent 原语" },
+    ],
+  },
+  {
+    id: "agent",
+    title: "Agent 组件",
+    items: [
+      { screen: "agent", state: "work", label: "工具轨迹与文件改动" },
+      { screen: "agent", state: "team", label: "进度环、任务清单与团队树" },
+      { screen: "agent", state: "activity", label: "团队动态与活动节奏条" },
+      { screen: "agent", state: "decisions", label: "审批、破坏性、提问与出错卡" },
+      { screen: "agent", state: "live", label: "思考行、炉丝输入框、状态标记与电脑胶囊" },
     ],
   },
   {

@@ -46,6 +46,13 @@ import {
   type ScenarioName,
 } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
+import {
+  AgentActivityShowcase,
+  AgentDecisionsShowcase,
+  AgentLiveShowcase,
+  AgentTeamShowcase,
+  AgentWorkShowcase,
+} from "./agent";
 import { AndroidDemo } from "./AndroidDemo";
 import { BackgroundTasksShowcase } from "./BackgroundTasksShowcase";
 import { Demo } from "./Demo";
@@ -745,6 +752,16 @@ export const GALLERY: Record<string, GalleryScreen> = {
     states: {
       all: showcase("全部动效（可重播 · 0.25× 慢放）", () => <MotionShowcase />),
       reduced: showcase("减弱动态效果（prefers-reduced-motion）", () => <MotionShowcase initialReduced />),
+    },
+  },
+  agent: {
+    title: "Agent 组件",
+    states: {
+      work: showcase("工具轨迹与文件改动（ToolTrail / Changes）", () => <AgentWorkShowcase />),
+      team: showcase("进度环、任务清单与团队树（TaskRing / TaskList / TeamTree）", () => <AgentTeamShowcase />),
+      activity: showcase("团队动态与活动节奏条（Activity / Rhythm）", () => <AgentActivityShowcase />),
+      decisions: showcase("审批、破坏性、提问与出错卡（ApprovalCard）", () => <AgentDecisionsShowcase />),
+      live: showcase("思考行、炉丝输入框、状态标记与电脑胶囊", () => <AgentLiveShowcase />),
     },
   },
   primitives: {

@@ -23,13 +23,17 @@ var (
 // "visible"). Codex draws dialogs and the input box on a shaded
 // background, which tells them apart from the conversation above.
 func ParseScreen(ansi string) *screen.State {
+	return parseScreen(ansi, false)
+}
+
+func parseScreen(ansi string, footerMode bool) *screen.State {
 	lines := screen.Parse(ansi)
 	texts := make([]string, len(lines))
 	for i, l := range lines {
 		texts[i] = strings.TrimRight(l.Text(), "  ")
 	}
 	st := &screen.State{PermissionMode: shownPreset(texts)}
-	d, editor := findDialog(lines, texts)
+	d, editor := findDialog(lines, texts, footerMode)
 	if d != nil {
 		st.Dialog = d
 		return st
@@ -54,7 +58,7 @@ func shaded(l screen.Line) bool {
 // of the screen, one marked with "›", or for a question that takes typed
 // words only. editor is true for the editor of Codex's async questions,
 // which is not a dialog.
-func findDialog(lines []screen.Line, texts []string) (d *screen.Dialog, editor bool) {
+func findDialog(lines []screen.Line, texts []string, footerMode bool) (d *screen.Dialog, editor bool) {
 	// The panel sits at the bottom of what is drawn; rows below may be empty.
 	end := len(texts) - 1
 	for end >= 0 && strings.TrimSpace(texts[end]) == "" && !shaded(lines[end]) {
@@ -75,8 +79,10 @@ func findDialog(lines []screen.Line, texts []string) (d *screen.Dialog, editor b
 		}
 	}
 	if last < 0 {
-		if approval := unshadedApproval(lines, texts, end); approval != nil {
-			return approval, false
+		if footerMode {
+			if approval := unshadedApproval(lines, texts, end); approval != nil {
+				return approval, false
+			}
 		}
 		return findFreeform(lines, texts, end), false
 	}

@@ -152,36 +152,38 @@ func (a *Actions) resolvePane(ctx context.Context, sessionID, approvalRev string
 	if snap.PaneID == "" {
 		snap = herdr.Pane{PaneID: paneID, Cwd: ident.Cwd}
 	}
-	if ad.Kind() == "agy" || ad.Kind() == "codex" {
-		// The cached pane may describe a previous conversation in the
-		// same process. Look again before authorizing a write.
+	if codexFooterConfigured(ad) {
 		p, err := a.env.host.PaneGet(ctx, paneID)
 		if err != nil || p == nil || p.PaneID != paneID {
-			return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot confirm the pane")
-		}
-		snap = *p
-	}
-	var now *agent.Identity
-	if ad.Kind() == "codex" {
-		var visibleRev string
-		now, visibleRev, err = a.env.observeCodex(ctx, ad, &snap, info)
-		if err == nil && visibleRev != "" && (terminal || approvalRev == visibleRev) {
-			if held := a.env.approvalIdentity(&snap, now.PID, visibleRev); held != nil {
-				now = held
-			}
-		}
-		if err == nil && (!now.PaneVerified && now.RequirePaneProof && (ident.PaneVerified || !now.Provisional) ||
-			!now.Provisional && a.env.codexCompetes(ctx, ad, &snap, now)) {
 			a.env.Kick()
 			return "", nil, "", paneUnverified()
 		}
-	} else {
-		now, err = ad.Identify(&snap, info)
+		proof, _ := a.env.verifiedCodexPane(ctx, ad, p, info, approvalRev, terminal)
+		if proof == nil || ad.Kind()+":"+proof.SessionID != sessionID ||
+			a.env.duplicateFooter(ctx, ad, p, proof.SessionID) {
+			a.env.Kick()
+			return "", nil, "", paneUnverified()
+		}
+		currentPane, _, current, stillLive := a.env.lookup(sessionID)
+		if !stillLive || currentPane != paneID || !current.PaneVerified || current.PID != proof.PID {
+			return "", nil, "", paneUnverified()
+		}
+		return paneID, ad, proof.Transcript, nil
 	}
+	if ad.Kind() == "agy" {
+		// Agy's conversation ID comes from herdr. The cached pane may
+		// still name the previous conversation in the same process.
+		p, err := a.env.host.PaneGet(ctx, paneID)
+		if err != nil || p == nil || p.PaneID != paneID {
+			return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot confirm agy's pane")
+		}
+		snap = *p
+	}
+	now, err := ad.Identify(&snap, info)
 	if err == nil && ad.Kind() == "agy" && ident.PID != now.PID {
 		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs a different agy process")
 	}
-	if err == nil && now.Provisional && ad.Kind() != "codex" {
+	if err == nil && now.Provisional {
 		// Started by us and not written yet (Pi): known by our id.
 		if want := a.env.launchedSession(paneID); want != "" {
 			now.SessionID = want
@@ -189,12 +191,6 @@ func (a *Actions) resolvePane(ctx context.Context, sessionID, approvalRev string
 	}
 	if err != nil || ad.Kind()+":"+now.SessionID != sessionID {
 		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs something else now")
-	}
-	if ad.Kind() == "codex" {
-		currentPane, _, current, stillLive := a.env.lookup(sessionID)
-		if !stillLive || currentPane != paneID || codexPaneProven(current) && !codexPaneProven(now) {
-			return "", nil, "", paneUnverified()
-		}
 	}
 	return paneID, ad, now.Transcript, nil
 }
@@ -730,6 +726,11 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []
 			}
 		}
 		paneID, ad, _, live := a.env.lookup(sid)
+		footer := codexFooterConfigured(ad)
+		if live && paneID == pane && footer {
+			checked, _, err := a.pane(ctx, sid)
+			live = err == nil && checked == pane
+		}
 		if live && ad != nil && paneID == pane {
 			if st, err := a.readScreen(ctx, paneID, ad); err == nil && st.Dialog == nil && st.InputVisible && st.Draft == "" {
 				if len(commands) > 0 {
@@ -751,11 +752,13 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []
 					return
 				}
 				var pe *protocol.Error
-				if !errors.As(err, &pe) || pe.Msg.GetRefusal().GetRefusal() != pb.Refusal_REFUSAL_DIALOG_OPEN || !typedNothing(err) {
+				if !errors.As(err, &pe) || !typedNothing(err) ||
+					pe.Msg.GetRefusal().GetRefusal() != pb.Refusal_REFUSAL_DIALOG_OPEN &&
+						!(footer && pe.Msg.GetRefusal().GetRefusal() == pb.Refusal_REFUSAL_PANE_UNVERIFIED) {
 					a.log.Warn("first prompt not sent", "session", sid, "err", err)
 					return
 				}
-				// The screen changed since the readiness check. Wait for the
+				// The screen or its binding changed since the readiness check. Wait for the
 				// normal input gate again with the same message ID.
 			}
 		}

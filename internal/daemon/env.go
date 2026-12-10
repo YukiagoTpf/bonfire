@@ -57,24 +57,24 @@ type Env struct {
 	requests chan func()
 	stopped  chan struct{} // closed when Run returns
 
-	mu           sync.Mutex
-	sessions     map[string]*session // by session id
-	byPane       map[string]*session
-	uplink       Uplink
-	hostUp       bool
-	hostStarting bool
-	reported     []byte // last SessionsReport, to skip duplicates
-	watched      []string
-	expected     map[string]string // session id or "pane:<id>" -> launcher, for our launches
-	ambiguous    map[string]bool   // sessions with unverified pane ownership
-	ambiguityLog map[string]time.Time
+	mu               sync.Mutex
+	sessions         map[string]*session // by session id
+	byPane           map[string]*session
+	uplink           Uplink
+	hostUp           bool
+	hostStarting     bool
+	reported         []byte // last SessionsReport, to skip duplicates
+	watched          []string
+	expected         map[string]string // session id or "pane:<id>" -> launcher, for our launches
+	ambiguous        map[string]bool   // sessions with duplicate claims or an unverified footer
+	footerUnverified map[string]bool   // opt-in sessions whose footer did not prove attribution
+	ambiguityLog     map[string]time.Time
 	// Working folder of each workspace in the last herdr snapshot.
 	workspaceDirs []string
 	// Agent session id of each pane we launched an agent in, kept in
 	// launchesFile ("" keeps it in memory only) across restarts.
-	paneSession   map[string]string
-	codexLaunches map[string]codexPaneLaunch
-	launchesFile  string
+	paneSession  map[string]string
+	launchesFile string
 	// Keeps transcript images and files sent from phones; nil keeps none.
 	files *Files
 	// Task emoji for sessions; nil picks none.
@@ -163,7 +163,7 @@ func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *E
 	return &Env{
 		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
 		kick: make(chan struct{}, 1), requests: make(chan func(), 16), stopped: make(chan struct{}),
-		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{}, paneSession: map[string]string{}, codexLaunches: map[string]codexPaneLaunch{},
+		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{}, paneSession: map[string]string{},
 		ambiguityLog: map[string]time.Time{},
 	}
 }
@@ -348,6 +348,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	launched := maps.Clone(e.paneSession)
 	e.mu.Unlock()
 
+	footerMode := codexFooterConfigured(e.adapters["codex"])
 	// Identify sessions outside the lock: it reads process info and files.
 	var found []paneInfo
 	for _, p := range snap.Panes {
@@ -362,16 +363,10 @@ func (e *Env) reconcile(ctx context.Context) {
 		}
 		var id *agent.Identity
 		var approvalRev string
-		if ad.Kind() == "codex" {
-			id, approvalRev, err = e.observeCodex(ctx, ad, &p, info)
-			if err == nil {
-				if held := e.approvalIdentity(&p, id.PID, approvalRev); held != nil {
-					id = held
-				} else {
-					approvalRev = ""
-				}
-			}
-		} else {
+		if p.Agent == "codex" && footerMode {
+			id, approvalRev = e.verifiedCodexPane(ctx, ad, &p, info, "", true)
+		}
+		if id == nil {
 			if among, ok := ad.(agent.IdentifyAmong); ok {
 				taken := map[string]bool{}
 				for pane, sid := range launched {
@@ -396,7 +391,6 @@ func (e *Env) reconcile(ctx context.Context) {
 	panesOf := map[string]int{}
 	owners := map[string]int{}
 	ownerPane := map[string]string{}
-	codexFolders := codexFolderCounts(snap.Panes)
 	observed := map[string]*agent.Identity{}
 	inSnapshot := map[string]bool{}
 	for _, p := range snap.Panes {
@@ -409,7 +403,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		team.prune(mark, func(id string) bool { return inSnapshot[id] })
 	}
 	for _, f := range found {
-		if f.ident.Provisional && f.ad.Kind() != "codex" {
+		if f.ident.Provisional && !(footerMode && f.ad.Kind() == "codex") {
 			if want := e.launchedSession(f.pane.PaneID); want != "" {
 				f.ident.SessionID, f.ident.Provisional = want, false
 			}
@@ -417,7 +411,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
 		panesOf[sid]++
 		observed[f.pane.PaneID] = f.ident
-		if codexPaneProven(f.ident) {
+		if f.ident.PaneVerified {
 			owners[sid]++
 			ownerPane[sid] = f.pane.PaneID
 		}
@@ -435,6 +429,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	now := e.now()
 	live := map[string]bool{}
 	ambiguous := map[string]bool{}
+	footerUnverified := map[string]bool{}
 	for pane, old := range e.byPane {
 		if owners[old.id] == 1 && ownerPane[old.id] != pane {
 			delete(e.byPane, pane)
@@ -443,26 +438,29 @@ func (e *Env) reconcile(ctx context.Context) {
 	for _, f := range found {
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
 		s := e.sessions[sid]
-		proven := codexPaneProven(f.ident)
-		if !proven && owners[sid] > 0 {
+		footer := footerMode && f.ad.Kind() == "codex"
+		if !f.ident.PaneVerified && owners[sid] > 0 {
 			continue
 		}
-		weakCodex := f.ad.Kind() == "codex" && !f.ident.Provisional && !proven
-		moved := s != nil && s.paneID != "" && s.paneID != f.pane.PaneID
-		if owners[sid] > 1 || owners[sid] == 0 && panesOf[sid] > 1 ||
-			weakCodex && (f.ident.RequirePaneProof || moved || sharedCodexFolder(codexFolders, &f.pane)) {
+		duplicate := owners[sid] > 1 || owners[sid] == 0 && panesOf[sid] > 1
+		if duplicate || footer && !f.ident.PaneVerified && !f.ident.Provisional {
 			ambiguous[sid] = true
-			if f.ad.Kind() != "codex" {
-				continue
-			}
-			if s == nil {
-				s = e.newSessionLocked(sid, f.ad)
-				s.ident = f.ident
+			if footer {
+				footerUnverified[sid] = true
+				if s == nil {
+					s = e.newSessionLocked(sid, f.ad)
+					s.ident = f.ident
+				}
 			}
 			continue
+		}
+		if footer && !f.ident.PaneVerified {
+			// A pane-local placeholder can be renamed once its footer
+			// appears. It can't authorize terminal input in the meantime.
+			footerUnverified[sid] = true
 		}
 		live[sid] = true
-		firstBinding := s == nil || f.ad.Kind() == "codex" && s.paneID == ""
+		firstBinding := s == nil || footer && s.paneID == ""
 		if s == nil {
 			s = e.newSessionLocked(sid, f.ad)
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
@@ -533,7 +531,7 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.log.Info("transcript moved", "session", sid, "path", f.ident.Transcript)
 			transcripts = append(transcripts, transcriptOpen{s, f.ident.Transcript, s.tr.History(), s.prevCursor})
 		}
-		if s.ident == nil || f.ident.Transcript != "" || f.ad.Kind() == "codex" {
+		if s.ident == nil || f.ident.Transcript != "" || footer {
 			s.ident = f.ident
 		}
 		s.approvalRev = f.approvalRev
@@ -551,23 +549,18 @@ func (e *Env) reconcile(ctx context.Context) {
 			gone = true
 		}
 	}
-	for pane := range e.codexLaunches {
-		if !inSnapshot[pane] {
-			delete(e.codexLaunches, pane)
-			gone = true
-		}
-	}
 	if gone {
 		e.saveLaunchesLocked()
 	}
-	// A modal or a failed screen read can hide a previously verified
-	// footer without ending the thread. Keep it visible, with no pane.
-	for id, s := range e.sessions {
-		seen := observed[s.paneID]
-		if !live[id] && s.adapter.Kind() == "codex" && s.ident != nil && !s.ident.Provisional &&
-			seen != nil && !codexPaneProven(seen) && seen.PID == s.ident.PID &&
-			(s.ident.PaneVerified && seen.RequirePaneProof || sharedCodexFolder(codexFolders, &s.pane)) {
-			ambiguous[id] = true
+	if footerMode {
+		// If the footer disappears, keep the previous conversation
+		// visible as unverified while the foreground process remains.
+		for id, s := range e.sessions {
+			seen := observed[s.paneID]
+			if !live[id] && s.ident != nil && s.ident.PaneVerified && seen != nil &&
+				!seen.PaneVerified && seen.PID == s.ident.PID {
+				ambiguous[id], footerUnverified[id] = true, true
+			}
 		}
 	}
 	maps.DeleteFunc(e.ambiguityLog, func(_ string, warnedAt time.Time) bool {
@@ -584,23 +577,24 @@ func (e *Env) reconcile(ctx context.Context) {
 		}
 	}
 	e.ambiguous = ambiguous
+	e.footerUnverified = footerUnverified
 	for id, s := range e.sessions {
 		if !live[id] && s.live {
 			s.live = false
 			s.approvalRev = ""
 			s.stall.endTurn()
 			s.updatedAt = now.UnixMilli()
-			if !ambiguous[id] || s.adapter.Kind() != "codex" {
+			if !footerUnverified[id] {
 				e.log.Info("session ended", "session", id)
 			}
 		}
 	}
 	for pane, s := range e.byPane {
-		if !s.live || pane != s.paneID {
+		if !s.live || footerMode && s.ident.PaneVerified && pane != s.paneID {
 			delete(e.byPane, pane)
 		}
 	}
-	e.publishTerminalBindingsLocked()
+	e.publishTerminalBindingsLocked(observed)
 	up := e.uplink
 	e.mu.Unlock()
 	if e.onReconcile != nil {
@@ -663,7 +657,7 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	r := &pb.SessionsReport{EnvId: e.ID}
 	ids := make([]string, 0, len(e.sessions))
 	for id, s := range e.sessions {
-		if s.live || s.adapter.Kind() == "codex" && e.ambiguous[id] {
+		if s.live || e.footerUnverified[id] {
 			ids = append(ids, id)
 		}
 	}
@@ -671,11 +665,11 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	for _, id := range ids {
 		s := e.sessions[id]
 		ds := s.proto()
-		if e.team != nil && !e.ambiguous[id] {
+		if e.team != nil && !e.footerUnverified[id] {
 			s.teamRole, s.teamParentPane = e.team.place(s.paneID)
 		}
 		ds.TeamRole, ds.TeamParentPane = s.teamRole, s.teamParentPane
-		if e.ambiguous[id] {
+		if e.footerUnverified[id] {
 			ds.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
 			ds.PaneId, ds.WorkspaceName, ds.TabName = "", "", ""
 			ds.ContinuedBy, ds.RenamedFrom = "", ""
@@ -1155,15 +1149,12 @@ func (e *Env) KeepLaunches(path string) {
 	if b, err := os.ReadFile(path); err == nil {
 		var kept map[string]json.RawMessage
 		if json.Unmarshal(b, &kept) == nil {
+			// Ignore experimental tagged launch records from rev2,
+			// while keeping other valid string entries.
 			for pane, raw := range kept {
 				var id string
 				if json.Unmarshal(raw, &id) == nil && id != "" {
 					e.paneSession[pane] = id
-					continue
-				}
-				var launch codexPaneLaunch
-				if json.Unmarshal(raw, &launch) == nil && launch.SessionID != "" {
-					e.codexLaunches[pane] = launch
 				}
 			}
 		}
@@ -1174,14 +1165,7 @@ func (e *Env) saveLaunchesLocked() {
 	if e.launchesFile == "" {
 		return
 	}
-	saved := make(map[string]any, len(e.paneSession)+len(e.codexLaunches))
-	for pane, id := range e.paneSession {
-		saved[pane] = id
-	}
-	for pane, launch := range e.codexLaunches {
-		saved[pane] = launch
-	}
-	b, _ := json.Marshal(saved)
+	b, _ := json.Marshal(e.paneSession)
 	if err := os.WriteFile(e.launchesFile, b, 0o600); err != nil {
 		e.log.Debug("launches not kept", "err", err)
 	}
@@ -1194,14 +1178,8 @@ func (e *Env) expectLaunch(sessionID, launcher, paneID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if paneID != "" {
-		if kind, agentID, ok := strings.Cut(sessionID, ":"); ok {
-			if kind == "codex" {
-				delete(e.paneSession, paneID)
-				e.codexLaunches[paneID] = codexPaneLaunch{SessionID: agentID}
-			} else {
-				delete(e.codexLaunches, paneID)
-				e.paneSession[paneID] = agentID
-			}
+		if _, agentID, ok := strings.Cut(sessionID, ":"); ok {
+			e.paneSession[paneID] = agentID
 			e.saveLaunchesLocked()
 		}
 	}

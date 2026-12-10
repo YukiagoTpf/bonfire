@@ -26,17 +26,7 @@ func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Id
 	if err != nil {
 		return nil, err
 	}
-	return &agent.Identity{
-		SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript,
-		Provisional: id.Provisional, RequirePaneProof: a.PaneIdentityConfigured(), PaneStartupProof: id.StartupProof,
-	}, nil
-}
-
-// LaunchTranscript resolves the rollout for a native ID supplied by the
-// daemon's launch record, independently of directory and service hints.
-func (a *Adapter) LaunchTranscript(id string) string {
-	path, _ := FindTranscript(a.Home, id)
-	return path
+	return &agent.Identity{SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript, Provisional: id.Provisional}, nil
 }
 
 func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
@@ -47,7 +37,9 @@ func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript 
 
 func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }
 
-func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(ansi) }
+func (a *Adapter) ParseScreen(ansi string) *screen.State {
+	return parseScreen(ansi, a.PaneIdentityConfigured())
+}
 
 func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 

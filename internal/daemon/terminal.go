@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -587,15 +588,15 @@ type terminalBinding struct {
 }
 
 // publishTerminalBindingsLocked replaces the immutable view of ownership.
-func (e *Env) publishTerminalBindingsLocked() {
+func (e *Env) publishTerminalBindingsLocked(observed map[string]*agent.Identity) {
 	if !e.hostUp {
 		e.terminalBindings.Store(nil)
 		return
 	}
 	bindings := make(map[string]terminalBinding, len(e.byPane))
 	for _, s := range e.byPane {
-		if s.live && s.ident != nil {
-			bindings[s.id] = terminalBinding{paneID: s.paneID, terminalID: s.pane.TerminalID, pid: s.ident.PID, verified: codexPaneProven(s.ident)}
+		if id := observed[s.paneID]; s.live && !e.footerUnverified[s.id] && id != nil {
+			bindings[s.id] = terminalBinding{paneID: s.paneID, terminalID: s.pane.TerminalID, pid: id.PID, verified: id.PaneVerified}
 		}
 	}
 	e.terminalBindings.Store(&bindings)

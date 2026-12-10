@@ -537,3 +537,19 @@ func TestKeepLaunches(t *testing.T) {
 		t.Fatalf("after a restart: %q", got)
 	}
 }
+
+func TestKeepLaunchesIgnoresRev2ProofRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launched-panes.json")
+	data := `{"w1:p1":"legacy-session","w1:p2":{"codex_session_id":"old-guess","pid":0}}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := NewEnv("native", newFakeHost(), nil, nil)
+	env.KeepLaunches(path)
+	if got := env.launchedSession("w1:p1"); got != "legacy-session" {
+		t.Fatalf("legacy launch = %q", got)
+	}
+	if got := env.launchedSession("w1:p2"); got != "" {
+		t.Fatalf("rev2 guessed launch = %q", got)
+	}
+}

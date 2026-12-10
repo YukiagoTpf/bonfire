@@ -231,7 +231,7 @@ type Adapter interface {
 | 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 对话记录里 assistant 消息的 `stopReason` 不是 `toolUse`。被打断记成 `error`，错误信息带 "aborted"（1.4.0） |
 | 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/--<目录>--/<时间>_<会话 id>.jsonl`，第一条消息时才创建。树形结构：只报当前分支（最后一条往上到根），用户切换分支时从头重报 |
 | 谁答的 | 对话记录里的 `permissionDecision.source`：`hook` 是 hook 答的，`user_temporary` 是电脑上答的 | | |
-| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | 先读 Codex 输入框下方的完整线程 ID。没有这个页脚时，herdr、启动参数和目录里的最新记录只提供线索。归属有疑问时暂停远程操作（见下文）。第一轮前还没有记录时也可从页脚获得 ID | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件，跳过 Bonfire 在别的窗格里启动的会话（它们的 id 记在 `~/.bonfire/launched-panes.json`，daemon 重启也不丢）；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
+| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | 默认按 herdr 提示、启动参数、目录里的最新记录识别。配置线程 ID 页脚后，只用页脚核实归属（见下文） | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件，跳过 Bonfire 在别的窗格里启动的会话（它们的 id 记在 `~/.bonfire/launched-panes.json`，daemon 重启也不丢）；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
 
 Antigravity CLI（`agy`）通过 herdr 的 `antigravity-cli` 集成报告状态和会话。无界面 `agy acp` 的路径见第 5.9 节。
 
@@ -262,10 +262,8 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
   - 所以第一版 Codex 和收编的会话一样：读对话记录看内容，读屏和按键回答对话框。Codex 修好嵌入模式以后，再改用 profile 注入 hook。0.166 在开发机上还是一样（2026-11-01，第 17 节第 11 条）；长期也可以改走 Codex 的 app-server（`ui-research.md` R12）。
   - 反正 Codex 的 hook 本来也只能答「允许 / 拒绝」，提问和计划都答不了，第一版少的东西不多。
   - 读屏认出来的审批、Plan 模式的提问做成权限卡、提问卡；Codex 问了接着干的异步提问从对话记录认，回答作为一条消息发（2026-11-03，`protocol.md` 第 7.3 节）。
-- **herdr 报的 Codex 会话不可靠**（2026-10-30 实测）：几个 Codex 共用一个后台服务，herdr 的 Codex 集成在这个服务里运行，拿到的窗格 id 是最早启动服务的那个窗格。结果别的窗格新开的会话，会被报到那个窗格上。所以：
-  - Codex 配置的 `[tui]` 下可设置 `status_line = ["thread-id"]`。重新打开使用该配置的 Codex 窗格后，daemon 从前台输入框下方读完整 ID。配置了页脚但读不到时，弱线索不能确认原生 ID。窗格标题可能截断 ID。命令行里的 `resume` ID 会在窗格内切换会话后过期。
-  - 一个窗格的页脚可以覆盖其他窗格的弱线索。多个窗格认出同一个 ID，且无法确认唯一归属时，报「暂时无法确认这个会话所在的窗格」。仍可看对话记录。同目录多窗格和跨窗格迁移须有归属凭据：完整页脚 ID、前台命令的 `resume <id>`，或 Bonfire 在启动时记录的 ID。共享服务提示和目录最近的记录只能提供线索。只剩一个窗格时重新检查归属。
-  - 写入前重新读窗格。配置了专用页脚的窗格在页脚被遮住时暂停普通写入。刚核实过的同一前台进程若弹出可识别的审批，仍可回答这张审批卡，直到弹窗发生变化。终端接管和后续核对同样认可已经挂住的审批。窗格滚动时从活跃屏幕底部核对页脚。终端输入使用有界队列承接粘贴，归属不明或队列持续无法写出时关闭接管流。
+- **Codex 默认模式**沿用原来的发现和写入规则，同一个 ID 被多个窗格报告时拒绝写入。共享 app-server 的会话提示仍可能报错窗格，可开启线程 ID 页脚核验。
+- **Codex 页脚模式**在 `[tui]` 设置 `status_line = ["thread-id"]`。只认实时页脚的完整 ID，失配时暂停写入。滚动时读实时尾部，已核实的窗格仍可回答同一个审批。
 - **Codex 的对话记录**：`event_msg` 里的 `task_started`、`task_complete`、`turn_aborted` 标出每一轮，`item_completed` 是界面上显示的内容（用户消息、回答、命令、MCP 调用、网页搜索、看图）。`response_item` 是模型层的重复内容，不读。对话记录放在会话开始那天的目录里，会话可能连着跑好几天。
   - 不能用 `-c notify=…`：它会替换掉用户自己的 notify 配置。
 - **hook 出错时不要拒绝**：Claude 的 PermissionRequest hook 不要设 `onFailure: block`，否则 hook 一失败就变成「拒绝」，违反原则 3。

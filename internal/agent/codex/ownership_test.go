@@ -85,3 +85,20 @@ func TestPaneIdentityConfigCache(t *testing.T) {
 		t.Fatal("removed config still enabled the footer")
 	}
 }
+
+func TestUnshadedApprovalParserIsOptIn(t *testing.T) {
+	data, err := os.ReadFile("testdata/screens/thread_id_approval.ansi.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad := &Adapter{Home: t.TempDir()}
+	if got := ad.ParseScreen(string(data)).Dialog; got != nil {
+		t.Fatalf("default parser behavior changed: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(ad.Home, "config.toml"), []byte("[tui]\nstatus_line = [\"thread-id\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ad.ParseScreen(string(data)).Dialog; got == nil || got.Approval == nil {
+		t.Fatalf("footer parser did not recognize approval: %+v", got)
+	}
+}

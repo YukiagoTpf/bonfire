@@ -450,7 +450,11 @@ class MainActivity : ComponentActivity() {
             }
             shell.update()
         }
-        BridgeOp.ready -> { ready = true; root.invalidate() }
+        BridgeOp.ready -> if (!ready) {
+            ready = true
+            root.invalidate()
+            reportFullyDrawn()
+        } else null
         BridgeOp.backResult -> if (a.integer("id", 1) == backId) backReply?.complete(a.flag("handled")) else null
         BridgeOp.hello -> null
     }

@@ -46,7 +46,7 @@ test("desktop Layout I: pairs a second space, switches with red dot, keeps same-
   await expect(page.getByText("work-box")).toHaveCount(0);
 
   // Type a draft in 「个人」's Fire Keeper before switching.
-  await page.getByRole("button", { name: "Fire Keeper" }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Fire Keeper" }).click();
   const fkComposer = page.locator("textarea").first();
   await fkComposer.fill("个人空间的草稿内容");
 
@@ -56,7 +56,7 @@ test("desktop Layout I: pairs a second space, switches with red dot, keeps same-
   await expect(switcher).toContainText("公司");
 
   // Company Fire Keeper draft is empty (never leaked from 「个人」).
-  await page.getByRole("button", { name: "Fire Keeper" }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Fire Keeper" }).click();
   await expect(page.locator("textarea").first()).toHaveValue("");
   await page.locator("textarea").first().fill("公司空间的独立草稿");
 
@@ -71,7 +71,7 @@ test("desktop Layout I: pairs a second space, switches with red dot, keeps same-
   // Switch back to 「个人」: personal Fire Keeper draft survived intact.
   await page.locator('[data-space-switch="serving"]').click();
   await expect(switcher).toHaveAttribute("data-active-space", "serving");
-  await page.getByRole("button", { name: "Fire Keeper" }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Fire Keeper" }).click();
   await expect(page.locator("textarea").first()).toHaveValue("个人空间的草稿内容");
 
   // Remove 「公司」 in settings: clears local data only and hides switcher again.

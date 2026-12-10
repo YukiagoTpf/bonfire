@@ -96,29 +96,20 @@ export interface GalleryScreen {
   states: Record<string, GalleryState>;
 }
 
-/** On wide frames, the first waiting session, selected on the Agents side (a Fold shows it beside the tree). */
-function firstWaiting(name: ScenarioName): string | undefined {
-  const snapshot = SCENARIOS[name].snapshot();
-  return snapshot.sessions.find((s) => s.attention === "waiting" && s.role !== "worker")?.id ?? snapshot.sessions[0]?.id;
-}
-
 /**
  * The main screen (docs/layout.md section 12): the window's width picks
- * the form, so one state serves the phone, the Fold and the desktop. It
- * opens on the Fire Keeper, as the app does; ?open= opens a session.
+ * the form, so one state serves the phone, the Fold and the desktop. Desktop
+ * opens on 本机 (D3); ?open= opens a session.
  */
 function mainState(name: ScenarioName): GalleryState {
   const scenario: Scenario = SCENARIOS[name];
   return {
     title: scenario.title,
-    render: ({ open, wide }) => {
-      const selected = scenario.fake?.streamInto ?? firstWaiting(name);
-      return (
-        <Demo scenario={scenario}>
-          <MainScreen initial={open ? { page: "agents", session: open } : { page: "fire-keeper", session: wide ? selected : undefined }} />
-        </Demo>
-      );
-    },
+    render: ({ open }) => (
+      <Demo scenario={scenario}>
+        <MainScreen initial={open ? { page: "agents", session: open } : undefined} />
+      </Demo>
+    ),
   };
 }
 
@@ -720,6 +711,37 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "spaces-relay": showcase("两个空间：公司（当前，经个人中转）", () => <DesktopDemo paired spaces={{ active: "company", relayed: true }} />),
       "spaces-offline": showcase("两个空间：公司连不上（经个人中转，显示 14:15 的缓存）", () => (
         <DesktopDemo paired spaces={{ active: "company", relayed: true, companyOffline: true }} />
+      )),
+      "local-empty": showcase("本机页：无在跑会话空态", () => (
+        <DesktopDemo
+          paired
+          scenario={{
+            title: "本机无在跑会话",
+            snapshot: () => {
+              const snap = SCENARIOS.default.snapshot();
+              snap.sessions = snap.sessions.filter((s) => s.machine !== "my-mac" || s.role === "super");
+              return snap;
+            },
+          }}
+        />
+      )),
+      "local-offline": showcase("本机页：本机服务离线空态", () => (
+        <DesktopDemo
+          paired
+          scenario={{
+            title: "本机服务离线",
+            snapshot: () => {
+              const snap = SCENARIOS.default.snapshot();
+              snap.machines = snap.machines.map((m) => (m.id === "m-1" ? { ...m, online: false } : m));
+              return snap;
+            },
+          }}
+        />
+      )),
+      "web-no-local": showcase("网页宽屏无本机服务：显示最近活跃电脑与提示", () => (
+        <Demo scenario={SCENARIOS.default}>
+          <MainScreen />
+        </Demo>
       )),
     },
   },

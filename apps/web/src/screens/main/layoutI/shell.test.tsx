@@ -7,6 +7,7 @@ import { DesktopFrame } from "@/desktop/DesktopFrame";
 import { FakeTransport } from "@/dev/FakeTransport";
 import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { TransportProvider } from "@/model/hub";
+import { LocalMachine } from "@/model/localMachine";
 import { SpaceSwitcher, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
 
 import { LiveRegionProvider } from "@/ui/LiveRegion";
@@ -21,27 +22,31 @@ function makeTransport() {
 }
 
 describe("Layout I shell & desktop title bar", () => {
-  it("renders RepoSidebar as a sunken 224 px project tree with 独行 at bottom and settings pinned", () => {
+  it("renders RepoSidebar as a 248 px card project tree with pinned local machine, TeamTree compact, 独行, 其他电脑 and settings", () => {
     const transport = makeTransport();
     const html = renderToStaticMarkup(
-      <TransportProvider transport={transport}>
-        <RepoSidebar
-          view={{ kind: "fire-keeper" }}
-          expanded={{ "acme-api": true }}
-          onToggleProject={() => {}}
-          onView={() => {}}
-          onNewSession={() => {}}
-        />
-      </TransportProvider>,
+      <LocalMachine value={{ spaceId: "test", machineId: "m-1" }}>
+        <TransportProvider transport={transport}>
+          <RepoSidebar
+            view={{ kind: "local" }}
+            expanded={{ "acme-api": true }}
+            onToggleProject={() => {}}
+            onView={() => {}}
+            onNewSession={() => {}}
+          />
+        </TransportProvider>
+      </LocalMachine>,
     );
-    expect(html).toContain("bg-surface-sunken");
-    expect(html).toContain("w-56");
+    expect(html).toContain("bg-surface");
+    expect(html).toContain("w-62");
     expect(html).toContain("min-h-ctl-row");
     expect(html).toContain("mx-2");
     expect(html).toContain("text-base");
     expect(html).toContain("新建会话");
     expect(html).toContain("需要你");
-    expect(html).toContain("项目");
+    expect(html).toContain("本机 · my-mac");
+    expect(html).toContain("其他电脑");
+    expect(html).toContain('data-team-tree="compact"');
     expect(html).toContain("acme-api");
     expect(html).toContain("修登录超时");
     expect(html).toContain("独行");
@@ -52,20 +57,22 @@ describe("Layout I shell & desktop title bar", () => {
       title: "with-ended",
       snapshot: () => {
         const snap = SCENARIOS.default.snapshot();
-        snap.sessions = snap.sessions.map((s) => (s.id === "grok:l-ci" ? { ...s, ended: true, attention: "quiet" } : s));
+        snap.sessions = snap.sessions.map((s) => (s.id === "claude:l-login" ? { ...s, ended: true, attention: "quiet" } : s));
         return snap;
       },
     });
     const endedHtml = renderToStaticMarkup(
-      <TransportProvider transport={withEndedLeader}>
-        <RepoSidebar
-          view={{ kind: "fire-keeper" }}
-          expanded={{ "acme-api@m-2/native": true }}
-          onToggleProject={() => {}}
-          onView={() => {}}
-          onNewSession={() => {}}
-        />
-      </TransportProvider>,
+      <LocalMachine value={{ spaceId: "test", machineId: "m-1" }}>
+        <TransportProvider transport={withEndedLeader}>
+          <RepoSidebar
+            view={{ kind: "local" }}
+            expanded={{ "acme-api": true }}
+            onToggleProject={() => {}}
+            onView={() => {}}
+            onNewSession={() => {}}
+          />
+        </TransportProvider>
+      </LocalMachine>,
     );
     expect(endedHtml).toContain("已完成 1");
   });
@@ -111,7 +118,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).not.toContain('role="tablist"');
   });
 
-  it("renders IInspector on a sunken 332 px panel: Leader gets 清单 N/M + 改动 only; Keeper gets project tabs", () => {
+  it("renders IInspector on a 340 px card panel: session gets 任务、团队、改动 tabs; Keeper gets project tabs", () => {
     const transport = makeTransport();
     const snap = SCENARIOS.default.snapshot();
     const leader = snap.sessions.find((s) => s.role === "leader");
@@ -123,15 +130,16 @@ describe("Layout I shell & desktop title bar", () => {
         <IInspector session={leader} onOpen={() => {}} onClose={() => {}} />
       </TransportProvider>,
     );
-    expect(leaderHtml).toContain("w-83");
-    expect(leaderHtml).toContain("bg-surface-sunken");
+    expect(leaderHtml).toContain("w-85");
+    expect(leaderHtml).toContain("bg-surface");
     expect(leaderHtml).toContain("h-11");
     expect(leaderHtml).toContain("motion-fade");
     expect(leaderHtml).toContain("border-transparent");
-    expect(leaderHtml).toContain("清单");
+    expect(leaderHtml).toContain("任务");
+    expect(leaderHtml).toContain("团队");
     expect(leaderHtml).toContain("改动");
+    expect(leaderHtml).toContain("data-task-list=");
     expect(leaderHtml).not.toContain("队伍与任务");
-    expect(leaderHtml).not.toContain("账本");
 
     const projectHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
@@ -139,7 +147,7 @@ describe("Layout I shell & desktop title bar", () => {
       </TransportProvider>,
     );
     expect(projectHtml).toContain('aria-label="检视：acme-api"');
-    expect(projectHtml).toContain("w-83");
+    expect(projectHtml).toContain("w-85");
     expect(projectHtml).toContain("项目");
   });
 
@@ -216,10 +224,9 @@ describe("Layout I shell & desktop title bar", () => {
         />
       </TransportProvider>,
     );
-    const needYouLogin = html.match(/data-need-you="claude:l-login"[\s\S]*?<\/button>/u)?.[0];
     const treeLogin = html.match(/data-tree-session="claude:l-login"[\s\S]*?<\/button>/u)?.[0];
     const treeSolo = html.match(/data-tree-session="claude:s-plan"[\s\S]*?<\/button>/u)?.[0];
-    expect(needYouLogin).toContain("data-draft-mark=");
+    expect(treeLogin).toBeDefined();
     expect(treeLogin).toContain("data-draft-mark=");
     expect(treeSolo).toBeDefined();
     expect(treeSolo).not.toContain("data-draft-mark=");
@@ -240,7 +247,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(first).not.toContain("data-project-avatar");
     expect(first).toContain('aria-label="独行，5 个会话，有 2 件要你回答"');
     expect(first).toContain("2 等你");
-    expect(first).toContain('data-mark="asks"');
+    expect(first).toContain('data-status-mark="needs"');
     // Closed: its sessions are not listed in the tree (the asking one is still in 需要你).
     expect(html).not.toContain('data-tree-session="claude:s-plan"');
     expect(html).toContain('data-need-you="claude:s-plan"');
@@ -264,7 +271,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).not.toContain("data-solo-branch");
   });
 
-  it("aligns project avatars under the 项目 heading without an empty gutter, puts toggles at the trailing edge, and indents child Leaders with a tree guide", () => {
+  it("puts project toggles at the trailing edge without an empty gutter, and indents TeamTree compact with a tree guide", () => {
     const withEmptyProject = new FakeTransport({
       title: "tree-hierarchy",
       snapshot: () => {
@@ -283,19 +290,18 @@ describe("Layout I shell & desktop title bar", () => {
       },
     });
     const html = renderToStaticMarkup(
-      <TransportProvider transport={withEmptyProject}>
-        <RepoSidebar
-          view={{ kind: "fire-keeper" }}
-          expanded={{ "acme-api": true }}
-          onToggleProject={() => {}}
-          onView={() => {}}
-          onNewSession={() => {}}
-        />
-      </TransportProvider>,
+      <LocalMachine value={{ spaceId: "test", machineId: "m-1" }}>
+        <TransportProvider transport={withEmptyProject}>
+          <RepoSidebar
+            view={{ kind: "local" }}
+            expanded={{ "acme-api": true }}
+            onToggleProject={() => {}}
+            onView={() => {}}
+            onNewSession={() => {}}
+          />
+        </TransportProvider>
+      </LocalMachine>,
     );
-
-    // 「项目」 heading uses px-4 (16 px) matching mx-2 + pl-2 (8 + 8 = 16 px) on project rows.
-    expect(html).toMatch(/<h2[^>]*class="[^"]*px-4[^"]*"[^>]*>项目<\/h2>/u);
 
     // Expandable row puts [data-repo] before [data-project-toggle] (trailing chevron, no left gutter).
     const acmeIdx = html.indexOf('data-repo="acme-api"');
@@ -309,12 +315,9 @@ describe("Layout I shell & desktop title bar", () => {
     expect(emptyRow).not.toContain("data-project-toggle");
     expect(emptyRow).not.toContain("w-6");
 
-    // Expanded Leader list indents past the parent avatar with a vertical guide line and secondary text.
-    const childList = html.match(/<ul aria-label="acme-api 的任务"[^>]*>[\s\S]*?<\/ul>/u)?.[0];
-    expect(childList).toBeDefined();
-    expect(childList).toMatch(/<ul[^>]*class="[^"]*ml-6[^"]*border-l border-border[^"]*pl-2[^"]*"/u);
-    const loginChild = childList?.match(/<button[^>]*data-tree-session="claude:l-login"[^>]*>/u)?.[0];
-    expect(loginChild).toContain("text-sm");
-    expect(loginChild).toContain("text-secondary");
+    // Expanded project renders TeamTree compact inside a vertical guide rail.
+    const childTree = html.match(/<div aria-label="acme-api 的任务"[^>]*>[\s\S]*?data-team-tree="compact"/u)?.[0];
+    expect(childTree).toBeDefined();
+    expect(childTree).toContain("ml-6 border-l border-border");
   });
 });

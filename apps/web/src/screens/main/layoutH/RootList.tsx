@@ -91,12 +91,13 @@ type NeedDisplayEntry =
   | { kind: "row"; row: NeedRow; key: string }
   | { kind: "batch"; group: BatchInterruptedGroup };
 
+const bySessionStart = (a: SessionView, b: SessionView) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
+
 /** Single source of truth for 「独行 N」 count and expanded list on phone home (live + troubled-but-ended, ledger & non-ledger). */
 function homeSoloSessions(hub: HubSnapshot, localMachine?: string): SessionView[] {
-  const byStart = (a: SessionView, b: SessionView) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
   const order = localMachine
-    ? (a: SessionView, b: SessionView) => Number(runsOnMachine(b.id, localMachine)) - Number(runsOnMachine(a.id, localMachine)) || byStart(a, b)
-    : byStart;
+    ? (a: SessionView, b: SessionView) => Number(runsOnMachine(b.id, localMachine)) - Number(runsOnMachine(a.id, localMachine)) || bySessionStart(a, b)
+    : bySessionStart;
   return homeSessions(hub)
     .filter((s) => {
       if (!isLiveOrUserTroubled(hub, s) || s.role === "super" || s.role === "worker") return false;

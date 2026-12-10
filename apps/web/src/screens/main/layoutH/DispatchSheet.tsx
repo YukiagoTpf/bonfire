@@ -437,38 +437,41 @@ function DispatchSheetBody({
   };
 
   // Select a project added from AddProjectSheet while keeping DispatchSheet open in place.
-  const applyAddedTarget = useRef<(projectId: string) => boolean>(() => false);
+  const pendingAddedTarget = addedProject && addedProject.seq !== appliedAddSeq
+    ? (start.targets.find((t) => t.projectId === addedProject.projectId && t.online)
+      ?? start.targets.find((t) => t.projectId === addedProject.projectId))
+    : undefined;
+  const pendingAddedLegacy = Boolean(
+    !pendingAddedTarget
+      && addedProject
+      && addedProject.seq !== appliedAddSeq
+      && hub.projects.some((p) => p.id === addedProject.projectId),
+  );
+  const applyAddedTarget = useRef<(target: StartProjectTarget | undefined, projectId: string) => void>(() => {});
   useEffect(() => {
-    applyAddedTarget.current = (projectId: string) => {
-      const addedTarget =
-        start.targets.find((t) => t.projectId === projectId && t.online)
-        ?? start.targets.find((t) => t.projectId === projectId);
-      if (addedTarget) {
-        setPickedTargetKey(addedTarget.key);
+    applyAddedTarget.current = (target: StartProjectTarget | undefined, projectId: string) => {
+      if (target) {
+        setPickedTargetKey(target.key);
         setUserPicked(true);
-        setLegacyProjectId(addedTarget.projectId);
+        setLegacyProjectId(target.projectId);
         setKeeperResult(null);
-        reconcileKeeperFilesForTarget(addedTarget, addedTarget.projectId);
-        start.handleSelectProject(addedTarget, { recordRecent: mode === "manual" });
-        return true;
-      }
-      if (hub.projects.some((p) => p.id === projectId)) {
+        reconcileKeeperFilesForTarget(target, target.projectId);
+        start.handleSelectProject(target, { recordRecent: mode === "manual" });
+      } else {
         setUserPicked(true);
         setLegacyProjectId(projectId);
         setKeeperResult(null);
         reconcileKeeperFilesForTarget(undefined, projectId);
-        return true;
       }
-      return false;
     };
   });
 
   useEffect(() => {
     if (!addedProject || addedProject.seq === appliedAddSeq) return;
-    if (applyAddedTarget.current(addedProject.projectId)) {
-      setAppliedAddSeq(addedProject.seq);
-    }
-  }, [addedProject, appliedAddSeq, hub.projects, start.targets]);
+    if (!pendingAddedTarget && !pendingAddedLegacy) return;
+    applyAddedTarget.current(pendingAddedTarget, addedProject.projectId);
+    setAppliedAddSeq(addedProject.seq);
+  }, [addedProject, appliedAddSeq, pendingAddedLegacy, pendingAddedTarget]);
 
   const keeperTarget =
     (pickedTargetKey ? start.targets.find((t) => t.key === pickedTargetKey) : undefined)

@@ -11,7 +11,8 @@ import { DraftId } from "@/model/messageId";
 import { projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { failureText, type Resolution } from "@/model/transport";
 import type { HubSnapshot, InteractionView, PermissionScope, SessionView } from "@/model/types";
-import { ApprovalCard, ApprovalReceipt, permissionInteractionToApprovalProps } from "@/ui/agent";
+import { permissionToolWords } from "@/model/words";
+import { ApprovalCard, ApprovalReceipt } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { BackIcon, CloseIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
@@ -131,21 +132,21 @@ export function DecisionSheet({
 
   // Track cards answered locally until the fleet drops them or changes their interaction id.
   const [answeredMap, setAnsweredMap] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [prunedQueue, setPrunedQueue] = useState<readonly NeedRow[]>(rawQueue);
 
-  useEffect(() => {
-    if (!open) return;
-    const liveKeys = new Set(rawQueue.map(answeredRowKey));
-    setAnsweredMap((prev) => {
-      if (prev.size === 0) return prev;
+  if (open && rawQueue !== prunedQueue) {
+    setPrunedQueue(rawQueue);
+    if (answeredMap.size > 0) {
+      const liveKeys = new Set(rawQueue.map(answeredRowKey));
       let changed = false;
       const next = new Map<string, string>();
-      for (const [k, text] of prev) {
+      for (const [k, text] of answeredMap) {
         if (liveKeys.has(k)) next.set(k, text);
         else changed = true;
       }
-      return changed ? next : prev;
-    });
-  }, [open, rawQueue]);
+      if (changed) setAnsweredMap(next);
+    }
+  }
 
   const queue = useMemo(
     () => rawQueue.filter((row) => !answeredMap.has(answeredRowKey(row))),
@@ -411,14 +412,15 @@ export function DecisionSheet({
               {interaction?.kind === "permission" && interaction.destructive ? (
                 <ApprovalCard
                   key={interaction.id}
-                  {...permissionInteractionToApprovalProps(
-                    interaction,
-                    {
-                      onAllow: (scope) => handleInteractionRespond({ kind: "permission", allow: true, scope }),
-                      onDeny: () => handleInteractionRespond({ kind: "permission", allow: false }),
-                    },
-                    { bare: true, holdMs: 0 },
-                  )}
+                  variant="destructive"
+                  title={permissionToolWords(interaction.tool).title}
+                  subtitle={interaction.reason}
+                  command={interaction.summary}
+                  reason={interaction.destructiveReason}
+                  bare
+                  holdMs={0}
+                  onAllow={() => handleInteractionRespond({ kind: "permission", allow: true, scope: "once" })}
+                  onDeny={() => handleInteractionRespond({ kind: "permission", allow: false })}
                 />
               ) : interaction ? (
                 <InteractionCard interaction={interaction} onRespond={handleInteractionRespond} />

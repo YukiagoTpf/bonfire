@@ -1,0 +1,228 @@
+import XCTest
+import UIKit
+
+@MainActor
+final class DemoFlowTests: XCTestCase {
+    private let timeout: TimeInterval = 5
+
+    func testPhoneHome() throws {
+        let app = try launch(on: .phone)
+        let list = app.collectionViews.firstMatch
+        checkHomeSections(in: list)
+
+        let dispatch = app.buttons["派活"]
+        XCTAssertEqual(app.buttons.matching(identifier: "派活").count, 1)
+        XCTAssertTrue(dispatch.isHittable)
+        XCTAssertGreaterThan(dispatch.frame.midX, app.frame.midX)
+        XCTAssertGreaterThan(dispatch.frame.midY, app.frame.minY + app.frame.height * 0.8)
+        let footerTop = dispatch.frame.minY
+        let footer = app.buttons.allElementsBoundByIndex.filter { $0.frame.midY >= footerTop && $0.isHittable }
+        XCTAssertEqual(footer.map(\.label), ["派活"])
+
+        openBonfireProject(in: list, app: app)
+        goBack(from: "bonfire", in: app)
+        XCTAssertTrue(dispatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(element(list, "home.project.my-mac.proj-bonfire").isHittable)
+    }
+
+    func testPhoneDecisionSheet() throws {
+        let app = try launch(on: .phone)
+        tap(element(app, "home.overflow"))
+        XCTAssertTrue(app.navigationBars["决定"].waitForExistence(timeout: timeout))
+        let position = element(app, "decision.position")
+        let title = element(app, "decision.title")
+        XCTAssertTrue(position.waitForExistence(timeout: timeout))
+        XCTAssertTrue(position.label.hasPrefix("4/"), "Overflow starts at card four")
+
+        let next = app.buttons["下一张"]
+        let previous = app.buttons["上一张"]
+        let reject = app.buttons["拒绝这个操作"]
+        XCTAssertTrue(reject.exists, "The first overflow card is the certificate permission")
+        let answeredTitle = title.label
+        tap(next)
+        let followingTitle = title.label
+        tap(previous)
+        tap(reject)
+        let receipt = element(app, "decision.receipt")
+        XCTAssertTrue(receipt.waitForExistence(timeout: 2), "Answer must show a receipt")
+        XCTAssertEqual(receipt.label, "已拒绝")
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: timeout))
+        XCTAssertEqual(title.label, followingTitle, "Advance to the next pending card")
+        tap(previous)
+        XCTAssertNotEqual(title.label, answeredTitle)
+        XCTAssertFalse(reject.exists)
+
+        let draft = element(app, "decision.draft")
+        page(toward: next, until: draft, position: position)
+        expandSheet(in: app)
+        let draftTitle = title.label
+        draft.tap()
+        draft.typeText("Verify staging first")
+        tap(previous)
+        XCTAssertNotEqual(title.label, draftTitle)
+        XCTAssertFalse(draft.exists)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: timeout))
+        tap(next)
+        XCTAssertEqual(title.label, draftTitle)
+        XCTAssertEqual(draft.value as? String, "Verify staging first")
+
+    }
+
+    func testPhoneDispatchSheet() throws {
+        let app = try launch(on: .phone)
+        tap(app.buttons["派活"])
+        let send = app.buttons["dispatch.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: timeout))
+        XCTAssertFalse(send.isEnabled, "Empty dispatch cannot be sent")
+        expandSheet(in: app)
+
+        let keeperPrompt = element(app, "dispatch.prompt")
+        let draft = "Check build \(UUID().uuidString.prefix(6))"
+        tap(keeperPrompt)
+        keeperPrompt.typeText(draft)
+        XCTAssertTrue(send.isEnabled)
+
+        tap(app.buttons["dispatch.target"])
+        let picker = app.navigationBars["选择 Keeper"]
+        XCTAssertTrue(picker.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.buttons.containing(.staticText, identifier: "bonfire").firstMatch.exists)
+        tap(picker.buttons["关闭"])
+
+        tap(app.buttons["自己开"])
+        let manualPrompt = app.textFields.firstMatch
+        XCTAssertTrue(manualPrompt.waitForExistence(timeout: timeout))
+        XCTAssertEqual(manualPrompt.value as? String, draft)
+        tap(app.buttons["给 Keeper"])
+        XCTAssertTrue(keeperPrompt.waitForExistence(timeout: timeout))
+        XCTAssertEqual(keeperPrompt.value as? String, draft)
+    }
+
+    func testPhoneSession() throws {
+        let app = try launch(on: .phone)
+        let goal = "导出 CSV 提速并加分页"
+        func openCSV() {
+            tap(element(app, "home.overflow"))
+            let position = element(app, "decision.position")
+            XCTAssertTrue(position.waitForExistence(timeout: timeout))
+            let csv = app.staticTexts.matching(identifier: "decision.title")
+                .matching(NSPredicate(format: "label == %@", goal)).firstMatch
+            page(toward: app.buttons["下一张"], until: csv, position: position)
+            tap(app.buttons["打开会话"])
+            XCTAssertTrue(app.navigationBars[goal].waitForExistence(timeout: timeout))
+        }
+        openCSV()
+        let composer = app.textFields.firstMatch
+        let draft = "Draft \(UUID().uuidString.prefix(6))"
+        tap(composer)
+        composer.typeText(draft)
+        let typed = try XCTUnwrap(composer.value as? String)
+        XCTAssertTrue(typed.contains(draft))
+        goBack(from: goal, in: app)
+        openCSV()
+        XCTAssertEqual(composer.value as? String, typed)
+
+        let option = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "先不推")).firstMatch
+        tap(option)
+        XCTAssertTrue(option.waitForNonExistence(timeout: timeout), "Resolved card must leave the card zone")
+        let finalReply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "CI 通过。要推到 main 吗？")).firstMatch
+        XCTAssertTrue(finalReply.waitForExistence(timeout: timeout), "Final reply must be rendered without opening a process fold")
+        XCTAssertTrue(finalReply.isHittable, "Final reply is visible in the transcript")
+    }
+
+    func testPadSidebarAndProjectLink() throws {
+        let app = try launch(on: .pad)
+        let sidebar = app.collectionViews["Sidebar"]
+        checkHomeSections(in: sidebar)
+        openBonfireProject(in: sidebar, app: app)
+        let keeper = element(sidebar, "home.keeper")
+        XCTAssertTrue(keeper.isHittable, "Selecting a project keeps the sidebar on screen")
+
+        app.open(try XCTUnwrap(URL(string: "bonfire://project/demo/proj-quiz")))
+        XCTAssertTrue(app.navigationBars["quiz-plugin"].waitForExistence(timeout: timeout), "Project URL opens the target detail")
+        XCTAssertTrue(keeper.isHittable)
+    }
+
+    private func launch(on idiom: UIUserInterfaceIdiom) throws -> XCUIApplication {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == idiom, "Runs on a different device family")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = idiom == .pad ? .landscapeLeft : .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["BONFIRE_DEMO"] = "1"
+        app.launchEnvironment["BONFIRE_UI_TEST"] = "1"
+        app.launch()
+        return app
+    }
+
+    private func checkHomeSections(in list: XCUIElement) {
+        let needs = element(list, "home.needs")
+        XCTAssertTrue(needs.waitForExistence(timeout: timeout))
+        let needRows = list.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.need."))
+        XCTAssertEqual(needRows.count, 3, "Home shows only the first three decisions")
+        let overflow = element(list, "home.overflow")
+        let keeper = element(list, "home.keeper")
+        let machine = element(list, "home.machine.my-mac")
+        let project = element(list, "home.project.my-mac.proj-bonfire")
+        let solo = element(list, "home.solo.my-mac")
+        XCTAssertTrue(overflow.exists)
+        let total = needs.label.split(separator: " ").last.flatMap { Int($0) } ?? 0
+        XCTAssertGreaterThan(total, 3)
+        XCTAssertTrue(overflow.label.hasPrefix("还有 \(total - 3) 项"))
+        assertOrder([needs] + needRows.allElementsBoundByIndex + [overflow, keeper, machine], in: list)
+        XCTAssertEqual(machine.value as? String, "已展开")
+        assertOrder([project, solo], in: list)
+    }
+
+    private func assertOrder(_ rows: [XCUIElement], in list: XCUIElement) {
+        var previous = rows[0]
+        for row in rows.dropFirst() {
+            reveal(row, in: list)
+            XCTAssertTrue(previous.exists)
+            XCTAssertLessThan(previous.frame.midY, row.frame.midY, "\(previous.label) should precede \(row.label)")
+            previous = row
+        }
+    }
+
+    private func openBonfireProject(in list: XCUIElement, app: XCUIApplication) {
+        let project = element(list, "home.project.my-mac.proj-bonfire")
+        reveal(project, in: list)
+        tap(project)
+        XCTAssertTrue(app.navigationBars["bonfire"].waitForExistence(timeout: timeout))
+    }
+
+    private func goBack(from title: String, in app: XCUIApplication) {
+        tap(app.navigationBars[title].buttons.firstMatch)
+    }
+
+    private func page(toward button: XCUIElement, until item: XCUIElement, position: XCUIElement) {
+        let count = position.label.split(separator: "/").last.flatMap { Int($0) } ?? 0
+        for _ in 0..<count {
+            if item.exists || !button.isEnabled { break }
+            button.tap()
+        }
+        XCTAssertTrue(item.exists, "Could not find \(item) in the decision queue")
+    }
+
+    private func element(_ root: XCUIElement, _ id: String) -> XCUIElement {
+        root.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func expandSheet(in app: XCUIApplication) {
+        let grabber = app.buttons["Sheet Grabber"]
+        XCTAssertTrue(grabber.exists)
+        grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+    }
+
+    private func reveal(_ row: XCUIElement, in list: XCUIElement) {
+        for _ in 0..<5 {
+            if row.exists && row.isHittable { return }
+            list.swipeUp()
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "Could not reveal \(row)")
+    }
+
+    private func tap(_ item: XCUIElement) {
+        XCTAssertTrue(item.exists || item.waitForExistence(timeout: timeout), "Missing \(item)")
+        item.tap()
+    }
+}

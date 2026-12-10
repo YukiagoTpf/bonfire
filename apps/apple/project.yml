@@ -131,7 +131,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-  # Drives the app from the command line for manual checks (see Driver.swift).
+  # XCUITest flow gate and command-line driver for manual checks.
   BonfireUITests:
     type: bundle.ui-testing
     platform: iOS

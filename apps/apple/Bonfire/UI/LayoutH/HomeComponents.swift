@@ -132,6 +132,7 @@ struct HomeMachineHeader: View {
             .accessibilityLabel(spokenLabel)
             .accessibilityValue(expanded ? "已展开" : "已收起")
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("home.machine.\(machine.id)")
 
             Button(action: onDetails) {
                 Image(systemName: "ellipsis")

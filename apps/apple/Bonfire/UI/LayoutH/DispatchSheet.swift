@@ -170,6 +170,7 @@ struct DispatchSheet: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("选择目标：\(choice.project)，\(choice.scopeLabel)")
+                        .accessibilityIdentifier("dispatch.target")
 
                         Text(choice.whereLine)
                             .font(.dsXs)
@@ -188,6 +189,7 @@ struct DispatchSheet: View {
                             .focused($focused)
                             .padding(Space.lg)
                             .bonfireSunken(cornerRadius: Radius.card)
+                            .accessibilityIdentifier("dispatch.prompt")
 
                         HStack(spacing: Space.md) {
                             Spacer(minLength: 0)
@@ -209,6 +211,7 @@ struct DispatchSheet: View {
                             .tint(.ink)
                             .disabled(!canSend)
                             .accessibilityLabel("发给 \(recipient)")
+                            .accessibilityIdentifier("dispatch.send")
                         }
                     }
                 }

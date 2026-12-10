@@ -267,6 +267,7 @@ struct HPadShell: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("home.overflow")
                         }
                     } header: {
                         HStack(spacing: Space.sm) {
@@ -282,6 +283,7 @@ struct HPadShell: View {
                         .textCase(nil)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("需要你 \(total)")
+                        .accessibilityIdentifier("home.needs")
                     }
                 }
 
@@ -306,6 +308,7 @@ struct HPadShell: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(model.fireKeeper))")
                     .modifier(sidebarRow(.fireKeeper))
+                    .accessibilityIdentifier("home.keeper")
                 }
 
                 ForEach(visibleMachines, id: \.id) { m in
@@ -364,6 +367,7 @@ struct HPadShell: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityIdentifier("home.solo.\(m.id)")
                                 .contextMenu {
                                     Button("查看全部独行会话", systemImage: "circle.dashed") {
                                         selection = .solo
@@ -494,6 +498,7 @@ struct HPadShell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(info.title)，\(info.whereLabel)，\(info.subtitle)")
         .modifier(sidebarRow(destination))
+        .accessibilityIdentifier("home.need.\(row.decisionId)")
     }
 
     private func projectSidebarRow(
@@ -555,6 +560,7 @@ struct HPadShell: View {
             }
         }
         .modifier(sidebarRow(.project(name: proj.name, hubId: activeHub?.id ?? spaceId, projectId: routeProjectId)))
+        .accessibilityIdentifier("home.project.\(machine.id).\(proj.id)")
     }
 
     private func soloSidebarRow(_ s: HubSession) -> some View {

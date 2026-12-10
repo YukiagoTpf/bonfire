@@ -118,6 +118,7 @@ function FieldsShowcaseBody() {
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-medium text-text">空间与运行设置</h1>
               <Badge tone="success">已连接</Badge>
+              <Badge tone="outline">描边</Badge>
               <Badge tone="neutral">只读预览</Badge>
             </div>
             <p className="text-sm text-secondary">所有表单与浮层原语的交互状态展示</p>
@@ -213,7 +214,7 @@ function FieldsShowcaseBody() {
                   />
                 </Field>
 
-                <Field label="空占位符预览" description="占位字使用三级灰">
+                <Field label="空占位符预览" description="占位字使用专用占位档">
                   <Input placeholder="输入设备名称或路径…" />
                 </Field>
               </div>

@@ -29,25 +29,26 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 
 | 原语 | 用在 | 规矩 |
 | --- | --- | --- |
-| `Button` | 写字的按钮 | `primary` 用实心墨色，`secondary` 用无边浅底，`ghost` 悬停出现底色，`danger` 用深红底白字。尺寸 `sm/md/lg` 对应 `ctl-sm/md/lg`，默认 `md`。支持圆形胶囊外形。执行中和完成时占原宽度且禁止重复点按 |
+| `Button` | 写字的按钮 | `primary` 用实心墨色加顶边内高光（`bevel-primary`），`outline` 用细边浮层底加压按高光（`bevel-control`），`secondary` 用无边浅底，`ghost` 悬停出现底色，`danger` 用深红底白字。尺寸 `sm/md/lg` 对应 `ctl-sm/md/lg`，默认 `md`。支持圆形胶囊外形。`children`/`busy`/`done` 在 1×1 网格槽内经 `motion-btn-slot` 平滑切换且锁定原宽度、禁止重复点按 |
 | `BackButton` | 布局 H 子页顶栏返回 | 保持 `ctl-sm` 视觉高度与 `min-w-ctl-md` 宽度，触控下纵向用伪元素补齐 44 px 命中区（`pointer-coarse:after:-inset-y-1`） |
-| `IconButton` | 图标按钮 | 必填读屏名 `label`，也是悬停提示。常用 `sm/md`，删附件用 `compact`（20 px）。触控点按区补到 44 px（相邻并排放置时用 `gap-2` 防重叠），可选内收焦点环 |
-| `Menu`、`MenuItem`、`MenuChoices` | 菜单、胶囊选项 | 12 px 圆角、4 px 内边距、`shadow-popover` 和 `motion-popup`。行至少 `ctl-md` 高。图标、说明、快捷键和选中对勾各自对齐，危险项放最后 |
-| `MenuHighlight` | 菜单和下拉列表的高亮 | `Menu`、`Select` 和有菜单的 `Pill` 共用一块滑动底色。它跟随键盘或指针高亮项，遇到禁用项或指针移出时隐藏 |
+| `IconButton` | 图标按钮 | 必填读屏名 `label`，也是悬停提示。支持 `ghost`/`outline`/`secondary`/`primary`/`danger`。常用 `sm/md`，删附件用 `compact`（20 px）。触控点按区补到 44 px（相邻并排放置时用 `gap-2` 防重叠），可选内收焦点环 |
+| `Menu`、`MenuItem`、`MenuChoices` | 菜单、胶囊选项 | 12 px 圆角、0.5/1 px 发丝边、4 px 内边距、`shadow-popover`、`bevel-card` 和方向感知 `motion-popup`。行至少 `ctl-md` 高。图标、说明、等宽快捷键和选中对勾各自对齐，禁用项用 `text-disabled`，危险项放最后 |
+| `MenuHighlight` | 菜单和下拉列表的高亮 | `Menu`、`Select` 和有菜单的 `Pill` 共用一块纯 GPU `transform`（`translateY` + `scaleY`）滑动底色，不触发布局重排。跟随键盘或指针高亮项，遇到禁用项或指针移出时隐藏 |
 | `focusModality` | 焦点和提示 | 记录指针点按与键盘导航，写入 `data-input-modality`。鼠标关菜单时，焦点回到触发器而不闪焦点环或弹提示 |
 | `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」。有鼠标时显示 1–9、数字键选（8.11、8.12）。任一选项含预览时按容器宽度切换排法（8.17）：宽卡片左列选项、右列单块等宽双向滚动预览区（悬停 > 聚焦 > 已选/最后切换 > 第一项，无预览显「这个选项没有预览」）；窄卡片只在列表下方放默认折起的「看预览」单块预览 |
-| `ConfirmDialog` | 改不回来的操作 | 居中、`max-w-dialog`、`motion-dialog`；红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
-| `Sheet` | 面板 | 窄屏从下面滑出（带抓手），宽屏从右边出（8.7）；`shadow-dialog`、遮罩 `bg-scrim`；默认 `layout="scroll"` 仅正文滚，`layout="fill"` 让子项 `flex-1` 填满剩余高度并贴底固定操作栏，支持按开启方式和面板 ref 定制 `initialFocus` |
-| `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
-| `ListRow` | 会话行、项目行 | 整行可点，最矮 `ctl-row`。`inset` 是内缩圆角行，`bleed` 铺满。悬停和选中用填色，无颜色过渡。尾部最多一个控件，`meta` 放只读数目，`qualifier` 保留用于区分的文字 |
+| `Overlay`（`OverlayDialog`、`OverlaySheet`） | 统一弹层底座 | 全应用唯一的弹层实现，供 `ConfirmDialog`、`Sheet`、`Lightbox` 和命令面板 `Palette` 共用遮罩、返回手势、焦点管理、0.5/1 px 细边和顶边高光 |
+| `ConfirmDialog` | 改不回来的操作 | 基于 `OverlayDialog`（`variant="alert"`），居中、`max-w-dialog`、`motion-dialog`；红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
+| `Sheet` | 面板 | 基于 `OverlaySheet`（Base UI `Drawer`）：窄屏从下面滑出并支持触屏下拉拖拽关闭（带抓手和速度缩放离场），宽屏从右边出（8.7），`side="start"` 为左抽屉；`shadow-dialog`、遮罩 `bg-scrim`；默认 `layout="scroll"` 仅正文滚，`layout="fill"` 让子项 `flex-1` 填满剩余高度并贴底固定操作栏，支持按开启方式和面板 ref 定制 `initialFocus` |
+| `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒经 150 ms `data-leaving` 淡出消失，手动关闭亦带离场过渡 |
+| `ListRow` | 会话行、项目行 | 按 `design-system.md` 3.5 结构：固定前导槽（`leadingSlot="mark"` 16 px 或 `"avatar"` 28/32 px，无内容亦占位以保证整列对齐）、`data-row-title` 一行 500 标题、副标题最多一行、右对齐等宽数字元信息、尾部最多一个控件。整行可点，最矮 `ctl-row`。`inset` 内缩圆角，`bleed` 铺满，悬停/选中无颜色过渡 |
 | `SessionAvatar`、`ProjectAvatar`、`FireKeeperAvatar` | 头像 | `ProjectAvatar` 优先以白底细边（`bg-avatar-backing` + `border-border`）展示 hub 同步的仓库头像（`/v1/blobs/{id}?session=...`），缺省或加载失败退回项目色（`projectColorIndex`，同 iOS/Android）+ 白色文件夹；`SessionAvatar` 任务模式下无 emoji 时退回 `ProjectAvatar`，角标按 `modelFamily(model, agent)`（`model/personas.ts`）展示对应模型家族人设圆图与 1.5px 家族色环（`--family-*`），未配置或失败退回 `AgentMark`；`FireKeeperAvatar` 圆形展示 `fire_keeper` 人设图，缺省退回应用图标 `bonfire-mark`。三者统一经 `useMediaUrl` 鉴权取图（同源 cookie / 跨域 `Authorization` + 本地 `blob:` 缓存） |
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
 | `Pill` | 模型、思考强度、权限模式 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
 | `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto」），点了打开胶囊（会话页放在 `Sheet` 里，旁边的 `ContextRing` 保持独立可点）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
 | `ContextRing` | 输入栏上下文用量圆环 | 18 px 圆环进度（按 `meterLevel` 取正常 / `warning` / `danger` 色，读屏 `上下文 N%`）；悬停显示百分比与用量，点击立即弹出 `Popover` 展示 `used / window` 与按能力门控的「压缩上下文」操作。弹层打开时焦点落在弹层本身（`focusPanel`），避免回车直接压缩。压缩中圆弧用 `--animate-spin` 转动，减弱动效时为静态虚线环 |
-| `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块用 `ease-standard`，数目用 `text-2xs`，外层锁定 `overflow-y-hidden` 只留横向滚动 |
+| `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块仅用 GPU `transform`（`translateX` + `scaleX`）加 `ease-snappy`，数目用 `text-2xs`，外层锁定 `overflow-y-hidden` 只留横向滚动 |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
-| `Card` | 卡片 | 圆角 12 px，内边距默认 16 px（`sm` 为 12 px）。通常用中性底和细边，`elevated` 加 `shadow-card`。会话待答卡用中性底和单个红点。可点的卡用填色反馈，内容里避免再套卡片 |
+| `Tray`、`Card` | 托盘与卡片 | `Tray` 为 `bg-tray`、6 px 内边距和 `rounded-tray`（18 px = 卡片圆角 12 + 内边距 6）；`Card` 为圆角 12 px、内边距默认 16 px（`sm` 为 12 px）、0.5/1 px 发丝边、1 px 顶边高光（`bevel-card`）与柔和 `shadow-card`。可点的卡用填色反馈，卡片里不再套卡片 |
 | `LineInput` | 一行输入和发送 | 桌面高 `ctl-lg`，粗指针下增至 48 px 以保证内部输入框满 44 px、字号 `pointer-coarse:text-md`（16 px）。聚焦有淡色环，输入法组字的回车不发送。发送时输入框仍可编辑 |
 | `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`OrbitSpinner`、`CountBadge` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；按钮与加载转圈用细线圆弧 `Spinner`，会话页「工作中」指示用 16–18 px「轨道转圈」`OrbitSpinner`（减弱动态效果下为静态单帧），一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
@@ -65,10 +66,10 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `Select` | 下拉选择 | 触发器尺寸和变体同 `Input`，浮层用 `MenuHighlight`。选中项右边打勾，支持键盘选择 |
 | `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`，支持可选 `tooltip`（展开时自动禁用提示）和无可见标题时的 `ariaLabel`。Tooltip 为 8 px 圆角，使用 `bg-ink`，支持路径提示加宽换行等宽样式 |
 | `TruncatedText`、`TruncatedPath` | 单行截断标识与路径 | 用 `ResizeObserver` 检测实际溢出（`scrollWidth > clientWidth`），仅截断时在悬停与键盘聚焦时弹出 `Tooltip` 并赋 `tabIndex={0}`（触屏无悬停设备及按钮内嵌场景不加焦点位）；`TruncatedPath` 将末 1–2 级目录拆入尾部 span 实现中间省略，保留完整路径供选中复制，并配合加宽换行等宽 `Tooltip` |
-| `Badge` | 行内的小标签 | 默认中性（`bg-surface-sunken`）；`info`、`warning`、`danger` 是白底描边加有色字（对比度够 4.5:1），`success` 用新进展的浅绿；只表示真的状态（4.3），不当装饰 |
-| `Kbd` | 快捷键 | 等宽 `text-2xs`、`rounded-xs` |
-| `ToastProvider`、`useToast` | 不挡操作的短提示 | 窄屏底部居中、宽屏右下，最多叠 3 条，手指可以滑走；时长同 `Notice`（5.10：完成 2 秒、说明 4 秒，提醒、出错、进行中不自己消失） |
-| `ScrollArea` | 面板里能滚的区域 | 鼠标布局的浮层滚动条为 6 px，滚动或悬停时出现；触屏布局隐藏滚动条，仍可滑动；`edgeFade` 在能滚的那头淡出，代替硬分割线 |
+| `Badge` | 行内的小标签 | 默认中性（`bg-surface-sunken`），另有 `outline` 描边款；`info`、`warning`、`danger` 是白底描边加有色字（对比度够 4.5:1），`success` 用浅绿；只表示真的状态（4.2），不当装饰 |
+| `Kbd` | 快捷键 | 等宽 `text-2xs`、`rounded-xs`、发丝 `border-border-input` 与 `shadow-xs` |
+| `ToastProvider`、`useToast` | 不挡操作的短提示 | 窄屏底部居中、宽屏右下，最多叠 3 条、支持堆叠景深与手势滑走，使用 `motion-toast` 进出过渡；时长同 `Notice`（5.10：完成 2 秒、说明 4 秒，提醒、出错、进行中不自己消失） |
+| `ScrollArea` | 面板里能滚的区域 | 桌面用 6 px 次档色浮层滚动条（悬停或滚动时出现），手机和触屏布局隐藏滚动条但仍可滑动；`edgeFade` 用 10 段缓动渐隐遮罩代替硬边（design-system 3.7） |
 | `Separator` | 分割线 | 1px `bg-border` |
 | `icons.tsx` | 图标 | 一个意思一个图标，照 1.9；页面不直接引 `lucide-react` |
 
@@ -114,84 +115,99 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 
 写法：`h-ctl-md`、`size-ctl-sm`、`min-h-ctl-row`。手指下看起来小的按钮，用原语自带的透明外扩把点按区域补到 44（2.2）。
 
-宽度：对话的阅读栏最宽 `max-w-chat`（704 px），对话框 `max-w-dialog`（416），浮层 `max-w-popover`（320）。
+宽度：对话的阅读栏最宽 `max-w-chat`（736 px），对话框 `max-w-dialog`（416），浮层 `max-w-popover`（320）。
 
-### 3.2 颜色、层级、圆角
+### 3.2 颜色、层级、圆角与滚动条（design-system 3.6、3.7、4.1）
 
 | Token | 浅色 | 深色 | 用在 |
 | --- | --- | --- | --- |
-| `bg` | `#FFFFFF` | `#212121` | 页面和主对话 |
-| `surface` | `#FAFAFA` | `#282828` | 卡片和轻底色 |
-| `surface-raised` | `#FFFFFF` | `#2F2F2F` | 菜单、浮层、分段滑块 |
-| `surface-sunken` | `#F5F5F5` | `#171717` | 侧栏、检视栏、代码块 |
-| `text` | `#0D0D0D` | `#ECECEC` | 正文 |
-| `secondary` | `#5C5C5C` | `#B4B4B4` | 次要文字 |
-| `tertiary` | `#8A8A8A` | `#7D7D7D` | 提示和禁用 |
-| `bubble-out` | `#F2F2F2` | `#2F2F2F` | 用户消息 |
+| `tray` | `#F1F0EC` | `#0D0D0C` | 应用底、托盘（`Tray`） |
+| `bg` | `#F6F5F2` | `#121211` | 托盘里的平面区域 |
+| `surface` | `#FFFFFF` | `#1A1918` | 卡片和内容面板 |
+| `surface-raised` | `#FFFFFF` | `#22211F` | 菜单、浮层、对话框、面板、分段滑块 |
+| `surface-sunken` | `#EFECE6` | `#100F0E` | 侧栏凹槽、代码块、输入槽 |
+| `text` | `#171615` | `#F3F2EE` | 正文 |
+| `secondary` | `#5C5A55` | `#A6A39B` | 次要文字、时间、计数 |
+| `tertiary` | `#78756E` | `#7A7770` | 弱档文字 |
+| `placeholder` | `#9A968E` | `#5E5C56` | 输入框占位字（不借弱档） |
+| `disabled` | `#ABA79F` | `#4F4D48` | 禁用态文字（不用透明度凑灰字） |
+| `ember` | `#D97028` | `#F0924B` | 在干活状态点、应用标记 |
+| `needs` / `waiting` | `#E5484D`（徽标 `#C4282E`） | `#E5484D` | 需要你环与计数徽标 |
+| `danger` | `#D1242F` | `#FF6B63` | 出错状态与文字 |
+| `bubble-out` | `#EFECE6` | `#272623` | 用户消息气泡 |
 
-- 悬停和选中用 `hover`、`selected` 填色。次按钮用 `control`、`control-hover`、`control-pressed`。浅色叠半透明墨色，深色叠半透明白色。`border` 和 `border-strong` 留给必要的边缘。
-- 主按钮用 `ink`、`ink-hover`、`ink-pressed`。危险按钮用 `danger-solid` 深红底、白字。`danger` 用于文字和图标，遮罩用 `scrim`。
-- 阴影按用途选。深色的浮层和对话框有淡内描边。普通卡片只用轻底色和细边。
+- 线色三档：`border`（墨色 8.5% / 白 8%）、`border-input`（12% / 12%）、`border-strong`（18% / 18%）。2 倍及以上屏幕通过 `--hairline` 与 `border-hairline` 自动切到 `0.5 px`。
+- 悬停和选中用 `hover`（4.5% / 5.5%）、`selected`（8% / 9.5%）填色。次按钮用 `control`、`control-hover`、`control-pressed`。
+- 主按钮用 `ink`（`#171615` / `#F3F2EE`）、`ink-hover`、`ink-pressed` 配 `bevel-primary`。危险按钮用 `danger-solid` 深红底白字。遮罩用 `scrim`。
+- 卡片靠发丝边、顶边 1 px 白色内高光（深色 5%，`bevel-card`）和淡阴影（`shadow-card`）浮起；按钮用 `bevel-control` / `bevel-primary`。
 
 | 阴影 | 用在 |
 | --- | --- |
-| `shadow-xs` | 需要轻微层次的小控件 |
-| `shadow-card` | `elevated` 卡片 |
+| `shadow-xs` | 输入框、描边按钮、键帽等小控件 |
+| `shadow-card` | 托盘里的卡片（含顶边 1 px 高光） |
 | `shadow-composer` | 主输入栏 |
-| `shadow-popover` | 菜单、浮层、选择框、提示 |
-| `shadow-dialog` | 对话框、面板 |
+| `shadow-popover` | 菜单、浮层、选择框、提示、Toast |
+| `shadow-dialog` | 对话框、面板、命令面板 |
 | `shadow-thumb` | 分段滑块、开关滑块 |
 
 | 圆角 | px | 用在 |
 | --- | --- | --- |
 | `rounded-xs` | 4 | 键帽、行内代码 |
-| `rounded-sm` | 6 | 勾选框、小标签、分段滑块、工具步骤行 |
-| `rounded-md` | 8 | 按钮、输入框、列表行、菜单项、工具输出框、diff |
+| `rounded-sm` | 6 | 勾选框、小胶囊、小标签、分段滑块 |
+| `rounded-md` | 8 | 按钮、输入框、列表行、菜单项、diff |
 | `rounded-lg` | 12 | 卡片、菜单、浮层、代码块 |
-| `rounded-xl` | 16 | 对话框、面板、单行插话框 |
-| `rounded-2xl` | 24 | 文件拖放的提示轮廓 |
-| `rounded-3xl` | 28 | 主输入栏 |
+| `rounded-xl` | 16 | 对话框、面板、命令面板 |
+| `rounded-tray` | 18 | 托盘（卡片 12 + 内边距 6） |
 | `rounded-bubble` | 18 | 用户气泡 |
+| `rounded-2xl` / `rounded-3xl` | 22 | 主输入栏 |
 | `rounded-full` | 随大小 | 胶囊、头像、圆按钮 |
 
+- 滚动条（design-system 3.7）：电脑端用 6 px 次档色浮层滚动条，悬停或滚动时出现；手机、触屏指针及 `< 1100 px` 触屏宽度隐藏滚动条。
 - 通用键盘焦点用 2 px 的 `:focus-visible` 轮廓（`focus` 55%）。按钮和行常用柔和的 2 px 环（`focus` 45%），按位置外移或内收。`focusModality` 避免指针操作归还焦点时显示导航环。文本输入聚焦仍保留柔和的输入环（`focus` 25%）。
 
-### 3.3 动效
+### 3.3 动效（design-system 5.1、5.2）
 
-动效只做反馈（9.1）。进来慢一点、用 ease-out；出去快、用 ease-in、以淡出为主，关东西永远不比开东西重。
+动效只做反馈，且只动 `transform` / `translate` / `scale` 与 `opacity`（不动宽高、left、top）。退出是进入的 0.65–0.75 倍、以透明度为主。
 
 | 时长 | 值 | 用在 |
 | --- | --- | --- |
-| `instant` | 80 | 按下、离开的浮层 |
-| `fast` | 140 | 悬停变色、浮层出现、换内容淡入 |
-| `base` | 200 | 对话框、折叠展开、新出现的东西 |
-| `slow` | 280 | 面板滑入、侧栏开合 |
-| `slower` | 400 | 较大过渡的预留档 |
+| `instant` | 80 ms | 按下、弹层和提示退出、菜单高亮 |
+| `fast` | 140 ms | 悬停变色、弹层进入、箭头转、图标与按钮槽切换 |
+| `base` | 220 ms | 对话框进入、标签滑块、行和工具展开、Toast 进入 |
+| `slow` | 340 ms | 面板滑入、翻页、批准卡收起 |
+| `expressive` | 420 ms | 「需要你」环出现、完成对勾、计数变化 |
+| `exit-fast` / `exit-base` / `exit-slow` | 100 / 150 / 240 ms | 对应进场时长的 0.68–0.71× 离场档 |
+| `reduced` | 120 ms | 减弱动效下的统一纯透明度淡切时长 |
 
 | 曲线 | 值 | 用在 |
 | --- | --- | --- |
-| `ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` | 进来 |
-| `ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | 出去 |
-| `ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | 移动、改大小 |
-| `ease-spring` | 与 `ease-standard` 同一曲线 | 沿用的令牌名，曲线没有过冲 |
+| `ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | 默认进入、展开 |
+| `ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | 退出、收起 |
+| `ease-sheet` | `cubic-bezier(0.32, 0.72, 0, 1)` | 面板、翻页，不弹 |
+| `ease-snappy`（及 `ease-spring`） | `linear(0, 0.118, …, 1.017, …, 1)`（约 1.5% 过冲） | 滑块、开关、弹层弹出、对勾 |
+| `ease-bouncy` | `linear(0, 0.063, …, 1.094, …, 1)`（约 9% 过冲） | 仅给：需要你环、完成对勾、计数变化 |
+| `ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | 既有页面兼容曲线 |
 
 `motion.css` 的工具类（原语用，页面不自己写 transition）：
 
 | 工具类 | 做什么 |
 | --- | --- |
-| `press`、`press-icon` | 按住时只缩画面，默认比例 0.98，图标按钮 0.94。布局和点按范围保持原大小 |
-| `motion-popup` | 菜单、浮层和提示从 98% 大小、下移 2 px 的位置淡入 140 ms，离开淡出 80 ms |
-| `motion-dialog` | 对话框从 98% 大小、下移 4 px 的位置淡入 200 ms，离开淡出 140 ms |
-| `motion-scrim` | 遮罩淡入淡出 |
-| `motion-sheet-bottom`、`-end`、`-start` | 面板从边上滑进来 280ms，出去 200ms |
-| `motion-appear` | 新出现的一条（新消息、新卡片）上浮 4px 淡入；只给新来的，不给重画的行（7.10） |
+| `press`、`press-icon` | 按住时缩画面（按钮 0.97、图标 0.94），80 ms 压下、140 ms `ease-snappy` 回弹，布局和点按区不动 |
+| `motion-popup` | 菜单、浮层和提示按 `data-side`（top/bottom/left/right）偏移 4 px、0.97 缩放 `ease-snappy` 进入 140 ms，80 ms `ease-in` 离开 |
+| `motion-dialog` | 对话框与命令面板 220 ms `ease-out` 进入，150 ms `ease-in` 离开 |
+| `motion-scrim` | 遮罩 220 ms 淡入、150 ms 淡出，支持抽屉拖拽进度联动 |
+| `motion-sheet-bottom`、`-end`、`-start` | 面板 `ease-sheet` 340 ms 滑入、240 ms（或按拖拽速度缩放）离场；拖拽中 `data-swiping` 零延迟跟手 |
+| `motion-appear` | 新出现的一条（新消息、Notice、附件 chip）上浮 4 px 220 ms 进入；带 `data-leaving` 时 150 ms 淡出离场 |
+| `motion-toast` | Toast 220 ms `ease-snappy` 进入、150 ms `ease-in` 离场，支持手势滑动离场 |
+| `motion-pop` | 420 ms `ease-bouncy` 弹性出现（仅限需要你环、完成对勾、计数变化） |
+| `motion-btn-slot` | 按钮 1×1 网格槽在 `children` / `busy` / `done` 间缩放淡切 |
 | `motion-fade` | 主对话等内容区域切换时淡入 140 ms |
 | `motion-context-spin` | 压缩期间上下文圆弧按 `--animate-spin` 转动，减弱动效时显示静态虚线环 |
-| `motion-collapse` | Base UI 折叠面板的高度 |
+| `motion-collapse` | Base UI 折叠面板 220 ms 展开、150 ms 收起 |
 | `OrbitSpinner`（`ui/orbit/`） | 会话页「工作中」16–18 px 三维点云轨道转圈（共用单 `rAF` 循环，隐藏标签页与视口外自动暂停，减弱动态效果下停为静态单帧） |
 
-- 不引动画库：Base UI 的 `data-starting-style`、`data-ending-style` 和 CSS 的 `@starting-style` 够用，包也小。
-- 减弱动态效果（9.2）：所有过渡缩到 1ms，`press` 与 `.motion-*` 不再缩放或位移（`translate: 0; scale: 1`）；按钮/加载 `Spinner` 照转，会话 `OrbitSpinner` 停在静态单帧。
+- 不引动画库：Base UI 的 `data-starting-style`、`data-ending-style`、`data-swiping` 和 CSS 的 `@starting-style`、`linear()` 够用，包也小。
+- 减弱动态效果（design-system 5.2）：同时响应系统 `prefers-reduced-motion: reduce` 与 `:root[data-motion-reduce="true"]`，去掉全部动效工具类的位移、缩放、变换和模糊，统一降级为 120 ms 纯透明度淡切；按钮/加载 `Spinner`（`data-essential-motion`）照转，会话 `OrbitSpinner` 停在静态单帧。页面隐藏（`[data-app-hidden="true"]`）时暂停所有循环动画。
 - 流式输出照来的速度显示，不做打字机、不做逐字淡入（9.4）。
 
 Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，复用已完成的块，列表、表格和代码块各保留为一块。新块用 `motion-stream-in` 淡入 150ms，减弱动态效果时直接显示。输出结束、有跨段引用或脚注，或正文超过 64 KiB 时，按整段渲染。两种渲染共用正文外层和块间距。

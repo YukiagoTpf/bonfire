@@ -156,6 +156,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
   const [appearRows, setAppearRows] = useState<readonly number[]>([1, 2]);
   const [nextRow, setNextRow] = useState(3);
   const [dotsAtEnd, setDotsAtEnd] = useState(false);
+  const [btnPhase, setBtnPhase] = useState<"idle" | "busy" | "done">("idle");
   const { clear, after } = useReplayRunner();
 
   const appendRow = () => {
@@ -182,7 +183,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
     <MotionCard
       id="tokens"
       title="动效令牌"
-      spec="styles/motion.css + tokens.css：press / press-icon、motion-popup、motion-dialog、motion-sheet-bottom/end、motion-appear、motion-fade、motion-collapse 与 5 时长 + 4 曲线"
+      spec="styles/motion.css + tokens.css：press / press-icon、方向感知 motion-popup、motion-dialog、可拖拽 motion-sheet-*、motion-appear/leaving、motion-toast、motion-pop、motion-btn-slot、motion-fade、motion-collapse、5 进场 + 3 离场时长与 5 曲线（含 linear() 弹簧）"
       status={dotsAtEnd ? "轨迹终点" : "轨迹起点"}
       onReplay={replay}
       replayLabel="动效令牌"
@@ -203,8 +204,18 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
               <Button variant="primary" size="sm">
                 主要按钮
               </Button>
-              <Button variant="secondary" size="sm">
-                次要按钮
+              <Button
+                variant="outline"
+                size="sm"
+                busy={btnPhase === "busy"}
+                done={btnPhase === "done" ? "已完成" : undefined}
+                onClick={() => {
+                  setBtnPhase("busy");
+                  after(Math.round(700 * factor), () => setBtnPhase("done"));
+                  after(Math.round(1800 * factor), () => setBtnPhase("idle"));
+                }}
+              >
+                状态切换
               </Button>
               <IconButton icon={AddIcon} size="sm" variant="secondary" label="图标按钮回弹" />
             </div>
@@ -326,7 +337,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
                   <tr key={item.token} className="border-b border-border last:border-b-0">
                     <td className="py-1.5 pr-2 font-mono text-text">{item.token}</td>
                     <td className="py-1.5 pr-2 text-secondary tabular-nums whitespace-nowrap">
-                      {reduced ? "1 ms" : `${item.ms * factor} ms`}
+                      {reduced ? "120 ms" : `${item.ms * factor} ms`}
                     </td>
                     <td className="py-1.5 text-secondary">{item.use}</td>
                   </tr>

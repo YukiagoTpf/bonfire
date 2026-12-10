@@ -161,9 +161,11 @@ export function AgentPrimitivesShowcase() {
 
 export function ButtonsShowcase() {
   const [busy, setBusy] = useState(false);
+  const [cycleState, setCycleState] = useState<"idle" | "busy" | "done">("idle");
   const sizes = ["lg", "md", "sm"] as const;
   const variants = [
     { key: "primary", label: "主操作" },
+    { key: "outline", label: "描边" },
     { key: "secondary", label: "次操作" },
     { key: "ghost", label: "轻量" },
     { key: "danger", label: "危险操作" },
@@ -171,7 +173,7 @@ export function ButtonsShowcase() {
   const staticStates = ["rest", "hover", "active", "focus"] as const;
   return (
     <Page>
-      <Shelf title="Button：variant × size（lg 36 / md 32 / sm 28，secondary 无边框浅底，pill 圆形主按钮）">
+      <Shelf title="Button：variant × size（lg 36 / md 32 / sm 28，primary 内高光、outline 细边高光、secondary 浅底、pill 圆形）">
         <div className="flex w-full flex-col gap-3">
           {sizes.map((size) => (
             <div key={size} className="flex flex-wrap items-center gap-3">
@@ -180,6 +182,9 @@ export function ButtonsShowcase() {
               </span>
               <Button variant="primary" size={size}>
                 跟 Fire Keeper 说
+              </Button>
+              <Button variant="outline" size={size}>
+                更多操作
               </Button>
               <Button variant="secondary" size={size}>
                 允许这一次
@@ -252,6 +257,18 @@ export function ButtonsShowcase() {
             <Button done="已允许">允许这一次</Button>
             <Button variant="primary" done="已保存">
               保存设置
+            </Button>
+            <Button
+              variant="outline"
+              busy={cycleState === "busy"}
+              done={cycleState === "done" ? "已允许" : undefined}
+              onClick={() => {
+                setCycleState("busy");
+                setTimeout(() => setCycleState("done"), 900);
+                setTimeout(() => setCycleState("idle"), 2400);
+              }}
+            >
+              点击演练过渡
             </Button>
             <Button size="sm" done="已复制">
               复制命令

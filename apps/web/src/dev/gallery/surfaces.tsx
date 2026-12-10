@@ -2,7 +2,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { ProjectAvatar, SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
-import { Card } from "@/ui/Card";
+import { Card, Tray } from "@/ui/Card";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Disclosure } from "@/ui/Disclosure";
@@ -128,23 +128,25 @@ export function SurfacesShowcase() {
           </div>
         </Group>
 
-        <Group title="Card：圆角 12、发丝边框、shadow-card、可点击浮层、等待态与选中态">
-          <div className="grid gap-3">
+        <Group title="Tray + Card：托盘（rounded-tray 18）配卡片（rounded-lg 12、发丝边、顶边 1px 高光与轻阴影）">
+          <Tray title="本机 · my-mac" trailing={<span className="tabular-nums">2 个项目在跑</span>}>
             <Card>
               <div className="flex flex-col gap-1">
-                <p className="text-base font-medium text-text">默认卡片（标准内边距）</p>
-                <p className="text-sm text-secondary">依靠发丝边框和轻阴影与白底页面区分，不使用灰底。</p>
+                <p className="text-base font-medium text-text">托盘里的默认卡片</p>
+                <p className="text-sm text-secondary">底是浅灰/深石托盘，内容是白卡片，靠细边、顶边高光与淡阴影浮起。</p>
               </div>
             </Card>
             <Card padding="sm">
               <p className="text-sm text-text">紧凑内边距卡片：用于内联信息块或表单容器。</p>
             </Card>
+          </Tray>
+          <div className="grid gap-3">
             <Card
               selected={selectedCard === "openable"}
               onOpen={() => setSelectedCard("openable")}
               label="打开修登录超时卡片"
               trailing={
-                <Button size="sm" variant="secondary" onClick={() => setSelectedCard("openable")}>
+                <Button size="sm" variant="outline" onClick={() => setSelectedCard("openable")}>
                   查看详情
                 </Button>
               }
@@ -192,43 +194,46 @@ export function SurfacesShowcase() {
           </div>
         </Group>
 
-        <Group title="ListRow：独立/侧栏圆角内缩 vs 分割线卡片全宽铺满（无颜色过渡防重排残影）">
+        <Group title="ListRow（3.5 行结构）：固定前导槽、data-row-title 对齐与单一尾部控件">
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="flex flex-col rounded-lg border border-border bg-surface py-1">
-              <Note title="侧栏 / 无分割线（圆角内缩）" />
+            <div className="flex flex-col rounded-lg border-hairline border-border bg-surface py-1">
+              <Note title="固定 16 px 标记前导槽（无标记也占位，标题左缘对齐）" />
               <ul>
                 <li>
                   <ListRow
-                    avatar={<ProjectAvatar project="acme-api" repoAvatar={SAMPLE_PNG_BLUE} size="sm" />}
-                    title="acme-api"
-                    subtitle="my-mac · dev-box"
-                    meta={<StatusDot tone="waiting" />}
+                    leadingSlot="mark"
+                    leading={<StatusDot tone="waiting" />}
+                    title="修登录超时"
+                    subtitle="要你回答 · 允许运行测试"
+                    time="刚刚"
                     chevron
                     selected={selectedRow === "acme"}
-                    label="项目 acme-api，要你回答"
+                    label="修登录超时，要你回答"
                     onOpen={() => setSelectedRow("acme")}
                   />
                 </li>
                 <li>
                   <ListRow
-                    avatar={<ProjectAvatar project="web-shop" size="sm" />}
-                    title="web-shop"
-                    subtitle="my-mac"
+                    leadingSlot="mark"
+                    leading={<StatusDot tone="working" />}
+                    title="结账骨架屏"
+                    subtitle="工作中 · 正在跑单测"
+                    time="2 分钟"
                     chevron
                     selected={selectedRow === "shop"}
-                    label="项目 web-shop"
+                    label="结账骨架屏，工作中"
                     onOpen={() => setSelectedRow("shop")}
                   />
                 </li>
                 <li>
                   <ListRow
-                    avatar={<ProjectAvatar project="notes" size="sm" />}
-                    title="二级折叠项示例"
-                    subtitle="缩进一档"
-                    inset
+                    leadingSlot="mark"
+                    title="同步冲突检测"
+                    subtitle="空闲 · 无前导标记仍对齐"
+                    time="18 分钟"
                     chevron
                     selected={selectedRow === "nested"}
-                    label="二级折叠项示例"
+                    label="同步冲突检测，空闲"
                     onOpen={() => setSelectedRow("nested")}
                   />
                 </li>

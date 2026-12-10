@@ -16,15 +16,42 @@ import (
 
 type rv12Runner struct {
 	runtime.Runner
-	sends atomic.Int32
+	sends   atomic.Int32
+	sendErr error
 }
 
 func (r *rv12Runner) Send(_ context.Context, in runtime.TurnInput) (*runtime.SendResult, error) {
 	r.sends.Add(1)
+	if r.sendErr != nil {
+		return nil, r.sendErr
+	}
 	return &runtime.SendResult{}, nil
 }
 
 func (r *rv12Runner) Caps() runtime.Caps { return runtime.Caps{Steer: true} }
+
+func TestDrainWaitsForReplayAfterClosedSend(t *testing.T) {
+	env, err := New(Config{HomeDir: t.TempDir(), StateDir: filepath.Join(t.TempDir(), "runtime")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	runner := &rv12Runner{sendErr: runtime.ErrSessionClosed}
+	s := &rtSession{
+		key: "s_replay", id: "pi:replay", ref: runtime.SessionRef{Agent: runtime.KindPi, NativeID: "replay"},
+		runner: runner, queue: []queuedMsg{{ClientMsgID: "qa", Text: "A", State: queueStateQueued}},
+	}
+	env.drainQueue(ctx, s)
+	// A second drain was already scheduled before the runner reported
+	// it had disconnected. Only replay may settle the first send.
+	env.drainQueue(ctx, s)
+	if got := runner.sends.Load(); got != 1 {
+		t.Fatalf("closed runner received %d send attempts, want 1", got)
+	}
+	if len(s.queue) != 1 || s.queue[0].State != queueStateSending {
+		t.Fatalf("expected the head to remain sending for replay, got %+v", s.queue)
+	}
+}
 
 // M1 race: the drain reads head X (a requeued hand-back), then the event
 // loop's takeLateSteer dequeues X (Pi's late QueueStarted/TurnStarted),

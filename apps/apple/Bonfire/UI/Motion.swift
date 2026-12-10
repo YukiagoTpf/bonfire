@@ -51,6 +51,9 @@ nonisolated enum Motion {
     /// Reduced-motion fallback: 120 ms opacity-only fade (design-system 5.2).
     static let reduced: Animation = .easeOut(duration: reducedFade)
 
+    /// Hearth filament breathing loop: 3.2 s full cycle (1.6 s each way, design-system 5.3).
+    static let hearthBreath: Animation = .easeInOut(duration: 1.6).repeatForever(autoreverses: true)
+
     // MARK: - Reduce Motion Resolution (design-system 5.2)
 
     /// Resolves `animation` to the 120 ms fade when Reduce Motion is enabled.

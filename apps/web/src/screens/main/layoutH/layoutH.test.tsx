@@ -314,7 +314,7 @@ describe("layoutH components", () => {
         title: "中断的独行任务",
         ended: true,
         attention: "waiting",
-        trouble: { kind: "interrupted", sinceMs: snap.now - 10_000, parentTold: false, step: "跑测试" },
+        trouble: { kind: "interrupted", sinceMs: snap.now - 10_000, parentTold: false, step: 1 },
       },
     ];
     snap.details = {};
@@ -401,7 +401,8 @@ describe("layoutH components", () => {
         turns: [
           {
             id: "t-destr",
-            user: "删库",
+            cause: "user",
+            prompt: "删库",
             startedAt: snap.now - 60_000,
             blocks: [
               {

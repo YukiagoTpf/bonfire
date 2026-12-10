@@ -331,7 +331,7 @@ function SessionPaneBody({
       />
       {workers.length ? (
         <div className="shrink-0 px-4 pt-3 pb-1">
-          <div className="mx-auto max-w-180">
+          <div className="mx-auto w-full max-w-chat">
             <WorkerDisclosure
               workers={workers}
               openWorkerId={worker}
@@ -347,7 +347,7 @@ function SessionPaneBody({
         data-session-scroller=""
         className={hasPinnedAsk ? "min-h-0 flex-initial overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}
       >
-        <div className={hasPinnedAsk ? "mx-auto flex max-w-180 flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4"}>
+        <div className={hasPinnedAsk ? "mx-auto flex w-full max-w-chat flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex w-full max-w-chat flex-col gap-3 px-4 py-4"}>
           <WorktreeContextLine worktree={session.worktree} />
           <BriefHead session={session} />
           <MovedFromLine session={session} onOpenSession={onOpen} />
@@ -377,25 +377,19 @@ function SessionPaneBody({
           />
         </div>
       </div>
-      {hasPinnedAsk ? (
-        <div className="relative shrink-0 bg-bg">
-          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-          <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
-          <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-1 pb-2">
-            <SessionCwdProvider cwd={session.cwd}>
-              <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
-            </SessionCwdProvider>
-          </div>
-        </div>
-      ) : null}
-      <div className={hasPinnedAsk ? "relative mt-auto shrink-0 bg-bg" : "relative shrink-0 bg-bg"}>
-        {!hasPinnedAsk ? (
-          <>
-            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-            <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
-          </>
-        ) : null}
-        <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
+      <div className="relative shrink-0 bg-bg">
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+        <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+        <SessionCwdProvider cwd={session.cwd}>
+          <PinnedAsk
+            key={session.id}
+            session={session}
+            className="mx-auto w-full max-w-chat px-4 pt-1 pb-2"
+            onOpenWorker={(id) => onWorker(id)}
+            onOpenTerminal={terminal.open}
+          />
+        </SessionCwdProvider>
+        <div className="mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3">
           {terminalNotice ? <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice> : null}
           {notice ? (
             <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
@@ -415,6 +409,7 @@ function SessionPaneBody({
               name={name}
               files={files}
               showOutgoing
+              needs={hasPinnedAsk || session.attention === "waiting"}
               onOpenTerminal={terminal.open}
               onSentBubble={() => requestAnimationFrame(scrollToBottom)}
               defaultContextOpen={defaultContextOpen}
@@ -619,6 +614,7 @@ function SmithPaneBody({
           <SessionView
             key={activeSmith.id}
             sessionId={activeSmith.id}
+            composerMode="desktop"
             header={false}
             showTerminalStrip={false}
             showConnection={false}
@@ -655,9 +651,8 @@ function BriefHead({ session }: { session: Session }) {
   const brief = session.brief;
   if (!brief) return null;
   return (
-    <section aria-label="简报" className="flex flex-col gap-1 pb-2">
+    <section aria-label="简报" className="flex flex-col gap-1 border-b-hairline border-border pb-3">
       <p className="text-base font-medium text-text">{brief.goal}</p>
-      {brief.now ? <p className="text-sm text-secondary">{brief.now}</p> : null}
       {brief.outcome ? <p className="text-sm text-text">结果：{brief.outcome}</p> : null}
     </section>
   );

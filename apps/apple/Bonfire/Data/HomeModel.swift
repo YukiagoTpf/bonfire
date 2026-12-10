@@ -13,13 +13,14 @@ enum HomeMark: Int, Comparable, Encodable {
 
 struct HomeModel: Encodable {
     enum NeedKind: String, Encodable {
-        case error, destructive, approval, question, escalation, worktree
+        case error, destructive, approval, question, escalation, worktree, board
 
         var priority: Int {
             switch self {
             case .error, .destructive: 0
             case .approval, .question: 1
             case .escalation, .worktree: 2
+            case .board: 3
             }
         }
     }
@@ -84,6 +85,7 @@ struct HomeModel: Encodable {
         var waiting = 0
         var projects: [Project] = []
         var soloCount = 0
+        var soloSessionIds: [String]? = nil
     }
 
     struct LocalOverview: Encodable {
@@ -303,6 +305,7 @@ private struct HomeMachineAccumulator {
     var activityAt: Int64 = 0
     var seenAt: Int64 = 0
     var projects: [String: HomeProjectAccumulator] = [:]
+    var soloIds: [String] = []
     var recentAt: Int64 { activityAt == 0 ? seenAt : activityAt }
 }
 
@@ -318,10 +321,32 @@ func buildHomeModel(
 ) -> HomeModel {
     let sessions = fleet.sessions.values.filter { !$0.ref.sessionID.isEmpty && !$0.ref.machineID.isEmpty && !$0.homeArchived }
     let runningSessions = sessions.filter(\.homeRunning)
-    let inHome = sessions.filter { fleet.envs[$0.ref.machineID + "/" + $0.ref.envID]?.board.columns.isEmpty != false }
-    let (rows, marks) = homeAttention(
+    let isBoardSession: (SessionSummary) -> Bool = {
+        fleet.envs[$0.ref.machineID + "/" + $0.ref.envID]?.board.columns.isEmpty == false
+    }
+    let inHome = sessions.filter { !isBoardSession($0) }
+    let (sessionRows, marks) = homeAttention(
         fleet, sessions: inHome, now: now, owner: owner, worktrees: worktrees, troubleEnabled: trouble, canRespond: canRespond
     )
+    var boardWaiting: [String: (count: Int, since: Int64)] = [:]
+    for session in sessions where isBoardSession(session) && session.homeWaiting {
+        let boardId = session.ref.machineID + "/" + session.ref.envID
+        let at = session.homeUpdated
+        if var cur = boardWaiting[boardId] {
+            cur.count += 1
+            if at > 0 && (cur.since == 0 || at < cur.since) { cur.since = at }
+            boardWaiting[boardId] = cur
+        } else {
+            boardWaiting[boardId] = (count: 1, since: at)
+        }
+    }
+    let boardRows: [HomeModel.NeedRow] = boardWaiting.map { boardId, info in
+        HomeModel.NeedRow(
+            targetSessionId: boardId, kind: .board, since: info.since, subtitle: "\(info.count) 件等你",
+            worker: nil, interactionId: nil, interactionSessionId: nil, canAllowOnce: false
+        )
+    }
+    let rows = (sessionRows + boardRows).sorted(by: HomeModel.NeedRow.before)
     func mark(_ s: SessionSummary) -> HomeMark { marks[s.ref.key] ?? s.homeBaseMark }
     func projectId(_ s: SessionSummary) -> String? {
         let key = ledger ? s.projectID : projectName(s)
@@ -364,6 +389,7 @@ func buildHomeModel(
         let live = session.homeRunning
         if live && session.homeBaseMark == .working { machines[id]?.machine.working += 1 }
         if session.isFireKeeper { continue }
+        let userTroubled = trouble && session.activeTrouble.map { !$0.parentTold } == true
         let team = session.role == .leader || session.role == .keeper || session.role == .worker
         if let pid = projectId(session), team {
             ensureProject(pid, on: id)
@@ -385,12 +411,16 @@ func buildHomeModel(
                 item.project.progress = progress
             }
             machines[id]?.projects[pid] = item
-        } else if live && session.role != .worker {
+        } else if (live || userTroubled) && session.role != .worker {
             machines[id]?.machine.soloCount += 1
+            machines[id]?.soloIds.append(session.ref.key)
         }
     }
     for row in rows {
-        if let id = fleet.sessions[row.targetSessionId]?.ref.machineID { machines[id]?.machine.waiting += 1 }
+        let machineId = row.kind == .board
+            ? fleet.envs[row.targetSessionId]?.machineID
+            : fleet.sessions[row.targetSessionId]?.ref.machineID
+        if let id = machineId { machines[id]?.machine.waiting += 1 }
     }
     let local = localMachineId.flatMap { fleet.machines[$0]?.hubID.isEmpty == false ? nil : $0 }
     let sorted = machines.values.sorted { a, b in
@@ -415,6 +445,7 @@ func buildHomeModel(
                 if a.activityAt != b.activityAt { return a.activityAt > b.activityAt }
                 return homeOrder(a.project.id, b.project.id)
             }.map(\.project)
+            m.soloSessionIds = item.soloIds.isEmpty ? nil : item.soloIds.sorted(by: homeOrder)
             return m
         },
         localOverview: local.map { id in

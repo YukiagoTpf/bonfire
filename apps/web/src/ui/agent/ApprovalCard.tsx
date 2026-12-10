@@ -20,6 +20,7 @@ import { Card, Tray } from "../Card";
 import { cn } from "../cn";
 import { AlertIcon } from "../icons";
 import { MenuChoices } from "../Menu";
+import { Notice } from "../Notice";
 import { Pill } from "../Pill";
 import { StatusMark } from "./StatusMark";
 
@@ -264,7 +265,7 @@ function useApprovalResolution(holdMs: number, resolved: boolean) {
     }
   };
 
-  return { phase, error, run };
+  return { phase, error, clearError: () => setError(null), run };
 }
 
 /**
@@ -277,7 +278,7 @@ function useApprovalResolution(holdMs: number, resolved: boolean) {
 export function ApprovalCard(props: ApprovalCardProps) {
   const holdMs = props.holdMs ?? APPROVAL_HOLD_MS;
   const [startedResolved] = useState(() => Boolean(props.resolved));
-  const { phase, error, run } = useApprovalResolution(holdMs, Boolean(props.resolved));
+  const { phase, error, clearError, run } = useApprovalResolution(holdMs, Boolean(props.resolved));
 
   // Permission scope selection
   const permScopes =
@@ -317,7 +318,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
       <Card padding="sm">
         <div className="flex flex-col gap-3">
           {inner}
-          {error ? <p className="text-xs text-danger">{error}</p> : null}
+          {error ? (
+            <Notice tone="error" onDismiss={clearError}>
+              {error}
+            </Notice>
+          ) : null}
         </div>
       </Card>
     );
@@ -604,14 +609,16 @@ export function ApprovalCard(props: ApprovalCardProps) {
                 >
                   拒绝
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={locked}
-                  onClick={() => setConfirmingDestructive(true)}
-                >
-                  核对并允许…
-                </Button>
+                {props.onAllow ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={locked}
+                    onClick={() => setConfirmingDestructive(true)}
+                  >
+                    核对并允许…
+                  </Button>
+                ) : null}
               </div>
             </>
           )}

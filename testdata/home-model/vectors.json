@@ -76,8 +76,8 @@
         "sessionId": "remote/runtime/fire-keeper"
       },
       "machines": [
-        {"id":"local","name":"local","working":2,"waiting":4,"online":true,"expandedByDefault":true,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0,"keeperSessionId":"local/native/keep"},{"id":"recent","name":"recent","pinned":false,"mark":"error","keeperState":"none","runningLeaders":1,"progress":{"done":1,"total":2}}],"soloCount":1},
-        {"id":"remote","name":"remote","working":1,"waiting":2,"online":true,"expandedByDefault":true,"projects":[],"soloCount":2},
+        {"id":"local","name":"local","working":2,"waiting":4,"online":true,"expandedByDefault":true,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0,"keeperSessionId":"local/native/keep"},{"id":"recent","name":"recent","pinned":false,"mark":"error","keeperState":"none","runningLeaders":1,"progress":{"done":1,"total":2}}],"soloCount":2,"soloSessionIds":["local/native/interrupted","local/native/solo"]},
+        {"id":"remote","name":"remote","working":1,"waiting":2,"online":true,"expandedByDefault":true,"projects":[],"soloCount":2,"soloSessionIds":["remote/native/danger","remote/native/prompt"]},
         {"id":"offline","name":"offline","working":0,"waiting":0,"online":false,"expandedByDefault":false,"projects":[],"soloCount":0}
       ],
       "localOverview": {
@@ -157,7 +157,7 @@
         "waiting": 0
       },
       "machines": [
-        {"id":"remote","name":"remote","working":0,"waiting":0,"online":true,"expandedByDefault":true,"projects":[],"soloCount":1},
+        {"id":"remote","name":"remote","working":0,"waiting":0,"online":true,"expandedByDefault":true,"projects":[],"soloCount":1,"soloSessionIds":["remote/native/solo"]},
         {"id":"local","name":"local","working":1,"waiting":0,"online":true,"expandedByDefault":false,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0},{"id":"zeta","name":"zeta","pinned":false,"mark":"unread","keeperState":"none","runningLeaders":1},{"id":"alpha","name":"alpha","pinned":false,"mark":"working","keeperState":"none","runningLeaders":1}],"soloCount":0},
         {"id":"offline","name":"offline","working":0,"waiting":0,"online":false,"expandedByDefault":false,"projects":[],"soloCount":0}
       ]
@@ -211,7 +211,7 @@
         "waiting": 6
       },
       "machines": [
-        {"id":"local","name":"local","working":0,"waiting":6,"online":true,"expandedByDefault":true,"projects":[{"id":"recent","name":"recent","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":1}],"soloCount":6}
+        {"id":"local","name":"local","working":0,"waiting":6,"online":true,"expandedByDefault":true,"projects":[{"id":"recent","name":"recent","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":1}],"soloCount":6,"soloSessionIds":["local/native/description","local/native/gone","local/native/implicit","local/native/multiline","local/native/wider","local/native/words"]}
       ]
     }
   },
@@ -255,7 +255,7 @@
         "waiting": 6
       },
       "machines": [
-        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":6,"projects":[],"soloCount":5}
+        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":6,"projects":[],"soloCount":5,"soloSessionIds":["main/native/approval","main/native/destructive","main/native/error","main/native/escalation","main/native/question"]}
       ]
     }
   },
@@ -291,7 +291,7 @@
         "waiting": 3
       },
       "machines": [
-        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":3,"projects":[{"id":"console","name":"console","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":1}],"soloCount":1}
+        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":3,"projects":[{"id":"console","name":"console","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":1}],"soloCount":1,"soloSessionIds":["main/native/legacy"]}
       ],
       "localOverview": {
         "machineId": "main",
@@ -390,7 +390,7 @@
         "waiting": 1
       },
       "machines": [
-        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":1}
+        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":1,"soloSessionIds":["main/native/lead"]}
       ]
     }
   },
@@ -434,7 +434,7 @@
       "machines": [
         {"id":"desk","name":"desk","online":true,"expandedByDefault":true,"working":0,"waiting":0,"projects":[],"soloCount":0},
         {"id":"fast","name":"fast","online":true,"expandedByDefault":false,"working":1,"waiting":0,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0},{"id":"quick","name":"quick","pinned":false,"mark":"working","keeperState":"none","runningLeaders":1}],"soloCount":0},
-        {"id":"waiting","name":"waiting","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":2},
+        {"id":"waiting","name":"waiting","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":2,"soloSessionIds":["waiting/native/solo","waiting/native/waiting"]},
         {"id":"offline","name":"offline","online":false,"expandedByDefault":false,"working":0,"waiting":0,"projects":[],"soloCount":0}
       ],
       "localOverview": {
@@ -519,9 +519,79 @@
           "waiting": 1
         },
         "machines": [
-          {"id":"shared","name":"Work machine","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[{"id":"same-project","name":"same-project","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":1}],"soloCount":1}
+          {"id":"shared","name":"Work machine","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[{"id":"same-project","name":"same-project","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":1}],"soloCount":1,"soloSessionIds":["shared/native/solo"]}
         ]
       }
+    }
+  },
+  {
+    "name": "Waiting boards appear in needYou after worktree asks and count toward waiting totals",
+    "now": 1000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"main","online":true},
+        {"machineId":"board-box","online":true}
+      ],
+      "envs": [
+        {"machineId":"main","envId":"native","hostKind":"runtime","status":"ENV_STATUS_ONLINE"},
+        {"machineId":"board-box","envId":"plugin:plaza","name":"plaza","hostKind":"plugin","status":"ENV_STATUS_ONLINE","caps":["board"],"board":{"columns":[{"id":"review","name":"待审"},{"id":"done","name":"完成"}]}},
+        {"machineId":"board-box","envId":"plugin:quiet","name":"quiet","hostKind":"plugin","status":"ENV_STATUS_ONLINE","caps":["board"],"board":{"columns":[{"id":"review","name":"待审"}]}}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"main","envId":"native","sessionId":"wt"},"title":"wt","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":50,"worktree":{"state":"WORKTREE_STATE_ASK"}},
+        {"ref":{"machineId":"board-box","envId":"plugin:plaza","sessionId":"card-1"},"title":"card-1","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","boardColumn":"review","updatedAtMs":30},
+        {"ref":{"machineId":"board-box","envId":"plugin:plaza","sessionId":"card-2"},"title":"card-2","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","boardColumn":"review","updatedAtMs":10},
+        {"ref":{"machineId":"board-box","envId":"plugin:plaza","sessionId":"card-3"},"title":"card-3","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","boardColumn":"done","updatedAtMs":40},
+        {"ref":{"machineId":"board-box","envId":"plugin:quiet","sessionId":"quiet-1"},"title":"quiet-1","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","boardColumn":"review","updatedAtMs":20}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [
+          {"targetSessionId":"main/native/wt","kind":"worktree","since":50,"canAllowOnce":false,"subtitle":"worktree 留着还是删？"},
+          {"targetSessionId":"board-box/plugin:plaza","kind":"board","since":10,"canAllowOnce":false,"subtitle":"2 件等你"}
+        ],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 0,
+        "waiting": 2
+      },
+      "machines": [
+        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":0},
+        {"id":"board-box","name":"board-box","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":0}
+      ]
+    }
+  },
+  {
+    "name": "Ended solo sessions with user-visible trouble stay in soloCount and soloSessionIds",
+    "now": 1000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"trouble-only","online":true}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"trouble-only","envId":"native","sessionId":"interrupted-solo"},"title":"interrupted-solo","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":40,"trouble":{"kind":"SESSION_TROUBLE_KIND_INTERRUPTED","sinceMs":30}},
+        {"ref":{"machineId":"trouble-only","envId":"native","sessionId":"parent-told-solo"},"title":"parent-told-solo","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_OFFLINE","attention":"ATTENTION_QUIET","updatedAtMs":25,"trouble":{"kind":"SESSION_TROUBLE_KIND_INTERRUPTED","parentTold":true,"sinceMs":20}},
+        {"ref":{"machineId":"trouble-only","envId":"native","sessionId":"plain-ended-solo"},"title":"plain-ended-solo","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_OFFLINE","attention":"ATTENTION_QUIET","updatedAtMs":10}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [
+          {"targetSessionId":"trouble-only/native/interrupted-solo","kind":"error","since":30,"canAllowOnce":false,"subtitle":"工作中中断了"}
+        ],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 0,
+        "waiting": 1
+      },
+      "machines": [
+        {"id":"trouble-only","name":"trouble-only","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":1,"soloSessionIds":["trouble-only/native/interrupted-solo"]}
+      ]
     }
   }
 ]

@@ -17,6 +17,7 @@ export interface StartAgentPrefs {
  */
 export interface StartPrefs {
   lastProjectKey?: string;
+  lastKeeperKey?: string;
   recentProjects: string[];
   roleByProject: Record<string, StartRole>;
   worktreeByProject: Record<string, boolean>;
@@ -104,6 +105,7 @@ export function loadStartPrefs(spaceId: string, storage: StorageLike | undefined
 
     return {
       ...(typeof parsed.lastProjectKey === "string" && parsed.lastProjectKey ? { lastProjectKey: parsed.lastProjectKey } : {}),
+      ...(typeof parsed.lastKeeperKey === "string" && parsed.lastKeeperKey ? { lastKeeperKey: parsed.lastKeeperKey } : {}),
       recentProjects,
       roleByProject,
       worktreeByProject,
@@ -164,6 +166,16 @@ export function recordRecentProject(prefs: StartPrefs, projectKey: string): Star
   return {
     ...prefs,
     lastProjectKey: projectKey,
+    recentProjects,
+  };
+}
+
+export function rememberLastKeeper(prefs: StartPrefs, projectKey: string): StartPrefs {
+  if (!projectKey) return prefs;
+  const recentProjects = [projectKey, ...prefs.recentProjects.filter((k) => k !== projectKey)].slice(0, MAX_RECENT_PROJECTS);
+  return {
+    ...prefs,
+    lastKeeperKey: projectKey,
     recentProjects,
   };
 }

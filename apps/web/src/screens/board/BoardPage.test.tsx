@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { homeModelOf } from "@/model/homeSnapshot";
 import { FakeTransport } from "@/dev/FakeTransport";
 import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { Demo } from "@/dev/gallery/Demo";
@@ -22,7 +23,7 @@ import { spaceHasWaiting } from "@/spaces/waiting";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 
 import { BoardPage } from "./BoardPage";
-import { boardsWaitingTotal, droppableTargets, initialLaneIndex } from "./boardState";
+import { droppableTargets, initialLaneIndex } from "./boardState";
 
 const noop = () => {};
 const isBoardSession = (id: string) => id.startsWith("m-1/plugin:plaza/");
@@ -92,7 +93,10 @@ describe("Board state, entries, and interactions", () => {
     expect(asking(snap).some((s) => isBoardSession(s.id))).toBe(true);
     expect(spaceHasWaiting(snap)).toBe(true);
 
-    const expectedBadge = nonBoardNeedYou.length + boardsWaitingTotal(snap.boards);
+    const expectedBadge = nonBoardNeedYou.length + snap.boards.filter((b) => b.waiting > 0).length;
+    const homeModel = homeModelOf(snap);
+    const homeAllNeeds = [...homeModel.needYou.visible, ...homeModel.needYou.overflow];
+    expect(homeAllNeeds.some((row) => row.kind === "board" && row.targetSessionId === board.id)).toBe(true);
     const rootHtml = renderToStaticMarkup(
       <Demo scenario={SCENARIOS["android-parity"]}>
         <LiveRegionProvider>
@@ -111,8 +115,33 @@ describe("Board state, entries, and interactions", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(rootHtml).toContain("Plaza：1 件等你");
-    expect(rootHtml).toContain(`>${expectedBadge}<`);
+    expect(rootHtml).toContain(`>${homeAllNeeds.length}<`);
+    // When fewer than 3 higher-priority session items wait, the waiting board row is visible in 需要你.
+    const boardOnlySnap = {
+      ...snap,
+      sessions: snap.sessions.map((s) => (isBoardSession(s.id) ? s : { ...s, attention: "quiet" as const, escalation: undefined })),
+      details: {},
+    };
+    const boardOnlyRootHtml = renderToStaticMarkup(
+      <TransportProvider transport={new FakeTransport({ title: "board-only", snapshot: () => boardOnlySnap })}>
+        <LiveRegionProvider>
+          <RootList
+            asks={EMPTY_ASKS}
+            onOpenFireKeeper={noop}
+            onJumpAsk={noop}
+            onOpenProject={noop}
+            onOpenSession={noop}
+            onOpenSolo={noop}
+            onOpenBoard={noop}
+            onDispatch={noop}
+            onManage={noop}
+            onOpenPlugins={noop}
+          />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(boardOnlyRootHtml).toContain("Plaza：1 件等你");
+    expect(boardOnlyRootHtml).toContain('data-need-you-board="m-1/plugin:plaza"');
 
     const sidebarHtml = renderToStaticMarkup(
       <Demo scenario={SCENARIOS["android-parity"]}>
@@ -144,6 +173,70 @@ describe("Board state, entries, and interactions", () => {
       </TransportProvider>,
     );
     expect(idleTreeHtml).toContain("Plaza：看板");
+  });
+
+  it("counts waiting boards as one row per board across HomeModel, RootList, and NeedYouList even with multiple waiting cards", () => {
+    const snap = SCENARIOS["android-parity"].snapshot();
+    const board = snap.boards[0]!;
+    const boardCard = snap.sessions.find((s) => isBoardSession(s.id) && s.attention === "waiting")!;
+    const wtSession = snap.sessions.find((s) => s.id === "claude:l-login")!;
+    const secondBoardCard = { ...boardCard, id: "m-1/plugin:plaza/codex:preview-2", title: "第二张待审卡" };
+    const multiSnap = {
+      ...snap,
+      hub: { ...snap.hub, caps: { ...snap.hub.caps, userLeaders: true } },
+      boards: [
+        {
+          ...board,
+          waiting: 2,
+          total: board.total + 1,
+          lanes: board.lanes.map((lane) =>
+            lane.column.id === "review"
+              ? { ...lane, waiting: lane.waiting + 1, cards: [...lane.cards, secondBoardCard] }
+              : lane,
+          ),
+        },
+      ],
+      sessions: [
+        { ...wtSession, ended: true, attention: "waiting" as const, escalation: undefined, trouble: undefined, worktree: { state: "ask" as const, branch: "feat/demo", dir: "/home/me/acme-api/.bonfire/worktrees/demo" } },
+        boardCard,
+        secondBoardCard,
+      ],
+      details: {},
+    };
+
+    const model = homeModelOf(multiSnap);
+    expect(model.fireKeeper.waiting).toBe(2);
+    expect([...model.needYou.visible, ...model.needYou.overflow]).toHaveLength(2);
+    expect(model.machines.reduce((sum, m) => sum + m.waiting, 0)).toBe(2);
+
+    const rootHtml = renderToStaticMarkup(
+      <TransportProvider transport={new FakeTransport({ title: "one-unit-root", snapshot: () => multiSnap })}>
+        <LiveRegionProvider>
+          <RootList
+            asks={EMPTY_ASKS}
+            onOpenFireKeeper={noop}
+            onJumpAsk={noop}
+            onOpenProject={noop}
+            onOpenSession={noop}
+            onOpenSolo={noop}
+            onOpenBoard={noop}
+            onDispatch={noop}
+            onManage={noop}
+            onOpenPlugins={noop}
+          />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(rootHtml).toContain("Plaza：2 件等你");
+    expect(rootHtml).toContain(">2<");
+
+    const sidebarHtml = renderToStaticMarkup(
+      <TransportProvider transport={new FakeTransport({ title: "one-unit-sidebar", snapshot: () => multiSnap })}>
+        <NeedYouList onSelect={noop} onSelectBoard={noop} />
+      </TransportProvider>,
+    );
+    expect(sidebarHtml).toContain("Plaza：2 件等你");
+    expect(sidebarHtml).toContain(">2<");
   });
 
   it("picks initial phone column with waiting cards first, excludes non-droppable/current/stray move targets, and shows confirm + Notice errors", async () => {

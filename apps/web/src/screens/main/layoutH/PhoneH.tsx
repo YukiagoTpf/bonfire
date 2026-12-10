@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { canAddProject } from "@/model/addProject";
+import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
@@ -19,7 +20,8 @@ import { useReportPlace } from "../place";
 import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
-import { DispatchSheet } from "./DispatchSheet";
+import { DecisionSheet } from "./DecisionSheet";
+import { DispatchSheet, type AddedProjectRequest, type DispatchMode } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
@@ -87,6 +89,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
 
   const repos = treeReposOf(hub, localMachine);
+  const homeModel = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
+  const homeNeeds = useMemo(
+    () => [...homeModel.needYou.visible, ...homeModel.needYou.overflow],
+    [homeModel.needYou.visible, homeModel.needYou.overflow],
+  );
   const asks = useAsks({ announce: true });
   const jumpCounter = useRef(0);
 
@@ -154,7 +161,12 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   });
 
   const [dispatching, setDispatching] = useState(false);
+  const [dispatchMode, setDispatchMode] = useState<DispatchMode>("keeper");
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
+  const [dispatchSeed, setDispatchSeed] = useState<StartPageSeed | undefined>();
+  const [dispatchAddedProject, setDispatchAddedProject] = useState<AddedProjectRequest | undefined>();
+  const [decisionOpen, setDecisionOpen] = useState(false);
+  const [decisionKey, setDecisionKey] = useState<string | undefined>();
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
 
@@ -192,26 +204,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
 
   const canLaunch = canOpenNewSession(hub);
 
-  let activeProjectId: string | undefined;
-  for (let i = stack.length - 1; i >= 0; i--) {
-    const frame = stack[i]!;
-    if (frame.kind === "project" || frame.kind === "no-smith") {
-      const matched = repos.find((item) => item.key === frame.repoKey);
-      activeProjectId = matched?.projectId ?? matched?.project;
-      break;
-    }
-    if (frame.kind === "project-page") {
-      activeProjectId = frame.id;
-      break;
-    }
-  }
-
-  const openStart = (seed?: StartPageSeed, back?: string) => {
-    push({
-      kind: "start",
-      seed,
-      backLabel: back ?? currentScreenBackLabel(top),
-    });
+  const openStart = (seed?: StartPageSeed) => {
+    setDispatchMode("manual");
+    setDispatchProject(seed?.projectId);
+    setDispatchSeed(seed);
+    setDispatching(true);
   };
 
   const currentScreenBackLabel = (frame: PhoneFrame | undefined): string => {
@@ -292,8 +289,15 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   };
 
   const openDispatch = (projectId?: string) => {
+    setDispatchMode("keeper");
     setDispatchProject(projectId);
+    setDispatchSeed(undefined);
     setDispatching(true);
+  };
+
+  const openDecision = (key?: string) => {
+    setDecisionKey(key);
+    setDecisionOpen(true);
   };
 
   const openProjectScreen = (repo: Repo) => {
@@ -318,6 +322,10 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     setAddingProject(false);
+    if (dispatching) {
+      setDispatchAddedProject((cur) => ({ projectId, seq: (cur?.seq ?? 0) + 1 }));
+      return;
+    }
     if (top?.kind === "start") {
       setStack((cur) => cur.map((item) => item.kind === "start" ? { ...item, seed: { ...item.seed, projectId } } : item));
       return;
@@ -342,18 +350,20 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       node: (
         <RootList
           asks={asks}
+          model={homeModel}
           focus={initial?.rootFocus}
           variant="phone"
           onOpenFireKeeper={() => push({ kind: "fire-keeper", backLabel: rootTitle })}
           onJumpAsk={handleJumpAsk}
+          onOpenDecision={openDecision}
           onOpenProject={openProjectScreen}
           onProjectRemoved={handleProjectRemoved}
           onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
           onOpenSolo={() => push({ kind: "solo", backLabel: rootTitle })}
           onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
+          onOpenMachine={(name) => push({ kind: "machine", name, backLabel: rootTitle })}
           onDispatch={() => openDispatch()}
-          onNewSession={canLaunch ? () => openStart({ projectId: activeProjectId }, rootTitle) : undefined}
-          onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }, rootTitle) : undefined}
+          onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
           onAddProject={canAdd ? () => setAddingProject(true) : undefined}
           onManage={() => push({ kind: "manage", backLabel: rootTitle })}
           onOpenPlugins={() => push({ kind: "manage", backLabel: rootTitle, plugins: true })}
@@ -402,7 +412,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenNoSmith={(r) => push({ kind: "no-smith", repoKey: r.key, backLabel: r.project })}
                 onOpenProjectTab={(tab) => push({ kind: "project-page", id: pid, tab })}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: repo.project })}
-                onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }, repo.project) : undefined}
+                onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
                 onProjectRemoved={handleProjectRemoved}
               />
             ) : (
@@ -417,7 +427,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onRemoved={handleProjectRemoved}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
-                onNewSession={canLaunch ? (projectId) => openStart({ projectId }, rootTitle) : undefined}
+                onNewSession={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
               />
             ),
           };
@@ -441,7 +451,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onRemoved={handleProjectRemoved}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: projectById(hub, frame.id)?.name ?? rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
-                onNewSession={canLaunch ? (projectId) => openStart({ projectId }, projectById(hub, frame.id)?.name ?? rootTitle) : undefined}
+                onNewSession={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
               />
             ),
           };
@@ -575,7 +585,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenProject={(id) => openProjectDetail(id)}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: "管理" })}
                 onOpenMachine={(name) => push({ kind: "machine", name, backLabel: "管理" })}
-                onStartMachine={canLaunch ? (machineId) => openStart({ machineId }, "管理") : undefined}
+                onStartMachine={canLaunch ? (machineId) => openStart({ machineId }) : undefined}
                 onBack={popToHere}
                 backLabel={frame.backLabel}
                 short={short}
@@ -592,7 +602,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpen={(id) => openSession(id, { backLabel: frame.name })}
                 onOpenProject={(id) => openProjectDetail(id)}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: frame.name })}
-                onStartMachine={canLaunch ? (machineId) => openStart({ machineId }, frame.name) : undefined}
+                onStartMachine={canLaunch ? (machineId) => openStart({ machineId }) : undefined}
                 onBack={popToHere}
                 backLabel={frame.backLabel}
                 short={short}
@@ -611,6 +621,18 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         onOpenChange={setDispatching}
         onOpen={(id) => openSession(id, { backLabel: rootTitle })}
         project={dispatchProject}
+        initialMode={dispatchMode}
+        seed={dispatchSeed}
+        addedProject={dispatchAddedProject}
+        onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
+      />
+      <DecisionSheet
+        open={decisionOpen}
+        initialKey={decisionKey}
+        rows={homeNeeds}
+        onOpenChange={setDecisionOpen}
+        onOpenSession={(id) => openSession(id, { backLabel: rootTitle, jump: true })}
+        onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
       />
       {canAdd ? (
         <AddProjectSheet

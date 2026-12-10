@@ -24,6 +24,7 @@ import { LazyPluginsPage } from "../plugins/LazyPluginsPage";
 import type { PluginsInitial } from "../plugins/PluginsPage";
 import { FirelinkUpdateSheet, firelinkUpdateLabel, hasFirelinkUpdate } from "./FirelinkUpdateSheet";
 import { HomeRulesPage } from "./HomeRulesPage";
+import { BoardEntryRow } from "../board/BoardEntryRow";
 import { InviteSheet } from "./InviteSheet";
 import { MachinePage } from "./MachinePage";
 import { PersonasPage } from "./PersonasPage";
@@ -151,6 +152,20 @@ export function ManagePage({
                           .join("，")}
                         onOpen={() => openMachine(m.name)}
                       />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          ) : null}
+          {hub.boards.length > 0 && onOpenBoard ? (
+            <section aria-label="看板" className="flex flex-col gap-1.5">
+              <h2 className="px-1 text-xs font-medium text-secondary">看板</h2>
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {hub.boards.map((board) => (
+                    <li key={board.id} data-board-row={board.id}>
+                      <BoardEntryRow board={board} showMachine onOpen={onOpenBoard} />
                     </li>
                   ))}
                 </ul>

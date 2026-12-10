@@ -259,6 +259,7 @@ export function ProjectPicker({
         type="button"
         data-start-project-trigger=""
         aria-label={`选择电脑和项目，现在是 ${labelText}`}
+        onClick={presentation === "sheet" ? () => onOpenChange(true) : undefined}
         className={cn(
           "relative inline-flex h-ctl-sm max-w-60 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-control px-2 text-sm text-text whitespace-nowrap outline-none select-none transition-colors duration-fast ease-out press hover:bg-control-hover data-[popup-open]:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg",
           open && "bg-selected",

@@ -14,9 +14,9 @@ export function fireKeeperForList(hub: HubSnapshot) {
 }
 
 export type HomeMark = "error" | "needs" | "working" | "unread" | "none";
-type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree";
+export type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree" | "board";
 
-interface NeedRow {
+export interface NeedRow {
   targetSessionId: string;
   kind: NeedKind;
   since: number;
@@ -27,7 +27,7 @@ interface NeedRow {
   canAllowOnce: boolean;
 }
 
-interface HomeProject {
+export interface HomeProject {
   id: string;
   name: string;
   pinned: boolean;
@@ -38,7 +38,7 @@ interface HomeProject {
   progress?: { done: number; total: number };
 }
 
-interface HomeMachine {
+export interface HomeMachine {
   id: string;
   name: string;
   online: boolean;
@@ -47,6 +47,7 @@ interface HomeMachine {
   waiting: number;
   projects: HomeProject[];
   soloCount: number;
+  soloSessionIds?: string[];
 }
 
 interface LocalSession {
@@ -97,7 +98,7 @@ interface HomeOptions {
 }
 
 const NEED_PRIORITY: Record<NeedKind, number> = {
-  error: 0, destructive: 0, approval: 1, question: 1, escalation: 2, worktree: 2,
+  error: 0, destructive: 0, approval: 1, question: 1, escalation: 2, worktree: 2, board: 3,
 };
 const MARK_PRIORITY: Record<HomeMark, number> = { error: 0, needs: 1, working: 2, unread: 3, none: 4 };
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -298,7 +299,28 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
   const runningSessions = sessions.filter(running);
   const onBoard = (s: SessionSummary) => Boolean(fleet.envs.get(`${s.ref?.machineId}/${s.ref?.envId}`)?.board?.columns.length);
   const inHome = sessions.filter((s) => !onBoard(s));
-  const { rows, marks } = attention(fleet, inHome, options);
+  const { rows: sessionRows, marks } = attention(fleet, inHome, options);
+  const boardWaiting = new Map<string, { count: number; since: number }>();
+  for (const s of sessions) {
+    if (!onBoard(s) || !isWaiting(s)) continue;
+    const boardId = `${s.ref!.machineId}/${s.ref!.envId}`;
+    const at = updated(s);
+    const cur = boardWaiting.get(boardId);
+    if (cur) {
+      cur.count++;
+      if (at > 0 && (cur.since === 0 || at < cur.since)) cur.since = at;
+    } else {
+      boardWaiting.set(boardId, { count: 1, since: at });
+    }
+  }
+  const boardRows: NeedRow[] = [...boardWaiting.entries()].map(([boardId, info]) => ({
+    targetSessionId: boardId,
+    kind: "board",
+    since: info.since,
+    subtitle: `${info.count} 件等你`,
+    canAllowOnce: false,
+  }));
+  const rows = [...sessionRows, ...boardRows].sort(compareRows);
   const mark = (s: SessionSummary) => marks.get(sessionKey(s.ref)) ?? baseMark(s);
   const projectId = (s: SessionSummary): string | undefined => {
     const key = options.ledger ? s.projectId : projectName(s);
@@ -308,14 +330,14 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
     return inherited && (!options.ledger || fleet.projects.has(inherited)) ? inherited : undefined;
   };
   const projects = new Map<string, Map<string, HomeProject & { last: number }>>();
-  const machines = new Map<string, HomeMachine & { last: number; seen: number }>();
+  const machines = new Map<string, HomeMachine & { last: number; seen: number; soloIds: string[] }>();
   const ensureMachine = (id: string) => {
     const known = machines.get(id);
     if (known) return known;
     const machine = fleet.machines.get(id);
     const item = {
       id, name: machine?.name || id, online: machine?.online ?? false, seen: Number(machine?.lastSeenMs ?? 0n),
-      expandedByDefault: false, working: 0, waiting: 0, projects: [], soloCount: 0, last: 0,
+      expandedByDefault: false, working: 0, waiting: 0, projects: [], soloCount: 0, soloIds: [] as string[], last: 0,
     };
     machines.set(id, item);
     return item;
@@ -344,6 +366,10 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
       if (loc.machineId) ensureProject(loc.machineId, p.id);
     }
   }
+  const userTroubled = (s: SessionSummary) =>
+    options.trouble
+    && !s.trouble?.parentTold
+    && (s.trouble?.kind === SessionTroubleKind.STALLED || s.trouble?.kind === SessionTroubleKind.INTERRUPTED);
   for (const session of inHome) {
     const machine = ensureMachine(session.ref!.machineId);
     machine.last = Math.max(machine.last, activityAt(session));
@@ -368,12 +394,15 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
         progress.done += session.todos.filter((todo) => todo.status === TodoStatus.DONE).length;
         item.progress = progress;
       }
-    } else if (live && !isWorker(session)) {
+    } else if ((live || userTroubled(session)) && !isWorker(session)) {
       machine.soloCount++;
+      machine.soloIds.push(sessionKey(session.ref));
     }
   }
   for (const row of rows) {
-    const machineId = fleet.sessions.get(row.targetSessionId)?.ref?.machineId;
+    const machineId = row.kind === "board"
+      ? fleet.envs.get(row.targetSessionId)?.machineId
+      : fleet.sessions.get(row.targetSessionId)?.ref?.machineId;
     if (machineId) ensureMachine(machineId).waiting++;
   }
   const local = localMachineId && !fleet.machines.get(localMachineId)?.hubId ? localMachineId : undefined;
@@ -391,12 +420,13 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
       working: inHome.filter((s) => running(s) && baseMark(s) === "working").length,
       waiting: rows.length,
     },
-    machines: sorted.map(({ last: _last, seen: _seen, ...machine }) => ({
+    machines: sorted.map(({ last: _last, seen: _seen, soloIds, ...machine }) => ({
       ...machine,
       expandedByDefault: machine.id === local || machine.id === phoneDefault || machine.waiting > 0,
       projects: [...(projects.get(machine.id)?.values() ?? [])]
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.last - a.last || compare(a.id, b.id))
         .map(({ last: _projectLast, ...project }) => project),
+      ...(soloIds.length ? { soloSessionIds: [...soloIds].sort(compare) } : {}),
     })),
   };
   if (local) {

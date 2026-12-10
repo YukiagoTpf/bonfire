@@ -28,17 +28,8 @@ const THEMES = ["light", "dark"] as const;
 /** The fixtures' "now" (src/dev/fixtures/base.ts): 2026-11-24 14:30 local time. */
 const NOW = new Date(2026, 10, 24, 14, 30);
 
-// Existing alignment defects from the design-system 3.5 rollout. Only
-// these route/width pairs are report-only; remove entries as rows align.
-const ALIGNMENT_REPORT_ONLY: Record<string, readonly number[]> = {
-  "board/main": [816, 1440, 1920],
-  "main/android-parity": [402, 416, 1440, 1920],
-  "session/headless-failed-ended": [1440, 1920],
-  "session/headless-moved-from": [1440, 1920],
-  "session/port-chips": [816, 1440, 1920],
-  "session/worktree-ask": [1440, 1920],
-  "session/worktree-delete-confirm": [1440, 1920],
-};
+// All design-system 3.5 list alignment checks are blocking.
+const ALIGNMENT_REPORT_ONLY: Record<string, readonly number[]> = {};
 
 const english = fixtureWords();
 

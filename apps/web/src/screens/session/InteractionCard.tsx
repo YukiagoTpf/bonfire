@@ -49,6 +49,23 @@ export interface InteractionPreviewDefaults {
   defaultPicked?: readonly string[];
 }
 
+export interface InteractionDraftStore {
+  getQuestion: (id: string) => { step: number; answers: QuestionAnswer[] } | undefined;
+  setQuestion: (id: string, draft: { step: number; answers: QuestionAnswer[] }) => void;
+  getPermission: (id: string) => { scope?: PermissionScope; explaining?: boolean; why?: string } | undefined;
+  setPermission: (id: string, draft: { scope?: PermissionScope; explaining?: boolean; why?: string }) => void;
+  getPlan: (id: string) => { rejecting?: boolean; feedback?: string } | undefined;
+  setPlan: (id: string, draft: { rejecting?: boolean; feedback?: string }) => void;
+  clear: (id: string) => void;
+}
+
+const InteractionDraftContext = createContext<InteractionDraftStore | null>(null);
+
+/** Optional draft store so reused cards inside DecisionSheet retain per-card drafts across paging (design-system 7.3). */
+export function InteractionDraftProvider({ store, children }: { store: InteractionDraftStore; children: ReactNode }) {
+  return <InteractionDraftContext value={store}>{children}</InteractionDraftContext>;
+}
+
 const InteractionPreviewContext = createContext<InteractionPreviewDefaults | null>(null);
 
 export function InteractionPreviewProvider({
@@ -244,15 +261,20 @@ function PermissionCard({
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
+  const draftStore = use(InteractionDraftContext);
+  const savedDraft = draftStore?.getPermission(interaction.id);
   const offered = scopesOffered(interaction);
-  const [selectedScope, setSelectedScope] = useState<PermissionScope>();
+  const [selectedScope, setSelectedScope] = useState<PermissionScope | undefined>(() => savedDraft?.scope);
   const hasSubject = Boolean(interaction.summary.trim());
   // Only a concrete operation offered once can start with a selected scope (6.4).
   const defaultScope = hasSubject ? offered.find((option) => option.scope === "once")?.scope : undefined;
   const scope = offered.find((option) => option.scope === selectedScope)?.scope ?? defaultScope;
   const words = permissionToolWords(interaction.tool);
-  const [explaining, setExplaining] = useState(false);
-  const [why, setWhy] = useState("");
+  const [explaining, setExplaining] = useState(() => Boolean(savedDraft?.explaining));
+  const [why, setWhy] = useState(() => savedDraft?.why ?? "");
+  useEffect(() => {
+    draftStore?.setPermission(interaction.id, { scope: selectedScope, explaining, why });
+  }, [draftStore, explaining, interaction.id, selectedScope, why]);
   // Cannot be undone: a yes first, not one click (6.1, 6.4).
   const [confirming, setConfirming] = useState(false);
   const deny = act("deny", { kind: "permission", allow: false });
@@ -407,15 +429,22 @@ function QuestionCard({
 }) {
   const names = useNames();
   const previewDefaults = use(InteractionPreviewContext);
+  const draftStore = use(InteractionDraftContext);
+  const savedDraft = draftStore?.getQuestion(interaction.id);
   const questions = interaction.questions.map((q) => ({ ...q, choices: choicesOf(q.options) }));
   const count = questions.length;
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(() => (savedDraft && savedDraft.step <= count ? savedDraft.step : 0));
   const [answers, setAnswers] = useState<QuestionAnswer[]>(() =>
-    questions.map((_, index) => ({
-      picked: index === 0 && previewDefaults?.defaultPicked ? [...previewDefaults.defaultPicked] : [],
-      own: "",
-    })),
+    savedDraft && savedDraft.answers.length === count
+      ? savedDraft.answers
+      : questions.map((_, index) => ({
+          picked: index === 0 && previewDefaults?.defaultPicked ? [...previewDefaults.defaultPicked] : [],
+          own: "",
+        })),
   );
+  useEffect(() => {
+    draftStore?.setQuestion(interaction.id, { step, answers });
+  }, [answers, draftStore, interaction.id, step]);
   const card = useRef<HTMLDivElement>(null);
   const topErrorRef = useRef<HTMLDivElement>(null);
   const list = useRef<ChoiceListHandle>(null);
@@ -625,9 +654,14 @@ function PlanCard({
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
   const names = useNames();
+  const draftStore = use(InteractionDraftContext);
+  const savedDraft = draftStore?.getPlan(interaction.id);
   const { acceptEditsMode } = interaction;
-  const [rejecting, setRejecting] = useState(false);
-  const [feedback, setFeedback] = useState("");
+  const [rejecting, setRejecting] = useState(() => Boolean(savedDraft?.rejecting));
+  const [feedback, setFeedback] = useState(() => savedDraft?.feedback ?? "");
+  useEffect(() => {
+    draftStore?.setPlan(interaction.id, { rejecting, feedback });
+  }, [draftStore, feedback, interaction.id, rejecting]);
   return (
     <Card padding="sm">
       <CardHeader title={names.pending.plan} header={header} />

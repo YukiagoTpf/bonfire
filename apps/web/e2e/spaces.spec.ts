@@ -92,7 +92,8 @@ test("phone Layout H: switches spaces right on Root and keeps red dot", async ({
   await expect(switcher).toHaveAttribute("data-active-space", "serving");
   await expect(page.locator('[data-space-dot="space-work"]')).toBeVisible();
 
-  // Switch to 「公司」 from Root.
+  // Switch to 「公司」 via the toolbar space switcher dropdown.
+  await switcher.click();
   await page.locator('[data-space-switch="space-work"]').click();
   await expect(page.locator("[data-space-switcher]")).toHaveAttribute("data-active-space", "space-work");
   await expect(page.locator("[data-root-list] h1")).toHaveText("公司");

@@ -281,7 +281,7 @@ struct SessionChildrenTests {
         #expect(ask.askRoute?.opensAtAsk == true)
         #expect(ask.remembered == .session(hubId: "h", key: "k"))
         #expect(HPadDestination.session(hubId: "h", key: "k").askRoute == nil)
-        #expect(HPadDestination.agents.remembered == .agents)
+        #expect(HPadDestination.fireKeeper.remembered == .fireKeeper)
 
         let nav = Navigator()
         nav.requestAsk(ask.askRoute!)

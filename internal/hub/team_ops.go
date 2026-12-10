@@ -158,6 +158,39 @@ func (h *Hub) findMemberLocked(caller, name string) (*session, error) {
 	return nil, errNotFound(fmt.Sprintf("team member %q", name))
 }
 
+// findControlledMemberLocked follows a member's recorded continuation for
+// send and stop. Status and wait can still address the original session.
+func (h *Hub) findControlledMemberLocked(caller, name string) (*session, error) {
+	member, err := h.findMemberLocked(caller, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.teamControlLocked(caller, member); err != nil {
+		return nil, err
+	}
+	ref := member.sum.Ref
+	envKey := ref.MachineId + "/" + ref.EnvId + "/"
+	current := member
+	const maxContinuations = 32
+	for range maxContinuations {
+		if running(current.sum) || !validID(current.sum.ContinuedBy) {
+			break
+		}
+		next := h.sessions[envKey+current.sum.ContinuedBy]
+		if next == nil || !h.descendantLocked(caller, next) {
+			break
+		}
+		if err := h.teamControlLocked(caller, next); err != nil {
+			return nil, err
+		}
+		if running(next.sum) {
+			return next, nil
+		}
+		current = next
+	}
+	return member, nil
+}
+
 // targetMachineLocked finds where a spawn goes: the caller's machine and
 // environment, or a machine by name or id and its environment of the same
 // id (else an online environment of its own: its runtime first, then a
@@ -370,18 +403,13 @@ func (h *Hub) teamSend(caller string, op *pb.TeamSend) (*pb.TeamReply, error) {
 		return nil, invalidf("nothing to send")
 	}
 	h.mu.Lock()
-	s, err := h.findMemberLocked(caller, op.Session)
-	var ref *pb.SessionRef
-	if err == nil {
-		err = h.teamControlLocked(caller, s)
-		if err == nil {
-			ref = cloneRef(s.sum.Ref)
-		}
-	}
-	h.mu.Unlock()
+	s, err := h.findControlledMemberLocked(caller, op.Session)
 	if err != nil {
+		h.mu.Unlock()
 		return nil, err
 	}
+	ref := cloneRef(s.sum.Ref)
+	h.mu.Unlock()
 	if _, err := h.sayForTeam(ref, op.Text); err != nil {
 		return nil, err
 	}

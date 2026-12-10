@@ -96,6 +96,7 @@ abstract class BundleAndroidWeb @Inject constructor(
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val webInputs: ConfigurableFileCollection
     @get:InputDirectory @get:Optional @get:PathSensitive(PathSensitivity.RELATIVE) abstract val prebuilt: DirectoryProperty
     @get:Input abstract val placeholder: Property<Boolean>
+    @get:Input abstract val appVersion: Property<String>
     @get:OutputDirectory abstract val assets: DirectoryProperty
 
     @TaskAction
@@ -117,6 +118,7 @@ abstract class BundleAndroidWeb @Inject constructor(
             }
             processes.exec {
                 workingDir(projectDir)
+                environment("BONFIRE_VERSION", appVersion.get())
                 commandLine("npm", "run", "build:android")
             }
             projectDir.resolve("dist-android")
@@ -137,6 +139,7 @@ val webProject = layout.projectDirectory.dir("../../web")
 val bundleAndroidWeb = tasks.register<BundleAndroidWeb>("bundleAndroidWeb") {
     web.set(webProject)
     placeholder.set(unitOnly)
+    appVersion.set(requireNotNull(android.defaultConfig.versionName))
     if (!unitOnly) {
         if (androidDist.isPresent) prebuilt.set(layout.dir(androidDist.map { file(it) }))
         else webInputs.from(webProject.asFileTree.matching {

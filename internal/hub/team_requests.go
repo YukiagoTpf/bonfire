@@ -460,10 +460,7 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 
 func (h *Hub) teamStop(caller string, op *pb.TeamStop) (*pb.TeamReply, error) {
 	h.mu.Lock()
-	s, err := h.findMemberLocked(caller, op.Session)
-	if err == nil {
-		err = h.teamControlLocked(caller, s)
-	}
+	s, err := h.findControlledMemberLocked(caller, op.Session)
 	if err != nil {
 		h.mu.Unlock()
 		return nil, err

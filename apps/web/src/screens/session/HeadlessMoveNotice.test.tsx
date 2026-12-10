@@ -321,46 +321,55 @@ describe("HeadlessMoveNotice, confirm sheet, menu item, and transition jump", ()
     expect(await readMenuItems(noCapT, "claude:s-slog")).not.toContain("切到无头");
   });
 
-  it("shows idle vs busy confirm buttons and RESUME vs HANDOFF copy, and surfaces hub errors in notice slot", async () => {
-    const transport = makeTransport(headlessMoveOfferSnapshot);
-    const snap = transport.getSnapshot();
-    const idleKeeper = snap.sessions.find((s) => s.id === "claude:k-acme")!;
-    const busyLeader = snap.sessions.find((s) => s.id === "claude:l-login")!;
-    const handoffLeader = snap.sessions.find((s) => s.id === "agy:l-checkout")!;
+  async function openConfirm(transport: FakeTransport, sessionId: string) {
+    const session = transport.getSnapshot().sessions.find((s) => s.id === sessionId)!;
+    await renderNode(transport, <HeadlessMoveNotice session={session} />);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-headless-move="offer"] button')!.click();
+    });
+    const dialog = document.querySelector('[role="dialog"][data-open]');
+    expect(dialog).not.toBeNull();
+    return dialog!;
+  }
 
-    // Idle RESUME Keeper.
-    await renderNode(transport, <HeadlessMoveNotice session={idleKeeper} defaultConfirmOpen />);
-    const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  it("shows RESUME copy and confirm buttons for an idle Keeper", async () => {
+    const transport = makeTransport(headlessMoveOfferSnapshot);
+    const dialog = await openConfirm(transport, "claude:k-acme");
+    const dialogText = dialog.textContent ?? "";
     expect(dialogText).toContain("在无头运行时里接着同一段对话，上下文都在。");
     expect(dialogText).toContain("等这一轮结束 → 结束终端里的会话 → 在无头里接着");
     expect(dialogText).toContain("接不上时改成先写交接。");
     expect(dialogText).toContain("终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话照旧在跑。");
-    const idleButtons = [...document.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim());
+    const idleButtons = [...dialog.querySelectorAll("button")].map((b) => b.textContent?.trim());
     expect(idleButtons).toContain("切到无头");
     expect(idleButtons).toContain("取消");
     expect(idleButtons).not.toContain("等这一轮结束再切");
     expect(idleButtons).not.toContain("中断后切换");
+  });
 
-    // Busy HANDOFF Leader.
-    await renderNode(transport, <HeadlessMoveNotice session={handoffLeader} defaultConfirmOpen />);
-    const handoffText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  it("shows HANDOFF copy and confirm buttons for a busy Leader", async () => {
+    const transport = makeTransport(headlessMoveOfferSnapshot);
+    const dialog = await openConfirm(transport, "agy:l-checkout");
+    const handoffText = dialog.textContent ?? "";
     expect(handoffText).toContain("它先在工作目录写 handoff.md，再在无头里开一个新会话读它接着做。");
     expect(handoffText).toContain("等这一轮结束 → 写交接 → 结束旧的 → 启动新的");
     expect(handoffText).not.toContain("接不上时改成先写交接。");
-    const busyButtons = [...document.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim());
+    const busyButtons = [...dialog.querySelectorAll("button")].map((b) => b.textContent?.trim());
     expect(busyButtons).toContain("等这一轮结束再切");
     expect(busyButtons).toContain("中断后切换");
     expect(busyButtons).toContain("取消");
+  });
 
-    // Submitting from busy confirm sheet calls moveToHeadless with interrupt=true, and surfaces hub error in notice slot.
+  it("submits an interrupt from the confirm sheet and surfaces hub errors in the notice", async () => {
+    const transport = makeTransport(headlessMoveOfferSnapshot);
     const spy = vi.spyOn(transport, "moveToHeadless").mockRejectedValueOnce(new Error("目标运行时不在线"));
-    await renderNode(transport, <HeadlessMoveNotice session={busyLeader} defaultConfirmOpen />);
-    const interruptBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+    const dialog = await openConfirm(transport, "claude:l-login");
+    const interruptBtn = [...dialog.querySelectorAll("button")].find(
       (b) => b.textContent?.trim() === "中断后切换",
-    )!;
+    );
+    expect(interruptBtn).toBeDefined();
     await act(async () => {
-      interruptBtn.click();
-      await Promise.resolve();
+      interruptBtn!.click();
     });
     expect(spy).toHaveBeenCalledWith("claude:l-login", { interrupt: true });
     expect(host.textContent).toContain("目标运行时不在线");

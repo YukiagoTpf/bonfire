@@ -18,7 +18,7 @@
     "lint": "oxlint -c .oxlintrc.json --deny-warnings src e2e",
     "test": "vitest run",
     "check:bundle": "node scripts/check-bundle.ts",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run build:android && npm run build:preview && npm run build:review && npm run check:bundle",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && node scripts/build-android-check.ts && npm run build:preview && npm run build:review && npm run check:bundle",
     "scan": "playwright test",
     "test:flows": "playwright test --config playwright.flows.config.ts",
     "test:webkit": "npm run build && playwright test --config playwright.webkit.config.ts"

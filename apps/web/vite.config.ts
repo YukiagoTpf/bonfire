@@ -105,6 +105,18 @@ function devHub(): UserConfig["server"] {
 // - desktop / android: bundle the corresponding native shell entry.
 const source = fileURLToPath(new URL("./src", import.meta.url));
 
+function appVersion(mode: string, command: "build" | "serve"): string {
+  const version = process.env.BONFIRE_VERSION;
+  if (mode === "android" && command === "build") {
+    const androidVersion = version?.trim();
+    if (!androidVersion || androidVersion === "dev") {
+      throw new Error("Android build requires BONFIRE_VERSION set to the APK versionName");
+    }
+    return androidVersion;
+  }
+  return version ?? "dev";
+}
+
 export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
   resolve: { alias: { "@": source } },
   build: {
@@ -123,7 +135,7 @@ export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
     BONFIRE_GALLERY: JSON.stringify(mode !== "production" && mode !== "desktop" && mode !== "android"),
     BONFIRE_REVIEW: JSON.stringify(mode === "review"),
     BONFIRE_DEV_DEVICE_ID: JSON.stringify(command === "serve" ? (process.env.BONFIRE_DEV_DEVICE_ID ?? "") : ""),
-    BONFIRE_APP_VERSION: JSON.stringify(process.env.BONFIRE_VERSION ?? "dev"),
+    BONFIRE_APP_VERSION: JSON.stringify(appVersion(mode, command)),
   },
   build: {
     outDir: ["desktop", "android", "review", "preview"].includes(mode) ? `dist-${mode}` : "dist",

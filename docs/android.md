@@ -164,6 +164,7 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 
 - 只有 Glance 小组件需要 Compose 编译器和运行时。
 - `apps/web` 的 `npm run build:android` 出 `dist-android/`（只有 `android.html` 一个入口）。Gradle 组包时把它拷进 `assets/web/`，不提交。默认构建和 `make release-android` 需要 Node.js/npm，可以用 `-Pbonfire.webDist=<目录>` 指定已经编好的目录。单元测试不需要 Node.js。
+- Gradle 把 APK 的 `versionName` 作为 `BONFIRE_VERSION` 传给 Web 构建。页面握手的 `ClientHello.app_version` 用这个值。手动预构建时也要设置同一个值。缺省、空白或 `dev` 会让 Web 构建失败。
 - 界面跟着 APK 一起更新，走原来的 App 内更新（`architecture.md` 第 14.3 节）。不从 hub 下载界面。
 - `scripts/check-bundle.ts` 也查 `dist-android/`：有 CSP、没有内联脚本、没有开发用的代码和 token。
 

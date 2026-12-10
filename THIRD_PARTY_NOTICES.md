@@ -7,6 +7,8 @@
 | `apps/android/gradlew`、`apps/android/gradlew.bat`、`apps/android/gradle/wrapper/gradle-wrapper.jar` | [Gradle](https://github.com/gradle/gradle) 9.8.2 生成的 wrapper | Apache-2.0 |
 | `apps/web/lint/rules/no-native-title.ts`、`apps/web/lint/rules/require-suppression-reason.ts` | 改写自 [t3code](https://github.com/pingdotgg/t3code) 的 `oxlint-plugin-t3code`（`no-native-title-tooltip`、`require-suppression-reason`）（Copyright (c) 2026 T3 Tools Inc.） | MIT |
 | `apps/web/src/ui/Overlay.tsx`、`apps/web/src/ui/Button.tsx`、`apps/web/src/ui/Card.tsx` | 改写自 [coss ui](https://github.com/cosscom/ui) 的 `packages/ui/src/components/{drawer,button,card}.tsx`（抽屉拖拽进度、按钮内高光与按下、托盘卡片高光）（Copyright (c) 2025 coss.com and Origin UI） | MIT |
+| `apps/web/src/ui/agent/ToolTrail.tsx`、`apps/web/src/ui/agent/Changes.tsx`、`apps/web/src/ui/agent/TaskList.tsx`、`apps/web/src/ui/agent/ApprovalCard.tsx` | 改写自 [beautifului](https://www.beautifului.dev) 的 `components/{tool-chips,diff-table,task-rows,approval-card}.tsx`（工具行悬停箭头切换、行内 diff 表、步骤编号环、提问分页）（Copyright (c) 2026 Turbo） | MIT |
+| `apps/web/src/ui/agent/ToolTrail.tsx`、`apps/web/src/ui/agent/TaskList.tsx`、`apps/web/src/ui/agent/TeamTree.tsx`、`apps/web/src/ui/agent/ApprovalCard.tsx` | 改写自 [affectui](https://www.affectui.com) 的 `components/{tool-call-card-clean,progress-tracker-clean,tree-view-clean,decision-inbox-clean}.tsx`（出错自动展开与 220 px 渐隐、树引导线、审批 900 ms 确认停留）（Copyright (c) 2026 Florian Höller (adfects)） | MIT |
 | `internal/runtime/acp/agy_questions.go` | 改写自 [t3code](https://github.com/pingdotgg/t3code) 的 `AntigravityProtocol.ts` 和 `elicitationForm.ts`（Copyright (c) 2026 T3 Tools Inc.） | MIT |
 
 通过包管理器引入、版本钉死、要单独说明的依赖：

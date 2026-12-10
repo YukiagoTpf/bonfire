@@ -337,6 +337,31 @@ func TestR5EndSessionOnWedgedRealHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if goruntime.GOOS == "linux" {
+		// kill returning does not mean the holder has stopped yet. A
+		// restart that connects in that window exercises the live runner.
+		statusPath := filepath.Join("/proc", strconv.Itoa(meta.PID), "status")
+		deadline := time.After(5 * time.Second)
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			status, err := os.ReadFile(statusPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, state, _ := strings.Cut(string(status), "\nState:")
+			state, _, _ = strings.Cut(state, "\n")
+			if strings.HasPrefix(strings.TrimSpace(state), "T") {
+				break
+			}
+			select {
+			case <-tick.C:
+			case <-deadline:
+				t.Fatalf("holder never stopped after SIGSTOP: last state %q", strings.TrimSpace(state))
+			}
+		}
+	}
+
 	env2, _ := runtimeenv.New(cfg)
 	_ = env2.Start(ctx) // the attach times out: an attach-failed session
 	defer env2.Shutdown(ctx)
@@ -354,7 +379,7 @@ func TestR5EndSessionOnWedgedRealHolder(t *testing.T) {
 	// ~8-11 s on an idle machine; a loaded one (parallel runs) takes longer.
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		ids, _ := r5ReportedIDs(up)
+		ids, reports := r5ReportedIDs(up)
 		if ids != nil && !ids[ref.GetSessionId()] {
 			break
 		}
@@ -362,7 +387,8 @@ func TestR5EndSessionOnWedgedRealHolder(t *testing.T) {
 			t.Fatalf("ending a wedged holder failed: %v", n)
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("session still there 60 s after EndSession on a wedged holder")
+			t.Fatalf("session still there 60 s after EndSession: reports=%d last=%v holderAlive=%v agentAlive=%v",
+				reports, ids, discovery.ProcessMatches(meta), alive(meta.AgentPID))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

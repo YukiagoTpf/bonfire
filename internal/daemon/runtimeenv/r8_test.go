@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
@@ -90,7 +89,6 @@ func TestR8DrainReportsDoneBeforeTheQueuedTurnStarts(t *testing.T) {
 // Here the pending prompt is simulated by recording the turn's prompt as
 // the joined text; the head is "sending" at the restart.
 func TestR8TurnsAtSendMissesAJoinedPendingPrompt(t *testing.T) {
-	defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
 	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
 		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
 			return nil, runtime.ErrTurnBusy, true
@@ -99,18 +97,36 @@ func TestR8TurnsAtSendMissesAJoinedPendingPrompt(t *testing.T) {
 	r.turnStart("t0", "", "work")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 	r.mustQueue("A", "qa")
+	// Record the agent taking the joined prompt, with no ClientMsgID,
+	// before simulating a crash with the queue head still marked sending.
+	const joinedPrompt = "GUIDE\n\n---\n\nA"
+	r.turnEnd("t0")
+	r.turnStart("t1", "", joinedPrompt)
+	r.turnEnd("t1")
+	sid := r.ref.GetSessionId()
+	r.up.waitFor(t, "joined turn ended", func(evs []*pb.Envelope) bool {
+		joined := false
+		for _, ev := range evs {
+			report := ev.GetItemsReport()
+			if report.GetSessionId() != sid {
+				continue
+			}
+			for _, item := range report.GetItems() {
+				joined = joined || item.GetRole() == pb.Role_ROLE_USER && item.GetText() == joinedPrompt
+				if joined && item.GetTurnEnd() {
+					return true
+				}
+			}
+		}
+		return false
+	})
 	r.env.Shutdown(r.ctx)
 	r.ad.mu.Lock()
 	r.ad.sendFn = nil
 	r.ad.mu.Unlock()
 	r.setHeadSending(1)
-	// The agent took it (no ClientMsgID on its TurnStarted) with the guide
-	// in front, as drainQueue's joinPendingPrompt wrote it.
-	r.turnEnd("t0")
-	r.turnStart("t1", "", "GUIDE\n\n---\n\nA")
-	r.turnEnd("t1")
 	r.startEnv()
-	time.Sleep(600 * time.Millisecond)
+	r.waitUntil("reconciled queue removed from disk", func() bool { return len(r.queueFile()) == 0 })
 	if n := len(r.sendsOf("qa")); n != 0 {
 		t.Fatalf("a message the agent took before the restart was sent again (%d)", n)
 	}

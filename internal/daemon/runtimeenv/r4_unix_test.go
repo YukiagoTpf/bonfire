@@ -300,6 +300,7 @@ func TestR4MutationStopHolderUsesFromNewestFastControlPath(t *testing.T) {
 	if err := env1.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	defer env1.Shutdown(ctx)
 	rep, err := env1.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}},
 	})
@@ -307,18 +308,6 @@ func TestR4MutationStopHolderUsesFromNewestFastControlPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := rep.GetSessionSummary().GetRef()
-
-	// Compact the real holder's spool (>8 MiB acked output) so Connect(holder, 0) fails with ErrReplayGap.
-	big := strings.Repeat("x", 5<<19)
-	for i := 0; i < 4; i++ {
-		if _, err := env1.HandleRequest(ctx, &pb.Envelope{
-			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: big}},
-		}); err != nil {
-			t.Fatalf("send %d: %v", i, err)
-		}
-		time.Sleep(1200 * time.Millisecond)
-	}
-	env1.Shutdown(ctx)
 
 	hs, err := mgr.Scan(ctx)
 	if err != nil || len(hs) != 1 {
@@ -334,6 +323,9 @@ func TestR4MutationStopHolderUsesFromNewestFastControlPath(t *testing.T) {
 			_ = runtimeenv.SignalTestHolder(t, meta, syscall.SIGKILL)
 		}
 	})
+
+	compactTestHolderSpool(t, ctx, env1, ref, hs[0].SessionDir)
+	env1.Shutdown(ctx)
 
 	// Verify Connect(0) indeed hits ErrReplayGap.
 	if tr, err := mgr.Connect(ctx, meta.HolderID, 0); err == nil {
@@ -353,6 +345,43 @@ func TestR4MutationStopHolderUsesFromNewestFastControlPath(t *testing.T) {
 	took := time.Since(start)
 	if took >= 2*time.Second {
 		t.Fatalf("N1 violated: StopHolder took %v (>= 2s); did not use FromNewest control connection on compacted spool", took)
+	}
+}
+
+func compactTestHolderSpool(t *testing.T, ctx context.Context, env *runtimeenv.Env, ref *pb.SessionRef, sessionDir string) {
+	t.Helper()
+	spoolPath := filepath.Join(sessionDir, discovery.SpoolName)
+	original, err := os.Stat(spoolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three 2.5 MiB messages fit in the holder's 8 MiB input queue and
+	// produce over 8 MiB of base64 spool records. Compaction replaces the
+	// file while env1 still reads and acknowledges agent output.
+	big := strings.Repeat("x", 5<<19)
+	for i := 0; i < 3; i++ {
+		if _, err := env.HandleRequest(ctx, &pb.Envelope{
+			Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: big}},
+		}); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	deadline := time.After(30 * time.Second)
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		current, err := os.Stat(spoolPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(original, current) {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("holder did not compact its spool: original file still has %d bytes", current.Size())
+		}
 	}
 }
 

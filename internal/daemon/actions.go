@@ -110,6 +110,10 @@ func refused(r pb.Refusal, msg string) error {
 		Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Refusal: r, Delivery: pb.Delivery_DELIVERY_NONE}}}}
 }
 
+func paneUnverified() error {
+	return refused(pb.Refusal_REFUSAL_PANE_UNVERIFIED, "the session's terminal pane could not be confirmed. Restart any running Codex TUI after changing the thread-id status line")
+}
+
 // pane resolves a live session to its pane after checking that the pane
 // still runs that session (docs/architecture.md §8.5, step 1).
 func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Adapter, error) {
@@ -118,6 +122,21 @@ func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Ada
 }
 
 func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (string, agent.Adapter, string, error) {
+	return a.paneWithApproval(ctx, sessionID, "")
+}
+
+// paneWithApproval accepts a continued Codex approval only for its own
+// screen card. Other writers still need the live thread ID.
+func (a *Actions) paneWithApproval(ctx context.Context, sessionID, approvalRev string) (string, agent.Adapter, string, error) {
+	return a.resolvePane(ctx, sessionID, approvalRev, false)
+}
+
+// resolvePane only accepts a covered Codex footer for the specific
+// approval card or for an interactive terminal displaying that approval.
+func (a *Actions) resolvePane(ctx context.Context, sessionID, approvalRev string, terminal bool) (string, agent.Adapter, string, error) {
+	if a.env.unverifiedCodexPane(sessionID) {
+		return "", nil, "", paneUnverified()
+	}
 	paneID, ad, ident, live := a.env.lookup(sessionID)
 	if ad == nil {
 		return "", nil, "", protocol.Errorf(protocol.CodeNotFound, "no session %s", sessionID)
@@ -132,6 +151,24 @@ func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (str
 	snap := a.env.paneOf(sessionID)
 	if snap.PaneID == "" {
 		snap = herdr.Pane{PaneID: paneID, Cwd: ident.Cwd}
+	}
+	if codexFooterConfigured(ad) {
+		p, err := a.env.host.PaneGet(ctx, paneID)
+		if err != nil || p == nil || p.PaneID != paneID {
+			a.env.Kick()
+			return "", nil, "", paneUnverified()
+		}
+		proof, _ := a.env.verifiedCodexPane(ctx, ad, p, info, approvalRev, terminal)
+		if proof == nil || ad.Kind()+":"+proof.SessionID != sessionID ||
+			a.env.duplicateFooter(ctx, ad, p, proof.SessionID) {
+			a.env.Kick()
+			return "", nil, "", paneUnverified()
+		}
+		currentPane, _, current, stillLive := a.env.lookup(sessionID)
+		if !stillLive || currentPane != paneID || !current.PaneVerified || current.PID != proof.PID {
+			return "", nil, "", paneUnverified()
+		}
+		return paneID, ad, proof.Transcript, nil
 	}
 	if ad.Kind() == "agy" {
 		// Agy's conversation ID comes from herdr. The cached pane may
@@ -470,7 +507,11 @@ func (a *Actions) Interrupt(ctx context.Context, m *pb.Interrupt) error {
 
 // ReadScreen returns the pane's screen.
 func (a *Actions) ReadScreen(ctx context.Context, m *pb.ReadScreen) (*pb.Screen, error) {
-	paneID, _, _, live := a.env.lookup(m.GetSession().GetSessionId())
+	sid := m.GetSession().GetSessionId()
+	if a.env.unverifiedCodexPane(sid) {
+		return nil, paneUnverified()
+	}
+	paneID, _, _, live := a.env.lookup(sid)
 	if !live {
 		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "the agent is not running")
 	}
@@ -615,6 +656,9 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 func (a *Actions) openAlready(ctx context.Context, sid string, m *pb.StartSession) (*pb.SessionSummary, error) {
 	// A fresh look: it may have been opened on the computer a moment ago.
 	a.env.refresh(ctx)
+	if a.env.unverifiedCodexPane(sid) {
+		return nil, paneUnverified()
+	}
 	if a.env.ambiguousSession(sid) {
 		return nil, refused(pb.Refusal_REFUSAL_OPEN_ELSEWHERE, "the session is open in more than one pane")
 	}
@@ -682,6 +726,11 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []
 			}
 		}
 		paneID, ad, _, live := a.env.lookup(sid)
+		footer := codexFooterConfigured(ad)
+		if live && paneID == pane && footer {
+			checked, _, err := a.pane(ctx, sid)
+			live = err == nil && checked == pane
+		}
 		if live && ad != nil && paneID == pane {
 			if st, err := a.readScreen(ctx, paneID, ad); err == nil && st.Dialog == nil && st.InputVisible && st.Draft == "" {
 				if len(commands) > 0 {
@@ -703,11 +752,13 @@ func (a *Actions) firstPrompt(ctx context.Context, sid, pane string, commands []
 					return
 				}
 				var pe *protocol.Error
-				if !errors.As(err, &pe) || pe.Msg.GetRefusal().GetRefusal() != pb.Refusal_REFUSAL_DIALOG_OPEN || !typedNothing(err) {
+				if !errors.As(err, &pe) || !typedNothing(err) ||
+					pe.Msg.GetRefusal().GetRefusal() != pb.Refusal_REFUSAL_DIALOG_OPEN &&
+						!(footer && pe.Msg.GetRefusal().GetRefusal() == pb.Refusal_REFUSAL_PANE_UNVERIFIED) {
 					a.log.Warn("first prompt not sent", "session", sid, "err", err)
 					return
 				}
-				// The screen changed since the readiness check. Wait for the
+				// The screen or its binding changed since the readiness check. Wait for the
 				// normal input gate again with the same message ID.
 			}
 		}

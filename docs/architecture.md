@@ -231,7 +231,7 @@ type Adapter interface {
 | 一轮结束的标志 | `system/turn_duration`、`stop_reason: end_turn` | `event_msg` 的 `task_complete` | 对话记录里 assistant 消息的 `stopReason` 不是 `toolUse`。被打断记成 `error`，错误信息带 "aborted"（1.4.0） |
 | 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/--<目录>--/<时间>_<会话 id>.jsonl`，第一条消息时才创建。树形结构：只报当前分支（最后一条往上到根），用户切换分支时从头重报 |
 | 谁答的 | 对话记录里的 `permissionDecision.source`：`hook` 是 hook 答的，`user_temporary` 是电脑上答的 | | |
-| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id **只作参考**，目录对得上才用（见下面的要点）；否则找窗格目录里、Codex 进程启动后写过的最新对话记录。第一轮开始前还没有对话记录，先用临时 id，出现后改名 | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件，跳过 Bonfire 在别的窗格里启动的会话（它们的 id 记在 `~/.bonfire/launched-panes.json`，daemon 重启也不丢）；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
+| 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | 默认按 herdr 提示、启动参数、目录里的最新记录识别。配置线程 ID 页脚后，只用页脚核实归属（见下文） | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件，跳过 Bonfire 在别的窗格里启动的会话（它们的 id 记在 `~/.bonfire/launched-panes.json`，daemon 重启也不丢）；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
 
 Antigravity CLI（`agy`）通过 herdr 的 `antigravity-cli` 集成报告状态和会话。无界面 `agy acp` 的路径见第 5.9 节。
 
@@ -262,9 +262,8 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
   - 所以第一版 Codex 和收编的会话一样：读对话记录看内容，读屏和按键回答对话框。Codex 修好嵌入模式以后，再改用 profile 注入 hook。0.166 在开发机上还是一样（2026-11-01，第 17 节第 11 条）；长期也可以改走 Codex 的 app-server（`ui-research.md` R12）。
   - 反正 Codex 的 hook 本来也只能答「允许 / 拒绝」，提问和计划都答不了，第一版少的东西不多。
   - 读屏认出来的审批、Plan 模式的提问做成权限卡、提问卡；Codex 问了接着干的异步提问从对话记录认，回答作为一条消息发（2026-11-03，`protocol.md` 第 7.3 节）。
-- **herdr 报的 Codex 会话不可靠**（2026-10-30 实测）：几个 Codex 共用一个后台服务，herdr 的 Codex 集成在这个服务里运行，拿到的窗格 id 是最早启动服务的那个窗格。结果别的窗格新开的会话，会被报到那个窗格上。所以：
-  - herdr 报的会话，只有对话记录里的目录和窗格目录一致时才采用；
-  - 同一个会话同时对上两个窗格时，两个都不跟踪。宁可看不到，也不往错的窗格里打字。
+- **Codex 默认模式**沿用原来的发现和写入规则，同一个 ID 被多个窗格报告时拒绝写入。共享 app-server 的会话提示仍可能报错窗格，可开启线程 ID 页脚核验。
+- **Codex 页脚模式**在 `[tui]` 设置 `status_line = ["thread-id"]`。修改后请重启已打开的 Codex。只认实时页脚的完整 ID，失配时暂停写入。滚动时读实时尾部，已核实的窗格仍可回答同一个审批。
 - **Codex 的对话记录**：`event_msg` 里的 `task_started`、`task_complete`、`turn_aborted` 标出每一轮，`item_completed` 是界面上显示的内容（用户消息、回答、命令、MCP 调用、网页搜索、看图）。`response_item` 是模型层的重复内容，不读。对话记录放在会话开始那天的目录里，会话可能连着跑好几天。
   - 不能用 `-c notify=…`：它会替换掉用户自己的 notify 配置。
 - **hook 出错时不要拒绝**：Claude 的 PermissionRequest hook 不要设 `onFailure: block`，否则 hook 一失败就变成「拒绝」，违反原则 3。
@@ -870,6 +869,12 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 | 离开就放手 | 离开终端页立即放手。App 进后台 25 秒后放手；25 秒内回来就不放 |
 | 断线兜底 | 连接断了，hub 等 25 秒宽限期再放手；daemon 75 秒没收到保活，也自己放手 |
 | 放手后 | 窗格回到电脑上的尺寸，agent 重新按电脑宽度排版。herdr 要等电脑上有客户端连着、重新画屏时才恢复尺寸；电脑上没开 herdr 时，窗格先保持手机的尺寸，等下次打开 herdr 时恢复 |
+
+Codex 默认模式和其他 agent 的控制流跟随原窗格和终端，切换会话或一次识别失败时继续转发。第二台设备接管同一个终端时只更新尺寸。Codex 页脚模式每次接管都重新核验归属，失败则拒绝本次接管。已有控制流在后续快照确认归属丢失时结束。一次快照读取失败时保留上次的绑定。
+
+daemon 按入队顺序转发输入、调整尺寸及滚动。队列按需分配，上限是 32,768 条命令和 2 MiB 输入，可容纳 1 MB 粘贴。积压至少 64 条且连续 2 秒没有写入进展，或新命令会超过任一上限时，daemon 记录原因，并以 `terminal_input_failed` 结束该控制流。
+
+控制进程退出时，会话仍在线就退回镜像。客户端关闭时，daemon 先请 herdr 交还控制权，最多等 2 秒。
 
 ### 8.5 写入前检查
 

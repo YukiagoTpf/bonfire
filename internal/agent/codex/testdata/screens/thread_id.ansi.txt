@@ -1,0 +1,8 @@
+  >_ [0m[1mOpenAI Codex[0m[2m (v0.174.0)[0m
+     [0m[2m/home/me/project[0m
+
+
+[0m[1m›[0m [0m[2mAsk Codex to do anything[0m
+
+  00000000-0000-7000-8000-000000000001
+  [0m[1m←[0m for agents · [0m[1m?[0m for shortcuts

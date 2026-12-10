@@ -209,6 +209,7 @@ export interface SessionView {
   /** The process was let go while idle; the next message brings it back. */
   sleeping?: boolean;
   ended?: boolean;
+  paneUnverified?: boolean;
   muted?: boolean;
   archived?: boolean;
   working?: boolean;

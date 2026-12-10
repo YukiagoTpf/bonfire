@@ -524,9 +524,7 @@ func TestSessionInTwoPanesIsNotTracked(t *testing.T) {
 		host.procs[p] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 0, Argv0: "codex"}}}
 	}
 	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
-	runEnv(t, env)
-	env.Kick()
-	time.Sleep(300 * time.Millisecond)
+	env.reconcile(t.Context())
 	if a, b := env.sessionInPane("w1:p1"), env.sessionInPane("w1:p2"); a != "" || b != "" {
 		t.Fatalf("tracked %q / %q", a, b)
 	}
@@ -534,12 +532,14 @@ func TestSessionInTwoPanesIsNotTracked(t *testing.T) {
 		t.Fatal("an ambiguous session must not accept writes")
 	}
 
-	// Once one pane is gone, the other is tracked again.
+	// The surviving claim is evaluated the same way as after a restart.
 	host.mu.Lock()
 	host.snap.Panes = host.snap.Panes[:1]
 	host.mu.Unlock()
-	env.Kick()
-	waitFor(t, "tracked again", func() bool { return env.sessionInPane("w1:p1") == "codex:s1" })
+	env.reconcile(t.Context())
+	if env.ambiguousSession("codex:s1") || env.sessionInPane("w1:p1") != "codex:s1" {
+		t.Fatal("the only remaining claim did not recover")
+	}
 }
 
 // The panes Bonfire started agents in outlive a restart of the daemon.
@@ -552,5 +552,21 @@ func TestKeepLaunches(t *testing.T) {
 	again.env.KeepLaunches(path)
 	if got := again.env.launchedSession("w1:p1"); got != "s9" {
 		t.Fatalf("after a restart: %q", got)
+	}
+}
+
+func TestKeepLaunchesIgnoresRev2ProofRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launched-panes.json")
+	data := `{"w1:p1":"legacy-session","w1:p2":{"codex_session_id":"old-guess","pid":0}}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := NewEnv("native", newFakeHost(), nil, nil)
+	env.KeepLaunches(path)
+	if got := env.launchedSession("w1:p1"); got != "legacy-session" {
+		t.Fatalf("legacy launch = %q", got)
+	}
+	if got := env.launchedSession("w1:p2"); got != "" {
+		t.Fatalf("rev2 guessed launch = %q", got)
 	}
 }

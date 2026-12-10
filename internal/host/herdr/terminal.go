@@ -65,8 +65,9 @@ type Terminal struct {
 	err    error
 	stderr strings.Builder
 
-	mu     sync.Mutex
-	closed bool
+	writeMu sync.Mutex // keep command lines ordered
+	mu      sync.Mutex // state only, never held during a pipe write
+	closed  bool
 }
 
 // FindBinary locates herdr: on PATH, else in the usual install places
@@ -190,9 +191,12 @@ func (t *Terminal) send(v any) error {
 	if err != nil {
 		return err
 	}
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
+	closed := t.closed
+	t.mu.Unlock()
+	if closed {
 		return errors.New("herdr: terminal stream closed")
 	}
 	_, err = t.stdin.Write(append(b, '\n'))
@@ -220,12 +224,18 @@ func (t *Terminal) Scroll(lines int) error {
 
 // Release gives the pane back and waits briefly for the process to exit.
 func (t *Terminal) Release() {
+	deadline := make(chan struct{})
+	timer := time.AfterFunc(2*time.Second, func() {
+		t.Close()
+		close(deadline)
+	})
+	defer timer.Stop()
 	if t.send(map[string]any{"type": "terminal.release"}) == nil {
 		select {
 		case <-t.done:
-			return
-		case <-time.After(2 * time.Second):
+		case <-deadline:
 		}
+		return
 	}
 	t.Close()
 }
@@ -233,16 +243,20 @@ func (t *Terminal) Release() {
 // Close kills the process. herdr gives the pane back when its client goes.
 func (t *Terminal) Close() {
 	t.mu.Lock()
-	if !t.closed {
-		t.closed = true
-		if t.stdin != nil {
-			t.stdin.Close()
-		}
-		if t.cmd.Process != nil {
-			t.cmd.Process.Kill()
-		}
+	if t.closed {
+		t.mu.Unlock()
+		return
 	}
+	t.closed = true
 	t.mu.Unlock()
+	// Kill the reader before closing the pipe, which can otherwise wait
+	// on a blocked write on some platforms.
+	if t.cmd.Process != nil {
+		t.cmd.Process.Kill()
+	}
+	if t.stdin != nil {
+		t.stdin.Close()
+	}
 }
 
 // limitedWriter keeps the start of a stream.

@@ -94,6 +94,9 @@ public nonisolated enum Bonfire_V1_HostStatus: SwiftProtobuf.Enum, Swift.CaseIte
 
   /// Not running in the host; only the transcript exists.
   case notRunning // = 6
+
+  /// A native session was seen, but its pane could not be confirmed.
+  case paneUnverified // = 7
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -109,6 +112,7 @@ public nonisolated enum Bonfire_V1_HostStatus: SwiftProtobuf.Enum, Swift.CaseIte
     case 4: self = .done
     case 5: self = .unknown
     case 6: self = .notRunning
+    case 7: self = .paneUnverified
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -122,6 +126,7 @@ public nonisolated enum Bonfire_V1_HostStatus: SwiftProtobuf.Enum, Swift.CaseIte
     case .done: return 4
     case .unknown: return 5
     case .notRunning: return 6
+    case .paneUnverified: return 7
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -135,6 +140,7 @@ public nonisolated enum Bonfire_V1_HostStatus: SwiftProtobuf.Enum, Swift.CaseIte
     .done,
     .unknown,
     .notRunning,
+    .paneUnverified,
   ]
 
 }
@@ -1261,6 +1267,9 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
 
   /// A resumed session is open already, in more than one pane.
   case openElsewhere // = 81
+
+  /// The daemon could not confirm which terminal pane runs this session.
+  case paneUnverified // = 82
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -1280,6 +1289,7 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     case 8: self = .notSubmitted
     case 80: self = .pinned
     case 81: self = .openElsewhere
+    case 82: self = .paneUnverified
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -1297,6 +1307,7 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     case .notSubmitted: return 8
     case .pinned: return 80
     case .openElsewhere: return 81
+    case .paneUnverified: return 82
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -1314,6 +1325,7 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     .notSubmitted,
     .pinned,
     .openElsewhere,
+    .paneUnverified,
   ]
 
 }
@@ -4405,7 +4417,7 @@ nonisolated extension Bonfire_V1_EnvStatus: SwiftProtobuf._ProtoNameProviding {
 }
 
 nonisolated extension Bonfire_V1_HostStatus: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HOST_STATUS_UNSPECIFIED\0\u{1}HOST_STATUS_IDLE\0\u{1}HOST_STATUS_WORKING\0\u{1}HOST_STATUS_BLOCKED\0\u{1}HOST_STATUS_DONE\0\u{1}HOST_STATUS_UNKNOWN\0\u{1}HOST_STATUS_NOT_RUNNING\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HOST_STATUS_UNSPECIFIED\0\u{1}HOST_STATUS_IDLE\0\u{1}HOST_STATUS_WORKING\0\u{1}HOST_STATUS_BLOCKED\0\u{1}HOST_STATUS_DONE\0\u{1}HOST_STATUS_UNKNOWN\0\u{1}HOST_STATUS_NOT_RUNNING\0\u{1}HOST_STATUS_PANE_UNVERIFIED\0")
 }
 
 nonisolated extension Bonfire_V1_SessionState: SwiftProtobuf._ProtoNameProviding {
@@ -4493,7 +4505,7 @@ nonisolated extension Bonfire_V1_Delivery: SwiftProtobuf._ProtoNameProviding {
 }
 
 nonisolated extension Bonfire_V1_Refusal: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REFUSAL_UNSPECIFIED\0\u{1}REFUSAL_DIALOG_OPEN\0\u{1}REFUSAL_INPUT_DRAFT\0\u{1}REFUSAL_PANE_CHANGED\0\u{1}REFUSAL_SESSION_OFFLINE\0\u{1}REFUSAL_ENV_OFFLINE\0\u{1}REFUSAL_BUSY\0\u{1}REFUSAL_NOT_CONFIRMED\0\u{1}REFUSAL_NOT_SUBMITTED\0\u{2}H\u{1}REFUSAL_PINNED\0\u{1}REFUSAL_OPEN_ELSEWHERE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REFUSAL_UNSPECIFIED\0\u{1}REFUSAL_DIALOG_OPEN\0\u{1}REFUSAL_INPUT_DRAFT\0\u{1}REFUSAL_PANE_CHANGED\0\u{1}REFUSAL_SESSION_OFFLINE\0\u{1}REFUSAL_ENV_OFFLINE\0\u{1}REFUSAL_BUSY\0\u{1}REFUSAL_NOT_CONFIRMED\0\u{1}REFUSAL_NOT_SUBMITTED\0\u{2}H\u{1}REFUSAL_PINNED\0\u{1}REFUSAL_OPEN_ELSEWHERE\0\u{1}REFUSAL_PANE_UNVERIFIED\0")
 }
 
 nonisolated extension Bonfire_V1_HostProblemKind: SwiftProtobuf._ProtoNameProviding {

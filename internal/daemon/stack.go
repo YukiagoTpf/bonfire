@@ -139,9 +139,10 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 		}
 	}
 	s.terms = NewTerminals(s.env, hc, herdrBin, cfg.HerdrSocket, func(ctx context.Context, sid string) (string, error) {
-		paneID, _, err := s.actions.pane(ctx, sid)
+		paneID, _, _, err := s.actions.resolvePane(ctx, sid, "", true)
 		return paneID, err
 	}, log)
+	s.env.onReconcile = s.terms.wake
 	// A daemon being replaced may hold the socket a moment longer.
 	for try := 0; ; try++ {
 		if s.local, err = ListenLocal(SocketPath(home), s.ix, log); err == nil {

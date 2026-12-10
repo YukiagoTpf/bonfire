@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"testing"
 	"time"
@@ -134,5 +136,38 @@ func TestTerminalControl(t *testing.T) {
 	case <-term.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("not stopped")
+	}
+}
+
+type blockedTerminalWriter struct {
+	started chan struct{}
+	closed  chan struct{}
+}
+
+func (w *blockedTerminalWriter) Write([]byte) (int, error) {
+	close(w.started)
+	<-w.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (w *blockedTerminalWriter) Close() error {
+	close(w.closed)
+	return nil
+}
+
+func TestTerminalCloseUnblocksPipeWrite(t *testing.T) {
+	pipe := &blockedTerminalWriter{started: make(chan struct{}), closed: make(chan struct{})}
+	term := &Terminal{cmd: &exec.Cmd{}, stdin: pipe}
+	res := make(chan error, 1)
+	go func() { res <- term.Input([]byte("blocked")) }()
+	<-pipe.started
+	go term.Close()
+	select {
+	case err := <-res:
+		if err != io.ErrClosedPipe {
+			t.Fatalf("blocked write returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not unblock the write")
 	}
 }

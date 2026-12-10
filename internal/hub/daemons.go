@@ -579,6 +579,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		s.noteStoppedLocked(prevStatus, h.now())
 		switch sum.HostStatus {
+		case pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED:
+			h.clearLiveLocked(s)
 		case pb.HostStatus_HOST_STATUS_NOT_RUNNING:
 			h.closeGoneTurnLocked(skey, s, prevStatus, at)
 			sum.Queued, sum.TeamQueued = nil, nil // the queue went with the agent

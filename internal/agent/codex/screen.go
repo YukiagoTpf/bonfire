@@ -2,6 +2,7 @@ package codex
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,13 +23,17 @@ var (
 // "visible"). Codex draws dialogs and the input box on a shaded
 // background, which tells them apart from the conversation above.
 func ParseScreen(ansi string) *screen.State {
+	return parseScreen(ansi, false)
+}
+
+func parseScreen(ansi string, footerMode bool) *screen.State {
 	lines := screen.Parse(ansi)
 	texts := make([]string, len(lines))
 	for i, l := range lines {
 		texts[i] = strings.TrimRight(l.Text(), "  ")
 	}
 	st := &screen.State{PermissionMode: shownPreset(texts)}
-	d, editor := findDialog(lines, texts)
+	d, editor := findDialog(lines, texts, footerMode)
 	if d != nil {
 		st.Dialog = d
 		return st
@@ -53,7 +58,7 @@ func shaded(l screen.Line) bool {
 // of the screen, one marked with "›", or for a question that takes typed
 // words only. editor is true for the editor of Codex's async questions,
 // which is not a dialog.
-func findDialog(lines []screen.Line, texts []string) (d *screen.Dialog, editor bool) {
+func findDialog(lines []screen.Line, texts []string, footerMode bool) (d *screen.Dialog, editor bool) {
 	// The panel sits at the bottom of what is drawn; rows below may be empty.
 	end := len(texts) - 1
 	for end >= 0 && strings.TrimSpace(texts[end]) == "" && !shaded(lines[end]) {
@@ -74,6 +79,11 @@ func findDialog(lines []screen.Line, texts []string) (d *screen.Dialog, editor b
 		}
 	}
 	if last < 0 {
+		if footerMode {
+			if approval := unshadedApproval(lines, texts, end); approval != nil {
+				return approval, false
+			}
+		}
 		return findFreeform(lines, texts, end), false
 	}
 	first := last
@@ -132,6 +142,58 @@ func findDialog(lines []screen.Line, texts []string) (d *screen.Dialog, editor b
 	}
 	d.Rev = d.ComputeRev()
 	return d, false
+}
+
+// Some Codex themes draw an approval with reverse video on the selected
+// option and no panel background. Require both the approval title and the
+// key hint before reading those unshaded rows.
+func unshadedApproval(lines []screen.Line, texts []string, end int) *screen.Dialog {
+	if end < 0 || strings.TrimSpace(texts[end]) != "Press enter to confirm or esc to cancel" {
+		return nil
+	}
+	top := -1
+	for i := end - 1; i >= 0 && end-i <= 40 && top < 0; i-- {
+		for _, title := range approvalTitles {
+			if title.re.MatchString(strings.TrimSpace(texts[i])) && slices.ContainsFunc(lines[i].Spans, func(span screen.Span) bool {
+				return span.Bold && strings.TrimSpace(span.Text) != ""
+			}) {
+				top = i
+				break
+			}
+		}
+	}
+	if top < 0 || len(lines[top].Spans) == 0 {
+		return nil
+	}
+	d := &screen.Dialog{Numbered: true, Cursor: -1}
+	first := -1
+	for i := top + 1; i < end; i++ {
+		match := optionRe.FindStringSubmatch(texts[i])
+		if match == nil {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if match[1] != "" {
+			if d.Cursor >= 0 || len(lines[i].Spans) == 0 || !lines[i].Spans[0].Reverse {
+				return nil
+			}
+			d.Cursor = len(d.Options)
+		}
+		d.Options = append(d.Options, screen.DialogOption{Key: match[2], Label: hotkeyRe.ReplaceAllString(match[3], "")})
+	}
+	if d.Cursor < 0 || len(d.Options) < 2 {
+		return nil
+	}
+	body := texts[top:first]
+	d.Question, d.Header, d.Detail = describe(body)
+	d.Approval = readApproval(d, body, editsAbove(lines, texts, top))
+	if d.Approval == nil {
+		return nil
+	}
+	d.Rev = d.ComputeRev()
+	return d
 }
 
 // splitColumns splits option texts into label and description where the

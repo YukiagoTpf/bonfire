@@ -547,6 +547,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     busyDefault: s.busyDefault === "steer" ? "steer" : "after_turn",
     caps,
     sleeping: s.sleeping || undefined,
+    paneUnverified: s.hostStatus === HostStatus.PANE_UNVERIFIED || undefined,
     ended: s.hostStatus === HostStatus.NOT_RUNNING || s.doneAtMs > 0n || undefined,
     muted: s.muted,
     archived: s.archivedAtMs > 0n,

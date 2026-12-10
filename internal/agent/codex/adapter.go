@@ -13,7 +13,8 @@ import (
 // Adapter implements agent.Adapter for Codex.
 type Adapter struct {
 	// Home is Codex's state directory (see Home).
-	Home string
+	Home         string
+	footerConfig footerConfigCache
 }
 
 var _ agent.Adapter = (*Adapter)(nil)
@@ -36,7 +37,9 @@ func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript 
 
 func (a *Adapter) ReadItem(path, source string) (*pb.Item, error) { return ReadItemAt(path, source) }
 
-func (a *Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(ansi) }
+func (a *Adapter) ParseScreen(ansi string) *screen.State {
+	return parseScreen(ansi, a.PaneIdentityConfigured())
+}
 
 func (a *Adapter) InterruptKeys() []string { return []string{"esc"} }
 

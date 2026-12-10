@@ -35,10 +35,6 @@ func TestHubLinkRelayExportsNothing(t *testing.T) {
 }
 
 func TestHubLinkAttentionToLinkedSpace(t *testing.T) {
-	old := attentionDebounce
-	attentionDebounce = 20 * time.Millisecond
-	t.Cleanup(func() { attentionDebounce = old })
-
 	r, d := newRemote(t)
 	r.answerers = 1
 	srv := httptest.NewServer(r.Handler())
@@ -122,10 +118,6 @@ func TestHubLinkAttentionToLinkedSpace(t *testing.T) {
 }
 
 func TestSpaceWaitingHonoursMute(t *testing.T) {
-	old := attentionDebounce
-	attentionDebounce = 20 * time.Millisecond
-	t.Cleanup(func() { attentionDebounce = old })
-
 	r, d := newRemote(t)
 	r.answerers = 1
 	srv := httptest.NewServer(r.Handler())

@@ -186,6 +186,7 @@ function attention(
   const rows = new Map<string, NeedRow>();
   const marks = new Map<string, HomeMark>();
   const cards = new Map<string, Interaction[]>();
+  const userCardIds = new Set<string>();
   for (const card of fleet.interactions.values()) {
     if (card.state !== InteractionState.PENDING || !card.content.case
       || (card.expiresAtMs > 0n && Number(card.expiresAtMs) <= options.now)) continue;
@@ -193,30 +194,42 @@ function attention(
     const list = cards.get(id) ?? [];
     list.push(card);
     cards.set(id, list);
+    if (!card.handledBy?.sessionId) userCardIds.add(card.id);
   }
 
+  // The hub writes the user-facing escalation on the Leader or Keeper.
+  // Its original Worker can then be opened directly from its own row.
+  const escalatedWorkers = new Set<string>();
+  for (const session of sessions) {
+    const escalation = session.escalation;
+    if (!escalation || (!escalation.interactionId && !escalation.text.trim())) continue;
+    const card = fleet.interactions.get(escalation.interactionId);
+    if (card && !userCardIds.has(card.id)) continue;
+    const id = sessionKey(card?.session ?? escalation.from ?? session.ref);
+    if (fleet.sessions.get(id)?.role === SessionRole.WORKER) escalatedWorkers.add(id);
+  }
   const mark = (id: string, value: HomeMark) => marks.set(id, rollup(marks.get(id) ?? "none", value));
-  const targetOf = (s: SessionSummary) => {
+  const leaderOf = (s: SessionSummary) => {
     const parentId = sessionKey(s.parent);
-    return isWorker(s) && fleet.sessions.get(parentId)?.role === SessionRole.LEADER ? parentId : sessionKey(s.ref);
+    return isWorker(s) && fleet.sessions.get(parentId)?.role === SessionRole.LEADER ? parentId : undefined;
   };
   for (const session of sessions) {
     const id = sessionKey(session.ref);
-    const target = targetOf(session);
     const offer = (fields: Omit<NeedRow, "targetSessionId" | "worker">, source = session) => {
-      const targetSessionId = targetOf(source);
+      const sourceId = sessionKey(source.ref);
+      const targetSessionId = source.takenOver || escalatedWorkers.has(sourceId) ? sourceId : leaderOf(source) ?? sourceId;
       const sourceMachine = fleet.machines.get(source.ref?.machineId ?? "");
       const row: NeedRow = {
         ...fields, targetSessionId,
         canAllowOnce: options.canRespond !== false && sourceMachine?.online !== false && fields.canAllowOnce,
-        ...(isWorker(source) ? { worker: { id: sessionKey(source.ref), title: singleLine(source.title) ?? source.ref?.sessionId ?? id } } : {}),
+        ...(isWorker(source) ? { worker: { id: sourceId, title: singleLine(source.title) ?? source.ref?.sessionId ?? id } } : {}),
       };
       const old = rows.get(targetSessionId);
       if (!old || compareRows(row, old) < 0) rows.set(targetSessionId, row);
     };
     const live = running(session);
     const waiting = isWaiting(session);
-    const pending = live ? cards.get(id) ?? [] : [];
+    const pending = cards.get(id) ?? [];
     const trouble = options.trouble && (session.trouble?.kind === SessionTroubleKind.STALLED
       || session.trouble?.kind === SessionTroubleKind.INTERRUPTED) ? session.trouble : undefined;
     const interrupted = trouble?.kind === SessionTroubleKind.INTERRUPTED;
@@ -224,16 +237,15 @@ function attention(
     const escalation = session.escalation;
     const plainAsk = Boolean(escalation && !escalation.interactionId && escalation.text.trim());
     const unresolvedEscalation = Boolean(escalation?.interactionId && !fleet.interactions.has(escalation.interactionId));
-    const fallback = live && waiting && session.state !== SessionState.OFFLINE && pending.length === 0
-      && !trouble && !session.escalation && session.worktree?.state !== WorktreeState.ASK;
-    // The hub also sets WAITING for a failed turn. A blocked host or an as-yet
-    // missing card takes the generic question path.
-    const failed = fallback && session.attention === Attention.WAITING_ON_YOU
-      && session.hostStatus !== HostStatus.BLOCKED && session.pendingInteractions === 0;
+    const escalated = escalatedWorkers.has(id);
+    const fallback = (live || session.attention === Attention.WAITING_ON_YOU)
+      && waiting && session.state !== SessionState.OFFLINE && pending.length === 0
+      && !trouble && !plainAsk && !escalation?.interactionId && !escalated && session.worktree?.state !== WorktreeState.ASK;
+    const leader = leaderOf(session);
     if (live) mark(id, baseMark(session));
-    if (trouble || failed || (live && (session.team?.failed ?? 0) > 0)) mark(id, "error");
-    if (pending.length || worktree || plainAsk || unresolvedEscalation || (fallback && !failed)) mark(id, "needs");
-    if (isWorker(session) && target !== id) mark(target, marks.get(id) ?? "none");
+    if (trouble || (live && (session.team?.failed ?? 0) > 0)) mark(id, "error");
+    if ((live && pending.length) || worktree || plainAsk || unresolvedEscalation || escalated || fallback) mark(id, "needs");
+    if (leader) mark(leader, marks.get(id) ?? "none");
 
     if (trouble && !trouble.parentTold && (interrupted || (live && waiting))) {
       offer({
@@ -243,7 +255,7 @@ function attention(
     }
     for (const card of pending) {
       // Only the hub can hand a team card to the user (including on timeout).
-      if (card.handledBy?.sessionId || session.state === SessionState.OFFLINE) continue;
+      if (!live || card.handledBy?.sessionId || session.state === SessionState.OFFLINE) continue;
       offer({
         ...cardFields(card), since: Number(card.createdAtMs) || updated(session),
         interactionId: card.id, interactionSessionId: id,
@@ -257,10 +269,11 @@ function attention(
       }, from && isWorker(from) ? from : session);
     }
     if (worktree) offer({ kind: "worktree", since: updated(session), subtitle: WORKTREE_ASK_QUESTION, canAllowOnce: false });
-    if (fallback && (!isWorker(session) || session.takenOver || failed)) {
+    // WAITING alone does not distinguish a failure from a blocked host or a missing card.
+    if (fallback) {
       offer({
-        kind: failed ? "error" : "question", since: updated(session),
-        subtitle: singleLine(session.brief?.ask ?? "") ?? (failed ? "会话出错" : "要你回答"), canAllowOnce: false,
+        kind: "question", since: updated(session),
+        subtitle: singleLine(session.brief?.ask ?? "") ?? "要你回答", canAllowOnce: false,
       });
     }
   }

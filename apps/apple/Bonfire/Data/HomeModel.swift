@@ -217,25 +217,36 @@ private func homeAttention(
 ) -> (rows: [HomeModel.NeedRow], marks: [String: HomeMark]) {
     var rows: [String: HomeModel.NeedRow] = [:]
     var marks: [String: HomeMark] = [:]
-    let pendingBySession = Dictionary(grouping: fleet.interactions.values.filter {
+    let pending = fleet.interactions.values.filter {
         $0.state == .pending && $0.content != nil && ($0.expiresAtMs <= 0 || $0.expiresAtMs > now)
-    }, by: { $0.session.key })
+    }
+    let pendingBySession = Dictionary(grouping: pending, by: { $0.session.key })
+    let userCardIds = Set(pending.filter { $0.handledBy.sessionID.isEmpty }.map(\.id))
+    // The hub records the user-facing escalation on the Leader or Keeper.
+    let escalatedWorkers = Set(sessions.compactMap { session -> String? in
+        let escalation = session.escalation
+        guard !escalation.interactionID.isEmpty || !escalation.text.trimmed.isEmpty else { return nil }
+        let card = fleet.interactions[escalation.interactionID]
+        if let card, !userCardIds.contains(card.id) { return nil }
+        let from = escalation.hasFrom ? escalation.from : session.ref
+        let id = (card?.session ?? from).key
+        return fleet.sessions[id]?.role == .worker ? id : nil
+    })
 
     func mark(_ id: String, _ value: HomeMark) {
         marks[id] = min(marks[id] ?? HomeMark.none, value)
     }
-    func targetOf(_ s: SessionSummary) -> String {
+    func leaderOf(_ s: SessionSummary) -> String? {
         let parentId = s.parent.key
-        return s.role == .worker && fleet.sessions[parentId]?.role == .leader ? parentId : s.ref.key
+        return s.role == .worker && fleet.sessions[parentId]?.role == .leader ? parentId : nil
     }
     for session in sessions {
         let id = session.ref.key
-        let worker = session.role == .worker
-        let target = targetOf(session)
         func offer(_ kind: HomeModel.NeedKind, since: Int64, subtitle: String? = nil, card: Interaction? = nil,
                    allow: Bool = false, source: SessionSummary? = nil) {
             let source = source ?? session
-            let target = targetOf(source)
+            let sourceId = source.ref.key
+            let target = source.takenOver || escalatedWorkers.contains(sourceId) ? sourceId : leaderOf(source) ?? sourceId
             let row = HomeModel.NeedRow(
                 targetSessionId: target, kind: kind, since: since, subtitle: subtitle,
                 worker: source.role == .worker ? .init(id: source.ref.key, title: homeLine(source.title) ?? source.ref.sessionID) : nil,
@@ -248,28 +259,27 @@ private func homeAttention(
 
         let live = session.homeRunning
         let waiting = session.homeWaiting
-        let cards = live ? pendingBySession[id, default: []] : []
+        let cards = pendingBySession[id, default: []]
         let trouble = troubleEnabled ? session.activeTrouble : nil
         let worktree = owner && worktrees && !live && session.hasWorktree && session.worktree.state == .ask
         let escalation = session.escalation
         let plainAsk = session.hasEscalation && escalation.interactionID.isEmpty && !escalation.text.trimmed.isEmpty
         let unresolvedEscalation = !escalation.interactionID.isEmpty && fleet.interactions[escalation.interactionID] == nil
-        let fallback = live && waiting && session.state != .offline && cards.isEmpty
-            && trouble == nil && !session.hasEscalation && session.worktree.state != .ask
-        // WAITING can also mean a failed turn. Missing cards and blocked hosts are generic questions.
-        let failed = fallback && session.attention == .waitingOnYou && session.hostStatus != .blocked && session.pendingInteractions == 0
+        let escalated = escalatedWorkers.contains(id)
+        let fallback = (live || session.attention == .waitingOnYou) && waiting && session.state != .offline && cards.isEmpty
+            && trouble == nil && !plainAsk && escalation.interactionID.isEmpty && !escalated && session.worktree.state != .ask
 
         if live { mark(id, session.homeBaseMark) }
-        if trouble != nil || failed || (live && session.team.failed > 0) { mark(id, .error) }
-        if !cards.isEmpty || worktree || plainAsk || unresolvedEscalation || (fallback && !failed) { mark(id, .needs) }
-        if worker && target != id { mark(target, marks[id] ?? HomeMark.none) }
+        if trouble != nil || (live && session.team.failed > 0) { mark(id, .error) }
+        if (live && !cards.isEmpty) || worktree || plainAsk || unresolvedEscalation || escalated || fallback { mark(id, .needs) }
+        if let leader = leaderOf(session) { mark(leader, marks[id] ?? HomeMark.none) }
 
         if let trouble, !trouble.parentTold, trouble.kind == .interrupted || (live && waiting) {
             offer(.error, since: trouble.sinceMs == 0 ? session.homeUpdated : trouble.sinceMs,
                   subtitle: trouble.kind == .interrupted ? "工作中中断了" : "没有进展")
         }
         // Only the hub can hand a team card to the user (including on timeout).
-        for card in cards where card.handledBy.sessionID.isEmpty && session.state != .offline {
+        for card in cards where live && card.handledBy.sessionID.isEmpty && session.state != .offline {
             let (kind, subtitle, allow) = homeCard(card)
             offer(kind, since: card.createdAtMs == 0 ? session.homeUpdated : card.createdAtMs,
                   subtitle: subtitle, card: card, allow: allow)
@@ -280,9 +290,9 @@ private func homeAttention(
                   subtitle: homeLine(escalation.text) ?? "请求协助", source: from?.role == .worker ? from : nil)
         }
         if worktree { offer(.worktree, since: session.homeUpdated, subtitle: WorktreeRules.needYouQuestion) }
-        if fallback && (!worker || session.takenOver || failed) {
-            offer(failed ? .error : .question, since: session.homeUpdated,
-                  subtitle: homeLine(session.brief.ask) ?? (failed ? "会话出错" : "要你回答"))
+        // WAITING alone does not distinguish a failure from a blocked host or a missing card.
+        if fallback {
+            offer(.question, since: session.homeUpdated, subtitle: homeLine(session.brief.ask) ?? "要你回答")
         }
     }
     return (rows.values.sorted(by: HomeModel.NeedRow.before), marks)

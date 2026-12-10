@@ -218,6 +218,8 @@ export interface Transport {
   withdrawQueued(sessionId: string, queuedId: string): Promise<string>;
   sendQueuedNow(sessionId: string, queuedId: string): Promise<void>;
   stopTask(sessionId: string, taskId: string): Promise<void>;
+  /** Takes a worker over from its leader (TakeOver, CapTeams): its cards come to the user and the leader is told. */
+  takeOver(sessionId: string): Promise<void>;
   endSession(sessionId: string): Promise<void>;
   setSessionTitle(sessionId: string, title: string): Promise<void>;
   setSessionMuted(sessionId: string, muted: boolean): Promise<void>;

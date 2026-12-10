@@ -112,6 +112,7 @@ import {
   StartSessionSchema,
   StopBackgroundTaskSchema,
   StopTeamSchema,
+  TakeOverSchema,
   SubscribeSchema,
   TurnsPageRequestSchema,
   UnsubscribeSchema,
@@ -1301,6 +1302,12 @@ export class HubTransport implements Transport {
       if (e instanceof HubError && e.code === "not_found") throw new Error("已经不在跑了", { cause: e });
       throw new Error(reasonOf(e), { cause: e });
     }
+  }
+
+  /** Takes a worker over from its leader (TakeOver, CapTeams): its cards come to the user and the leader is told. */
+  async takeOver(sessionId: string): Promise<void> {
+    if (!this.caps.teams) throw new Error("这个 Firelink 不支持接管 Worker");
+    await plain(this.link.call({ case: "takeOver", value: create(TakeOverSchema, { session: refOf(sessionId) }) }));
   }
 
   /** A Leader ends with its team (解散队伍, docs/protocol.md §5.7); any other session by itself. */

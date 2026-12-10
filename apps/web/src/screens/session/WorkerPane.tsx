@@ -6,7 +6,7 @@ import { leaderStatus } from "@/model/leaderStatus";
 import { projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
-import { interruptFailureText } from "@/model/transport";
+import { failureText, interruptFailureText } from "@/model/transport";
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
@@ -79,7 +79,6 @@ export function WorkerPane({
   onOpenLeader,
   onOpenSession,
   onReplaceSession,
-  onTakeOver,
   safeTop = false,
   safeBottom = false,
 }: {
@@ -90,7 +89,6 @@ export function WorkerPane({
   onOpenLeader?: () => void;
   onOpenSession?: (id: string) => void;
   onReplaceSession?: (id: string) => void;
-  onTakeOver?: () => void;
   safeTop?: boolean;
   safeBottom?: boolean;
 }) {
@@ -99,7 +97,7 @@ export function WorkerPane({
   const detail = hub.details[worker.id];
   const [stopping, setStopping] = useState(false);
   const [confirmTakeOver, setConfirmTakeOver] = useState(false);
-  const [takenLocally, setTakenLocally] = useState(false);
+  const [takingOver, setTakingOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(worker, (tone, text) => setTerminalNotice({ tone, text }));
@@ -115,7 +113,8 @@ export function WorkerPane({
   const projectKey = sessionProjectKey(hub, worker);
   const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? worker.project;
   const canHeadlessMove = hasHeadlessMoveOffer(hub.hub, worker);
-  const canTakeOver = !worker.ended && hub.hub.role !== "readonly" && !takenLocally;
+  const takenOver = Boolean(worker.takenOver);
+  const canTakeOver = !worker.ended && !takenOver && hub.hub.role !== "readonly" && hub.hub.caps.teams;
   const isPhoneBar = Boolean(onBack);
   const hasDesktopMenu = Boolean(onOpenLeader || terminal.focus || canHeadlessMove);
   const hasPhoneMenu = Boolean(onOpenLeader || terminal.open || terminal.focus || canHeadlessMove || (worker.caps.interrupt && !worker.ended));
@@ -254,12 +253,12 @@ export function WorkerPane({
         <div className="mx-auto flex w-full max-w-chat items-center gap-2 text-xs text-secondary">
           <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
           <span className="min-w-0 flex-1 truncate">
-            {takenLocally
+            {takenOver
               ? `${leaderName ? `${leaderName} 的 Worker` : "Worker"} · 已接管`
               : `${leaderName ? `${leaderName} 的 Worker` : "Worker"} · 只读`}
           </span>
           {canTakeOver ? (
-            <Button size="sm" variant="outline" onClick={() => setConfirmTakeOver(true)}>
+            <Button size="sm" variant="outline" busy={takingOver} onClick={() => setConfirmTakeOver(true)}>
               接管
             </Button>
           ) : null}
@@ -269,11 +268,15 @@ export function WorkerPane({
         open={confirmTakeOver}
         onOpenChange={setConfirmTakeOver}
         title={`接管「${name}」？`}
-        description="接管后你可以直接给它发消息，会打断 Leader 的安排。"
+        description="接管后，这个 Worker 的提问和权限卡会直接发给你，同时通知它的 Leader。"
         confirmLabel="接管"
         onConfirm={() => {
-          setTakenLocally(true);
-          onTakeOver?.();
+          setTakingOver(true);
+          setError(null);
+          void transport
+            .takeOver(worker.id)
+            .catch((e: unknown) => setError(failureText("没接管成", e)))
+            .finally(() => setTakingOver(false));
         }}
       />
       <HeadlessMoveNotice

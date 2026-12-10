@@ -295,6 +295,57 @@ describe("HubTransport", () => {
     expect(last().requests("endSession")).toHaveLength(0);
   });
 
+  it("sends TakeOver for a worker when teams cap is present and maps SessionSummary.takenOver", async () => {
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["teams"] });
+    await flush();
+    sock.okAll("subscribe");
+    const workerKey = "m1/native/codex:w1";
+    sock.push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, {
+        rev: 6n,
+        full: true,
+        sessions: [
+          create(SessionSummarySchema, {
+            ref: ref("codex:w1"),
+            agent: "codex",
+            role: SessionRole.WORKER,
+            takenOver: false,
+          }),
+        ],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().sessions.find((s) => s.id === workerKey)?.takenOver).toBeUndefined();
+
+    const p = t.takeOver(workerKey);
+    await flush();
+    expect(lastBody(sock, "takeOver")).toMatchObject({ session: { machineId: "m1", envId: "native", sessionId: "codex:w1" } });
+    sock.okAll("takeOver");
+    await p;
+
+    // Hub pushes updated summary with taken_over = true -> reflected on SessionView.takenOver.
+    sock.push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, {
+        rev: 7n,
+        full: true,
+        sessions: [
+          create(SessionSummarySchema, {
+            ref: ref("codex:w1"),
+            agent: "codex",
+            role: SessionRole.WORKER,
+            takenOver: true,
+          }),
+        ],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().sessions.find((s) => s.id === workerKey)?.takenOver).toBe(true);
+  });
+
   it("asks a project's Keeper on the computer where it runs", async () => {
     const { t, last } = setup();
     const keeper = create(SessionSummarySchema, { ref: ref("claude:k"), agent: "claude", role: SessionRole.KEEPER, workspaceName: "acme-api" });

@@ -556,6 +556,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     ...(trouble ? { trouble } : {}),
     ...(headlessMove ? { headlessMove } : {}),
     ...(s.userDriven ? { userDriven: true } : {}),
+    ...(s.takenOver ? { takenOver: true } : {}),
     ...(worktree ? { worktree } : {}),
     workers: team && s.role === SessionRole.LEADER ? { total: team.workers, working: team.working, waiting: team.waiting, failed: team.failed } : undefined,
     todos: s.todos.length ? s.todos.map((t) => ({ text: t.text, status: TODO[t.status] ?? "pending", ...(t.id ? { id: t.id } : {}) })) : undefined,

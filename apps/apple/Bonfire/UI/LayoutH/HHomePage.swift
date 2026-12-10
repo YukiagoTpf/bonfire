@@ -292,6 +292,7 @@ struct HHomePage: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("还有 \(overflowCount) 项需要你处理")
+                .accessibilityIdentifier("home.overflow")
             }
         } header: {
             HStack(spacing: Space.sm) {
@@ -310,6 +311,7 @@ struct HHomePage: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("需要你 \(totalCount)")
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("home.needs")
         }
         .listRowBackground(Color.surface)
     }
@@ -352,6 +354,7 @@ struct HHomePage: View {
             .accessibilityLabel("\(info.title)，\(info.whereLabel)，\(info.subtitle)")
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(row.kind == .board ? "打开看板" : "打开会话")
+            .accessibilityIdentifier("home.need.\(row.decisionId)")
 
             if row.kind == .board {
                 Button(actionLabel) {
@@ -423,6 +426,7 @@ struct HHomePage: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(fk))")
+            .accessibilityIdentifier("home.keeper")
         }
         .listRowBackground(
             ZStack(alignment: .top) {
@@ -497,6 +501,7 @@ struct HHomePage: View {
                     }
                     .accessibilityLabel("独行 \(soloCount) 个会话")
                     .accessibilityValue(soloExpanded ? "已展开" : "已收起")
+                    .accessibilityIdentifier("home.solo.\(machine.id)")
                     .accessibilityAction(named: "查看全部独行会话") {
                         nav.open(.solo)
                     }
@@ -614,6 +619,7 @@ struct HHomePage: View {
                 }
             }
         }
+        .accessibilityIdentifier("home.project.\(machine.id).\(proj.id)")
     }
 
     // MARK: - Prominent Dispatch Button (design-system 2.3, 7.1)

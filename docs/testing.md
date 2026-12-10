@@ -33,6 +33,13 @@
 - `TestClearRestoredPromptWaitsForTerminalRepaint` 模拟 Claude 清理按键先返回、输入框稍后刷新。屏幕没变时等一次重读，再决定是否继续清理。
 - `TestSlowRuntimeProbeDoesNotConsumeOtherLaunchersBudget` 让一个启动器等到取消，验证另一个启动器仍能在同一轮完成探测。只有读到低于要求的版本才提示升级。
 
+## iOS 界面行为门禁
+
+- 在装有 Xcode、XcodeGen 和 iOS 模拟器运行时的 Mac 上，分别对自己创建的 iPhone 和常规宽度 iPad 运行 `make ios-ui-test IOS_SIM='<模拟器名称>'`。用 `xcrun simctl list devices available` 查名称，建议给两个设备起唯一的名字。
+- iPhone 检查首页顺序、最多三条「需要你」、项目进出、决定面板翻页和回执、派活草稿和空输入、会话草稿和答卡。iPad 横屏检查同样的侧栏分区、项目选择和系统项目深链。每台设备跳过另一类设备的用例。
+- 用例启动 Debug 的 `BONFIRE_DEMO=1` 演示机群，并延长测试中的决定回执显示时间，方便 XCTest 读取。运行界面流程无需配对或连接服务。首次构建可能需要下载 SwiftProtobuf。
+- `make ios-test` 单独运行 Swift 单元测试。交互调试仍可用 `BonfireUITests/Driver/testDrive`。结果包在 `apps/apple/build/Logs/Test/`。
+
 ## Android 外壳冒烟测试
 
 - 在能运行 Android Emulator 的主机上执行 `make android-smoke`。依赖 JDK 21、Go、Python 3.9+、Node.js、FFmpeg，以及 Android SDK 的 Emulator、平台工具、构建工具、命令行工具和 API 37 Google Play 系统镜像。用 `ANDROID_HOME` 指向 SDK。可用 `ANDROID_SMOKE_IMAGE` 指定同 API、同主机架构的镜像。

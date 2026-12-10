@@ -43,9 +43,10 @@ struct DecisionQueueState: Equatable {
     mutating func advance(
         after resolved: HomeModel.NeedRow,
         in rawRows: [HomeModel.NeedRow],
-        externalAnswered: Set<String> = []
+        externalAnswered: Set<String> = [],
+        previousRows: [HomeModel.NeedRow]? = nil
     ) {
-        let priorLive = liveRows(from: rawRows, externalAnswered: externalAnswered)
+        let priorLive = previousRows ?? liveRows(from: rawRows, externalAnswered: externalAnswered)
         let oldIdx = priorLive.firstIndex(where: { $0.decisionId == resolved.decisionId })
         receipt = nil
         drafts[resolved.decisionId] = nil
@@ -56,7 +57,10 @@ struct DecisionQueueState: Equatable {
             return
         }
         if let oldIdx {
-            currentId = remaining[min(oldIdx, remaining.count - 1)].decisionId
+            let remainingIDs = Set(remaining.map(\.decisionId))
+            let next = priorLive.dropFirst(oldIdx + 1).first { remainingIDs.contains($0.decisionId) }
+            let previous = priorLive.prefix(oldIdx).last { remainingIDs.contains($0.decisionId) }
+            currentId = (next ?? previous ?? remaining[0]).decisionId
         } else {
             currentId = remaining[0].decisionId
         }
@@ -163,7 +167,7 @@ struct DecisionSheet: View {
                 if let receipt = queue.receipt {
                     receiptView(receipt)
                 } else if let row = current, let hub {
-                    cardScroll(row: row, hub: hub)
+                    cardScroll(row: row, hub: hub, rows: rows)
                 } else {
                     emptyDoneView
                 }
@@ -188,6 +192,7 @@ struct DecisionSheet: View {
                                 .font(.rowMeta)
                                 .foregroundStyle(Color.textSecondary)
                                 .contentTransition(.numericText(value: Double(idx + 1)))
+                                .accessibilityIdentifier("decision.position")
                             Button("下一张", systemImage: "chevron.right") {
                                 Motion.animate(Motion.snappy) { queue.step(1, in: rows) }
                             }
@@ -216,7 +221,8 @@ struct DecisionSheet: View {
                             session: pending.session,
                             action: .delete,
                             force: true,
-                            row: pending.row
+                            row: pending.row,
+                            previousRows: rows
                         )
                     }
                 }
@@ -245,6 +251,7 @@ struct DecisionSheet: View {
         .padding(Space.xxxl)
         .motionTransition(.scale(scale: 0.92).combined(with: .opacity))
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("decision.receipt")
     }
 
     private var emptyDoneView: some View {
@@ -261,7 +268,7 @@ struct DecisionSheet: View {
         .padding(Space.xxxl)
     }
 
-    private func cardScroll(row: HomeModel.NeedRow, hub: Hub) -> some View {
+    private func cardScroll(row: HomeModel.NeedRow, hub: Hub, rows: [HomeModel.NeedRow]) -> some View {
         let fleet = hub.fleet
         let ledger = hub.hasLedger || !fleet.projects.isEmpty
         let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
@@ -279,6 +286,7 @@ struct DecisionSheet: View {
                             .font(.rowTitle)
                             .foregroundStyle(Color.textPrimary)
                             .lineLimit(1)
+                            .accessibilityIdentifier("decision.title")
                         Text(info.whereLabel)
                             .font(.dsXs)
                             .foregroundStyle(Color.textSecondary)
@@ -330,7 +338,8 @@ struct DecisionSheet: View {
                         if outcome == nil {
                             showReceiptAndAdvance(
                                 row: row,
-                                text: receiptText(for: liveCard, resolution: resolution)
+                                text: receiptText(for: liveCard, resolution: resolution),
+                                previousRows: rows
                             )
                         }
                         return outcome
@@ -342,10 +351,10 @@ struct DecisionSheet: View {
                         busy: worktreeBusy,
                         error: worktreeError,
                         onKeep: {
-                            resolveWorktree(hubId: hub.id, session: session, action: .keep, force: false, row: row)
+                            resolveWorktree(hubId: hub.id, session: session, action: .keep, force: false, row: row, previousRows: rows)
                         },
                         onDelete: {
-                            resolveWorktree(hubId: hub.id, session: session, action: .delete, force: false, row: row)
+                            resolveWorktree(hubId: hub.id, session: session, action: .delete, force: false, row: row, previousRows: rows)
                         },
                         onDismissError: { worktreeError = nil }
                     )
@@ -384,7 +393,7 @@ struct DecisionSheet: View {
                     .padding(Space.xl)
                     .bonfireCard(cornerRadius: Radius.sheet)
                 } else {
-                    escalationCard(row: row, hub: hub, ctx: escalationCtx, fallbackSession: targetSession, subtitle: info.subtitle)
+                    escalationCard(row: row, hub: hub, ctx: escalationCtx, fallbackSession: targetSession, subtitle: info.subtitle, previousRows: rows)
                 }
             }
             .padding(Space.xl)
@@ -397,7 +406,8 @@ struct DecisionSheet: View {
         hub: Hub,
         ctx: HomeEscalationContext?,
         fallbackSession: SessionSummary?,
-        subtitle: String
+        subtitle: String,
+        previousRows: [HomeModel.NeedRow]
     ) -> some View {
         let cardId = row.decisionId
         let replyTarget = ctx?.session ?? fallbackSession
@@ -434,6 +444,7 @@ struct DecisionSheet: View {
                 .lineLimit(3...6)
                 .padding(Space.lg)
                 .bonfireSunken(cornerRadius: Radius.card)
+                .accessibilityIdentifier("decision.draft")
 
             if let replyError {
                 NoticeLine(kind: .error, text: replyError, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.replyError = nil })
@@ -444,7 +455,7 @@ struct DecisionSheet: View {
                 Spacer(minLength: 0)
                 Button {
                     guard let replyTarget else { return }
-                    sendEscalationReply(hubId: hub.id, session: replyTarget, row: row, words: words)
+                    sendEscalationReply(hubId: hub.id, session: replyTarget, row: row, words: words, previousRows: previousRows)
                 } label: {
                     HStack(spacing: Space.sm) {
                         if replyBusy { ProgressView().controlSize(.small) }
@@ -459,7 +470,13 @@ struct DecisionSheet: View {
         .bonfireCard(cornerRadius: Radius.sheet)
     }
 
-    private func sendEscalationReply(hubId: String, session: SessionSummary, row: HomeModel.NeedRow, words: String) {
+    private func sendEscalationReply(
+        hubId: String,
+        session: SessionSummary,
+        row: HomeModel.NeedRow,
+        words: String,
+        previousRows: [HomeModel.NeedRow]
+    ) {
         let cardId = row.decisionId
         var draft = replyDrafts[cardId] ?? ReplyDraft()
         let msgId = draft.id(for: words)
@@ -471,7 +488,7 @@ struct DecisionSheet: View {
                 replyError = "没发出去：\(err)"
             } else {
                 replyDrafts[cardId] = nil
-                showReceiptAndAdvance(row: row, text: "已回答")
+                showReceiptAndAdvance(row: row, text: "已回答", previousRows: previousRows)
             }
             replyBusy = false
         }
@@ -482,7 +499,8 @@ struct DecisionSheet: View {
         session: SessionSummary,
         action: Bonfire_V1_WorktreeAction,
         force: Bool,
-        row: HomeModel.NeedRow
+        row: HomeModel.NeedRow,
+        previousRows: [HomeModel.NeedRow]
     ) {
         worktreeBusy = action
         worktreeError = nil
@@ -500,7 +518,7 @@ struct DecisionSheet: View {
                 let label = action == .keep
                     ? "已保留 worktree"
                     : (result.branchKept ? "已删掉 worktree，分支留着" : "已删掉 worktree")
-                showReceiptAndAdvance(row: row, text: label)
+                showReceiptAndAdvance(row: row, text: label, previousRows: previousRows)
             } else if let result {
                 let warning = WorktreeRules.lossWarning(result: result, base: session.worktree.base)
                 confirmForceDelete = (hubId, session, warning, row)
@@ -522,7 +540,7 @@ struct DecisionSheet: View {
         }
     }
 
-    private func showReceiptAndAdvance(row: HomeModel.NeedRow, text: String) {
+    private func showReceiptAndAdvance(row: HomeModel.NeedRow, text: String, previousRows: [HomeModel.NeedRow]) {
         answeredStore?.markAnswered(row)
         AccessibilityNotification.Announcement(text).post()
         Motion.animate(Motion.bouncy) {
@@ -530,15 +548,26 @@ struct DecisionSheet: View {
             receiptPulse += 1
         }
         Task {
-            try? await Task.sleep(for: .milliseconds(900))
+            try? await Task.sleep(for: receiptDuration)
             let rawNow = rawRows(for: activeHub)
             let external = answeredStore?.keys ?? []
             Motion.animate(Motion.sheet) {
-                queue.advance(after: row, in: rawNow, externalAnswered: external)
+                // The snapshot can already have removed the answered card.
+                queue.advance(after: row, in: rawNow, externalAnswered: external, previousRows: previousRows)
             }
             if queue.liveRows(from: rawNow, externalAnswered: external).isEmpty {
                 dismiss()
             }
         }
+    }
+
+    private var receiptDuration: Duration {
+        #if DEBUG
+        // Give XCTest time to query the transient receipt after its tap settles.
+        if activeHub?.demo == true, ProcessInfo.processInfo.environment["BONFIRE_UI_TEST"] == "1" {
+            return .milliseconds(2500)
+        }
+        #endif
+        return .milliseconds(900)
     }
 }

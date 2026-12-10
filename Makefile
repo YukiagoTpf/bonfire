@@ -3,7 +3,7 @@
 
 .PHONY: all build build-linux build-windows dist test e2e lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
 .PHONY: desktop desktop-deps desktop-check desktop-daemon-mac desktop-daemon-win desktop-package-mac desktop-package-win desktop-smoke-mac
-.PHONY: android-smoke desktop-update-smoke-mac
+.PHONY: android-smoke desktop-update-smoke-mac ios-ui-test
 
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
@@ -182,6 +182,10 @@ ios:
 ios-test:
 	python3 apps/apple/scripts/check-typography.py
 	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' -only-testing:BonfireTests test
+
+ios-ui-test:
+	$(IOS_BUILD) -configuration Debug -destination 'platform=iOS Simulator,name=$(IOS_SIM)' \
+		-parallel-testing-enabled NO -only-testing:BonfireUITests/DemoFlowTests test
 
 android-smoke:
 	python3 apps/android/scripts/smoke.py

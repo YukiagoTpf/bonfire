@@ -14,9 +14,9 @@ export function fireKeeperForList(hub: HubSnapshot) {
 }
 
 export type HomeMark = "error" | "needs" | "working" | "unread" | "none";
-type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree";
+export type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree";
 
-interface NeedRow {
+export interface NeedRow {
   targetSessionId: string;
   kind: NeedKind;
   since: number;
@@ -27,7 +27,7 @@ interface NeedRow {
   canAllowOnce: boolean;
 }
 
-interface HomeProject {
+export interface HomeProject {
   id: string;
   name: string;
   pinned: boolean;
@@ -38,7 +38,7 @@ interface HomeProject {
   progress?: { done: number; total: number };
 }
 
-interface HomeMachine {
+export interface HomeMachine {
   id: string;
   name: string;
   online: boolean;

@@ -80,6 +80,8 @@ async function pack() {
   if (!Number.isSafeInteger(buildNumber) || buildNumber <= 0) throw new Error('invalid desktop build number');
   const args = [`--${platform}`, mac ? 'zip' : 'nsis', `--${arch}`, '--publish', 'never',
     `--config.extraMetadata.bonfireBuild=${buildNumber}`, `--config.extraMetadata.bonfireReleaseKeys=${releaseKeys}`];
+  const output = process.env.BONFIRE_DESKTOP_OUTPUT || 'release';
+  if (output !== 'release') args.push(`--config.directories.output=${output}`);
   const env = { ...process.env };
   let notarized = false;
   if (mac) {
@@ -123,7 +125,7 @@ async function pack() {
   }
   if (mac) {
     const { version: appVersion } = require('../package.json');
-    verifyMacArchive(path.resolve('release', `Bonfire-Desktop-${appVersion}-mac-${arch}.zip`), notarized);
+    verifyMacArchive(path.resolve(output, `Bonfire-Desktop-${appVersion}-mac-${arch}.zip`), notarized);
   }
 }
 

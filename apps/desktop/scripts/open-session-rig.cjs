@@ -283,6 +283,9 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
       dispose, dirs, env, logs, machineId, owner, profile, smith, waitFleet,
       releaseReply: () => writeFile(replyGate, '', { mode: 0o600 }),
       desktopInvite: invite('Smoke desktop'),
+      inviteDesktop: () => invite('Smoke desktop'),
+      publish: (dist) => cli(firelink, ['release', '-config', config, dist]),
+      releaseDir: path.join(data, 'releases'),
     };
   } catch (error) {
     try { await dispose(); } catch (cleanupError) { logs.push({ source: 'cleanup', text: cleanupError.message }); }

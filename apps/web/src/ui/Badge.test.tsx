@@ -11,6 +11,7 @@ describe("Badge", () => {
     expect(neutral).toContain("h-5");
     expect(neutral).toContain("text-2xs");
 
+    expect(renderToStaticMarkup(<Badge tone="outline">描边</Badge>)).toContain("border-hairline border-border-input bg-surface-raised");
     expect(renderToStaticMarkup(<Badge tone="info">同步中</Badge>)).toContain("bg-surface text-link ring-1 ring-inset ring-focus/35");
     expect(renderToStaticMarkup(<Badge tone="warning">待确认</Badge>)).toContain("bg-surface text-warning ring-1 ring-inset ring-warning/40");
     expect(renderToStaticMarkup(<Badge tone="danger">失败</Badge>)).toContain("bg-surface text-danger ring-1 ring-inset ring-danger/35");

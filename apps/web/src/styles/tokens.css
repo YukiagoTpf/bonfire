@@ -807,6 +807,13 @@
   }
 }
 
+/* Desktop-only custom overlay scrollbar helper (design-system 3.7). */
+@utility scrollbar-desktop-only {
+  @media (pointer: coarse), (hover: none), (max-width: 1099px) {
+    display: none;
+  }
+}
+
 /* Fallback for touch/stylus devices without hover where primary pointer may report fine. */
 @media (hover: none) {
   .pointer-coarse\:opacity-100 {

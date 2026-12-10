@@ -6,7 +6,7 @@ import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
 
 const inputFrame = cva(
-  "w-full rounded-md border text-text transition-[border-color,box-shadow,background-color] duration-fast ease-out",
+  "w-full rounded-md border-hairline text-text transition-[border-color,box-shadow,background-color] duration-fast ease-out",
   {
     variants: {
       size: {
@@ -14,7 +14,7 @@ const inputFrame = cva(
         md: "h-ctl-lg pointer-coarse:h-12 text-base pointer-coarse:text-md",
       },
       variant: {
-        outline: "border-border bg-surface hover:border-border-strong",
+        outline: "border-border-input bg-surface shadow-xs hover:border-border-strong",
         filled: "border-transparent bg-surface-sunken hover:bg-hover focus:bg-surface focus-within:bg-surface",
       },
       mono: {
@@ -32,10 +32,10 @@ const inputFrame = cva(
 );
 
 const standaloneState =
-  "px-3 placeholder:text-tertiary outline-none focus:border-focus/55 focus:ring-2 focus:ring-focus/25 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45";
+  "px-3 placeholder:text-placeholder outline-none focus:border-focus/55 focus:ring-2 focus:ring-focus/25 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 disabled:cursor-not-allowed disabled:text-disabled";
 
 const wrappedState =
-  "flex items-center gap-2 px-3 focus-within:border-focus/55 focus-within:ring-2 focus-within:ring-focus/25 has-[input[aria-invalid=true]]:border-danger/60 has-[input[aria-invalid=true]]:ring-2 has-[input[aria-invalid=true]]:ring-danger/20 has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-45";
+  "flex items-center gap-2 px-3 focus-within:border-focus/55 focus-within:ring-2 focus-within:ring-focus/25 has-[input[aria-invalid=true]]:border-danger/60 has-[input[aria-invalid=true]]:ring-2 has-[input[aria-invalid=true]]:ring-danger/20 has-[input:disabled]:cursor-not-allowed has-[input:disabled]:text-disabled";
 
 export type InputProps = Omit<ComponentPropsWithoutRef<"input">, "size"> &
   VariantProps<typeof inputFrame> & {
@@ -107,7 +107,7 @@ export function Input({
         required={resolvedRequired}
         aria-invalid={resolvedInvalid}
         aria-describedby={resolvedDescribedBy}
-        className="h-full min-w-0 flex-1 bg-transparent text-inherit placeholder:text-tertiary outline-none focus-visible:outline-none disabled:cursor-not-allowed"
+        className="h-full min-w-0 flex-1 bg-transparent text-inherit placeholder:text-placeholder outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:text-disabled"
         {...props}
       />
       {trailing ? <span className="-mr-1.5 flex shrink-0 items-center">{trailing}</span> : null}

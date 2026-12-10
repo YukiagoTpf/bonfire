@@ -339,6 +339,63 @@
   );
 }
 
+/* ScrollArea 10-step eased edge fade driven by Base UI overflow data attributes (design-system 3.7). */
+[data-scroll-root][data-overflow-y-start]:not([data-overflow-y-end]) > [data-edge-fade="eased"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgb(0 0 0 / 0.011) 3.2px,
+    rgb(0 0 0 / 0.047) 6.4px,
+    rgb(0 0 0 / 0.124) 9.6px,
+    rgb(0 0 0 / 0.25) 12.8px,
+    rgb(0 0 0 / 0.42) 16px,
+    rgb(0 0 0 / 0.615) 19.2px,
+    rgb(0 0 0 / 0.803) 22.4px,
+    rgb(0 0 0 / 0.945) 25.6px,
+    #000 32px
+  );
+}
+
+[data-scroll-root][data-overflow-y-end]:not([data-overflow-y-start]) > [data-edge-fade="eased"] {
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - 36px),
+    rgb(0 0 0 / 0.945) calc(100% - 32.4px),
+    rgb(0 0 0 / 0.803) calc(100% - 28.8px),
+    rgb(0 0 0 / 0.615) calc(100% - 25.2px),
+    rgb(0 0 0 / 0.42) calc(100% - 21.6px),
+    rgb(0 0 0 / 0.25) calc(100% - 18px),
+    rgb(0 0 0 / 0.124) calc(100% - 14.4px),
+    rgb(0 0 0 / 0.047) calc(100% - 10.8px),
+    rgb(0 0 0 / 0.011) calc(100% - 7.2px),
+    rgb(0 0 0 / 0.001) calc(100% - 3.6px),
+    transparent 100%
+  );
+}
+
+[data-scroll-root][data-overflow-y-start][data-overflow-y-end] > [data-edge-fade="eased"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgb(0 0 0 / 0.047) 4px,
+    rgb(0 0 0 / 0.25) 10px,
+    rgb(0 0 0 / 0.615) 18px,
+    rgb(0 0 0 / 0.945) 26px,
+    #000 32px,
+    #000 calc(100% - 36px),
+    rgb(0 0 0 / 0.945) calc(100% - 32.4px),
+    rgb(0 0 0 / 0.803) calc(100% - 28.8px),
+    rgb(0 0 0 / 0.615) calc(100% - 25.2px),
+    rgb(0 0 0 / 0.42) calc(100% - 21.6px),
+    rgb(0 0 0 / 0.25) calc(100% - 18px),
+    rgb(0 0 0 / 0.124) calc(100% - 14.4px),
+    rgb(0 0 0 / 0.047) calc(100% - 10.8px),
+    rgb(0 0 0 / 0.011) calc(100% - 7.2px),
+    rgb(0 0 0 / 0.001) calc(100% - 3.6px),
+    transparent 100%
+  );
+}
+
 /* Reduced motion coverage for EVERY motion utility (design-system 5.2):
    no translate, scale, transform or blur; 120 ms opacity fade only. */
 @media (prefers-reduced-motion: reduce) {

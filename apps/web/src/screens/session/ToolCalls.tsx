@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { elapsed } from "@/model/format";
-import { useHub, useOptionalTransport } from "@/model/hub";
+import { useOptionalTransport } from "@/model/hub";
 import {
   batchToolCalls,
   relativeToCwd,
@@ -101,10 +101,10 @@ function useTailScroll(content: string | undefined, follow: boolean) {
 
 /** A step still running: its time, by the second; the turn's last line shows the active status (ui-guidelines 9.7). */
 function StillRunning({ since }: { since?: number }) {
-  const hub = useHub();
+  const now = useOptionalTransport()?.getSnapshot().now;
   return (
     <span className="shrink-0 text-xs text-secondary tabular-nums">
-      在跑{since !== undefined ? <> · <Elapsed since={since} now={hub.now} format={elapsed} /></> : null}
+      在跑{since !== undefined && now !== undefined ? <> · <Elapsed since={since} now={now} format={elapsed} /></> : null}
     </span>
   );
 }
@@ -467,36 +467,52 @@ export function ProcessFold({
   blocks,
   durationMs,
   autoOpen = false,
+  activeBatchOpen = false,
+  showFiles = true,
   renderBlock,
 }: {
   blocks: readonly Block[];
   durationMs?: number;
   autoOpen?: boolean;
+  activeBatchOpen?: boolean;
+  /** Hide footer file pills when a dedicated `<Changes>` card follows the fold so files are listed once. */
+  showFiles?: boolean;
   renderBlock?: (block: Block) => ReactNode;
 }) {
   const now = useOptionalTransport()?.getSnapshot().now;
   const cwd = useSessionCwd();
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
-  const trail = turnBlocksToToolTrail(blocks, durationMs, cwd, now);
+  const trail = turnBlocksToToolTrail(blocks, durationMs, cwd, now, { activeBatchOpen });
   const open = chosen ?? (autoOpen || (trail.failedCount ?? 0) > 0);
   const pureTools = blocks.length > 0 && blocks.every((b) => b.kind === "tools");
+  const files = showFiles ? trail.files : undefined;
+  const moreFiles = showFiles ? trail.moreFiles : 0;
 
   if (pureTools) {
-    return <ToolTrail {...trail} open={open} onOpenChange={setChosen} bare />;
+    return (
+      <ToolTrail
+        {...trail}
+        files={files}
+        moreFiles={moreFiles}
+        open={open}
+        onOpenChange={setChosen}
+        bare
+      />
+    );
   }
 
   return (
     <ToolTrail
       summary={trail.summary}
       failedCount={trail.failedCount}
-      files={trail.files}
-      moreFiles={trail.moreFiles}
+      files={files}
+      moreFiles={moreFiles}
       open={open}
       onOpenChange={setChosen}
       bare
     >
       <div className="flex min-w-0 flex-col gap-2 px-1 py-1">
-        <ProcessSteps blocks={blocks} renderBlock={renderBlock} />
+        <ProcessSteps blocks={blocks} activeBatchOpen={activeBatchOpen} renderBlock={renderBlock} />
       </div>
     </ToolTrail>
   );
@@ -505,21 +521,23 @@ export function ProcessFold({
 /** Process blocks rendered in order with D1-D7 steps and batches. */
 export function ProcessSteps({
   blocks,
+  activeBatchOpen = false,
   renderBlock,
 }: {
   blocks: readonly Block[];
+  activeBatchOpen?: boolean;
   renderBlock?: (block: Block) => ReactNode;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      {blocks.map((block) => {
+      {blocks.map((block, index) => {
         switch (block.kind) {
           case "thinking":
             return <ThinkingStep key={block.id} block={block} />;
           case "subagent":
             return <SubagentStep key={block.id} block={block} />;
           case "tools":
-            return <ToolsBlockView key={block.id} calls={block.calls} />;
+            return <ToolsBlockView key={block.id} calls={block.calls} activeBatchOpen={activeBatchOpen && index === blocks.length - 1} />;
           default:
             return renderBlock ? <div key={block.id}>{renderBlock(block)}</div> : null;
         }

@@ -389,7 +389,7 @@ export function turnFileEdits(blocks: readonly Block[]): TurnChanges {
     path: e.path,
     added: e.added,
     removed: e.removed,
-    ...(e.diffs.length > 0 ? { diff: e.diffs.join("\n") } : {}),
+    ...(e.diffs.length > 0 ? { diff: e.diffs.join("\n@@\n") } : {}),
   }));
   return { files, added: totalAdded, removed: totalRemoved };
 }

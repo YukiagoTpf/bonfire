@@ -116,6 +116,8 @@ export interface ToolTrailProps {
   files?: readonly ToolTrailFile[];
   /** Additional hidden files count rendered as 「还有 N 个」 pill. */
   moreFiles?: number;
+  /** Open the last batch entry by default while the turn is active (matching `ToolsBlockView.activeBatchOpen`). */
+  activeBatchOpen?: boolean;
   /** Initial open state. Auto-opens if any row/batch has an error unless explicitly set. */
   defaultOpen?: boolean;
   /** Controlled open state. */
@@ -209,6 +211,7 @@ export function turnBlocksToToolTrail(
   durationMs?: number,
   cwd?: string,
   now?: number,
+  opts?: { activeBatchOpen?: boolean },
 ): ToolTrailProps {
   const { header, parts, failed } = processSummary(blocks, durationMs);
   const allCalls: ToolCall[] = [];
@@ -231,7 +234,6 @@ export function turnBlocksToToolTrail(
             failed: group.failed,
             running: group.running,
             duration: !group.running ? stepTime(group.ms) || undefined : undefined,
-            defaultOpen: group.failed > 0,
           },
         },
   );
@@ -250,6 +252,7 @@ export function turnBlocksToToolTrail(
     entries,
     files: files.length > 0 ? files : undefined,
     moreFiles: Math.max(0, edits.files.length - maxPills),
+    activeBatchOpen: opts?.activeBatchOpen,
     defaultOpen: failed > 0,
   };
 }
@@ -505,15 +508,16 @@ function TrailRowView({ row }: { row: ToolTrailRow }) {
   );
 }
 
-function TrailBatchView({ batch }: { batch: ToolTrailBatch }) {
-  const [open, setOpen] = useState(Boolean(batch.defaultOpen || (batch.failed ?? 0) > 0));
+function TrailBatchView({ batch, defaultOpen = false }: { batch: ToolTrailBatch; defaultOpen?: boolean }) {
+  const [chosen, setChosen] = useState<boolean | undefined>(undefined);
+  const open = chosen ?? (defaultOpen || Boolean(batch.defaultOpen) || (batch.failed ?? 0) > 0);
   const IconGlyph = FAMILY_ICON[batch.family];
 
   return (
     <div data-trail-batch={batch.family} className="min-w-0">
       <FoldSection
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={setChosen}
         trigger={
           <button
             type="button"
@@ -575,6 +579,7 @@ export function ToolTrail({
   children,
   files,
   moreFiles = 0,
+  activeBatchOpen = false,
   defaultOpen,
   open: controlledOpen,
   onOpenChange,
@@ -588,11 +593,11 @@ export function ToolTrail({
         e.entryKind === "row" ? e.row.status === "error" : (e.batch.failed ?? 0) > 0,
       ),
     );
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? hasError);
-  const isOpen = controlledOpen ?? uncontrolledOpen;
+  const [chosen, setChosen] = useState<boolean | undefined>(undefined);
+  const isOpen = controlledOpen ?? chosen ?? (defaultOpen ?? hasError);
 
   const handleOpenChange = (next: boolean) => {
-    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    if (controlledOpen === undefined) setChosen(next);
     onOpenChange?.(next);
   };
 
@@ -601,16 +606,20 @@ export function ToolTrail({
       <div className="flex flex-col gap-0.5 p-1.5">
         {children}
         {entries
-          ? entries.map((entry) =>
+          ? entries.map((entry, index) =>
               entry.entryKind === "row" ? (
                 <TrailRowView key={entry.row.id} row={entry.row} />
               ) : (
-                <TrailBatchView key={entry.batch.id} batch={entry.batch} />
+                <TrailBatchView
+                  key={entry.batch.id}
+                  batch={entry.batch}
+                  defaultOpen={activeBatchOpen && index === entries.length - 1}
+                />
               ),
             )
           : rows?.map((row) => <TrailRowView key={row.id} row={row} />)}
         {files && files.length > 0 ? (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 border-t-hairline border-border px-2 pt-2 pb-0.5">
+          <div data-trail-files="" className="mt-1.5 flex flex-wrap items-center gap-1.5 border-t-hairline border-border px-2 pt-2 pb-0.5">
             {files.map((file) => (
               <span
                 key={file.id ?? file.path ?? file.name}

@@ -90,6 +90,8 @@ export function parseUnifiedDiff(diff: string): {
         newLn = Number.parseInt(m[2] ?? "1", 10);
         if (!hunk && lines.length === 0) {
           hunk = entry.text;
+        } else if (lines.at(-1)?.type === "gap") {
+          lines[lines.length - 1] = { ln: "", type: "hunk", code: entry.text };
         } else {
           lines.push({ ln: "", type: "hunk", code: entry.text });
         }
@@ -97,7 +99,9 @@ export function parseUnifiedDiff(diff: string): {
         // Bare `@@` gap marker (e.g. internal/agent/tools.go or joined edits): never invent numbers.
         oldLn = null;
         newLn = null;
-        lines.push({ ln: "", type: "gap", code: "…" });
+        if (lines.at(-1)?.type !== "gap") {
+          lines.push({ ln: "", type: "gap", code: "…" });
+        }
       }
       continue;
     }

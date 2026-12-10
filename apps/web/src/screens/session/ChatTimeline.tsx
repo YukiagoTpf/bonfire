@@ -259,6 +259,7 @@ function Reply({
               blocks={mergeAdjacentTools(item.steps)}
               durationMs={durationMs}
               autoOpen={finished && bubbles.length === 0}
+              activeBatchOpen={!finished}
             />
           </div>
         </AgentRow>

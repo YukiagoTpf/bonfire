@@ -541,10 +541,14 @@ function EndedTreeLeaders({
           onClick={() => setOpen((v) => !v)}
           className="flex min-h-ctl-xs min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
-          <span data-row-title="" className="tabular-nums">{`已完成 ${leaders.length}`}</span>
-          <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>
-            <ForwardIcon aria-hidden className="size-3.5 text-tertiary" />
+          <span
+            data-row-leading=""
+            aria-hidden
+            className={cn("inline-flex size-2.5 shrink-0 items-center justify-center transition-transform duration-fast ease-standard", open && "rotate-90")}
+          >
+            <ForwardIcon className="size-2.5 text-tertiary" />
           </span>
+          <span data-row-title="" className="tabular-nums">{`已完成 ${leaders.length}`}</span>
         </button>
       </div>
       {open ? (

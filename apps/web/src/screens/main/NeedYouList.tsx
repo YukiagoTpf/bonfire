@@ -6,6 +6,7 @@ import { BoardIcon, ForwardIcon } from "@/ui/icons";
 
 import { DraftMark } from "./DraftMark";
 import { needYouItems, partitionNeedYou, type NeedYouItem } from "./layoutH/useAsks";
+import { StateMark } from "./layoutI/StateMark";
 import { BatchInterruptedNotice, TroubleText } from "../session/TroubleNotice";
 
 /**
@@ -66,18 +67,23 @@ export function NeedYouList({
                 aria-label={`${item.title}，${item.where ? `${item.where}，` : ""}${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
                 onClick={() => onSelect(item)}
                 className={cn(
-                  "flex min-w-0 flex-1 cursor-pointer flex-col items-stretch justify-center rounded-md px-2 py-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                  "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                   variant === "tree" ? "mx-2 min-h-ctl-sm" : "mx-1 min-h-ctl-row",
                   active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                 )}
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
-                  {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                <span data-row-leading="" aria-hidden className="inline-flex size-4 shrink-0 items-center justify-center">
+                  <StateMark state={item.trouble ? "error" : "asks"} slot={false} />
                 </span>
-                <span className="truncate text-xs text-tertiary">
-                  {item.where ? `${item.where} · ` : null}
-                  {item.trouble ? <TroubleText trouble={item.trouble} /> : item.question}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
+                    {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                  </span>
+                  <span className="truncate text-xs text-tertiary">
+                    {item.where ? `${item.where} · ` : null}
+                    {item.trouble ? <TroubleText trouble={item.trouble} /> : item.question}
+                  </span>
                 </span>
               </button>
             </li>
@@ -101,7 +107,9 @@ export function NeedYouList({
                       active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                     )}
                   >
-                    <BoardIcon data-row-leading="" aria-hidden className="size-3.5 shrink-0 text-waiting-text" />
+                    <span data-row-leading="" aria-hidden className="inline-flex size-4 shrink-0 items-center justify-center">
+                      <BoardIcon className="size-3.5 text-waiting-text" />
+                    </span>
                     <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">{title}</span>
                     <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                   </button>

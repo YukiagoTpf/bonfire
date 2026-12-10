@@ -282,22 +282,6 @@
   }
 }
 
-/* Lightweight 0fr -> 1fr grid fold for inline tool/diff/task/tree disclosure (design-system 5.1, 6). */
-@utility motion-fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition-property: grid-template-rows, opacity;
-  transition-duration: var(--duration-fast), var(--duration-exit-fast);
-  transition-timing-function: var(--ease-in), var(--ease-in);
-  &[data-open="true"] {
-    grid-template-rows: 1fr;
-    opacity: 1;
-    transition-duration: var(--duration-base), var(--duration-base);
-    transition-timing-function: var(--ease-out), var(--ease-out);
-  }
-}
-
 /* Hearth filament along top rim of Composer & Fire Keeper row (design-system 5.3). */
 @keyframes motion-hearth-pulse {
   0%,
@@ -515,7 +499,6 @@
   .motion-btn-slot,
   .motion-fade,
   .motion-collapse,
-  .motion-fold,
   .motion-ring-arc {
     transition-property: opacity !important;
     transition-duration: var(--duration-reduced) !important;
@@ -589,7 +572,6 @@
   .motion-btn-slot,
   .motion-fade,
   .motion-collapse,
-  .motion-fold,
   .motion-ring-arc
 ) {
   transition-property: opacity !important;

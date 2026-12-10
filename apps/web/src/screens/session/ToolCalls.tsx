@@ -4,7 +4,6 @@ import { elapsed } from "@/model/format";
 import { useHub } from "@/model/hub";
 import {
   batchToolCalls,
-  processSummary,
   relativeToCwd,
   STEP_VERB,
   stepTime,
@@ -475,39 +474,31 @@ export function ProcessFold({
   autoOpen?: boolean;
   renderBlock?: (block: Block) => ReactNode;
 }) {
+  const hub = useHub();
   const cwd = useSessionCwd();
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
-  const { header, parts, failed } = processSummary(blocks, durationMs);
-  const open = chosen ?? (autoOpen || failed > 0);
+  const trail = turnBlocksToToolTrail(blocks, durationMs, cwd, hub.now);
+  const open = chosen ?? (autoOpen || (trail.failedCount ?? 0) > 0);
+  const pureTools = blocks.length > 0 && blocks.every((b) => b.kind === "tools");
 
-  if (blocks.length > 0 && blocks.every((b) => b.kind === "tools")) {
-    const trail = turnBlocksToToolTrail(blocks, durationMs, cwd);
+  if (pureTools) {
     return <ToolTrail {...trail} open={open} onOpenChange={setChosen} bare />;
   }
 
   return (
-    <Disclosure
+    <ToolTrail
+      summary={trail.summary}
+      failedCount={trail.failedCount}
+      files={trail.files}
+      moreFiles={trail.moreFiles}
       open={open}
       onOpenChange={setChosen}
-      summary={
-        <>
-          <span className="min-w-0 flex-1 truncate text-xs text-secondary tabular-nums">
-            <span>{header}</span>
-            {parts.length > 0 ? <span className="text-tertiary"> · {parts.join(" · ")}</span> : null}
-          </span>
-          {failed > 0 ? (
-            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger">
-              <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
-              <span>{failed} 个出错</span>
-            </span>
-          ) : null}
-        </>
-      }
+      bare
     >
-      <div className="mt-1.5 ml-2 flex min-w-0 flex-col gap-3 border-l border-border pl-3">
+      <div className="flex min-w-0 flex-col gap-2 px-1 py-1">
         <ProcessSteps blocks={blocks} renderBlock={renderBlock} />
       </div>
-    </Disclosure>
+    </ToolTrail>
   );
 }
 

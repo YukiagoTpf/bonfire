@@ -69,6 +69,8 @@ export {
   toolCallToTrailRow,
   ToolTrail,
   turnBlocksToToolTrail,
+  type ToolTrailBatch,
+  type ToolTrailEntry,
   type ToolTrailFile,
   type ToolTrailKind,
   type ToolTrailProps,

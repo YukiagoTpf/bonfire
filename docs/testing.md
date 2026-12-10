@@ -17,6 +17,11 @@
 - 在 `internal/daemon/core_e2e_test.go` 新增 `TestCoreE2E…`。用 `newCoreScenario` 启动服务，通过 WebSocket 发送真实请求。
 - 在 `core_e2e_agent_test.go` 编排 agent 的回复或暂停。用协议事件等待客户端终态，并核对 agent 收到的消息。超时时查看最后一份客户端状态。
 
+## 现场故障回归
+
+- `TestFirstPrompt*` 用假的 herdr 模拟启动读屏。输入框在发送前消失时继续等，写入结果不明时停止。启动等到超时后，已识别会话的纯文字首条消息交给 hub 存为草稿，已有不同草稿时由 hub 拒绝。
+- `TestClearRestoredPromptWaitsForTerminalRepaint` 模拟 Claude 清理按键先返回、输入框稍后刷新。屏幕没变时等一次重读，再决定是否继续清理。
+
 ## Android 外壳冒烟测试
 
 - 在能运行 Android Emulator 的主机上执行 `make android-smoke`。依赖 JDK 21、Go、Python 3.9+、Node.js、FFmpeg，以及 Android SDK 的 Emulator、平台工具、构建工具、命令行工具和 API 37 Google Play 系统镜像。用 `ANDROID_HOME` 指向 SDK。可用 `ANDROID_SMOKE_IMAGE` 指定同 API、同主机架构的镜像。

@@ -3,17 +3,18 @@ import { useEffect, useState } from "react";
 import { hasHeadlessMoveOffer } from "@/model/headlessMove";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { leaderStatus } from "@/model/leaderStatus";
+import { projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { interruptFailureText } from "@/model/transport";
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
 import { BackIcon, CloseIcon, ComputerIcon, MoreIcon, MoveToHeadlessIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
-import { BackButton } from "@/ui/BackButton";
 import { IconButton } from "@/ui/IconButton";
-import { Menu, MenuItem } from "@/ui/Menu";
+import { Menu, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { usePaneVisible } from "@/ui/paneVisible";
 
@@ -78,6 +79,7 @@ export function WorkerPane({
   onOpenLeader,
   onOpenSession,
   onReplaceSession,
+  onTakeOver,
   safeTop = false,
   safeBottom = false,
 }: {
@@ -88,6 +90,7 @@ export function WorkerPane({
   onOpenLeader?: () => void;
   onOpenSession?: (id: string) => void;
   onReplaceSession?: (id: string) => void;
+  onTakeOver?: () => void;
   safeTop?: boolean;
   safeBottom?: boolean;
 }) {
@@ -95,6 +98,8 @@ export function WorkerPane({
   const transport = useTransport();
   const detail = hub.details[worker.id];
   const [stopping, setStopping] = useState(false);
+  const [confirmTakeOver, setConfirmTakeOver] = useState(false);
+  const [takenLocally, setTakenLocally] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(worker, (tone, text) => setTerminalNotice({ tone, text }));
@@ -105,27 +110,41 @@ export function WorkerPane({
   useWatch(worker.id);
   const working = worker.attention === "working";
   const name = nameOf(worker);
+  const parentLeader = worker.parentId ? sessionById(hub, worker.parentId) : undefined;
+  const leaderName = parentLeader ? nameOf(parentLeader) : undefined;
+  const projectKey = sessionProjectKey(hub, worker);
+  const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? worker.project;
   const canHeadlessMove = hasHeadlessMoveOffer(hub.hub, worker);
-  const hasMenu = Boolean(onOpenLeader || terminal.focus || canHeadlessMove);
+  const canTakeOver = !worker.ended && hub.hub.role !== "readonly" && !takenLocally;
+  const isPhoneBar = Boolean(onBack);
+  const hasDesktopMenu = Boolean(onOpenLeader || terminal.focus || canHeadlessMove);
+  const hasPhoneMenu = Boolean(onOpenLeader || terminal.open || terminal.focus || canHeadlessMove || (worker.caps.interrupt && !worker.ended));
+  const stopTurn = () => {
+    setStopping(true);
+    setError(null);
+    transport
+      .interrupt(worker.id)
+      .catch((e: unknown) => setError(interruptFailureText(e)))
+      .finally(() => setStopping(false));
+  };
   return (
     <section data-own-scroll-header="" aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
       <header
         data-safe-top={safeTop ? "" : undefined}
         className={cn(
-          "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
-          edge ? "border-border" : "border-transparent",
+          "shrink-0 border-b-hairline bg-surface transition-colors duration-fast ease-out",
+          isPhoneBar || edge ? "border-border" : "border-transparent",
         )}
       >
-        <div className={cn("flex min-h-11 items-center gap-2 pr-2 py-1", onBack ? "pl-2" : "pl-3")}>
-          {onBack ? (
-            <BackButton
-              label={backLabel ?? "返回"}
-              ariaLabel={backLabel ? `回到列表（${backLabel}）` : "返回"}
-              maxWidth="sm"
+        {isPhoneBar && onBack ? (
+          <div className="flex h-11 items-center gap-1.5 px-2">
+            <IconButton
+              icon={BackIcon}
+              size="sm"
+              variant="ghost"
+              label={backLabel ? `回到列表（${backLabel}）` : "返回"}
               onClick={onBack}
             />
-          ) : null}
-          <div className="flex min-w-0 flex-1 items-center gap-2">
             <SessionAvatar
               project={worker.project}
               projectId={worker.projectId}
@@ -136,56 +155,127 @@ export function WorkerPane({
               size="sm"
             />
             <div className="flex min-w-0 flex-1 flex-col">
-              <h3 className="truncate text-sm font-medium text-text">{name}</h3>
-              <span className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-secondary">
-                <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="shrink-0 whitespace-nowrap">Worker · 只读</span>
-                <span aria-hidden className="shrink-0">·</span>
-                <SessionStateWords session={worker} />
-              </span>
+              <h1 className="truncate text-base font-medium text-text">{name}</h1>
+              <p className="truncate text-xs text-secondary">
+                {[projectName, "Worker"].filter(Boolean).join(" · ")}
+              </p>
             </div>
+            {hasPhoneMenu ? (
+              <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
+                {onOpenLeader ? (
+                  <MenuItem icon={BackIcon} onSelect={onOpenLeader}>
+                    回到所属 Leader
+                  </MenuItem>
+                ) : null}
+                {terminal.open ? (
+                  <MenuItem icon={TerminalIcon} onSelect={terminal.open}>
+                    终端
+                  </MenuItem>
+                ) : null}
+                {canHeadlessMove ? (
+                  <MenuItem icon={MoveToHeadlessIcon} disabled={!hub.hub.connected} onSelect={headlessMove.openConfirm}>
+                    切到无头
+                  </MenuItem>
+                ) : null}
+                {terminal.focus ? (
+                  <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>
+                    回到电脑
+                  </MenuItem>
+                ) : null}
+                {worker.caps.interrupt && !worker.ended ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem icon={StopIcon} disabled={!working || stopping} onSelect={stopTurn}>
+                      中断这一轮
+                    </MenuItem>
+                  </>
+                ) : null}
+              </Menu>
+            ) : null}
           </div>
-          {worker.caps.interrupt && !worker.ended ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!working}
-              busy={stopping}
-              onClick={() => {
-                setStopping(true);
-                setError(null);
-                transport
-                  .interrupt(worker.id)
-                  .catch((e: unknown) => setError(interruptFailureText(e)))
-                  .finally(() => setStopping(false));
-              }}
-            >
-              <StopIcon aria-hidden />中断
+        ) : (
+          <div className="flex min-h-11 items-center gap-2 py-1 pr-2 pl-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <SessionAvatar
+                project={worker.project}
+                projectId={worker.projectId}
+                agent={worker.agent}
+                model={worker.model}
+                emoji={worker.emoji}
+                repoAvatar={worker.repoAvatar}
+                size="sm"
+              />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <h3 className="truncate text-sm font-medium text-text">{name}</h3>
+                <span className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-secondary">
+                  <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0" />
+                  <span className="shrink-0 whitespace-nowrap">Worker · 只读</span>
+                  <span aria-hidden className="shrink-0">·</span>
+                  <SessionStateWords session={worker} />
+                </span>
+              </div>
+            </div>
+            {worker.caps.interrupt && !worker.ended ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!working}
+                busy={stopping}
+                onClick={stopTurn}
+              >
+                <StopIcon aria-hidden />中断
+              </Button>
+            ) : null}
+            {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+            {hasDesktopMenu ? (
+              <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
+                {onOpenLeader ? (
+                  <MenuItem icon={BackIcon} onSelect={onOpenLeader}>
+                    回到所属 Leader
+                  </MenuItem>
+                ) : null}
+                {canHeadlessMove ? (
+                  <MenuItem icon={MoveToHeadlessIcon} disabled={!hub.hub.connected} onSelect={headlessMove.openConfirm}>
+                    切到无头
+                  </MenuItem>
+                ) : null}
+                {terminal.focus ? (
+                  <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>
+                    回到电脑
+                  </MenuItem>
+                ) : null}
+              </Menu>
+            ) : null}
+            {onClose ? <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`关掉 Worker ${name}`} onClick={onClose} /> : null}
+          </div>
+        )}
+      </header>
+      <div data-worker-subbar="" className="shrink-0 border-b-hairline border-border bg-bg px-4 py-1.5 sm:px-6">
+        <div className="mx-auto flex w-full max-w-chat items-center gap-2 text-xs text-secondary">
+          <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+          <span className="min-w-0 flex-1 truncate">
+            {takenLocally
+              ? `${leaderName ? `${leaderName} 的 Worker` : "Worker"} · 已接管`
+              : `${leaderName ? `${leaderName} 的 Worker` : "Worker"} · 只读`}
+          </span>
+          {canTakeOver ? (
+            <Button size="sm" variant="outline" onClick={() => setConfirmTakeOver(true)}>
+              接管
             </Button>
           ) : null}
-          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
-          {hasMenu ? (
-            <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
-              {onOpenLeader ? (
-                <MenuItem icon={BackIcon} onSelect={onOpenLeader}>
-                  回到所属 Leader
-                </MenuItem>
-              ) : null}
-              {canHeadlessMove ? (
-                <MenuItem icon={MoveToHeadlessIcon} disabled={!hub.hub.connected} onSelect={headlessMove.openConfirm}>
-                  切到无头
-                </MenuItem>
-              ) : null}
-              {terminal.focus ? (
-                <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>
-                  回到电脑
-                </MenuItem>
-              ) : null}
-            </Menu>
-          ) : null}
-          {onClose && !onBack ? <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`关掉 Worker ${name}`} onClick={onClose} /> : null}
         </div>
-      </header>
+      </div>
+      <ConfirmDialog
+        open={confirmTakeOver}
+        onOpenChange={setConfirmTakeOver}
+        title={`接管「${name}」？`}
+        description="接管后你可以直接给它发消息，会打断 Leader 的安排。"
+        confirmLabel="接管"
+        onConfirm={() => {
+          setTakenLocally(true);
+          onTakeOver?.();
+        }}
+      />
       <HeadlessMoveNotice
         session={worker}
         controller={headlessMove}

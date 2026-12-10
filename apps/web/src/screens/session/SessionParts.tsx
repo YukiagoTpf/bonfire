@@ -69,7 +69,16 @@ export function WorktreeContextLine({ worktree }: { worktree?: SessionView["work
  * outcome, and a red line when something is up to you. No background, not
  * foldable; scrolls away with the conversation.
  */
-export function BriefLines({ session, onOpenSession }: { session: SessionView; onOpenSession?: (id: string) => void }) {
+export function BriefLines({
+  session,
+  onOpenSession,
+  showAsk = true,
+}: {
+  session: SessionView;
+  onOpenSession?: (id: string) => void;
+  /** Hide the brief's inline 「要你定」 row when the card zone above the composer already presents it (0.4). */
+  showAsk?: boolean;
+}) {
   const [answered, setAnswered] = useState<string | null>(null);
   useEffect(() => {
     if (!answered) return;
@@ -79,13 +88,13 @@ export function BriefLines({ session, onOpenSession }: { session: SessionView; o
   const brief = session.brief;
   if (!brief || session.role === "keeper" || session.role === "super") return null;
   const escalation = session.escalation;
-  const ask = escalation?.text ?? brief.ask;
+  const ask = showAsk ? (escalation?.text ?? brief.ask) : undefined;
   // Its own card is further down; one passed up (a Worker's) is answered here.
   const ownCard = !escalation || escalation.card?.sessionId === session.id;
   return (
-    <section aria-label="简报" className="flex flex-col gap-1 pb-2">
+    <section aria-label="简报" className="flex flex-col gap-1 border-b-hairline border-border pb-3">
       <h2 className="text-base font-medium text-text select-text">{brief.goal}</h2>
-      <p className="text-sm text-secondary select-text">{brief.now}</p>
+      {brief.now && showAsk ? <p className="text-sm text-secondary select-text">{brief.now}</p> : null}
       {brief.outcome ? <p className="text-sm text-text">结果：{brief.outcome}</p> : null}
       {answered ? (
         <AnsweredLine size="sm" text={answered} />

@@ -5,14 +5,13 @@ import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
-import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { WorktreeResultView } from "@/model/transport";
 import type { SessionView as Session } from "@/model/types";
-import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
+import { Activity, StatusMark, TeamTree } from "@/ui/agent";
+import { ProjectAvatar } from "@/ui/Avatar";
 import { BackButton } from "@/ui/BackButton";
-import { BackIcon, ForwardIcon, InspectorIcon } from "@/ui/icons";
+import { BackIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { ListRow } from "@/ui/ListRow";
 import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
 
@@ -20,11 +19,9 @@ import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { BackgroundTaskHistory } from "../../session/BackgroundHistory";
 import { SessionView } from "../../session/SessionView";
-import { ParentToldNote, TroubleText } from "../../session/TroubleNotice";
+import { buildLeaderTeamTree, buildTeamActivity, summarizeWorkersSubbar } from "../../session/teamActivity";
 import { WorkerPane } from "../../session/WorkerPane";
 import { Changes, editsOf, LeaderChecklist } from "../layoutI/Inspector";
-import { sessionState } from "../layoutI/model";
-import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import type { OpenSession } from "../parts";
 import NewSessionForm from "../NewSessionForm";
 import { NoSmith, StartSmithComposer } from "../StartSmithComposer";
@@ -35,36 +32,9 @@ import { useScrollEdgeKey } from "./useScrollEdge";
 
 type LeaderTab = "checklist" | "diff";
 
-function workerSummaryText(hub: ReturnType<typeof useHub>, workers: Session[]): { state: ReturnType<typeof sessionState>; label: string } {
-  const asking = workers.filter((w) => {
-    const st = sessionState(hub, w, true);
-    return st === "asks";
-  });
-  if (asking.length > 0) {
-    return { state: "asks", label: `Worker ${asking.length} 个在问：${nameOf(asking[0]!)}` };
-  }
-  const running = workers.filter((w) => !w.ended && sessionState(hub, w, true) === "working");
-  if (running.length > 0) {
-    return { state: "working", label: `Worker ${running.length} 个在跑：${nameOf(running[0]!)}` };
-  }
-  const errored = workers.filter((w) => sessionState(hub, w, true) === "error");
-  if (errored.length > 0) {
-    return { state: "error", label: `Worker ${errored.length} 个出错：${nameOf(errored[0]!)}` };
-  }
-  return { state: "idle", label: `${workers.length} 个 Worker` };
-}
-
-function workerSubtitle(hub: ReturnType<typeof useHub>, worker: Session): string {
-  const state = sessionState(hub, worker, true);
-  const word = STATE_WORDS[state];
-  const line = worker.brief?.ask ?? worker.brief?.now ?? worker.brief?.outcome;
-  return line ? `${word} · ${line}` : word;
-}
-
 /**
- * Top tappable Workers bar inside a Leader conversation (Phone & Fold):
- * one line summarizing Workers (`Worker 1 个在跑：… ›`), opening a bottom Sheet
- * whose rows push read-only Worker screens.
+ * Single tappable Workers sub-bar inside a Leader conversation (design-system 7.2):
+ * 「2 个 Worker 在跑 · 1 个等你 ›」, opening the Worker sheet (TeamTree + Activity).
  */
 function LeaderWorkersBar({
   workers,
@@ -74,18 +44,18 @@ function LeaderWorkersBar({
   onOpenSheet: () => void;
 }) {
   const hub = useHub();
-  const { state, label } = workerSummaryText(hub, workers);
+  const { label, mark, total } = summarizeWorkersSubbar(hub, workers);
   return (
-    <div className="shrink-0 px-4 pt-2 pb-1 sm:px-6">
+    <div data-workers-subbar="" className="shrink-0 border-b-hairline border-border bg-bg px-4 py-1.5 sm:px-6">
       <div className="mx-auto w-full max-w-chat">
         <button
           type="button"
           onClick={onOpenSheet}
-          aria-label={`${label}，共 ${workers.length} 个 Worker`}
-          className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg bg-surface-sunken px-3 text-left text-sm text-text outline-none select-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          aria-label={`${label}，共 ${total} 个 Worker`}
+          className="flex min-h-ctl-md w-full cursor-pointer items-center gap-2 rounded-full border-hairline border-border bg-surface px-3 text-left text-sm text-secondary shadow-xs outline-none select-none press hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
-          <StateMark state={state} />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <StatusMark state={mark} />
+          <span className="min-w-0 flex-1 truncate tabular-nums">{label}</span>
           <ForwardIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
         </button>
       </div>
@@ -177,13 +147,6 @@ export function ConversationScreen({
   const hasBgTasks = sessionHasBackgroundTasks(session, bgTasks);
 
   const canInspect = isLeader || (isKeeper && Boolean(projectKey && project)) || (session.role === "solo" && edits.length > 0) || hasBgTasks;
-  const inspectorLabel = isLeader
-    ? "清单与改动"
-    : isKeeper && projectKey && project
-      ? "账本与任务"
-      : edits.length > 0
-        ? "改动"
-        : "检视";
   const inspectorTitle = isKeeper && project
     ? project.name
     : isLeader
@@ -191,6 +154,8 @@ export function ConversationScreen({
       : edits.length === 0 && hasBgTasks
         ? "检视"
         : "改动";
+  const teamTree = isLeader && workers.length > 0 ? buildLeaderTeamTree(hub, session, workers) : null;
+  const teamActivity = isLeader && workers.length > 0 ? buildTeamActivity(hub, session, workers) : [];
 
   const openInspector = (tab?: LeaderTab | ProjectSegment) => {
     if (tab === "checklist" || tab === "diff") {
@@ -215,13 +180,14 @@ export function ConversationScreen({
       <SessionView
         key={sessionId}
         sessionId={sessionId}
+        phoneChrome
         onBack={onBack}
         backLabel={backLabel}
         onOpenSession={onOpenSession}
         onReplaceSession={onReplaceSession ?? onOpenSession}
         onOpenWorker={onOpenWorker}
         onOpenProject={(id) => onOpenProject(id)}
-        showProjectButton={!canInspect}
+        showProjectButton={false}
         teamTab={false}
         compactControls="auto"
         safeTop={safeTop}
@@ -237,66 +203,30 @@ export function ConversationScreen({
             <LeaderWorkersBar workers={workers} onOpenSheet={() => setWorkersOpen(true)} />
           ) : null
         }
-        headerActions={
-          canInspect ? (
-            <IconButton
-              icon={InspectorIcon}
-              size="sm"
-              variant="ghost"
-              label={inspectorLabel}
-              onClick={() => openInspector()}
-            />
-          ) : null
-        }
+        onOpenInspector={canInspect ? () => openInspector() : undefined}
         onOpenChanges={() => openInspector("diff")}
       />
 
-      {isLeader && workers.length > 0 ? (
-        <Sheet open={workersOpen} onOpenChange={setWorkersOpen} title="Worker">
-          <div className="rounded-lg bg-surface-sunken py-1">
-            <ul aria-label="Worker" className="flex flex-col gap-0.5">
-              {workers.map((w) => {
-                const wState = sessionState(hub, w, true);
-                return (
-                  <li key={w.id}>
-                    <ListRow
-                      look="inset"
-                      avatar={
-                        <SessionAvatar
-                          project={w.project}
-                          projectId={w.projectId}
-                          agent={w.agent}
-                          model={w.model}
-                          emoji={w.emoji}
-                          repoAvatar={w.repoAvatar}
-                        />
-                      }
-                      title={nameOf(w)}
-                      subtitle={
-                        hasUserTrouble(hub, w) && w.trouble ? (
-                          <span className="text-waiting-text">
-                            <TroubleText trouble={w.trouble} />
-                          </span>
-                        ) : hasParentToldTrouble(hub, w) ? (
-                          <span className="truncate">
-                            工作中 · <ParentToldNote session={w} />
-                          </span>
-                        ) : (
-                          workerSubtitle(hub, w)
-                        )
-                      }
-                      meta={<StateMark state={wState} />}
-                      chevron
-                      label={`${nameOf(w)}，${STATE_WORDS[wState]}`}
-                      onOpen={() => {
-                        setWorkersOpen(false);
-                        onOpenWorker(w.id);
-                      }}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
+      {isLeader && workers.length > 0 && teamTree ? (
+        <Sheet open={workersOpen} onOpenChange={setWorkersOpen} title="团队与动态">
+          <div data-workers-sheet="" className="flex flex-col gap-4">
+            <section aria-label="团队树" className="flex flex-col gap-2">
+              <h3 className="px-1 text-xs font-medium text-secondary">团队树</h3>
+              <TeamTree
+                nodes={teamTree.nodes}
+                completed={teamTree.completed}
+                selectedId={session.id}
+                onSelect={(id) => {
+                  if (id === session.id) return;
+                  setWorkersOpen(false);
+                  onOpenWorker(id);
+                }}
+              />
+            </section>
+            <section aria-label="团队动态" className="flex flex-col gap-2">
+              <h3 className="px-1 text-xs font-medium text-secondary">团队动态</h3>
+              <Activity items={teamActivity} />
+            </section>
           </div>
         </Sheet>
       ) : null}
@@ -404,6 +334,7 @@ export function WorkerScreen({
   onReplaceSession?: OpenSession;
 }) {
   const hub = useHub();
+  const [takenOver, setTakenOver] = useState(false);
   const worker = sessionById(hub, workerId);
   const parentLeader = worker?.parentId ? sessionById(hub, worker.parentId) : undefined;
   const resolvedBack = backLabel ?? (parentLeader ? nameOf(parentLeader) : "返回");
@@ -422,6 +353,22 @@ export function WorkerScreen({
     );
   }
 
+  if (takenOver) {
+    return (
+      <SessionView
+        sessionId={worker.id}
+        phoneChrome
+        onBack={onBack}
+        backLabel={resolvedBack}
+        onOpenSession={onOpenSession}
+        onReplaceSession={onReplaceSession ?? onOpenSession}
+        teamTab={false}
+        safeTop={safeTop}
+        safeBottom={safeBottom}
+      />
+    );
+  }
+
   return (
     <WorkerPane
       worker={worker}
@@ -430,6 +377,7 @@ export function WorkerScreen({
       onOpenLeader={onOpenLeader ?? onBack}
       onOpenSession={onOpenSession}
       onReplaceSession={onReplaceSession}
+      onTakeOver={() => setTakenOver(true)}
       safeTop={safeTop}
       safeBottom={safeBottom}
     />

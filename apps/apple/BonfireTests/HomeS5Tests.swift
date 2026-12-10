@@ -201,10 +201,244 @@ struct HomeS5Tests {
         #expect(q.draft(for: rows[0].decisionId) == "先跑单测")
         #expect(q.draft(for: rows[1].decisionId) == "保留旧分支")
 
-        // Resolving card 0 clears card 0's draft and advances to card 1.
-        q.advance(after: rows[0].decisionId, in: rows)
+        // Resolving card 0 clears card 0's draft, skips it from liveRows, and advances to card 1.
+        q.advance(after: rows[0], in: rows)
         #expect(q.draft(for: rows[0].decisionId).isEmpty)
         #expect(q.currentId == rows[1].decisionId)
         #expect(q.draft(for: rows[1].decisionId) == "保留旧分支")
+        #expect(q.liveRows(from: rows).map(\.decisionId) == [rows[1].decisionId, rows[2].decisionId])
+    }
+
+    // MARK: - S5 rev1: Answered Cards, Escalation, Pins, Non-Ledger, Overflow, iPad Cold Start, Visual Rules
+
+    @Test func answeredCardsStayHiddenInDecisionAndHomeUntilFleetDropsOrChanges() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 4)
+        let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let raw = model.needYou.visible + model.needYou.overflow
+        #expect(raw.count == 4)
+
+        // DecisionSheet path: answering row 0 skips it from liveRows and 1/N even before fleet drops it.
+        var q = DecisionQueueState(currentId: raw[0].decisionId)
+        q.advance(after: raw[0], in: raw)
+        let liveAfter0 = q.liveRows(from: raw)
+        #expect(liveAfter0.count == 3)
+        #expect(!liveAfter0.contains(where: { $0.decisionId == raw[0].decisionId }))
+        #expect(q.index(in: liveAfter0) == 0)
+
+        // Home quick-allow path: AnsweredNeedsStore hides the answered row from Home visible/overflow.
+        let store = AnsweredNeedsStore()
+        store.markAnswered(raw[0])
+        let filtered = HomeLayoutRules.filterNeedYou(model.needYou, answered: store.keys)
+        #expect(filtered.visible.count == 3)
+        #expect(filtered.overflow.isEmpty)
+        #expect(!filtered.visible.contains(where: { $0.answeredKey == raw[0].answeredKey }))
+
+        // If the same session gets a brand new interaction id, it reappears immediately.
+        var updatedIx = f.interactions["ix-0"]!
+        updatedIx.id = "ix-0-new"
+        f.interactions.removeValue(forKey: "ix-0")
+        f.interactions["ix-0-new"] = updatedIx
+        let model2 = buildHomeModel(f, now: 1_700_000_012_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let raw2 = model2.needYou.visible + model2.needYou.overflow
+        store.prune(against: raw2)
+        q.prune(against: raw2)
+        #expect(store.keys.isEmpty)
+        #expect(q.answered.isEmpty)
+        #expect(HomeLayoutRules.filterNeedYou(model2.needYou, answered: store.keys).visible.count == 3)
+        #expect(HomeLayoutRules.filterNeedYou(model2.needYou, answered: store.keys).overflow.count == 1)
+    }
+
+    @Test func answeredKeyWithoutInteractionIdIncludesQuestionText() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 0)
+        let ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "l1" }
+        f.sessions[ref.key]?.state = .needsYou
+        f.sessions[ref.key]?.attention = .waitingOnYou
+        f.sessions[ref.key]?.brief = .with { $0.ask = "要删掉旧缓存吗？" }
+
+        let m1 = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let r1 = m1.needYou.visible[0]
+        #expect(r1.interactionId == nil)
+
+        let store = AnsweredNeedsStore()
+        store.markAnswered(r1)
+        #expect(HomeLayoutRules.filterNeedYou(m1.needYou, answered: store.keys).visible.isEmpty)
+
+        // New question text on the same session produces a distinct answeredKey and surfaces again.
+        f.sessions[ref.key]?.brief = .with { $0.ask = "要顺手改 migration 吗？" }
+        let m2 = buildHomeModel(f, now: 1_700_000_011_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let r2 = m2.needYou.visible[0]
+        #expect(r1.answeredKey != r2.answeredKey)
+        store.prune(against: m2.needYou.visible)
+        #expect(store.keys.isEmpty)
+        #expect(HomeLayoutRules.filterNeedYou(m2.needYou, answered: store.keys).visible.count == 1)
+    }
+
+    @Test func workerEscalationResolvesLeaderSessionTextAndAttachments() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "leader-1", waitingCount: 0)
+        let leaderRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "leader-1" }
+        let workerRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "worker-1" }
+        f.sessions[workerRef.key] = .with {
+            $0.ref = workerRef
+            $0.parent = leaderRef
+            $0.projectID = "p1"
+            $0.role = .worker
+            $0.hostStatus = .working
+            $0.state = .needsYou
+            $0.attention = .team
+            $0.title = "修支付回调"
+            $0.updatedAtMs = 1_700_000_002_000
+        }
+        // Hub stores the escalation on the Leader, with `from` pointing to the Worker.
+        f.sessions[leaderRef.key]?.state = .needsYou
+        f.sessions[leaderRef.key]?.attention = .waitingOnYou
+        f.sessions[leaderRef.key]?.escalation = .with {
+            $0.from = workerRef
+            $0.filesFrom = workerRef
+            $0.atMs = 1_700_000_003_000
+            $0.text = "Worker 需要确认：支付回调超时重试改 3 次还是 5 次？"
+            $0.attachments = [.with { $0.blobID = "blob-1"; $0.name = "trace.log"; $0.mime = "text/plain" }]
+        }
+
+        let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        guard let row = model.needYou.visible.first(where: { $0.kind == .escalation }) else {
+            Issue.record("Expected escalation row from worker escalation on leader")
+            return
+        }
+        // HomeModel targets the Worker, while the escalation itself lives on the Leader.
+        #expect(row.targetSessionId == workerRef.key)
+
+        let ctx = HomeLayoutRules.escalationContext(for: row, in: f)
+        #expect(ctx?.session.ref.key == leaderRef.key)
+        #expect(ctx?.text == "Worker 需要确认：支付回调超时重试改 3 次还是 5 次？")
+        #expect(ctx?.attachments.map(\.blobID) == ["blob-1"])
+        #expect(ctx?.filesSessionKey == workerRef.key)
+        #expect(ctx?.asker == "Worker 修支付回调")
+    }
+
+    @Test func pinsKeyedByProjectIdInLedgerModeAndNameWithoutLedger() {
+        var f = makeFleet(machineId: "my-mac", projectId: "proj-a", projectName: "alpha", sessionId: "l1", waitingCount: 0)
+        f.projects["proj-b"] = .with {
+            $0.id = "proj-b"
+            $0.name = "beta"
+            $0.createdAtMs = 100
+            $0.locations = [.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.dir = "/home/me/beta" }]
+        }
+        let overrides = HomeLayoutRules.pinnedOverrides(from: ["proj-b"], fleet: f, ledger: true)
+        #expect(overrides == ["proj-b": true])
+
+        let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true, pinnedOverrides: overrides)
+        // Pinned proj-b sorts before active proj-a.
+        #expect(model.machines[0].projects.first?.id == "proj-b")
+        #expect(model.machines[0].projects.first?.pinned == true)
+
+        // Without ledger, projectRouteId returns nil so HProjectPage resolves by name instead of an empty page.
+        let nonLedgerProj = HomeModel.Project(id: "alpha", name: "alpha", pinned: false)
+        #expect(HomeLayoutRules.projectRouteId(for: nonLedgerProj, ledger: false) == nil)
+        #expect(HomeLayoutRules.projectRouteId(for: nonLedgerProj, ledger: true) == "alpha")
+        #expect(HomeLayoutRules.projectPinKey(for: nonLedgerProj, ledger: false) == "alpha")
+        #expect(HomeLayoutRules.projectPinKey(for: HomeModel.Project(id: "proj-b", name: "beta", pinned: false), ledger: true) == "proj-b")
+    }
+
+    @Test func overflowOpensDecisionOnFirstOverflowCardAndColdStartWinsOnIPad() {
+        let f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 5)
+        let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let allRows = model.needYou.visible + model.needYou.overflow
+        let firstOverflow = model.needYou.overflow[0]
+        let q = DecisionQueueState(currentId: firstOverflow.decisionId)
+        #expect(q.index(in: allRows) == 3)
+
+        // iPad cold start from push notification: routed destination wins over default .fireKeeper.
+        let hubs = Hubs(testHubs: [makeHub(id: "work", name: "公司", fleet: f)], defaults: makeDefaults())
+        let memory = SpaceViewMemory()
+        AppRouting.apply(.session(hubId: "work", key: "my-mac/runtime/l1", openAtAsk: true), hubs: hubs, memory: memory, wide: true)
+        let nav = memory.navigator(for: "work")
+        let initial = AppRouting.resolvePadInitialSelection(spaceId: "work", nav: nav, memory: memory)
+        #expect(initial == .ask(hubId: "work", key: "my-mac/runtime/l1"))
+        #expect(nav.detail == nil)
+        // Subsequent space revisit remembers the session, not .fireKeeper.
+        #expect(memory.padDestination(for: "work") == .session(hubId: "work", key: "my-mac/runtime/l1"))
+    }
+
+    @Test func interruptedBatchGroupingPerSpaceLastKeeperAndVisualRules() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 0)
+        for i in 0..<2 {
+            let ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "int-\(i)" }
+            f.sessions[ref.key] = .with {
+                $0.ref = ref
+                $0.projectID = "p1"
+                $0.role = .leader
+                $0.hostStatus = .notRunning
+                $0.state = .needsYou
+                $0.attention = .waitingOnYou
+                $0.title = "中断任务 \(i)"
+                $0.updatedAtMs = Int64(1_700_000_005_000 + i)
+                $0.trouble = .with {
+                    $0.kind = .interrupted
+                    $0.sinceMs = 1_700_000_005_000
+                    $0.batchID = "restart-42"
+                    $0.batchSize = 2
+                }
+            }
+        }
+        let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let entries = HomeLayoutRules.groupNeedRows(model.needYou.visible, fleet: f, hubId: "h1", stale: false)
+        #expect(entries.count == 1)
+        if case .batch(let batch, _) = entries[0] {
+            #expect(batch.totalCount == 2)
+        } else {
+            Issue.record("Expected grouped interrupted batch entry")
+        }
+
+        // Per-space last Keeper key isolation.
+        #expect(DispatchSheet.lastKeeperKey(for: "personal") != DispatchSheet.lastKeeperKey(for: "work"))
+
+        // Action label matches need kind.
+        #expect(HomeLayoutRules.needActionLabel(for: .error) == "处理")
+        #expect(HomeLayoutRules.needActionLabel(for: .worktree) == "处理")
+        #expect(HomeLayoutRules.needActionLabel(for: .question) == "回答")
+        #expect(HomeLayoutRules.needActionLabel(for: .approval) == "回答")
+        #expect(HomeLayoutRules.needActionLabel(for: .escalation) == "回答")
+
+        // TaskRing stays ember whenever the project has a working session, even if rolled-up mark is .error/.needs.
+        let proj = HomeModel.Project(id: "p1", name: "acme-api", pinned: false, mark: .error, runningLeaders: 1)
+        #expect(HomeLayoutRules.projectIsWorking(proj, fleet: f, machineId: "my-mac") == true)
+
+        // HearthFilament state: breathing ember while working, steady red when Fire Keeper needs you, idle when quiet.
+        let fkRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "fk" }
+        var fkFleet = f
+        fkFleet.sessions[fkRef.key] = .with {
+            $0.ref = fkRef
+            $0.role = .fireKeeper
+            $0.hostStatus = .working
+            $0.state = .idle
+            $0.attention = .quiet
+        }
+        #expect(HomeLayoutRules.fireKeeperFilamentState(.init(sessionId: fkRef.key, working: 0, waiting: 0), fleet: fkFleet) == .idle)
+        #expect(HomeLayoutRules.fireKeeperFilamentState(.init(sessionId: fkRef.key, working: 2, waiting: 0), fleet: fkFleet) == .working)
+        fkFleet.sessions[fkRef.key]?.attention = .waitingOnYou
+        #expect(HomeLayoutRules.fireKeeperFilamentState(.init(sessionId: fkRef.key, working: 2, waiting: 1), fleet: fkFleet) == .needs)
+
+        // HomeModel per-hub cache populates and reuses the cached snapshot when fleetRevision is unchanged.
+        let hubs = Hubs(testHubs: [makeHub(id: "h1", name: "Home", fleet: fkFleet)], defaults: makeDefaults())
+        let hub = hubs.hub("h1")!
+        #expect(hub.cachedHomeModel == nil)
+        let firstModel = hubs.homeModel(for: "h1", now: 1_700_000_010_000)
+        #expect(hub.cachedHomeModel != nil)
+        let secondModel = hubs.homeModel(for: "h1", now: 1_700_000_011_000)
+        #expect(firstModel.machines.count == secondModel.machines.count)
+        #expect(hub.cachedHomeModel?.revision == hub.fleetRevision)
+
+        // TroubleViews buttons stay light (zero `answerStyle(primary: true)` calls).
+        let troubleURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Bonfire/UI/TroubleViews.swift")
+        if let src = try? String(contentsOf: troubleURL, encoding: .utf8) {
+            let codeOnly = src
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            #expect(codeOnly.components(separatedBy: "answerStyle(primary: true)").count - 1 == 0)
+        }
     }
 }

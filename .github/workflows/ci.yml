@@ -26,6 +26,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: make lint
+      - run: make e2e
       - run: make test
       - run: make web-check
       # The gallery scan (docs/web-ui.md section 7). Screenshot baselines are

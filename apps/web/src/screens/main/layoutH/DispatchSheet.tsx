@@ -447,31 +447,34 @@ function DispatchSheetBody({
       && addedProject.seq !== appliedAddSeq
       && hub.projects.some((p) => p.id === addedProject.projectId),
   );
-  const applyAddedTarget = useRef<(target: StartProjectTarget | undefined, projectId: string) => void>(() => {});
+  if (addedProject && addedProject.seq !== appliedAddSeq && (pendingAddedTarget || pendingAddedLegacy)) {
+    setAppliedAddSeq(addedProject.seq);
+    setUserPicked(true);
+    setKeeperResult(null);
+    if (pendingAddedTarget) {
+      setPickedTargetKey(pendingAddedTarget.key);
+      setLegacyProjectId(pendingAddedTarget.projectId);
+    } else {
+      setLegacyProjectId(addedProject.projectId);
+    }
+  }
+  const syncedAddSeqRef = useRef<number>(addedProject?.seq ?? 0);
+  const syncAddedSideEffects = useRef<() => void>(() => {});
   useEffect(() => {
-    applyAddedTarget.current = (target: StartProjectTarget | undefined, projectId: string) => {
-      if (target) {
-        setPickedTargetKey(target.key);
-        setUserPicked(true);
-        setLegacyProjectId(target.projectId);
-        setKeeperResult(null);
-        reconcileKeeperFilesForTarget(target, target.projectId);
-        start.handleSelectProject(target, { recordRecent: mode === "manual" });
-      } else {
-        setUserPicked(true);
-        setLegacyProjectId(projectId);
-        setKeeperResult(null);
-        reconcileKeeperFilesForTarget(undefined, projectId);
-      }
+    syncAddedSideEffects.current = () => {
+      if (!addedProject) return;
+      const target =
+        start.targets.find((t) => t.projectId === addedProject.projectId && t.online)
+        ?? start.targets.find((t) => t.projectId === addedProject.projectId);
+      reconcileKeeperFilesForTarget(target, target?.projectId ?? addedProject.projectId);
+      if (target) start.handleSelectProject(target, { recordRecent: mode === "manual" });
     };
   });
-
   useEffect(() => {
-    if (!addedProject || addedProject.seq === appliedAddSeq) return;
-    if (!pendingAddedTarget && !pendingAddedLegacy) return;
-    applyAddedTarget.current(pendingAddedTarget, addedProject.projectId);
-    setAppliedAddSeq(addedProject.seq);
-  }, [addedProject, appliedAddSeq, pendingAddedLegacy, pendingAddedTarget]);
+    if (appliedAddSeq === syncedAddSeqRef.current) return;
+    syncedAddSeqRef.current = appliedAddSeq;
+    syncAddedSideEffects.current();
+  }, [appliedAddSeq]);
 
   const keeperTarget =
     (pickedTargetKey ? start.targets.find((t) => t.key === pickedTargetKey) : undefined)

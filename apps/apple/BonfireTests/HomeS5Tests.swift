@@ -441,4 +441,110 @@ struct HomeS5Tests {
             #expect(codeOnly.components(separatedBy: "answerStyle(primary: true)").count - 1 == 0)
         }
     }
+
+    // MARK: - S5 rev2: Shared HomeModel board need kind & soloSessionIds
+
+    @Test func boardNeedRowDisplaysOpensBoardAndTracksAnsweredCountChanges() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 0)
+        let envKey = "my-mac/plaza"
+        f.envs[envKey] = Bonfire_V1_Env.with {
+            $0.machineID = "my-mac"
+            $0.envID = "plaza"
+            $0.hostKind = "plugin"
+            $0.status = .online
+            $0.caps = ["board"]
+            $0.board = .with {
+                $0.columns = [
+                    .with { $0.id = "todo"; $0.name = "待办" },
+                    .with { $0.id = "review"; $0.name = "待审" },
+                ]
+            }
+        }
+        let s1 = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "plaza"; $0.sessionID = "b-1" }
+        let s2 = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "plaza"; $0.sessionID = "b-2" }
+        for ref in [s1, s2] {
+            f.sessions[ref.key] = .with {
+                $0.ref = ref
+                $0.hostStatus = .working
+                $0.state = .needsYou
+                $0.attention = .waitingOnYou
+                $0.boardColumn = "review"
+                $0.updatedAtMs = 1_700_000_004_000
+            }
+        }
+
+        let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        guard let row = model.needYou.visible.first(where: { $0.kind == .board }) else {
+            Issue.record("Expected .board need row from waiting board sessions")
+            return
+        }
+        #expect(row.targetSessionId == envKey)
+        #expect(row.subtitle == "2 件等你")
+
+        let display = HomeLayoutRules.needDisplay(row, fleet: f, ledger: true)
+        #expect(display.title == "plaza")
+        #expect(display.whereLabel == "看板")
+        #expect(display.subtitle == "2 件等你")
+        #expect(HomeLayoutRules.needActionLabel(for: .board) == "查看")
+
+        let hubs = Hubs(testHubs: [makeHub(id: "h1", name: "Home", fleet: f)], defaults: makeDefaults())
+        let boards = hubs.boards(hubId: "h1")
+        let route = HomeLayoutRules.boardRoute(for: row, hubId: "h1", boards: boards)
+        #expect(route == .board(hub: "h1", env: envKey, column: "review"))
+        #expect(AppRouting.padDestination(for: route) == .board(hubId: "h1", envKey: envKey, column: "review"))
+
+        // Answered-key tracks the board row by envKey + subtitle count and reappears when count changes.
+        let store = AnsweredNeedsStore()
+        store.markAnswered(row)
+        #expect(HomeLayoutRules.filterNeedYou(model.needYou, answered: store.keys).visible.isEmpty)
+
+        f.sessions.removeValue(forKey: s2.key)
+        let model2 = buildHomeModel(f, now: 1_700_000_011_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let row2 = model2.needYou.visible.first(where: { $0.kind == .board })!
+        #expect(row2.subtitle == "1 件等你")
+        #expect(row.answeredKey != row2.answeredKey)
+        store.prune(against: model2.needYou.visible)
+        #expect(store.keys.isEmpty)
+        #expect(HomeLayoutRules.filterNeedYou(model2.needYou, answered: store.keys).visible.count == 1)
+    }
+
+    @Test func soloCountAndExpandedListComeStrictlyFromSharedSoloSessionIds() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 0)
+        // Live solo session
+        let liveSolo = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "solo-live" }
+        f.sessions[liveSolo.key] = .with {
+            $0.ref = liveSolo
+            $0.hostStatus = .working
+            $0.state = .idle
+            $0.attention = .quiet
+            $0.title = "临时查日志"
+            $0.updatedAtMs = 1_700_000_005_000
+        }
+        // Ended solo session still showing user-facing trouble (!parentTold)
+        let troubledSolo = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "solo-ended-trouble" }
+        f.sessions[troubledSolo.key] = .with {
+            $0.ref = troubledSolo
+            $0.hostStatus = .notRunning
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.title = "中断的独行脚本"
+            $0.updatedAtMs = 1_700_000_006_000
+            $0.trouble = .with {
+                $0.kind = .interrupted
+                $0.sinceMs = 1_700_000_006_000
+            }
+        }
+
+        let hubs = Hubs(testHubs: [makeHub(id: "h1", name: "Home", fleet: f)], defaults: makeDefaults())
+        let model = hubs.homeModel(for: "h1", now: 1_700_000_010_000)
+        let machine = model.machines.first(where: { $0.id == "my-mac" })!
+        #expect(machine.soloCount == 2)
+        #expect(machine.soloSessionIds?.count == 2)
+
+        let listed = hubs.listed(hubId: "h1")
+        let listedByKey = Dictionary(uniqueKeysWithValues: listed.map { ($0.session.ref.key, $0) })
+        let expanded = HomeLayoutRules.soloSessions(for: machine, listedByKey: listedByKey)
+        #expect(expanded.count == 2)
+        #expect(Set(expanded.map(\.session.ref.key)) == Set([liveSolo.key, troubledSolo.key]))
+    }
 }

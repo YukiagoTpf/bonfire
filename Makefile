@@ -1,7 +1,7 @@
 # Common tasks. Generated protocol code is committed, so `go build` works
 # without buf; run `make proto` after editing proto/.
 
-.PHONY: all build build-linux build-windows dist test lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
+.PHONY: all build build-linux build-windows dist test e2e lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
 .PHONY: desktop desktop-deps desktop-check desktop-daemon-mac desktop-daemon-win desktop-package-mac desktop-package-win desktop-smoke-mac
 
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
@@ -82,6 +82,9 @@ endif
 
 test:
 	go test -race -timeout 30m ./...
+
+e2e:
+	go test -race -timeout 2m -count=1 -run '^TestCoreE2E' ./internal/daemon
 
 lint: web-lint
 	go vet ./...

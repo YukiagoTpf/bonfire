@@ -70,6 +70,19 @@ export function SessionStateWords({ session }: { session: Session }) {
   );
 }
 
+/** Sub-bar shown under a taken-over Worker's full SessionView header (no read-only icon or wording). */
+export function WorkerTakenOverBar({ leaderName }: { leaderName?: string }) {
+  return (
+    <div data-worker-subbar="taken-over" className="shrink-0 border-b-hairline border-border bg-bg px-4 py-1.5 sm:px-6">
+      <div className="mx-auto flex w-full max-w-chat items-center gap-2 text-xs text-secondary">
+        <span className="min-w-0 flex-1 truncate">
+          {leaderName ? `${leaderName} 的 Worker · 已接管` : "Worker · 已接管"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** A Worker beside its Leader or pushed read-only: no input, its cards answerable where they are, 中断 for its turn (ui-guidelines 11.8). */
 export function WorkerPane({
   worker,
@@ -127,7 +140,11 @@ export function WorkerPane({
       .finally(() => setStopping(false));
   };
   return (
-    <section data-own-scroll-header="" aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
+    <section
+      data-own-scroll-header=""
+      aria-label={takenOver ? `Worker ${name}，已接管` : `Worker ${name}，只读`}
+      className="flex h-full min-h-0 flex-col bg-bg"
+    >
       <header
         data-safe-top={safeTop ? "" : undefined}
         className={cn(
@@ -249,9 +266,9 @@ export function WorkerPane({
           </div>
         )}
       </header>
-      <div data-worker-subbar="" className="shrink-0 border-b-hairline border-border bg-bg px-4 py-1.5 sm:px-6">
+      <div data-worker-subbar={takenOver ? "taken-over" : "readonly"} className="shrink-0 border-b-hairline border-border bg-bg px-4 py-1.5 sm:px-6">
         <div className="mx-auto flex w-full max-w-chat items-center gap-2 text-xs text-secondary">
-          <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+          {!takenOver ? <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" /> : null}
           <span className="min-w-0 flex-1 truncate">
             {takenOver
               ? `${leaderName ? `${leaderName} 的 Worker` : "Worker"} · 已接管`

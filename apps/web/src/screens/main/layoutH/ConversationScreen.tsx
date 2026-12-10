@@ -22,7 +22,7 @@ import { BackgroundTaskHistory } from "../../session/BackgroundHistory";
 import { SessionView } from "../../session/SessionView";
 import { buildLeaderTeamTree, buildTeamActivity, summarizeWorkersSubbar } from "../../session/teamActivity";
 import { ParentToldNote, TroubleText } from "../../session/TroubleNotice";
-import { WorkerPane } from "../../session/WorkerPane";
+import { WorkerPane, WorkerTakenOverBar } from "../../session/WorkerPane";
 import { Changes, editsOf, LeaderChecklist } from "../layoutI/Inspector";
 import type { OpenSession } from "../parts";
 import NewSessionForm from "../NewSessionForm";
@@ -376,6 +376,23 @@ export function WorkerScreen({
         </header>
         <div className="flex flex-1 items-center justify-center p-4 text-sm text-secondary">这个 Worker 已经结束了。</div>
       </div>
+    );
+  }
+
+  if (worker.takenOver) {
+    return (
+      <SessionView
+        sessionId={worker.id}
+        phoneChrome
+        onBack={onBack}
+        backLabel={resolvedBack}
+        onOpenSession={onOpenSession}
+        onReplaceSession={onReplaceSession ?? onOpenSession}
+        teamTab={false}
+        safeTop={safeTop}
+        safeBottom={safeBottom}
+        topSlot={<WorkerTakenOverBar leaderName={parentLeader ? nameOf(parentLeader) : undefined} />}
+      />
     );
   }
 

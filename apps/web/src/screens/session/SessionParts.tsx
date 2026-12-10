@@ -14,6 +14,7 @@ import { failureText } from "@/model/transport";
 import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MoreIcon, SendIcon } from "@/ui/icons";
@@ -192,10 +193,12 @@ export function showPendingCard(from: Element | null) {
 export function WorkerBanner({ session, onOpenSession }: { session: SessionView; onOpenSession?: (id: string) => void }) {
   const hub = useHub();
   const transport = useTransport();
+  const [confirmTakeOver, setConfirmTakeOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (session.role !== "worker") return null;
   const leader = sessionById(hub, session.parentId);
+  const workerName = sessionName(session);
   const canTakeOver = !session.ended && !session.takenOver && hub.hub.role !== "readonly" && hub.hub.caps.teams;
   return (
     <div className="flex flex-col gap-2 pb-2">
@@ -206,7 +209,7 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
           className="press flex min-h-ctl-row min-w-0 cursor-pointer items-center gap-1 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           <span className="truncate">
-            {session.project} › {sessionName(leader)} › Worker：{sessionName(session)}
+            {session.project} › {sessionName(leader)} › Worker：{workerName}
           </span>
           <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         </button>
@@ -218,23 +221,26 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
       ) : canTakeOver ? (
         <div className="flex items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm text-secondary">
           <span className="min-w-0 flex-1">这是 Leader 派的 Worker，接管后它的卡片会直接发给你并通知 Leader</span>
-          <Button
-            size="sm"
-            variant="outline"
-            busy={busy}
-            onClick={() => {
-              setBusy(true);
-              setError(null);
-              void transport
-                .takeOver(session.id)
-                .catch((e: unknown) => setError(failureText("没接管成", e)))
-                .finally(() => setBusy(false));
-            }}
-          >
+          <Button size="sm" variant="outline" busy={busy} onClick={() => setConfirmTakeOver(true)}>
             接管
           </Button>
         </div>
       ) : null}
+      <ConfirmDialog
+        open={confirmTakeOver}
+        onOpenChange={setConfirmTakeOver}
+        title={`接管「${workerName}」？`}
+        description="接管后，这个 Worker 的提问和权限卡会直接发给你，同时通知它的 Leader。"
+        confirmLabel="接管"
+        onConfirm={() => {
+          setBusy(true);
+          setError(null);
+          void transport
+            .takeOver(session.id)
+            .catch((e: unknown) => setError(failureText("没接管成", e)))
+            .finally(() => setBusy(false));
+        }}
+      />
       {error ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
           {error}

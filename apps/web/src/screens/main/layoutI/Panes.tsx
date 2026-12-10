@@ -17,7 +17,7 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
-import { BackIcon, ComputerIcon, DisbandIcon, EndSessionIcon, InspectorIcon, MoreIcon, ProjectIcon, TerminalIcon } from "@/ui/icons";
+import { BackIcon, CloseIcon, ComputerIcon, DisbandIcon, EndSessionIcon, InspectorIcon, MoreIcon, ProjectIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
@@ -34,7 +34,7 @@ import { Timeline } from "../../session/Timeline";
 import { SessionCwdProvider } from "../../session/ToolCalls";
 import { ParentToldNote, SessionTroubleNotice } from "../../session/TroubleNotice";
 import { WorkerDisclosure } from "../../session/WorkerDisclosure";
-import { SessionStateWords, useMarkSeen, WorkerPane } from "../../session/WorkerPane";
+import { SessionStateWords, useMarkSeen, WorkerPane, WorkerTakenOverBar } from "../../session/WorkerPane";
 import { WorktreeAskCard } from "../../session/WorktreeCard";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
@@ -127,12 +127,35 @@ export function SessionPane(props: {
           onPointerDownCapture={() => props.onWorkerFocus?.(true)}
         >
           <TerminalDock key={shownWorker.id} sessionId={shownWorker.id}>
-            <WorkerPane
-              worker={shownWorker}
-              onClose={() => props.onWorker(undefined)}
-              onOpenSession={props.onOpen}
-              onReplaceSession={(id) => props.onWorker(id)}
-            />
+            {shownWorker.takenOver ? (
+              <SessionView
+                sessionId={shownWorker.id}
+                composerMode="desktop"
+                shortHeader
+                showProjectButton={false}
+                teamTab={false}
+                showConnection={false}
+                onOpenSession={props.onOpen}
+                onReplaceSession={(id) => props.onWorker(id)}
+                headerActions={
+                  <IconButton
+                    icon={CloseIcon}
+                    size="sm"
+                    variant="ghost"
+                    label={`关掉 Worker ${nameOf(shownWorker)}`}
+                    onClick={() => props.onWorker(undefined)}
+                  />
+                }
+                topSlot={<WorkerTakenOverBar leaderName={nameOf(props.session)} />}
+              />
+            ) : (
+              <WorkerPane
+                worker={shownWorker}
+                onClose={() => props.onWorker(undefined)}
+                onOpenSession={props.onOpen}
+                onReplaceSession={(id) => props.onWorker(id)}
+              />
+            )}
           </TerminalDock>
         </div>
       ) : null}

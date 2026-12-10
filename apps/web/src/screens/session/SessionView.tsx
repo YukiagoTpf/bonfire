@@ -30,6 +30,7 @@ import {
   AttachIcon,
   BackIcon,
   ChangesIcon,
+  CloseIcon,
   ComputerIcon,
   DisbandIcon,
   EndSessionIcon,
@@ -64,7 +65,7 @@ import { Timeline } from "./Timeline";
 import { SessionCwdProvider } from "./ToolCalls";
 import { SessionTroubleNotice } from "./TroubleNotice";
 import { WorkerDisclosure } from "./WorkerDisclosure";
-import { WorkerPane } from "./WorkerPane";
+import { WorkerPane, WorkerTakenOverBar } from "./WorkerPane";
 import { WorktreeAskCard } from "./WorktreeCard";
 
 /** Remove pending interaction cards from turns when the pinned card zone renders them above the composer (0.4). */
@@ -464,7 +465,30 @@ export function SessionView({
       </div>
       {shownWorker ? (
         <div className="motion-fade flex shrink-0 flex-col border-l border-border bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120">
-          <WorkerPane worker={shownWorker} onClose={() => setOpenWorkerId(undefined)} />
+          {shownWorker.takenOver ? (
+            <SessionView
+              sessionId={shownWorker.id}
+              composerMode="desktop"
+              shortHeader
+              showProjectButton={false}
+              teamTab={false}
+              showConnection={false}
+              onOpenSession={onOpenSession}
+              onReplaceSession={onReplaceSession ?? onOpenSession}
+              headerActions={
+                <IconButton
+                  icon={CloseIcon}
+                  size="sm"
+                  variant="ghost"
+                  label={`关掉 Worker ${shownWorker.titleByUser ? shownWorker.title : names.session(shownWorker)}`}
+                  onClick={() => setOpenWorkerId(undefined)}
+                />
+              }
+              topSlot={<WorkerTakenOverBar leaderName={session.titleByUser ? session.title : names.session(session)} />}
+            />
+          ) : (
+            <WorkerPane worker={shownWorker} onClose={() => setOpenWorkerId(undefined)} />
+          )}
         </div>
       ) : null}
     </div>

@@ -31,7 +31,8 @@ jobs:
       - run: make web-check
       # The gallery scan (docs/web-ui.md section 7). Screenshot baselines are
       # not in git, so here it runs the checks only.
-      - name: Install the scan's browser
+      - name: Install Chromium
+        id: chromium
         working-directory: apps/web
         run: npx playwright install --with-deps chromium
       - name: Scan the gallery
@@ -45,5 +46,18 @@ jobs:
           path: |
             apps/web/e2e/report/
             apps/web/e2e/results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Test web flows
+        id: flows
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        working-directory: apps/web
+        run: npm run test:flows
+      - name: Keep web flow results
+        if: ${{ failure() && steps.flows.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-flows
+          path: apps/web/e2e/results/flows/
           if-no-files-found: ignore
           retention-days: 7

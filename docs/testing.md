@@ -2,8 +2,7 @@
 
 ## 运行
 
-- 在 Linux 容器里运行 `make e2e`。GitHub CI 单独运行这组用例。
-- 重复五次用 `go test -race -run '^TestCoreE2E' -count=5 ./internal/daemon`。
+- 在 Linux 容器里运行 `make e2e`。GitHub CI 单独运行这组用例。重复五次用 `make e2e TEST_COUNT=5`。
 - 每个场景独立运行 Firelink 和一到两个 daemon。只用本机回环地址和临时目录。daemon 启用无头运行时，真实 Agy ACP 适配器连接脚本化的 Go agent。
 
 ## ACP 压力测试
@@ -11,6 +10,11 @@
 - 默认运行固定种子的 Grok 乱序模拟。每个保留的种子跑完原有迭代，检查回合顺序、原生锚点、插话结果和回放一致性。交接测试保留一轮完整的 3,000 个输出片段。
 - 在 NAS 上用 `BONFIRE_STRESS=1 go test -race -short=false -count=1 -timeout=40m ./internal/runtime/acp` 跑完整的种子和交接负载。在容器内设置该环境变量。仅传 `-short=false` 时使用默认规模，`-short` 始终使用默认规模。
 - 完整模式可用 `ZZ_SEEDS` 和 `R11_SEEDS` 覆盖对应模拟的种子数。
+
+## GitHub CI
+
+- 推送和拉取请求的 CI 用无头 Chromium 运行画廊扫描和 `npm run test:flows`。
+- 夜间工作流每天 03:17 UTC 调度，也可在 Actions 页面手动触发。它运行完整 ACP 压力测试、`make e2e TEST_COUNT=5` 和 `make test TEST_COUNT=2`。各组独立执行，失败日志在该次运行的 artifacts 中保留七天。
 
 ## 覆盖
 

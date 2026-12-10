@@ -82,10 +82,10 @@ endif
 	fi
 
 test:
-	go test -race -timeout 30m ./...
+	go test -race -timeout 30m $(if $(TEST_COUNT),-count=$(TEST_COUNT)) ./...
 
 e2e:
-	go test -race -timeout 2m -count=1 -run '^TestCoreE2E' ./internal/daemon
+	go test -race -timeout 2m -count=$(or $(TEST_COUNT),1) -run '^TestCoreE2E' ./internal/daemon
 
 lint: web-lint
 	go vet ./...

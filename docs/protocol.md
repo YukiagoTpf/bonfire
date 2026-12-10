@@ -2232,6 +2232,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 - hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。Worker 也能要 Worker（在它自己的窗格里分屏），hub 放行，由那台电脑的 `[team] allow_worker_spawn` 决定，没开回 `forbidden`。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
+- `send` 和 `stop` 若匹配到已结束的会话，会沿 `continued_by` 找同一环境中还在运行的承接会话。每个承接会话都须是调用者有权控制的后代。`status` 和 `wait` 仍可按旧 id 查询原会话。
 - `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, workspace, …}`，记下 `parent`。没给的取调用者的：电脑和环境、目录、启动配置、工作区（项目）；环境换算成与它共用文件系统的运行时环境，没有运行时环境回 `unsupported` 和一句中文说明（`ledger.md` 第 2.9 节）。`task_title` 是 `title`，没给时取任务第一行，都截到 12 个字。Worker 的 `parent_pane_id` 是 Leader 的窗格。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
 - `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后从头算）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
 - `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者；`stop` 带 `force`（见下面「结束队伍成员」）。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。改不回来的权限（第 7.1 节）`answer` 只能拒绝，允许回 `forbidden`，卡片留给用户。`stop` 连它的后代一起结束。

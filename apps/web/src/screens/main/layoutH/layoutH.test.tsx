@@ -404,6 +404,7 @@ describe("layoutH components", () => {
             cause: "you",
             prompt: "删库",
             startedAt: snap.now - 60_000,
+            state: "running",
             blocks: [
               {
                 kind: "interaction",

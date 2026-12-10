@@ -213,6 +213,7 @@ describe("DecisionSheet", () => {
             cause: "you",
             prompt: "清理旧数据",
             startedAt: snap.now - 5000,
+            state: "running",
             blocks: [
               {
                 kind: "interaction",

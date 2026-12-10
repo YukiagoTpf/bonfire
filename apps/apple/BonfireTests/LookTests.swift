@@ -72,4 +72,70 @@ struct LookTests {
         #expect(failure("没传上 GLM 的人设图", URLError(.timedOut)) == "没传上 GLM 的人设图：等了太久没有回应")
         #expect(failure("没传上 GLM 的人设图", URLError(.unknown)) == "没传上 GLM 的人设图，再试一次")
     }
+
+    /// Design-system 4.1 palette tokens resolve to the exact light and dark hex
+    /// values, working uses ember, and project colours match web `tokens.css`.
+    @Test func paletteTokensMatchDesignSystem41AndWebProjectColors() {
+        func hex(_ color: Color, dark: Bool) -> UInt32 {
+            let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+            let resolved = UIColor(color).resolvedColor(with: traits)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+            let ri = UInt32((r * 255).rounded())
+            let gi = UInt32((g * 255).rounded())
+            let bi = UInt32((b * 255).rounded())
+            return (ri << 16) | (gi << 8) | bi
+        }
+
+        // Surfaces (4.1)
+        #expect(hex(.tray, dark: false) == 0xF1F0EC)
+        #expect(hex(.tray, dark: true) == 0x0D0D0C)
+        #expect(hex(.bg, dark: false) == 0xF6F5F2)
+        #expect(hex(.bg, dark: true) == 0x121211)
+        #expect(hex(.surface, dark: false) == 0xFFFFFF)
+        #expect(hex(.surface, dark: true) == 0x1A1918)
+        #expect(hex(.raised, dark: false) == 0xFFFFFF)
+        #expect(hex(.raised, dark: true) == 0x22211F)
+        #expect(hex(.sunken, dark: false) == 0xEFECE6)
+        #expect(hex(.sunken, dark: true) == 0x100F0E)
+
+        // Five text tiers (3.3, 4.1)
+        #expect(hex(.textPrimary, dark: false) == 0x171615)
+        #expect(hex(.textPrimary, dark: true) == 0xF3F2EE)
+        #expect(hex(.textSecondary, dark: false) == 0x5C5A55)
+        #expect(hex(.textSecondary, dark: true) == 0xA6A39B)
+        #expect(hex(.textTertiary, dark: false) == 0x78756E)
+        #expect(hex(.textTertiary, dark: true) == 0x7A7770)
+        #expect(hex(.textPlaceholder, dark: false) != hex(.textTertiary, dark: false))
+        #expect(hex(.textDisabled, dark: false) != hex(.textPlaceholder, dark: false))
+
+        // Semantic & states (4.1, 4.2)
+        #expect(hex(.ink, dark: false) == 0x171615)
+        #expect(hex(.ink, dark: true) == 0xF3F2EE)
+        #expect(hex(.onInk, dark: false) == 0xFFFFFF)
+        #expect(hex(.onInk, dark: true) == 0x171615)
+        #expect(hex(.ember, dark: false) == 0xD97028)
+        #expect(hex(.ember, dark: true) == 0xF0924B)
+        #expect(hex(.needs, dark: false) == 0xE5484D)
+        #expect(hex(.needsBadge, dark: false) == 0xC4282E)
+        #expect(hex(.danger, dark: false) == 0xD1242F)
+        #expect(hex(.danger, dark: true) == 0xFF6B63)
+        #expect(hex(StateTone.working.dot, dark: false) == hex(.ember, dark: false))
+        #expect(hex(StateTone.working.dot, dark: true) == hex(.ember, dark: true))
+
+        // Project colours identical to apps/web/src/styles/tokens.css
+        #expect(projectPalette == [
+            0x4B6B94, 0x3B7A80, 0x4B6480, 0x5B5994, 0x70598F,
+            0x875679, 0x965664, 0x80615A, 0x4B7561, 0x5F6678,
+        ])
+        #expect(projectPaletteDark == [
+            0x3D587A, 0x30656A, 0x3D526A, 0x4B497B, 0x5D4977,
+            0x724766, 0x804754, 0x6D514B, 0x3E6251, 0x505666,
+        ])
+
+        // 4-based spacing scale & tray radius (3.6)
+        #expect([Space.xxs, Space.xs, Space.sm, Space.md, Space.lg, Space.xl, Space.xxl, Space.xxxl, Space.huge]
+                == [2, 4, 6, 8, 12, 16, 20, 24, 32])
+        #expect(Radius.tray == Radius.card + Space.trayPadding)
+    }
 }

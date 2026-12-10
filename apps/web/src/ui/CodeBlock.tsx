@@ -38,33 +38,70 @@ const diffSign = cva("mr-2 inline-block w-3 text-center select-none", {
   },
 });
 
-function isDiffHeader(text: string): boolean {
+function isGitMetaLine(text: string): boolean {
   return (
-    text.startsWith("diff ") ||
     text.startsWith("index ") ||
     text.startsWith("--- ") ||
     text.startsWith("+++ ") ||
     text.startsWith("new file ") ||
     text.startsWith("deleted file ") ||
-    text.startsWith("rename ")
+    text.startsWith("old mode ") ||
+    text.startsWith("new mode ") ||
+    text.startsWith("rename ") ||
+    text.startsWith("similarity index ")
   );
 }
 
-/** Classifies unified diff lines while keeping file headers outside hunks muted rather than red/green. */
+function isHeaderPathPair(minusLine: string, plusLine: string | undefined, nextLine: string | undefined): boolean {
+  if (!minusLine.startsWith("--- ") || !plusLine?.startsWith("+++ ")) return false;
+  const oldPath = minusLine.slice(4);
+  const newPath = plusLine.slice(4);
+  const isGitPaths =
+    (oldPath.startsWith("a/") || oldPath === "/dev/null") &&
+    (newPath.startsWith("b/") || newPath === "/dev/null");
+  return isGitPaths || Boolean(nextLine?.startsWith("@@ "));
+}
+
+/**
+ * Classifies unified diff lines while keeping real file headers muted without
+ * swallowing removed `-- ` lines in headerless agent diffs.
+ */
 export function classifyDiffLines(lines: readonly string[]): DiffLine[] {
   let inHunk = false;
+  let inGitHeader = false;
+  let expectPlusHeader = false;
   return lines.map((text, index) => {
     if (text.startsWith("diff --git ")) {
       inHunk = false;
+      inGitHeader = true;
+      expectPlusHeader = false;
       return { index, kind: "meta", text };
     }
     if (text.startsWith("@@")) {
       inHunk = true;
+      inGitHeader = false;
+      expectPlusHeader = false;
       return { index, kind: "hunk", text };
     }
-    if (text.startsWith("\\") || (!inHunk && isDiffHeader(text))) {
+    if (text.startsWith("\\")) {
       return { index, kind: "meta", text };
     }
+    if (!inHunk) {
+      if (expectPlusHeader && text.startsWith("+++ ")) {
+        expectPlusHeader = false;
+        return { index, kind: "meta", text };
+      }
+      expectPlusHeader = false;
+      if (inGitHeader && isGitMetaLine(text)) {
+        return { index, kind: "meta", text };
+      }
+      inGitHeader = false;
+      if (isHeaderPathPair(text, lines[index + 1], lines[index + 2])) {
+        expectPlusHeader = true;
+        return { index, kind: "meta", text };
+      }
+    }
+    inHunk = true;
     if (text.startsWith("+")) return { index, kind: "added", text };
     if (text.startsWith("-")) return { index, kind: "removed", text };
     return { index, kind: "context", text };

@@ -133,6 +133,24 @@ describe("classifyDiffLines and CodeBlock diff behavior", () => {
     expect(classified.map((c) => c.kind)).toEqual(["meta", "meta", "hunk", "removed", "added", "removed"]);
   });
 
+  it("treats removed SQL/Lua '-- x' lines in headerless agent diffs as removed rather than headers (rev2 #3)", () => {
+    const removedComment = classifyDiffLines(["--- x", "+-- y"]);
+    expect(removedComment.map((c) => c.kind)).toEqual(["removed", "added"]);
+
+    const pairNonHeader = classifyDiffLines(["--- x", "+++ y"]);
+    expect(pairNonHeader.map((c) => c.kind)).toEqual(["removed", "added"]);
+
+    const gitDiff = classifyDiffLines([
+      "diff --git a/q.sql b/q.sql",
+      "index 111..222 100644",
+      "--- a/q.sql",
+      "+++ b/q.sql",
+      "@@ -1 +1 @@",
+      "--- x",
+    ]);
+    expect(gitDiff.map((c) => c.kind)).toEqual(["meta", "meta", "meta", "meta", "hunk", "removed"]);
+  });
+
   it("keeps streaming CodeBlock unfolded until streaming ends", () => {
     const longCode = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
     const live = renderToStaticMarkup(<CodeBlock code={longCode} lines={24} streaming label="代码" />);

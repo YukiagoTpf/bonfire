@@ -286,9 +286,21 @@ describe("mergeAdjacentTools and turnFileEdits", () => {
       added: 6,
       removed: 3,
       files: [
-        { id: "src/a.ts", path: "src/a.ts", added: 4, removed: 3, diff: "@@ -1 +1 @@\n+a\n@@ -10 +10 @@\n+c" },
+        { id: "src/a.ts", path: "src/a.ts", added: 4, removed: 3, diff: "@@ -1 +1 @@\n+a\n@@\n@@ -10 +10 @@\n+c" },
         { id: "src/b.ts", path: "src/b.ts", added: 2, removed: 0, diff: "@@ -1 +1 @@\n+b" },
       ],
     });
+
+    const distant = turnFileEdits([
+      {
+        kind: "tools",
+        id: "t2",
+        calls: [
+          { id: "d1", kind: "edit", summary: "src/c.go", added: 1, removed: 1, diff: "-old1\n+new1" },
+          { id: "d2", kind: "edit", summary: "src/c.go", added: 1, removed: 1, diff: "-old2\n+new2" },
+        ],
+      },
+    ]);
+    expect(distant.files[0]?.diff).toBe("-old1\n+new1\n@@\n-old2\n+new2");
   });
 });

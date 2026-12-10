@@ -267,10 +267,14 @@ type LiveText interface {
 
 // Identity is what we know about the session in a pane.
 type Identity struct {
-	SessionID  string
-	Cwd        string
-	PID        int
-	Transcript string
+	// PaneVerified identifies the thread from the current pane itself.
+	PaneVerified bool
+	// RequirePaneProof marks a fallback identity when a pane-local ID is configured.
+	RequirePaneProof bool
+	SessionID        string
+	Cwd              string
+	PID              int
+	Transcript       string
 	// The process runs with Bonfire's hooks (launched by us, not restored
 	// by a host restart).
 	HooksAttached bool

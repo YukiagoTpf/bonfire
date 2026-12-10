@@ -458,6 +458,9 @@ func state(s *pb.SessionSummary, envOnline bool) pb.SessionState {
 	if !envOnline || s.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
 		return pb.SessionState_SESSION_STATE_OFFLINE
 	}
+	if s.HostStatus == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED {
+		return pb.SessionState_SESSION_STATE_UNKNOWN
+	}
 	if s.PendingInteractions > 0 || s.HostStatus == pb.HostStatus_HOST_STATUS_BLOCKED {
 		return pb.SessionState_SESSION_STATE_NEEDS_YOU
 	}

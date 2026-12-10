@@ -162,6 +162,10 @@ func (t *Terminals) Open(ctx context.Context, m *pb.TerminalOpen) (*pb.TerminalS
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if t.env.unverifiedCodexPane(sid) {
+		t.drop(s)
+		return nil, paneUnverified()
+	}
 	paneID, _, _, live := t.env.lookup(sid)
 	if !live || paneID == "" {
 		t.drop(s)
@@ -186,7 +190,7 @@ func (t *Terminals) observe(ctx context.Context, s *termStream, paneID string) (
 		proc.Release()
 	}
 	t.mu.Lock()
-	running := s.proc != nil
+	running := s.proc != nil && s.paneID == paneID
 	t.mu.Unlock()
 	if !running {
 		if err := t.startObserver(ctx, s, paneID); err != nil {
@@ -223,8 +227,17 @@ func (t *Terminals) startObserver(ctx context.Context, s *termStream, paneID str
 
 // takeControl starts a controller, or resizes the one we have.
 func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID string, c *pb.TerminalSize, force bool) (*pb.TerminalState, error) {
+	if t.check != nil {
+		current, err := t.check(ctx, s.sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if current != paneID {
+			return nil, paneUnverified()
+		}
+	}
 	t.mu.Lock()
-	if s.control != nil && s.proc != nil {
+	if s.control != nil && s.proc != nil && s.paneID == paneID {
 		// Another device drives now: same controller, its size.
 		proc := s.proc
 		s.control, s.cols, s.rows = c, int(c.Cols), int(c.Rows)
@@ -236,11 +249,6 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 		return st, nil
 	}
 	t.mu.Unlock()
-	if t.check != nil {
-		if _, err := t.check(ctx, s.sessionID); err != nil {
-			return nil, err
-		}
-	}
 	p, err := t.start(context.WithoutCancel(ctx), herdr.TerminalOptions{Target: paneID, Cols: int(c.Cols), Rows: int(c.Rows), Control: true, Takeover: force})
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternal, "terminal stream: %v", err)
@@ -488,9 +496,21 @@ func (t *Terminals) Keepalive(refs []*pb.SessionRef) {
 
 // controller returns the session's controller, if a device drives it.
 func (t *Terminals) controller(sessionID string) termProc {
+	pane, ad, _, live := t.env.lookup(sessionID)
+	if !live {
+		return nil
+	}
+	if ad != nil && ad.Kind() == "codex" && t.check != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
+		current, err := t.check(ctx, sessionID)
+		cancel()
+		if err != nil || current != pane {
+			return nil
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if s := t.streams[sessionID]; s != nil && s.control != nil {
+	if s := t.streams[sessionID]; s != nil && s.control != nil && s.paneID == pane {
 		return s.proc
 	}
 	return nil
@@ -511,15 +531,18 @@ func (t *Terminals) Resize(m *pb.TerminalResize) {
 	if c.GetCols() == 0 || c.GetRows() == 0 {
 		return
 	}
+	p := t.controller(sid)
+	if p == nil {
+		return
+	}
 	t.mu.Lock()
 	s := t.streams[sid]
-	var p termProc
-	if s != nil && s.control != nil {
-		p = s.proc
+	current := s != nil && s.control != nil && s.proc == p
+	if current {
 		s.control, s.cols, s.rows = c, int(c.Cols), int(c.Rows)
 	}
 	t.mu.Unlock()
-	if p != nil {
+	if current {
 		p.Resize(int(c.Cols), int(c.Rows))
 	}
 }

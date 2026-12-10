@@ -98,6 +98,8 @@ const (
 	HostStatus_HOST_STATUS_UNKNOWN     HostStatus = 5
 	// Not running in the host; only the transcript exists.
 	HostStatus_HOST_STATUS_NOT_RUNNING HostStatus = 6
+	// A native session was seen, but its pane could not be confirmed.
+	HostStatus_HOST_STATUS_PANE_UNVERIFIED HostStatus = 7
 )
 
 // Enum value maps for HostStatus.
@@ -110,15 +112,17 @@ var (
 		4: "HOST_STATUS_DONE",
 		5: "HOST_STATUS_UNKNOWN",
 		6: "HOST_STATUS_NOT_RUNNING",
+		7: "HOST_STATUS_PANE_UNVERIFIED",
 	}
 	HostStatus_value = map[string]int32{
-		"HOST_STATUS_UNSPECIFIED": 0,
-		"HOST_STATUS_IDLE":        1,
-		"HOST_STATUS_WORKING":     2,
-		"HOST_STATUS_BLOCKED":     3,
-		"HOST_STATUS_DONE":        4,
-		"HOST_STATUS_UNKNOWN":     5,
-		"HOST_STATUS_NOT_RUNNING": 6,
+		"HOST_STATUS_UNSPECIFIED":     0,
+		"HOST_STATUS_IDLE":            1,
+		"HOST_STATUS_WORKING":         2,
+		"HOST_STATUS_BLOCKED":         3,
+		"HOST_STATUS_DONE":            4,
+		"HOST_STATUS_UNKNOWN":         5,
+		"HOST_STATUS_NOT_RUNNING":     6,
+		"HOST_STATUS_PANE_UNVERIFIED": 7,
 	}
 )
 
@@ -1406,7 +1410,8 @@ const (
 	// CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
 	Refusal_REFUSAL_PINNED Refusal = 80
 	// A resumed session is open already, in more than one pane.
-	Refusal_REFUSAL_OPEN_ELSEWHERE Refusal = 81
+	Refusal_REFUSAL_OPEN_ELSEWHERE  Refusal = 81
+	Refusal_REFUSAL_PANE_UNVERIFIED Refusal = 82
 )
 
 // Enum value maps for Refusal.
@@ -1423,6 +1428,7 @@ var (
 		8:  "REFUSAL_NOT_SUBMITTED",
 		80: "REFUSAL_PINNED",
 		81: "REFUSAL_OPEN_ELSEWHERE",
+		82: "REFUSAL_PANE_UNVERIFIED",
 	}
 	Refusal_value = map[string]int32{
 		"REFUSAL_UNSPECIFIED":     0,
@@ -1436,6 +1442,7 @@ var (
 		"REFUSAL_NOT_SUBMITTED":   8,
 		"REFUSAL_PINNED":          80,
 		"REFUSAL_OPEN_ELSEWHERE":  81,
+		"REFUSAL_PANE_UNVERIFIED": 82,
 	}
 )
 
@@ -9010,7 +9017,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x14ENV_STATUS_HOST_DOWN\x10\x03\x12\x17\n" +
 	"\x13ENV_STATUS_SLEEPING\x10\x04\x12\x14\n" +
 	"\x10ENV_STATUS_ERROR\x10\x05\x12\x1c\n" +
-	"\x18ENV_STATUS_HOST_STARTING\x10\x06*\xbd\x01\n" +
+	"\x18ENV_STATUS_HOST_STARTING\x10\x06*\xde\x01\n" +
 	"\n" +
 	"HostStatus\x12\x1b\n" +
 	"\x17HOST_STATUS_UNSPECIFIED\x10\x00\x12\x14\n" +
@@ -9019,7 +9026,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x13HOST_STATUS_BLOCKED\x10\x03\x12\x14\n" +
 	"\x10HOST_STATUS_DONE\x10\x04\x12\x17\n" +
 	"\x13HOST_STATUS_UNKNOWN\x10\x05\x12\x1b\n" +
-	"\x17HOST_STATUS_NOT_RUNNING\x10\x06*\xcd\x01\n" +
+	"\x17HOST_STATUS_NOT_RUNNING\x10\x06\x12\x1f\n" +
+	"\x1bHOST_STATUS_PANE_UNVERIFIED\x10\a*\xcd\x01\n" +
 	"\fSessionState\x12\x1d\n" +
 	"\x19SESSION_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17SESSION_STATE_NEEDS_YOU\x10\x01\x12\x19\n" +
@@ -9153,7 +9161,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x14DELIVERY_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fDELIVERY_YES\x10\x01\x12\x11\n" +
 	"\rDELIVERY_NONE\x10\x02\x12\x14\n" +
-	"\x10DELIVERY_UNKNOWN\x10\x03*\x9c\x02\n" +
+	"\x10DELIVERY_UNKNOWN\x10\x03*\xb9\x02\n" +
 	"\aRefusal\x12\x17\n" +
 	"\x13REFUSAL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13REFUSAL_DIALOG_OPEN\x10\x01\x12\x17\n" +
@@ -9165,7 +9173,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x15REFUSAL_NOT_CONFIRMED\x10\a\x12\x19\n" +
 	"\x15REFUSAL_NOT_SUBMITTED\x10\b\x12\x12\n" +
 	"\x0eREFUSAL_PINNED\x10P\x12\x1a\n" +
-	"\x16REFUSAL_OPEN_ELSEWHERE\x10Q*\xbb\x01\n" +
+	"\x16REFUSAL_OPEN_ELSEWHERE\x10Q\x12\x1b\n" +
+	"\x17REFUSAL_PANE_UNVERIFIED\x10R*\xbb\x01\n" +
 	"\x0fHostProblemKind\x12!\n" +
 	"\x1dHOST_PROBLEM_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19HOST_PROBLEM_KIND_MISSING\x10\x01\x12\x1d\n" +

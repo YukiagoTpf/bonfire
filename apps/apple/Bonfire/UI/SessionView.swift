@@ -180,7 +180,8 @@ struct SessionView: View {
     }
     /// What its environment does: herdr all of it, a plugin what it says (docs/protocol.md §11.11).
     private var caps: EnvCaps { summary.map { hub.fleet.caps($0) } ?? .all }
-    private var canOpenTerminal: Bool { summary?.hostStatus != .notRunning && caps.terminal }
+    private var paneUnverified: Bool { summary?.hostStatus == .paneUnverified }
+    private var canOpenTerminal: Bool { !paneUnverified && summary?.hostStatus != .notRunning && caps.terminal }
     /// The agent's own command works only where it runs in a terminal.
     private var resumeCommand: String? { caps.herdr ? summary?.resumeCommand : nil }
     /// The accounts of the session's agent on its computer.
@@ -800,7 +801,9 @@ struct SessionView: View {
         let hideResume = item?.session.hasUserFacingTrouble == true && item?.session.isInterruptedTrouble == true
         VStack(spacing: 8) {
             troubleBarIfNeeded()
-            if isReadOnlyWorker {
+            if paneUnverified {
+                NoticeLine(kind: .warning, text: "暂时无法确认这个会话所在的窗格，远程操作已暂停")
+            } else if isReadOnlyWorker {
                 readOnlyBottomBar(cards: cards)
             } else {
                 Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
@@ -876,7 +879,7 @@ struct SessionView: View {
 
     @ToolbarContentBuilder
     private var sessionToolbar: some ToolbarContent {
-        let running = summary?.hostStatus != .notRunning
+        let running = !paneUnverified && summary?.hostStatus != .notRunning
         let newSession = caps.start ? onNewSession : nil
         let isCompact = sizeClass != .regular
         let canChangesShortcut = SessionInspectorRules.canInspectChanges(
@@ -1128,7 +1131,7 @@ struct SessionView: View {
     }
 
     private var canRetry: Bool {
-        summary?.hostStatus != .notRunning && caps.send && state != .working && (hub.account.role == "owner" || hub.account.role == "limited")
+        !paneUnverified && summary?.hostStatus != .notRunning && caps.send && state != .working && (hub.account.role == "owner" || hub.account.role == "limited")
     }
 
     /// After the agent gave up on a passing error: go on.
@@ -1183,7 +1186,7 @@ struct SessionView: View {
     /// Going back works where the agent offers it, from a device that may
     /// write, while it does nothing.
     private var canRewind: Bool {
-        actions.contains("rewind") && summary?.hostStatus != .notRunning && state != .working
+        !paneUnverified && actions.contains("rewind") && summary?.hostStatus != .notRunning && state != .working
             && (hub.account.role == "owner" || hub.account.role == "limited")
     }
 

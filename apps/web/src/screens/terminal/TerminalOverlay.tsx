@@ -125,7 +125,7 @@ export function useTerminalActions(session: SessionView | undefined, note: (tone
   const onThisComputer = session && localMachineId && runsOnMachine(session.id, localMachineId);
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const access = session && !session.ended ? transport.terminalAccess(session.id) : undefined;
+  const access = session && !session.ended && !session.paneUnverified ? transport.terminalAccess(session.id) : undefined;
   const focus = async () => {
     if (!session || pending.current) return;
     pending.current = true;

@@ -1008,6 +1008,7 @@ func refusalText(_ r: Bonfire_V1_SendRefusal) -> String {
     case .dialogOpen:
         r.screenUnrecognized ? "认不出终端现在的画面，可能有菜单或对话框开着" : "终端里有对话框挡着，先处理它"
     case .inputDraft: "电脑上的输入框里有没发出去的字"
+    case .paneUnverified: "暂时无法确认这个会话所在的窗格"
     case .paneChanged: "那个窗格里已经换成别的程序或会话了"
     case .sessionOffline: "agent 没在运行"
     case .envOffline: "那台电脑离线了"

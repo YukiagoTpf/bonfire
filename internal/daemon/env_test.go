@@ -507,9 +507,7 @@ func TestSessionInTwoPanesIsNotTracked(t *testing.T) {
 		host.procs[p] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 0, Argv0: "codex"}}}
 	}
 	env := NewEnv("native", host, []agent.Adapter{&codex.Adapter{Home: home}}, nil)
-	runEnv(t, env)
-	env.Kick()
-	time.Sleep(300 * time.Millisecond)
+	env.reconcile(t.Context())
 	if a, b := env.sessionInPane("w1:p1"), env.sessionInPane("w1:p2"); a != "" || b != "" {
 		t.Fatalf("tracked %q / %q", a, b)
 	}
@@ -517,12 +515,14 @@ func TestSessionInTwoPanesIsNotTracked(t *testing.T) {
 		t.Fatal("an ambiguous session must not accept writes")
 	}
 
-	// Once one pane is gone, the other is tracked again.
+	// The last hint could still belong to the pane that just closed.
 	host.mu.Lock()
 	host.snap.Panes = host.snap.Panes[:1]
 	host.mu.Unlock()
-	env.Kick()
-	waitFor(t, "tracked again", func() bool { return env.sessionInPane("w1:p1") == "codex:s1" })
+	env.reconcile(t.Context())
+	if !env.ambiguousSession("codex:s1") || env.sessionInPane("w1:p1") != "" {
+		t.Fatal("closing a claimant does not prove the surviving pane")
+	}
 }
 
 // The panes Bonfire started agents in outlive a restart of the daemon.

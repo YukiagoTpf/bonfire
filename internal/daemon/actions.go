@@ -110,6 +110,10 @@ func refused(r pb.Refusal, msg string) error {
 		Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Refusal: r, Delivery: pb.Delivery_DELIVERY_NONE}}}}
 }
 
+func paneUnverified() error {
+	return refused(pb.Refusal_REFUSAL_PANE_UNVERIFIED, "the session's terminal pane could not be confirmed")
+}
+
 // pane resolves a live session to its pane after checking that the pane
 // still runs that session (docs/architecture.md §8.5, step 1).
 func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Adapter, error) {
@@ -118,6 +122,9 @@ func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Ada
 }
 
 func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (string, agent.Adapter, string, error) {
+	if a.env.unverifiedCodexPane(sessionID) {
+		return "", nil, "", paneUnverified()
+	}
 	paneID, ad, ident, live := a.env.lookup(sessionID)
 	if ad == nil {
 		return "", nil, "", protocol.Errorf(protocol.CodeNotFound, "no session %s", sessionID)
@@ -133,16 +140,32 @@ func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (str
 	if snap.PaneID == "" {
 		snap = herdr.Pane{PaneID: paneID, Cwd: ident.Cwd}
 	}
-	if ad.Kind() == "agy" {
-		// Agy's conversation ID comes from herdr. The cached pane may
-		// still name the previous conversation in the same process.
+	if ad.Kind() == "agy" || ad.Kind() == "codex" {
+		// The cached pane may describe a previous conversation in the
+		// same process. Look again before authorizing a write.
 		p, err := a.env.host.PaneGet(ctx, paneID)
 		if err != nil || p == nil || p.PaneID != paneID {
-			return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot confirm agy's pane")
+			return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot confirm the pane")
 		}
 		snap = *p
 	}
-	now, err := ad.Identify(&snap, info)
+	now := a.env.visibleIdentity(ctx, ad, &snap, info)
+	if now == nil {
+		now, err = ad.Identify(&snap, info)
+		if ident.PaneVerified || err == nil && now.RequirePaneProof && !now.Provisional {
+			a.env.Kick()
+			return "", nil, "", paneUnverified()
+		}
+		if ad.Kind() == "codex" && (err != nil || !now.Provisional || now.PID <= 1 || now.PID != ident.PID) {
+			// Another pane can start after the last reconcile. A directory
+			// or hook hint from that point on cannot authorize a write.
+			current, err := a.env.host.Snapshot(ctx)
+			if err != nil || codexDirectories(current.Panes)[paneDirectory(&snap)] > 1 {
+				a.env.Kick()
+				return "", nil, "", paneUnverified()
+			}
+		}
+	}
 	if err == nil && ad.Kind() == "agy" && ident.PID != now.PID {
 		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs a different agy process")
 	}
@@ -154,6 +177,12 @@ func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (str
 	}
 	if err != nil || ad.Kind()+":"+now.SessionID != sessionID {
 		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs something else now")
+	}
+	if ad.Kind() == "codex" {
+		currentPane, _, current, stillLive := a.env.lookup(sessionID)
+		if !stillLive || currentPane != paneID || current.PaneVerified && !now.PaneVerified {
+			return "", nil, "", paneUnverified()
+		}
 	}
 	return paneID, ad, now.Transcript, nil
 }
@@ -470,7 +499,11 @@ func (a *Actions) Interrupt(ctx context.Context, m *pb.Interrupt) error {
 
 // ReadScreen returns the pane's screen.
 func (a *Actions) ReadScreen(ctx context.Context, m *pb.ReadScreen) (*pb.Screen, error) {
-	paneID, _, _, live := a.env.lookup(m.GetSession().GetSessionId())
+	sid := m.GetSession().GetSessionId()
+	if a.env.unverifiedCodexPane(sid) {
+		return nil, paneUnverified()
+	}
+	paneID, _, _, live := a.env.lookup(sid)
 	if !live {
 		return nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "the agent is not running")
 	}
@@ -615,6 +648,9 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 func (a *Actions) openAlready(ctx context.Context, sid string, m *pb.StartSession) (*pb.SessionSummary, error) {
 	// A fresh look: it may have been opened on the computer a moment ago.
 	a.env.refresh(ctx)
+	if a.env.unverifiedCodexPane(sid) {
+		return nil, paneUnverified()
+	}
 	if a.env.ambiguousSession(sid) {
 		return nil, refused(pb.Refusal_REFUSAL_OPEN_ELSEWHERE, "the session is open in more than one pane")
 	}

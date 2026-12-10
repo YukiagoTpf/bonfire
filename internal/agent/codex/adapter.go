@@ -25,7 +25,10 @@ func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Id
 	if err != nil {
 		return nil, err
 	}
-	return &agent.Identity{SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript, Provisional: id.Provisional}, nil
+	return &agent.Identity{
+		SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript,
+		Provisional: id.Provisional, RequirePaneProof: a.PaneIdentityConfigured(),
+	}, nil
 }
 
 func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {

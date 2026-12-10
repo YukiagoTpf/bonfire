@@ -140,10 +140,10 @@ func TestAmbiguityWarningIsCoalescedWhenSnapshotsFlap(t *testing.T) {
 		if _, _, _, live := env.lookup(sid); live || !env.ambiguousSession(sid) {
 			t.Fatal("tracking an ambiguous session")
 		}
-		host.snap.Panes = panes[:1]
+		host.snap.Panes = nil
 		env.reconcile(t.Context())
-		if pane, _, _, live := env.lookup(sid); pane != panes[0].PaneID || !live {
-			t.Fatal("unique pane did not recover")
+		if env.ambiguousSession(sid) {
+			t.Fatal("no pane still claims the session")
 		}
 		now = now.Add(time.Second)
 	}

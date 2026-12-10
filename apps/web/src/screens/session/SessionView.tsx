@@ -331,7 +331,7 @@ export function SessionView({
                 handoffs={session.handoffs}
                 session={session}
                 cwd={session.cwd}
-                readOnly={session.ended}
+                readOnly={session.ended || session.paneUnverified}
                 live={session.attention === "working" && !compaction.compacting}
                 now={hub.now}
                 onOpenSession={onOpenSession}
@@ -584,7 +584,7 @@ function SessionHeader({
             看改动
           </MenuItem>
           {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
-          {!session.ended ? (
+          {!session.ended && !session.paneUnverified ? (
             <>
               <MenuSeparator />
               <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
@@ -755,6 +755,10 @@ function SessionComposer({
   ) : (
     pointer ?? null
   ));
+
+  if (session.paneUnverified) {
+    return <Notice tone="warning">暂时无法确认这个会话所在的窗格，远程操作已暂停</Notice>;
+  }
 
   if (session.ended) {
     if (!caps.resume || session.role === "super") return <Notice tone="info">会话已结束</Notice>;

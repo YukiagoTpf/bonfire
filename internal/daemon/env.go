@@ -65,7 +65,7 @@ type Env struct {
 	reported     []byte // last SessionsReport, to skip duplicates
 	watched      []string
 	expected     map[string]string // session id or "pane:<id>" -> launcher, for our launches
-	ambiguous    map[string]bool   // sessions seen in more than one pane
+	ambiguous    map[string]bool   // sessions with unverified pane ownership
 	ambiguityLog map[string]time.Time
 	// Working folder of each workspace in the last herdr snapshot.
 	workspaceDirs []string
@@ -107,30 +107,33 @@ func (e *Env) useTeam(t teamPlaces) {
 }
 
 type session struct {
-	id         string
-	input      *sessionInput
-	adapter    agent.Adapter
-	ident      *agent.Identity
-	paneID     string
-	pane       herdr.Pane
-	status     string
-	stall      paneStall
-	workspace  string
-	tab        string
-	title      string
-	paneTitle  string
-	launcher   string
-	launched   bool
-	live       bool
-	updatedAt  int64
-	touchedAt  time.Time // last time we wrote to the pane
-	remoteAt   time.Time // last time a device acted on it from afar (bonfire warp)
-	continued  string
-	renamed    string
-	tr         agent.Transcript
-	synced     bool   // the hub's cursor for this session is known
-	prevCursor string // cursor the hub holds
-	answers    int    // assistant texts reported, for LiveTails
+	id        string
+	input     *sessionInput
+	adapter   agent.Adapter
+	ident     *agent.Identity
+	paneID    string
+	pane      herdr.Pane
+	status    string
+	stall     paneStall
+	workspace string
+	tab       string
+	title     string
+	paneTitle string
+	launcher  string
+	launched  bool
+	live      bool
+	// After a Codex pane conflict or a verified observation, hints alone
+	// cannot retarget this session, even if a competing pane closes.
+	requirePaneProof bool
+	updatedAt        int64
+	touchedAt        time.Time // last time we wrote to the pane
+	remoteAt         time.Time // last time a device acted on it from afar (bonfire warp)
+	continued        string
+	renamed          string
+	tr               agent.Transcript
+	synced           bool   // the hub's cursor for this session is known
+	prevCursor       string // cursor the hub holds
+	answers          int    // assistant texts reported, for LiveTails
 	// The seq the hub gives the next item reported; 0: not known (an
 	// older hub). Turn digests name their turn by it.
 	nextSeq uint64
@@ -348,7 +351,9 @@ func (e *Env) reconcile(ctx context.Context) {
 			continue
 		}
 		var id *agent.Identity
-		if among, ok := ad.(agent.IdentifyAmong); ok {
+		if seen := e.visibleIdentity(ctx, ad, &p, info); seen != nil {
+			id = seen
+		} else if among, ok := ad.(agent.IdentifyAmong); ok {
 			taken := map[string]bool{}
 			for pane, sid := range launched {
 				if pane != p.PaneID {
@@ -366,9 +371,13 @@ func (e *Env) reconcile(ctx context.Context) {
 		found = append(found, paneInfo{pane: p, agent: agents[p.PaneID], ident: id, ad: ad})
 	}
 
-	// One session in two panes means a misidentified pane. Track neither:
-	// writing into the wrong pane is worse than not seeing the session.
+	// A verified owner can displace hints. Two verified owners (or
+	// multiple hints without an owner) still block writes.
 	panesOf := map[string]int{}
+	owners := map[string]int{}
+	ownerPane := map[string]string{}
+	observed := map[string]*agent.Identity{}
+	codexDirs := codexDirectories(snap.Panes)
 	inSnapshot := map[string]bool{}
 	for _, p := range snap.Panes {
 		inSnapshot[p.PaneID] = true
@@ -385,7 +394,13 @@ func (e *Env) reconcile(ctx context.Context) {
 				f.ident.SessionID, f.ident.Provisional = want, false
 			}
 		}
-		panesOf[f.ad.Kind()+":"+f.ident.SessionID]++
+		sid := f.ad.Kind() + ":" + f.ident.SessionID
+		panesOf[sid]++
+		observed[f.pane.PaneID] = f.ident
+		if f.ident.PaneVerified {
+			owners[sid]++
+			ownerPane[sid] = f.pane.PaneID
+		}
 	}
 
 	var events []*pb.Envelope
@@ -395,26 +410,42 @@ func (e *Env) reconcile(ctx context.Context) {
 	now := e.now()
 	live := map[string]bool{}
 	ambiguous := map[string]bool{}
+	for pane, old := range e.byPane {
+		if owners[old.id] == 1 && ownerPane[old.id] != pane {
+			delete(e.byPane, pane)
+		}
+	}
 	for _, f := range found {
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
-		if panesOf[sid] > 1 {
+		s := e.sessions[sid]
+		if !f.ident.PaneVerified && owners[sid] > 0 {
+			continue
+		}
+		needsProof := s != nil && s.requirePaneProof
+		weakCodex := f.ad.Kind() == "codex" && !f.ident.Provisional && !f.ident.PaneVerified
+		if owners[sid] > 1 || owners[sid] == 0 && panesOf[sid] > 1 ||
+			weakCodex && (f.ident.RequirePaneProof || needsProof || codexDirs[paneDirectory(&f.pane)] > 1) {
 			ambiguous[sid] = true
+			if f.ad.Kind() != "codex" {
+				continue
+			}
+			if s == nil {
+				s = e.newSessionLocked(sid, f.ad)
+				s.ident = f.ident
+			}
+			s.requirePaneProof = true
 			continue
 		}
 		live[sid] = true
-		s := e.sessions[sid]
 		if s == nil {
-			// While attached, a new session reports from the start.
-			s = &session{id: sid, input: &sessionInput{lockID: sid}, adapter: f.ad, synced: e.uplink != nil, nextSeq: 1}
-			s.stall.tracker = stall.New(e.stallMinutes)
-			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
-				if name, ok := e.expected[key]; ok {
-					s.launcher, s.launched = name, true
-					delete(e.expected, key)
-				}
-			}
-			e.sessions[sid] = s
+			s = e.newSessionLocked(sid, f.ad)
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
+		}
+		for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
+			if name, ok := e.expected[key]; ok {
+				s.launcher, s.launched = name, true
+				delete(e.expected, key)
+			}
 		}
 		prevStatus := s.status
 		if !s.live || s.paneID != f.pane.PaneID {
@@ -471,9 +502,10 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.log.Info("transcript moved", "session", sid, "path", f.ident.Transcript)
 			s.tr = s.adapter.OpenTranscript(f.ident.Transcript, s.tr.History(), s.prevCursor)
 		}
-		if s.ident == nil || f.ident.Transcript != "" {
+		if s.ident == nil || f.ident.Transcript != "" || f.ident.PaneVerified {
 			s.ident = f.ident
 		}
+		s.requirePaneProof = s.requirePaneProof || f.ident.PaneVerified
 		if s.tr == nil && s.ident.Transcript != "" && s.synced {
 			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, "", "")
 		}
@@ -488,12 +520,25 @@ func (e *Env) reconcile(ctx context.Context) {
 	if gone {
 		e.saveLaunchesLocked()
 	}
+	// A modal or a failed screen read can hide a previously verified
+	// footer without ending the thread. Keep it visible, with no pane.
+	for id, s := range e.sessions {
+		seen := observed[s.paneID]
+		if !live[id] && s.ident != nil && s.ident.PaneVerified && seen != nil &&
+			!seen.PaneVerified && seen.PID == s.ident.PID {
+			ambiguous[id] = true
+		}
+	}
 	maps.DeleteFunc(e.ambiguityLog, func(_ string, warnedAt time.Time) bool {
 		return now.Sub(warnedAt) >= ambiguityWarnEvery
 	})
 	for sid := range ambiguous {
 		if _, recent := e.ambiguityLog[sid]; !recent && !e.ambiguous[sid] {
-			e.log.Warn("session seen in several panes; not tracking it", "session", sid)
+			if panesOf[sid] > 1 {
+				e.log.Warn("session seen in several panes; not tracking it", "session", sid)
+			} else {
+				e.log.Debug("session pane ownership could not be confirmed", "session", sid)
+			}
 			e.ambiguityLog[sid] = now
 		}
 	}
@@ -503,11 +548,13 @@ func (e *Env) reconcile(ctx context.Context) {
 			s.live = false
 			s.stall.endTurn()
 			s.updatedAt = now.UnixMilli()
-			e.log.Info("session ended", "session", id)
+			if !ambiguous[id] || s.adapter.Kind() != "codex" {
+				e.log.Info("session ended", "session", id)
+			}
 		}
 	}
 	for pane, s := range e.byPane {
-		if !s.live {
+		if !s.live || pane != s.paneID {
 			delete(e.byPane, pane)
 		}
 	}
@@ -520,6 +567,14 @@ func (e *Env) reconcile(ctx context.Context) {
 	if err := e.reportSessions(ctx); err == nil {
 		e.send(ctx, up, events...)
 	}
+}
+
+func (e *Env) newSessionLocked(sid string, ad agent.Adapter) *session {
+	// While attached, a new session reports from the start.
+	s := &session{id: sid, input: &sessionInput{lockID: sid}, adapter: ad, synced: e.uplink != nil, nextSeq: 1}
+	s.stall.tracker = stall.New(e.stallMinutes)
+	e.sessions[sid] = s
+	return s
 }
 
 func (e *Env) reportSessions(ctx context.Context) error {
@@ -554,7 +609,7 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	r := &pb.SessionsReport{EnvId: e.ID}
 	ids := make([]string, 0, len(e.sessions))
 	for id, s := range e.sessions {
-		if s.live {
+		if s.live || s.adapter.Kind() == "codex" && e.ambiguous[id] {
 			ids = append(ids, id)
 		}
 	}
@@ -562,6 +617,14 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	for _, id := range ids {
 		s := e.sessions[id]
 		ds := s.proto()
+		if e.ambiguous[id] {
+			ds.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
+			ds.PaneId, ds.WorkspaceName, ds.TabName = "", "", ""
+			ds.ContinuedBy, ds.RenamedFrom = "", ""
+			ds.StalledSinceMs, ds.StallStep = 0, 0
+			r.Sessions = append(r.Sessions, ds)
+			continue
+		}
 		if e.team != nil {
 			ds.TeamRole, ds.TeamParentPane = e.team.place(s.paneID)
 		}
@@ -955,7 +1018,7 @@ func (e *Env) refresh(ctx context.Context) {
 
 const refreshTimeout = 5 * time.Second
 
-// ambiguousSession tells a session seen in more than one pane.
+// ambiguousSession reports whether a session's pane attribution is uncertain.
 func (e *Env) ambiguousSession(sessionID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

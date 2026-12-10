@@ -84,6 +84,7 @@ struct RootView: View {
         case emoji(hubId: String, key: String)
         case rename(hubId: String, key: String)
         case keeper(KeeperAsk)
+        case decision(spaceId: String?, initialId: String?)
         case addProject(hubId: String?)
         var id: String {
             switch self {
@@ -97,6 +98,7 @@ struct RootView: View {
             case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
             case .rename(let hubId, let key): "rename|\(hubId)|\(key)"
             case .keeper(let a): "keeper|\(a.project ?? "")|\(a.at?.hubId ?? "")|\(a.at?.machineId ?? "")"
+            case .decision(let spaceId, let initialId): "decision|\(spaceId ?? "")|\(initialId ?? "")"
             case .addProject(let hubId): "addProject|\(hubId ?? "")"
             }
         }
@@ -190,13 +192,54 @@ struct RootView: View {
             case .rename(let hubId, let key):
                 if let hub = hubs.hub(hubId) { RenameSheet(hub: hub, key: key) }
             case .keeper(let ask):
-                KeeperSheet(hubs: hubs, ask: ask) { hubId, key in
-                    // Under the sheet, which goes down over it (ui-guidelines 9.5).
-                    var still = Transaction()
-                    still.disablesAnimations = true
-                    withTransaction(still) { activeNavigator(for: hubId).open(.session(hub: hubId, key: key)) }
-                    sheet = nil
-                }
+                DispatchSheet(
+                    hubs: hubs,
+                    ask: ask,
+                    onSentKeeper: { hubId, key in
+                        // Under the sheet, which goes down over it (ui-guidelines 9.5).
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { activeNavigator(for: hubId).open(.session(hub: hubId, key: key)) }
+                        sheet = nil
+                    },
+                    onStartSession: { st in
+                        begin(st)
+                        sheet = nil
+                    }
+                )
+            case .decision(let spaceId, let initialId):
+                DecisionSheet(
+                    hubs: hubs,
+                    spaceId: spaceId,
+                    initialId: initialId,
+                    answeredStore: spaceMemory.answeredNeeds(for: spaceId ?? hubs.activeHub?.id ?? ""),
+                    onOpenSession: { hubId, key, openAtAsk in
+                        sheet = nil
+                        AppRouting.apply(
+                            .session(hubId: hubId, key: key, openAtAsk: openAtAsk),
+                            hubs: hubs,
+                            memory: spaceMemory,
+                            wide: sizeClass == .regular
+                        )
+                    },
+                    onOpenTerminal: { hubId, key in
+                        sheet = nil
+                        activeNavigator(for: hubId).open(.terminal(hub: hubId, key: key))
+                    },
+                    onOpenBoard: { route in
+                        sheet = nil
+                        if case let .board(hubId, _, _) = route {
+                            hubs.selectSpace(hubId)
+                            let nav = spaceMemory.navigator(for: hubId)
+                            if sizeClass == .regular {
+                                nav.detail = route
+                            } else {
+                                nav.open(route)
+                            }
+                        }
+                    }
+                )
+                .environment(pins)
             case .addProject(let hubId):
                 HAddProjectSheet(hubs: hubs, spaceId: hubId) { targetHubId, proj in
                     openProject(hubId: targetHubId, project: proj)
@@ -207,7 +250,11 @@ struct RootView: View {
         #if DEBUG
         .onAppear {
             let env = ProcessInfo.processInfo.environment
-            if env["BONFIRE_DEMO_ADD_PROJECT"] == "1",
+            if env["BONFIRE_DEMO_DISPATCH"] == "1", sheet == nil {
+                sheet = .keeper(KeeperAsk())
+            } else if env["BONFIRE_DEMO_DECISION"] == "1", sheet == nil {
+                sheet = .decision(spaceId: hubs.activeHub?.id, initialId: nil)
+            } else if env["BONFIRE_DEMO_ADD_PROJECT"] == "1",
                sheet == nil,
                hubs.canAddProject(in: hubs.activeHub?.id) {
                 sheet = .addProject(hubId: hubs.activeHub?.id)
@@ -256,39 +303,23 @@ struct RootView: View {
         .onChange(of: inbox.warp, initial: true) { _, w in
             guard let w else { return }
             sheet = nil
-            let parts = w.split(separator: "|", maxSplits: 1).map(String.init)
-            if parts.count == 2 {
-                let targetHub = parts[0]
-                hubs.selectSpace(targetHub)
-                spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: parts[1]))
+            if let target = AppRouting.resolveWarp(w) {
+                AppRouting.apply(target, hubs: hubs, memory: spaceMemory, wide: sizeClass == .regular)
             }
             inbox.warp = nil
         }
         .onChange(of: inbox.projectLink, initial: true) { _, link in
             guard let link else { return }
             sheet = nil
-            let name = hubs.hub(link.hubId)?.fleet.projects[link.projectId]?.name ?? link.projectId
-            let route = Route.project(name, hubId: link.hubId, projectId: link.projectId, tab: link.tab)
-            hubs.selectSpace(link.hubId)
-            let nav = spaceMemory.navigator(for: link.hubId)
-            if sizeClass == .regular {
-                nav.detail = route
-            } else {
-                nav.show(route)
-            }
+            let target = AppRouting.resolveProject(link, hubs: hubs)
+            AppRouting.apply(target, hubs: hubs, memory: spaceMemory, wide: sizeClass == .regular)
             inbox.projectLink = nil
         }
-        // Content-free relayed push ("公司有 N 件事要你回答"): switch to that space and show Agents if waiting.
+        // Content-free relayed push ("公司有 N 件事要你回答"): switch to that space and show Home.
         .onChange(of: inbox.spaceSwitch, initial: true) { _, targetHub in
             guard let targetHub else { return }
             sheet = nil
-            if hubs.hub(targetHub) != nil {
-                if let h = hubs.hub(targetHub), SpaceRules.hasWaiting(hub: h, hubs: hubs) {
-                    spaceMemory.setPage(.home, for: targetHub)
-                    spaceMemory.setPadDestination(.agents, for: targetHub)
-                }
-                hubs.selectSpace(targetHub)
-            }
+            AppRouting.apply(.spaceHome(hubId: targetHub), hubs: hubs, memory: spaceMemory, wide: sizeClass == .regular)
             inbox.spaceSwitch = nil
         }
     }
@@ -305,7 +336,8 @@ struct RootView: View {
             askKeeper: { sheet = .keeper($0) },
             addProject: { sheet = .addProject(hubId: $0) },
             scanApprove: { sheet = .scanApprove },
-            openPairApproval: { sheet = .pairApproval($0) }
+            openPairApproval: { sheet = .pairApproval($0) },
+            openDecision: { sheet = .decision(spaceId: $0, initialId: $1) }
         )
     }
 

@@ -7,7 +7,7 @@ struct HPadSidebarTests {
         let memory = SpaceViewMemory()
         let activeNav = memory.navigator(for: "personal")
         let otherNav = memory.navigator(for: "work")
-        memory.setPadDestination(.agents, for: "work")
+        memory.setPadDestination(.settings, for: "work")
         activeNav.path = [.avatars]
         otherNav.path = [.homeRules]
         var selection: HPadDestination? = memory.padDestination(for: "personal")
@@ -16,7 +16,7 @@ struct HPadSidebarTests {
 
         #expect(selection == .fireKeeper)
         #expect(activeNav.path.isEmpty)
-        #expect(memory.padDestination(for: "work") == .agents)
+        #expect(memory.padDestination(for: "work") == .settings)
         #expect(otherNav.path == [.homeRules])
     }
 
@@ -24,8 +24,8 @@ struct HPadSidebarTests {
         let nav = Navigator()
         var selection: HPadDestination? = .fireKeeper
 
-        HPadDestination.agents.activate(selection: &selection, nav: nav)
+        HPadDestination.settings.activate(selection: &selection, nav: nav)
 
-        #expect(selection == .agents)
+        #expect(selection == .settings)
     }
 }

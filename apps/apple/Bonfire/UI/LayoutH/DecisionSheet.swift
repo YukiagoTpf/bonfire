@@ -1,0 +1,544 @@
+import SwiftUI
+
+/// Pure, unit-testable state for the Decision sheet (docs/design-system.md 7.3):
+/// tracks the active card in a 1/N queue, keeps locally answered keys hidden until
+/// the fleet drops them or a new interaction/question arrives, preserves per-card
+/// reply drafts across card switches, and records a brief receipt before advancing.
+struct DecisionQueueState: Equatable {
+    struct Receipt: Equatable {
+        let cardId: String
+        let text: String
+    }
+
+    var currentId: String?
+    var drafts: [String: String] = [:]
+    var answered: Set<String> = []
+    var receipt: Receipt?
+
+    /// Live rows remaining after skipping any locally answered keys (combining local + external store).
+    func liveRows(from rawRows: [HomeModel.NeedRow], externalAnswered: Set<String> = []) -> [HomeModel.NeedRow] {
+        let skip = externalAnswered.isEmpty ? answered : answered.union(externalAnswered)
+        guard !skip.isEmpty else { return rawRows }
+        return rawRows.filter { !skip.contains($0.answeredKey) }
+    }
+
+    /// Resolves the active index inside `rows` (clamping smoothly if cards changed).
+    func index(in rows: [HomeModel.NeedRow]) -> Int {
+        guard !rows.isEmpty else { return 0 }
+        if let currentId, let found = rows.firstIndex(where: { $0.decisionId == currentId }) {
+            return found
+        }
+        return 0
+    }
+
+    /// Moves forward or backward by `delta` within `rows`.
+    mutating func step(_ delta: Int, in rows: [HomeModel.NeedRow]) {
+        guard !rows.isEmpty else { currentId = nil; return }
+        let next = max(0, min(rows.count - 1, index(in: rows) + delta))
+        currentId = rows[next].decisionId
+    }
+
+    /// Marks `resolved` answered (so it stays skipped in rows and 1/N until the fleet drops it),
+    /// clears its draft, and advances `currentId` to the next live card.
+    mutating func advance(
+        after resolved: HomeModel.NeedRow,
+        in rawRows: [HomeModel.NeedRow],
+        externalAnswered: Set<String> = []
+    ) {
+        let priorLive = liveRows(from: rawRows, externalAnswered: externalAnswered)
+        let oldIdx = priorLive.firstIndex(where: { $0.decisionId == resolved.decisionId })
+        receipt = nil
+        drafts[resolved.decisionId] = nil
+        answered.insert(resolved.answeredKey)
+        let remaining = liveRows(from: rawRows, externalAnswered: externalAnswered)
+        guard !remaining.isEmpty else {
+            currentId = nil
+            return
+        }
+        if let oldIdx {
+            currentId = remaining[min(oldIdx, remaining.count - 1)].decisionId
+        } else {
+            currentId = remaining[0].decisionId
+        }
+    }
+
+    /// Convenience overload when only `resolvedId` is available; locates the matching row in `rows`.
+    mutating func advance(after resolvedId: String, in rows: [HomeModel.NeedRow]) {
+        if let matched = rows.first(where: { $0.decisionId == resolvedId }) {
+            advance(after: matched, in: rows)
+            return
+        }
+        receipt = nil
+        drafts[resolvedId] = nil
+        let remaining = liveRows(from: rows).filter { $0.decisionId != resolvedId }
+        currentId = remaining.first?.decisionId
+    }
+
+    /// Prunes answered keys that are no longer present in `rawRows`.
+    mutating func prune(against rawRows: [HomeModel.NeedRow]) {
+        guard !answered.isEmpty else { return }
+        let liveKeys = Set(rawRows.map(\.answeredKey))
+        let kept = answered.intersection(liveKeys)
+        if kept != answered {
+            answered = kept
+        }
+    }
+
+    func draft(for cardId: String) -> String {
+        drafts[cardId] ?? ""
+    }
+
+    mutating func setDraft(_ text: String, for cardId: String) {
+        drafts[cardId] = text
+    }
+}
+
+/// Decision sheet (docs/design-system.md 7.3): one pending card at a time with 1/N
+/// navigation, reusing `InteractionPanel`, `WorktreeCardView`, `TroubleActionsPanel`,
+/// and escalation reply + `EscalationFiles`.
+/// After resolving, displays a brief `Motion.bouncy` receipt (~0.9 s), then advances.
+/// Answered cards stay skipped until the fleet drops them or their interaction/question changes.
+/// Reply drafts are preserved per card.
+struct DecisionSheet: View {
+    let hubs: Hubs
+    var spaceId: String? = nil
+    var initialId: String? = nil
+    var answeredStore: AnsweredNeedsStore? = nil
+    let onOpenSession: (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void
+    let onOpenTerminal: (_ hubId: String, _ key: String) -> Void
+    var onOpenBoard: ((_ route: Route) -> Void)? = nil
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(PinnedProjects.self) private var pins: PinnedProjects?
+    @State private var queue: DecisionQueueState
+    @State private var replyDrafts: [String: ReplyDraft] = [:]
+    @State private var replyBusy = false
+    @State private var replyError: String?
+    @State private var worktreeBusy: Bonfire_V1_WorktreeAction?
+    @State private var worktreeError: String?
+    @State private var confirmForceDelete: (hubId: String, session: SessionSummary, warning: String, row: HomeModel.NeedRow)?
+    @State private var receiptPulse = 0
+
+    init(
+        hubs: Hubs,
+        spaceId: String? = nil,
+        initialId: String? = nil,
+        answeredStore: AnsweredNeedsStore? = nil,
+        onOpenSession: @escaping (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void,
+        onOpenTerminal: @escaping (_ hubId: String, _ key: String) -> Void,
+        onOpenBoard: ((_ route: Route) -> Void)? = nil
+    ) {
+        self.hubs = hubs
+        self.spaceId = spaceId
+        self.initialId = initialId
+        self.answeredStore = answeredStore
+        self.onOpenSession = onOpenSession
+        self.onOpenTerminal = onOpenTerminal
+        self.onOpenBoard = onOpenBoard
+        _queue = State(initialValue: DecisionQueueState(currentId: initialId))
+    }
+
+    private var activeHub: Hub? {
+        (spaceId.flatMap { hubs.hub($0) }) ?? hubs.activeHub
+    }
+
+    private func rawRows(for hub: Hub?) -> [HomeModel.NeedRow] {
+        guard let hub else { return [] }
+        let pinnedSet = Set(pins?.names ?? [])
+        let model = hubs.homeModel(for: hub.id, pinned: pinnedSet)
+        return model.needYou.visible + model.needYou.overflow
+    }
+
+    var body: some View {
+        let hub = activeHub
+        let raw = rawRows(for: hub)
+        let externalAnswered = answeredStore?.keys ?? []
+        let rows = queue.liveRows(from: raw, externalAnswered: externalAnswered)
+        let idx = queue.index(in: rows)
+        let current = rows.indices.contains(idx) ? rows[idx] : nil
+        let rawKeys = raw.map(\.answeredKey)
+
+        NavigationStack {
+            Group {
+                if let receipt = queue.receipt {
+                    receiptView(receipt)
+                } else if let row = current, let hub {
+                    cardScroll(row: row, hub: hub)
+                } else {
+                    emptyDoneView
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.bg.ignoresSafeArea())
+            .navigationTitle("决定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭", systemImage: "xmark") { dismiss() }
+                }
+                if rows.count > 1 && queue.receipt == nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        HStack(spacing: Space.xs) {
+                            Button("上一张", systemImage: "chevron.left") {
+                                Motion.animate(Motion.snappy) { queue.step(-1, in: rows) }
+                            }
+                            .labelStyle(.iconOnly)
+                            .disabled(idx <= 0)
+                            Text("\(idx + 1)/\(rows.count)")
+                                .font(.rowMeta)
+                                .foregroundStyle(Color.textSecondary)
+                                .contentTransition(.numericText(value: Double(idx + 1)))
+                            Button("下一张", systemImage: "chevron.right") {
+                                Motion.animate(Motion.snappy) { queue.step(1, in: rows) }
+                            }
+                            .labelStyle(.iconOnly)
+                            .disabled(idx >= rows.count - 1)
+                        }
+                    }
+                }
+            }
+            .onChange(of: rawKeys) { _, _ in
+                queue.prune(against: raw)
+                answeredStore?.prune(against: raw)
+            }
+            .alert(
+                "仍然删掉 worktree？",
+                isPresented: Binding(
+                    get: { confirmForceDelete != nil },
+                    set: { if !$0 { confirmForceDelete = nil } }
+                )
+            ) {
+                Button("仍然删掉", role: .destructive) {
+                    if let pending = confirmForceDelete {
+                        confirmForceDelete = nil
+                        resolveWorktree(
+                            hubId: pending.hubId,
+                            session: pending.session,
+                            action: .delete,
+                            force: true,
+                            row: pending.row
+                        )
+                    }
+                }
+                Button("取消", role: .cancel) { confirmForceDelete = nil }
+            } message: {
+                Text(confirmForceDelete?.warning ?? "")
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func receiptView(_ receipt: DecisionQueueState.Receipt) -> some View {
+        VStack(spacing: Space.lg) {
+            Image(systemName: "checkmark.circle.fill")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 44, height: 44)
+                .foregroundStyle(Color.ink)
+                .symbolEffect(.bounce, value: receiptPulse)
+            Text(receipt.text)
+                .font(.dsLg)
+                .foregroundStyle(Color.textPrimary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(Space.xxxl)
+        .motionTransition(.scale(scale: 0.92).combined(with: .opacity))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var emptyDoneView: some View {
+        VStack(spacing: Space.lg) {
+            Image(systemName: "checkmark.circle")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 40, height: 40)
+                .foregroundStyle(Color.textSecondary)
+            Text("全部处理完毕")
+                .font(.dsBaseMedium)
+                .foregroundStyle(Color.textSecondary)
+        }
+        .padding(Space.xxxl)
+    }
+
+    private func cardScroll(row: HomeModel.NeedRow, hub: Hub) -> some View {
+        let fleet = hub.fleet
+        let ledger = hub.hasLedger || !fleet.projects.isEmpty
+        let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
+        let escalationCtx = row.kind == .escalation ? HomeLayoutRules.escalationContext(for: row, in: fleet) : nil
+        let targetKey = escalationCtx?.session.ref.key ?? row.interactionSessionId ?? row.targetSessionId
+        let targetSession = escalationCtx?.session ?? fleet.sessions[targetKey] ?? fleet.sessions[row.targetSessionId]
+        let liveCard = row.interactionId.flatMap { fleet.interactions[$0] }
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: Space.lg) {
+                HStack(spacing: Space.sm) {
+                    HStateMark(kind: row.kind == .error ? .error : .asks, slot: true)
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text(info.title)
+                            .font(.rowTitle)
+                            .foregroundStyle(Color.textPrimary)
+                            .lineLimit(1)
+                        Text(info.whereLabel)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if row.kind != .board {
+                        Button("打开会话") {
+                            dismiss()
+                            onOpenSession(hub.id, targetKey, true)
+                        }
+                        .font(.dsSmMedium)
+                        .buttonStyle(.borderless)
+                        .tint(Color.textSecondary)
+                    }
+                }
+
+                if row.kind == .board {
+                    let route = HomeLayoutRules.boardRoute(for: row, hubId: hub.id, boards: hubs.boards(hubId: hub.id))
+                    VStack(alignment: .leading, spacing: Space.lg) {
+                        Text("\(info.title) · \(info.subtitle)")
+                            .font(.dsMd)
+                            .foregroundStyle(Color.textPrimary)
+                        Button("打开看板") {
+                            dismiss()
+                            onOpenBoard?(route)
+                        }
+                        .answerStyle(primary: false)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.xl)
+                    .bonfireCard(cornerRadius: Radius.sheet)
+                    .id(row.decisionId)
+                } else if let liveCard, let session = targetSession {
+                    InteractionPanel(
+                        ix: liveCard,
+                        agent: session.agent,
+                        onOpenTerminal: fleet.caps(session).terminal ? {
+                            dismiss()
+                            onOpenTerminal(hub.id, targetKey)
+                        } : nil
+                    ) { resolution in
+                        let outcome = await answerCardResult(
+                            hubs,
+                            hub: hub.id,
+                            interaction: liveCard.id,
+                            resolution
+                        )
+                        if outcome == nil {
+                            showReceiptAndAdvance(
+                                row: row,
+                                text: receiptText(for: liveCard, resolution: resolution)
+                            )
+                        }
+                        return outcome
+                    }
+                    .id(row.decisionId)
+                } else if row.kind == .worktree, let session = targetSession, session.hasWorktree {
+                    WorktreeCardView(
+                        worktree: session.worktree,
+                        busy: worktreeBusy,
+                        error: worktreeError,
+                        onKeep: {
+                            resolveWorktree(hubId: hub.id, session: session, action: .keep, force: false, row: row)
+                        },
+                        onDelete: {
+                            resolveWorktree(hubId: hub.id, session: session, action: .delete, force: false, row: row)
+                        },
+                        onDismissError: { worktreeError = nil }
+                    )
+                    .id(row.decisionId)
+                } else if row.kind == .error, let session = targetSession, session.hasUserFacingTrouble {
+                    let hubItem = HubSession(
+                        hubId: hub.id,
+                        session: session,
+                        machine: fleet.machines[session.ref.machineID]?.name ?? session.ref.machineID,
+                        stale: hub.demo ? hub.debugOffline : hub.isStale,
+                        canStart: fleet.caps(session).start,
+                        onBoard: fleet.env(of: session)?.showsBoard ?? false
+                    )
+                    VStack(alignment: .leading, spacing: Space.lg) {
+                        if let trouble = session.activeTrouble {
+                            TroubleHeadlineText(trouble: trouble)
+                                .font(.dsBase)
+                                .foregroundStyle(Color.textPrimary)
+                        }
+                        TroubleActionsPanel(
+                            hubs: hubs,
+                            item: hubItem,
+                            inSession: false,
+                            showsHeadline: false,
+                            compact: false,
+                            onOpen: {
+                                dismiss()
+                                onOpenSession(hub.id, targetKey, true)
+                            },
+                            onOpenTerminal: {
+                                dismiss()
+                                onOpenTerminal(hub.id, targetKey)
+                            }
+                        )
+                    }
+                    .padding(Space.xl)
+                    .bonfireCard(cornerRadius: Radius.sheet)
+                } else {
+                    escalationCard(row: row, hub: hub, ctx: escalationCtx, fallbackSession: targetSession, subtitle: info.subtitle)
+                }
+            }
+            .padding(Space.xl)
+        }
+        .id(row.decisionId)
+    }
+
+    private func escalationCard(
+        row: HomeModel.NeedRow,
+        hub: Hub,
+        ctx: HomeEscalationContext?,
+        fallbackSession: SessionSummary?,
+        subtitle: String
+    ) -> some View {
+        let cardId = row.decisionId
+        let replyTarget = ctx?.session ?? fallbackSession
+        let fullText = ctx?.text ?? fallbackSession?.brief.ask.trimmed.nonEmpty ?? subtitle
+        let attachments = ctx?.attachments ?? []
+        let filesKey = ctx?.filesSessionKey
+        let draftBinding = Binding<String>(
+            get: { queue.draft(for: cardId) },
+            set: { queue.setDraft($0, for: cardId) }
+        )
+        let words = queue.draft(for: cardId).trimmed
+        let canSend = !words.isEmpty && !replyBusy && replyTarget != nil
+
+        return VStack(alignment: .leading, spacing: Space.lg) {
+            if let asker = ctx?.asker, !asker.isEmpty {
+                Text("来自 \(asker)")
+                    .font(.dsXsMedium)
+                    .foregroundStyle(Color.textSecondary)
+            }
+
+            Text(fullText)
+                .font(.dsMd)
+                .foregroundStyle(Color.textPrimary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !attachments.isEmpty, let filesKey {
+                EscalationFiles(files: attachments)
+                    .environment(\.blobSource, BlobSource(link: hub.link, session: filesKey))
+            }
+
+            TextField("写下你的回答…", text: draftBinding, axis: .vertical)
+                .font(.dsMd)
+                .lineLimit(3...6)
+                .padding(Space.lg)
+                .bonfireSunken(cornerRadius: Radius.card)
+
+            if let replyError {
+                NoticeLine(kind: .error, text: replyError, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.replyError = nil })
+                    .font(.dsSm)
+            }
+
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    guard let replyTarget else { return }
+                    sendEscalationReply(hubId: hub.id, session: replyTarget, row: row, words: words)
+                } label: {
+                    HStack(spacing: Space.sm) {
+                        if replyBusy { ProgressView().controlSize(.small) }
+                        Text("发送回答").lineLimit(1)
+                    }
+                }
+                .answerStyle(primary: false)
+                .disabled(!canSend)
+            }
+        }
+        .padding(Space.xl)
+        .bonfireCard(cornerRadius: Radius.sheet)
+    }
+
+    private func sendEscalationReply(hubId: String, session: SessionSummary, row: HomeModel.NeedRow, words: String) {
+        let cardId = row.decisionId
+        var draft = replyDrafts[cardId] ?? ReplyDraft()
+        let msgId = draft.id(for: words)
+        replyDrafts[cardId] = draft
+        replyBusy = true
+        replyError = nil
+        Task {
+            if let err = await hubs.sendMessage(hubId, key: session.ref.key, text: words, msgID: msgId) {
+                replyError = "没发出去：\(err)"
+            } else {
+                replyDrafts[cardId] = nil
+                showReceiptAndAdvance(row: row, text: "已回答")
+            }
+            replyBusy = false
+        }
+    }
+
+    private func resolveWorktree(
+        hubId: String,
+        session: SessionSummary,
+        action: Bonfire_V1_WorktreeAction,
+        force: Bool,
+        row: HomeModel.NeedRow
+    ) {
+        worktreeBusy = action
+        worktreeError = nil
+        Task {
+            guard let hub = hubs.hub(hubId) else {
+                worktreeBusy = nil
+                worktreeError = "这个 Firelink 不在了"
+                return
+            }
+            let (result, error) = await hub.resolveWorktree(session.ref, action: action, force: force)
+            worktreeBusy = nil
+            if let error {
+                worktreeError = error
+            } else if let result, result.done {
+                let label = action == .keep
+                    ? "已保留 worktree"
+                    : (result.branchKept ? "已删掉 worktree，分支留着" : "已删掉 worktree")
+                showReceiptAndAdvance(row: row, text: label)
+            } else if let result {
+                let warning = WorktreeRules.lossWarning(result: result, base: session.worktree.base)
+                confirmForceDelete = (hubId, session, warning, row)
+            }
+        }
+    }
+
+    private func receiptText(for card: Interaction, resolution: Resolution) -> String {
+        switch card.content {
+        case .permission:
+            if case .permission(let p) = resolution.decision {
+                return p.allow ? "已允许" : "已拒绝"
+            }
+            return "已处理"
+        case .plan:
+            return "已回复计划"
+        default:
+            return "已回答"
+        }
+    }
+
+    private func showReceiptAndAdvance(row: HomeModel.NeedRow, text: String) {
+        answeredStore?.markAnswered(row)
+        AccessibilityNotification.Announcement(text).post()
+        Motion.animate(Motion.bouncy) {
+            queue.receipt = DecisionQueueState.Receipt(cardId: row.decisionId, text: text)
+            receiptPulse += 1
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(900))
+            let rawNow = rawRows(for: activeHub)
+            let external = answeredStore?.keys ?? []
+            Motion.animate(Motion.sheet) {
+                queue.advance(after: row, in: rawNow, externalAnswered: external)
+            }
+            if queue.liveRows(from: rawNow, externalAnswered: external).isEmpty {
+                dismiss()
+            }
+        }
+    }
+}

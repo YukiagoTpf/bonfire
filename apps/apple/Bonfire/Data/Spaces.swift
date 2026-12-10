@@ -325,21 +325,11 @@ enum SpaceRules {
 /// and scroll position isolated so switching spaces never mixes or loses context.
 @Observable
 final class SpaceViewMemory {
-    private var pages: [String: HPage] = [:]
     private var padDestinations: [String: HPadDestination] = [:]
     private var navigators: [String: Navigator] = [:]
     private var asksBySpace: [String: HAsks] = [:]
+    private var answeredBySpace: [String: AnsweredNeedsStore] = [:]
     private var agentsScrollY: [String: CGFloat] = [:]
-
-    func page(for hubId: String) -> HPage {
-        pages[hubId] ?? .fireKeeper
-    }
-
-    func setPage(_ page: HPage, for hubId: String) {
-        // Never persist resting on the sidebar; next visit returns to Fire Keeper or Agents.
-        guard page != .sidebar else { return }
-        pages[hubId] = page
-    }
 
     func padDestination(for hubId: String) -> HPadDestination {
         padDestinations[hubId] ?? .fireKeeper
@@ -363,6 +353,13 @@ final class SpaceViewMemory {
         return created
     }
 
+    func answeredNeeds(for hubId: String) -> AnsweredNeedsStore {
+        if let existing = answeredBySpace[hubId] { return existing }
+        let created = AnsweredNeedsStore()
+        answeredBySpace[hubId] = created
+        return created
+    }
+
     func agentsScrollOffset(for hubId: String) -> CGFloat {
         agentsScrollY[hubId] ?? 0
     }
@@ -372,11 +369,11 @@ final class SpaceViewMemory {
     }
 
     func forget(_ hubId: String) {
-        pages[hubId] = nil
         padDestinations[hubId] = nil
         navigators[hubId] = nil
         asksBySpace[hubId]?.cancelClears()
         asksBySpace[hubId] = nil
+        answeredBySpace[hubId] = nil
         agentsScrollY[hubId] = nil
     }
 
@@ -384,7 +381,7 @@ final class SpaceViewMemory {
     func didRemoveProject(hubId: String, projectId: String?, name: String) {
         if let dest = padDestinations[hubId],
            dest.matchesProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: hubId) {
-            padDestinations[hubId] = .agents
+            padDestinations[hubId] = .fireKeeper
         }
         navigator(for: hubId).closeProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: hubId)
     }

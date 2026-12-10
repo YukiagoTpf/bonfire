@@ -338,15 +338,12 @@ struct SpacesTests {
         Drafts.forget(hub: "space-test-b")
 
         let mem = SpaceViewMemory()
-        mem.setPage(.home, for: "personal")
         mem.setAgentsScrollOffset(320, for: "personal")
-        mem.setPadDestination(.agents, for: "personal")
+        mem.setPadDestination(.settings, for: "personal")
 
-        #expect(mem.page(for: "personal") == .home)
-        #expect(mem.page(for: "company") == .fireKeeper)
         #expect(mem.agentsScrollOffset(for: "personal") == 320)
         #expect(mem.agentsScrollOffset(for: "company") == 0)
-        #expect(mem.padDestination(for: "personal") == .agents)
+        #expect(mem.padDestination(for: "personal") == .settings)
         #expect(mem.padDestination(for: "company") == .fireKeeper)
         #expect(mem.navigator(for: "personal") !== mem.navigator(for: "company"))
         #expect(mem.asks(for: "personal") !== mem.asks(for: "company"))

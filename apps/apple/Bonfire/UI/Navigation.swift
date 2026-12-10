@@ -44,6 +44,10 @@ enum Route: Hashable {
     case terminal(hub: String, key: String)
     /// Owner-only machine plugin management (docs/layout.md §12.8).
     case plugins(hubId: String? = nil)
+    /// Fire Keeper conversation pushed from the single Home screen (design-system 7.1).
+    case fireKeeper(hubId: String)
+    /// Settings & management page pushed from the Home toolbar gear button (design-system 7.1).
+    case settings
 
     var isBoard: Bool {
         if case .board = self { true } else { false }
@@ -100,6 +104,12 @@ enum Route: Hashable {
             l == r
         case let (.plugins(l), .plugins(r)):
             l == r
+        case let (.terminal(lh, lk), .terminal(rh, rk)):
+            lh == rh && lk == rk
+        case let (.fireKeeper(l), .fireKeeper(r)):
+            l == r
+        case (.settings, .settings):
+            true
         default:
             false
         }
@@ -136,6 +146,10 @@ enum Route: Hashable {
             hasher.combine(12); hasher.combine(hubId)
         case let .terminal(hub, key):
             hasher.combine(13); hasher.combine(hub); hasher.combine(key)
+        case let .fireKeeper(hubId):
+            hasher.combine(14); hasher.combine(hubId)
+        case .settings:
+            hasher.combine(15)
         }
     }
 }
@@ -308,6 +322,8 @@ struct AppActions: Equatable {
     var scanApprove: () -> Void = {}
     /// Opens the sign-in approval details sheet for a pending request or scanned link.
     var openPairApproval: (PairApprovalTarget) -> Void = { _ in }
+    /// Opens the Decision sheet (design-system 7.3) at an optional initial card id.
+    var openDecision: (_ spaceId: String?, _ initialId: String?) -> Void = { _, _ in }
 
     static func == (a: AppActions, b: AppActions) -> Bool { (a.newSession == nil) == (b.newSession == nil) }
 }
@@ -320,6 +336,7 @@ struct RouteView: View {
     let hubs: Hubs
     let route: Route
     let wide: Bool
+    var updates: Updates? = nil
     let starting: (String) -> Starting?
 
     var body: some View {
@@ -362,6 +379,12 @@ struct RouteView: View {
             if let h = hubs.hub(hubId) {
                 TerminalView(hub: h, key: key)
             }
+        case .fireKeeper(let hubId):
+            HFireKeeperPage(hubs: hubs, spaceId: hubId)
+                .navigationTitle(HNames.fireKeeper)
+                .navigationBarTitleDisplayMode(.inline)
+        case .settings:
+            HomeSettingsPage(hubs: hubs, updates: updates ?? Updates(), spaceId: hubs.activeHub?.id)
         }
     }
 }
@@ -409,6 +432,7 @@ final class FleetHold {
 
     /// A hub's fleet as the list shows it.
     func fleet(_ h: Hub) -> Fleet { held?[h.id] ?? h.fleet }
+    var isHolding: Bool { held != nil }
 
     func busy(_ on: Bool, _ hubs: Hubs) {
         release?.cancel()

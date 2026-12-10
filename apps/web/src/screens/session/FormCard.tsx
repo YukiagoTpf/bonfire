@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 
 import { initialFormValues, parseFormSchema, validateFormValues, type FormField, type FormValues } from "@/model/formSchema";
 import { useNames } from "@/model/names";
@@ -14,7 +14,7 @@ import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
-import type { InteractionHeader } from "./InteractionCard";
+import { useInteractionDraftStore, type InteractionHeader } from "./InteractionCard";
 
 type FormInteraction = Extract<InteractionView, { kind: "form" }>;
 
@@ -36,8 +36,16 @@ export function FormCard({
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
   const baseId = useId();
+  const draftStore = useInteractionDraftStore();
   const parsed = useMemo(() => parseFormSchema(interaction.schemaJson), [interaction.schemaJson]);
-  const [values, setValues] = useState<FormValues>(() => (parsed.ok ? initialFormValues(parsed.fields) : {}));
+  const [values, setValues] = useState<FormValues>(() => {
+    const saved = draftStore?.getForm?.(interaction.id);
+    if (saved) return saved;
+    return parsed.ok ? initialFormValues(parsed.fields) : {};
+  });
+  useEffect(() => {
+    draftStore?.setForm?.(interaction.id, values);
+  }, [draftStore, interaction.id, values]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const formRef = useRef<HTMLFormElement>(null);
 

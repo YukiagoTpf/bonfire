@@ -68,6 +68,8 @@ interface ApprovalCommonProps {
   headerTrailing?: ReactNode;
   /** Optional external busy action key when submission lifecycle is managed by a parent wrapper. */
   externalBusy?: string | null;
+  /** Suppress the card's internal error banner when a parent wrapper displays failures itself. */
+  suppressError?: boolean;
 }
 
 export type ApprovalCardProps = ApprovalCommonProps &
@@ -243,7 +245,7 @@ type ResolvePhase =
   | { kind: "holding"; action: string; doneWord: string; receipt: string }
   | { kind: "settled"; receipt: string };
 
-function useApprovalResolution(holdMs: number, resolved: boolean) {
+function useApprovalResolution(holdMs: number, resolved: boolean, suppressError: boolean) {
   const [phase, setPhase] = useState<ResolvePhase>({ kind: "open" });
   const [error, setError] = useState<string | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
@@ -284,7 +286,7 @@ function useApprovalResolution(holdMs: number, resolved: boolean) {
       }, holdMs);
     } catch (e) {
       setPhase({ kind: "open" });
-      setError(e instanceof Error ? e.message : String(e));
+      if (!suppressError) setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -301,7 +303,7 @@ function useApprovalResolution(holdMs: number, resolved: boolean) {
 export function ApprovalCard(props: ApprovalCardProps) {
   const holdMs = props.holdMs ?? APPROVAL_HOLD_MS;
   const [startedResolved] = useState(() => Boolean(props.resolved));
-  const { phase, error, clearError, run } = useApprovalResolution(holdMs, Boolean(props.resolved));
+  const { phase, error, clearError, run } = useApprovalResolution(holdMs, Boolean(props.resolved), Boolean(props.suppressError));
 
   // Permission scope selection
   const permScopes =

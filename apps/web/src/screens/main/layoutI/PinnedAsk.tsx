@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { resolutionLine } from "@/model/answered";
 import type { QuestionAnswer } from "@/model/choices";
+import type { FormValues } from "@/model/formSchema";
 import { useHub, useTransport } from "@/model/hub";
 import { useNames } from "@/model/names";
 import { failureText, type Resolution } from "@/model/transport";
@@ -17,6 +18,7 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { BackIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { useAnnounce } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
 import { ScrollArea } from "@/ui/ScrollArea";
 
@@ -33,6 +35,7 @@ function createDockDraftStore(): InteractionDraftStore {
   const questions = new Map<string, { step: number; answers: QuestionAnswer[] }>();
   const permissions = new Map<string, { scope?: PermissionScope; explaining?: boolean; why?: string }>();
   const plans = new Map<string, { rejecting?: boolean; feedback?: string }>();
+  const forms = new Map<string, FormValues>();
   return {
     getQuestion: (id) => questions.get(id),
     setQuestion: (id, draft) => {
@@ -46,10 +49,15 @@ function createDockDraftStore(): InteractionDraftStore {
     setPlan: (id, draft) => {
       plans.set(id, draft);
     },
+    getForm: (id) => forms.get(id),
+    setForm: (id, draft) => {
+      forms.set(id, draft);
+    },
     clear: (id) => {
       questions.delete(id);
       permissions.delete(id);
       plans.delete(id);
+      forms.delete(id);
     },
   };
 }
@@ -62,41 +70,161 @@ type Item =
 /** What a Leader (or a solo session) has to ask, for the card above its input: its own cards, its Workers', a question sent as words. */
 export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): Item[] {
   if (session.ended) return [];
-  const own: Item[] = pendingOf(hub, session.id).map((interaction) => ({ kind: "own", key: `own:${interaction.id}`, interaction }));
-  const workers: Item[] = workerAsks(hub, session).map(({ worker, interaction }) => ({ kind: "worker", key: `w:${worker.id}:${interaction.id}`, worker, interaction }));
+  const own = pendingOf(hub, session.id).map((interaction) => ({ kind: "own" as const, key: `own:${interaction.id}`, interaction }));
+  const workers = workerAsks(hub, session).map(({ worker, interaction }) => ({ kind: "worker" as const, key: `w:${worker.id}:${interaction.id}`, worker, interaction }));
+  // When an escalated card's details are not loaded yet (e.g. an unwatched Worker), keep the escalation text visible.
+  const escalatedCardId = session.escalation?.card?.interactionId;
+  const escalatedCardLoaded = Boolean(
+    escalatedCardId &&
+      (own.some((i) => i.interaction.id === escalatedCardId) ||
+        workers.some((i) => i.interaction.id === escalatedCardId)),
+  );
   // Keyed by the question itself: a new one while the Leader stays waiting starts fresh, not on 「已回答：<the old answer>」.
   const asked = session.escalation ? `${session.escalation.at}:${session.escalation.text}` : `brief:${session.brief?.ask ?? ""}`;
-  const message: Item[] = session.attention === "waiting" && !session.escalation?.card && (session.escalation || session.brief?.ask) ? [{ kind: "message", key: `message:${asked}` }] : [];
+  const message: Item[] =
+    session.attention === "waiting" && !escalatedCardLoaded && (session.escalation || session.brief?.ask)
+      ? [{ kind: "message", key: `message:${asked}` }]
+      : [];
   return [...own, ...workers, ...message];
+}
+
+function itemInteractionId(item: Item): string | undefined {
+  return item.kind === "own" || item.kind === "worker" ? item.interaction.id : undefined;
+}
+
+function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+interface DockNav {
+  keys: readonly string[];
+  activeKey: string | null;
+  pageDir: "none" | "next" | "prev";
+  announcement: { seq: number; text: string } | null;
 }
 
 /**
  * Card zone pinned above the composer (design-system 6, 7.2):
  * - Capped at half the viewport (`max-h-dock`, 50 dvh) with eased scroll fade.
- * - Shows a `1 / N` pager with slide motion (`motion-pager-next` / `motion-pager-prev`)
- *   when several cards wait, preserving per-card drafts across paging.
- * - Answered cards settle into a one-line `ApprovalReceipt` before sliding to the next card.
+ * - Keyed by interaction id so cards never silently swap under the user when another arrives or leaves.
+ * - Answered cards stay locally answered until the hub drops them, hold a one-line `ApprovalReceipt`,
+ *   show any newly arrived card right away during the hold, and move focus to the next card or composer on settle.
  */
 export function PinnedAsk({
   session,
   onOpenWorker,
   onOpenTerminal,
+  onReceiptSettled,
   className,
 }: {
   session: Session;
   onOpenWorker: (workerId: string) => void;
   onOpenTerminal?: () => void;
+  /** Called when a receipt finishes holding and no cards remain, so the caller can move focus to the composer. */
+  onReceiptSettled?: () => void;
   className?: string;
 }) {
   const hub = useHub();
   const transport = useTransport();
   const names = useNames();
-  const items = pinnedItems(hub, session);
+  const announce = useAnnounce();
+  const rawItems = pinnedItems(hub, session);
   const [draftStore] = useState(createDockDraftStore);
-  const [index, setIndex] = useState(0);
-  const [pageDir, setPageDir] = useState<"none" | "next" | "prev">("none");
-  const [receipt, setReceipt] = useState<{ text: string; key: string } | null>(null);
+  const [answeredIds, setAnsweredIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [receipt, setReceipt] = useState<{ text: string; key: string; answeredKey: string; knownKeys: ReadonlySet<string> } | null>(null);
+  const [nav, setNav] = useState<DockNav>({ keys: [], activeKey: null, pageDir: "none", announcement: null });
   const receiptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusRef = useRef(false);
+
+  // Prune locally answered ids during render once the hub snapshot drops them.
+  if (answeredIds.size > 0) {
+    const liveIds = new Set<string>();
+    for (const it of rawItems) {
+      const id = itemInteractionId(it);
+      if (id) liveIds.add(id);
+    }
+    let stale = false;
+    for (const id of answeredIds) {
+      if (!liveIds.has(id)) {
+        stale = true;
+        break;
+      }
+    }
+    if (stale) {
+      const pruned = new Set<string>();
+      for (const id of answeredIds) {
+        if (liveIds.has(id)) pruned.add(id);
+      }
+      setAnsweredIds(pruned);
+    }
+  }
+
+  const items = useMemo(
+    () =>
+      rawItems.filter((it) => {
+        const id = itemInteractionId(it);
+        return !id || !answeredIds.has(id);
+      }),
+    [rawItems, answeredIds],
+  );
+
+  // During a receipt hold, surface any brand-new card that arrived after answering; hide cards that were already waiting.
+  const displayItems = useMemo(() => {
+    if (!receipt) return items;
+    return items.filter((it) => !receipt.knownKeys.has(it.key));
+  }, [items, receipt]);
+
+  const displayKeys = displayItems.map((it) => it.key);
+
+  // Reconcile activeKey by interaction key during render so cards never silently swap under the user.
+  const activeMissing = nav.activeKey !== null && !displayKeys.includes(nav.activeKey);
+  const needsInit = nav.activeKey === null && displayKeys.length > 0;
+  if (!sameKeys(nav.keys, displayKeys) || activeMissing || needsInit) {
+    let nextActiveKey = nav.activeKey;
+    let nextPageDir = nav.pageDir;
+    let nextAnnouncement = nav.announcement;
+
+    if (activeMissing) {
+      const oldIdx = nav.keys.indexOf(nav.activeKey!);
+      const fallbackIdx = oldIdx >= 0 ? Math.min(oldIdx, Math.max(0, displayKeys.length - 1)) : 0;
+      nextActiveKey = displayKeys[fallbackIdx] ?? null;
+      const wasLocalAnswer = receipt !== null && receipt.answeredKey === nav.activeKey;
+      if (!wasLocalAnswer && !receipt) {
+        nextPageDir = "next";
+        nextAnnouncement = {
+          seq: (nav.announcement?.seq ?? 0) + 1,
+          text: displayKeys.length > 0 ? "当前卡片已处理，已切到下一件" : "当前卡片已处理",
+        };
+      }
+    } else if (needsInit) {
+      nextActiveKey = displayKeys[0] ?? null;
+    }
+
+    setNav({
+      keys: displayKeys,
+      activeKey: nextActiveKey,
+      pageDir: nextPageDir,
+      announcement: nextAnnouncement,
+    });
+  }
+
+  const at = (() => {
+    if (displayItems.length === 0) return 0;
+    if (nav.activeKey !== null) {
+      const idx = displayItems.findIndex((it) => it.key === nav.activeKey);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  })();
+
+  const item = displayItems[at];
+  const terminal = useTerminalActions(item?.kind === "worker" ? item.worker : session, () => {});
+  const openTerminal = onOpenTerminal ?? terminal.open;
 
   useEffect(
     () => () => {
@@ -105,50 +233,87 @@ export function PinnedAsk({
     [],
   );
 
-  const at = Math.min(index, Math.max(0, items.length - 1));
-  const item = items[at];
-  const terminal = useTerminalActions(item?.kind === "worker" ? item.worker : session, () => {});
-  const openTerminal = onOpenTerminal ?? terminal.open;
+  // Announce external card disappearance via aria-live.
+  const announcedSeqRef = useRef(0);
+  useEffect(() => {
+    if (!nav.announcement || nav.announcement.seq === announcedSeqRef.current) return;
+    announcedSeqRef.current = nav.announcement.seq;
+    announce(nav.announcement.text);
+  }, [announce, nav.announcement]);
 
-  const showReceiptHold = (text: string, key: string) => {
+  // Move focus to the next card (or back to the composer) after a receipt finishes holding.
+  useEffect(() => {
+    if (!pendingFocusRef.current || receipt !== null) return;
+    pendingFocusRef.current = false;
+    const active = document.activeElement;
+    const safeToMove =
+      !active || active === document.body || active === document.documentElement || Boolean(dockRef.current?.contains(active));
+    if (!safeToMove) return;
+    if (displayItems.length > 0) {
+      const focusable = dockRef.current?.querySelector<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [role="radio"]:not([aria-disabled="true"]), [tabindex="0"]',
+      );
+      focusable?.focus({ preventScroll: true });
+    } else {
+      onReceiptSettled?.();
+    }
+  }, [displayItems.length, onReceiptSettled, receipt]);
+
+  const showReceiptHold = (text: string, key: string, answeredKey: string, knownKeys: ReadonlySet<string>) => {
     if (receiptTimer.current !== null) clearTimeout(receiptTimer.current);
-    setReceipt({ text, key });
+    setReceipt({ text, key, answeredKey, knownKeys });
     receiptTimer.current = setTimeout(() => {
       receiptTimer.current = null;
+      pendingFocusRef.current = true;
       setReceipt(null);
-      setPageDir("next");
+      setNav((prev) => ({ ...prev, pageDir: "next" }));
     }, APPROVAL_HOLD_MS);
   };
 
-  if (receipt) {
-    return (
-      <div className={className}>
-        <section data-pinned-ask="receipt" aria-label={`${nameOf(session)}处理结果`} className="px-1 py-1.5">
-          <ApprovalReceipt key={receipt.key} text={receipt.text} fresh />
-        </section>
-      </div>
-    );
-  }
-
-  if (items.length === 0 || !item) return null;
+  if (!receipt && (displayItems.length === 0 || !item)) return null;
 
   const stepTo = (next: number) => {
-    const clamped = Math.max(0, Math.min(items.length - 1, next));
+    const clamped = Math.max(0, Math.min(displayItems.length - 1, next));
     if (clamped === at) return;
-    setPageDir(clamped > at ? "next" : "prev");
-    setIndex(clamped);
+    const targetKey = displayItems[clamped]?.key ?? null;
+    setNav((prev) => ({
+      ...prev,
+      activeKey: targetKey,
+      pageDir: clamped > at ? "next" : "prev",
+    }));
   };
 
   const handleRespond = async (
     targetSessionId: string,
     interaction: PendingInteraction,
     resolution: Resolution,
+    itemKey: string,
   ) => {
+    const knownKeys = new Set(items.map((it) => it.key));
     await transport.respond(targetSessionId, interaction.id, resolution);
     draftStore.clear(interaction.id);
+    setAnsweredIds((prev) => {
+      const next = new Set(prev);
+      next.add(interaction.id);
+      return next;
+    });
     // Hold a one-line receipt in the card zone before sliding to the next card or settling away.
-    showReceiptHold(resolutionLine(interaction, resolution), `${interaction.id}:${Date.now()}`);
+    showReceiptHold(resolutionLine(interaction, resolution), `${interaction.id}:${Date.now()}`, itemKey, knownKeys);
   };
+
+  const receiptNode = receipt ? (
+    <section data-pinned-ask="receipt" aria-label={`${nameOf(session)}处理结果`} className="px-1 py-1.5">
+      <ApprovalReceipt key={receipt.key} text={receipt.text} fresh />
+    </section>
+  ) : null;
+
+  if (!item) {
+    return (
+      <div ref={dockRef} className={className}>
+        {receiptNode}
+      </div>
+    );
+  }
 
   const title =
     item.kind === "worker"
@@ -156,13 +321,13 @@ export function PinnedAsk({
       : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "form" ? "要你填写" : "要你回答"}`;
 
   const stepper =
-    items.length > 1 ? (
+    displayItems.length > 1 ? (
       <span data-card-pager="" className="flex shrink-0 items-center gap-0.5 text-xs text-secondary tabular-nums">
         <IconButton icon={BackIcon} size="sm" variant="ghost" label="上一件" disabled={at === 0} onClick={() => stepTo(at - 1)} />
         <span data-card-pager-count="">
-          {at + 1} / {items.length}
+          {at + 1} / {displayItems.length}
         </span>
-        <IconButton icon={ForwardIcon} size="sm" variant="ghost" label="下一件" disabled={at === items.length - 1} onClick={() => stepTo(at + 1)} />
+        <IconButton icon={ForwardIcon} size="sm" variant="ghost" label="下一件" disabled={at === displayItems.length - 1} onClick={() => stepTo(at + 1)} />
       </span>
     ) : undefined;
 
@@ -188,73 +353,78 @@ export function PinnedAsk({
         : undefined;
 
   const slideClass =
-    pageDir === "next" ? "motion-pager-next" : pageDir === "prev" ? "motion-pager-prev" : undefined;
+    nav.pageDir === "next" ? "motion-pager-next" : nav.pageDir === "prev" ? "motion-pager-prev" : undefined;
 
   return (
-    <div className={className}>
+    <div ref={dockRef} className={className}>
+      {receiptNode}
       <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="-m-1">
-      <InteractionDraftProvider store={draftStore}>
-        <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
-          <div key={item.key} className={slideClass ? `${slideClass} flex flex-col gap-1.5 p-1` : "flex flex-col gap-1.5 p-1"}>
-            {usesOwnCard ? (
-              <div className="motion-card-needs">
-                <Card padding="sm">
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center gap-2">
-                      <StatusMark state="needs" />
-                      <span className="sr-only">{names.waiting}</span>
-                      <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{title}</span>
-                      {stepper}
+        <InteractionDraftProvider store={draftStore}>
+          <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
+            <div key={item.key} className={slideClass ? `${slideClass} flex flex-col gap-1.5 p-1` : "flex flex-col gap-1.5 p-1"}>
+              {usesOwnCard ? (
+                <div className="motion-card-needs">
+                  <Card padding="sm">
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center gap-2">
+                        <StatusMark state="needs" />
+                        <span className="sr-only">{names.waiting}</span>
+                        <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{title}</span>
+                        {stepper}
+                      </div>
+                      {destructiveWorker ? (
+                        <>
+                          <ApprovalCommand command={destructiveWorker.interaction.summary} />
+                          <ApprovalDestructiveWarning reason={destructiveWorker.interaction.destructiveReason} />
+                          <div className="flex justify-end">
+                            <Button size="sm" variant="outline" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
+                              进去看
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <MessageAsk key={item.key} session={session} onOpenWorker={onOpenWorker} />
+                      )}
                     </div>
-                    {destructiveWorker ? (
-                      <>
-                        <ApprovalCommand command={destructiveWorker.interaction.summary} />
-                        <ApprovalDestructiveWarning reason={destructiveWorker.interaction.destructiveReason} />
-                        <div className="flex justify-end">
-                          <Button size="sm" variant="outline" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
-                            进去看
-                          </Button>
-                        </div>
-                      </>
-                    ) : (
-                      <MessageAsk key={item.key} session={session} />
-                    )}
-                  </div>
-                </Card>
-              </div>
-            ) : item.kind === "own" ? (
-              <InteractionCard
-                key={item.key}
-                interaction={item.interaction}
-                header={header}
-                onOpenTerminal={openTerminal}
-                onRespond={(r) => handleRespond(session.id, item.interaction, r)}
-              />
-            ) : (
-              <InteractionCard
-                key={item.key}
-                interaction={item.interaction}
-                header={header}
-                onOpenTerminal={openTerminal}
-                onRespond={(r) => handleRespond(item.worker.id, item.interaction, r)}
-              />
-            )}
-          </div>
-        </ScrollArea>
-      </InteractionDraftProvider>
+                  </Card>
+                </div>
+              ) : item.kind === "own" ? (
+                <InteractionCard
+                  key={item.key}
+                  interaction={item.interaction}
+                  header={header}
+                  onOpenTerminal={openTerminal}
+                  onRespond={(r) => handleRespond(session.id, item.interaction, r, item.key)}
+                />
+              ) : (
+                <InteractionCard
+                  key={item.key}
+                  interaction={item.interaction}
+                  header={header}
+                  onOpenTerminal={openTerminal}
+                  onRespond={(r) => handleRespond(item.worker.id, item.interaction, r, item.key)}
+                />
+              )}
+            </div>
+          </ScrollArea>
+        </InteractionDraftProvider>
       </section>
     </div>
   );
 }
 
 /** A question with no card: the words, and its quick answers as light buttons (1.6), sent as a message; else the input below answers. */
-function MessageAsk({ session }: { session: Session }) {
+function MessageAsk({ session, onOpenWorker }: { session: Session; onOpenWorker: (workerId: string) => void }) {
   const transport = useTransport();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
   const text = session.escalation?.text ?? session.brief?.ask ?? "";
   const options = session.escalation?.options ?? [];
+  const escalatedWorkerId =
+    session.escalation?.card && session.escalation.card.sessionId !== session.id
+      ? session.escalation.card.sessionId
+      : undefined;
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm whitespace-pre-wrap text-text select-text">{text}</p>
@@ -283,6 +453,12 @@ function MessageAsk({ session }: { session: Session }) {
               {label}
             </Button>
           ))}
+        </div>
+      ) : escalatedWorkerId ? (
+        <div className="flex justify-end">
+          <Button size="sm" variant="outline" onClick={() => onOpenWorker(escalatedWorkerId)}>
+            去 Worker 里看
+          </Button>
         </div>
       ) : (
         <p className="text-xs text-secondary">在下面的输入框里回答</p>

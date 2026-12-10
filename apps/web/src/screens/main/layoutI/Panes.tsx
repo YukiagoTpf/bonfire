@@ -387,6 +387,7 @@ function SessionPaneBody({
             className="mx-auto w-full max-w-chat px-4 pt-1 pb-2"
             onOpenWorker={(id) => onWorker(id)}
             onOpenTerminal={terminal.open}
+            onReceiptSettled={() => box.current?.focus()}
           />
         </SessionCwdProvider>
         <div className="mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3">

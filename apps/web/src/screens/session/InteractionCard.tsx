@@ -2,6 +2,7 @@ import { createContext, use, useEffect, useRef, useState, type KeyboardEvent, ty
 
 import { answerText, answerWords, answered, choicesOf, questionHasPreviews, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
+import type { FormValues } from "@/model/formSchema";
 import { useNames } from "@/model/names";
 import { destructiveConfirm, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import { relativeToCwd } from "@/model/process";
@@ -54,10 +55,16 @@ export interface InteractionDraftStore {
   setPermission: (id: string, draft: { scope?: PermissionScope; explaining?: boolean; why?: string }) => void;
   getPlan: (id: string) => { rejecting?: boolean; feedback?: string } | undefined;
   setPlan: (id: string, draft: { rejecting?: boolean; feedback?: string }) => void;
+  getForm?: (id: string) => FormValues | undefined;
+  setForm?: (id: string, draft: FormValues) => void;
   clear: (id: string) => void;
 }
 
 const InteractionDraftContext = createContext<InteractionDraftStore | null>(null);
+
+export function useInteractionDraftStore(): InteractionDraftStore | null {
+  return use(InteractionDraftContext);
+}
 
 /** Optional draft store so reused cards inside DecisionSheet retain per-card drafts across paging (design-system 7.3). */
 export function InteractionDraftProvider({ store, children }: { store: InteractionDraftStore; children: ReactNode }) {
@@ -105,7 +112,7 @@ export function InteractionCard({
       : null,
   );
   const announce = useAnnounce();
-  const act = (key: string, resolution: Resolution) => async () => {
+  const runRespond = async (key: string, resolution: Resolution): Promise<void> => {
     setBusy(key);
     setError(null);
     try {
@@ -120,10 +127,12 @@ export function InteractionCard({
           message: e instanceof MaybeDoneError ? e.message : failedLine(resolution, e instanceof Error ? e.message : String(e)),
         });
       }
+      throw e;
     } finally {
       setBusy(null);
     }
   };
+  const act = (key: string, resolution: Resolution) => () => runRespond(key, resolution).catch(() => undefined);
 
   if (interaction.state !== "pending") return <Resolved interaction={interaction} />;
   const topError =
@@ -145,7 +154,7 @@ export function InteractionCard({
 
   return (
     <div key={interaction.id} data-pending-card={interaction.kind} className="motion-card-needs flex scroll-my-24 flex-col gap-2">
-      <PendingCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} topError={topError} />
+      <PendingCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} runRespond={runRespond} topError={topError} />
       {error && error.kind === "other" ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
           {error.message}
@@ -160,17 +169,19 @@ function PendingCard({
   header,
   busy,
   act,
+  runRespond,
   topError,
 }: {
   interaction: InteractionView;
   header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
+  runRespond: (key: string, resolution: Resolution) => Promise<void>;
   topError?: ReactNode;
 }) {
   switch (interaction.kind) {
     case "permission":
-      return <PermissionCard interaction={interaction} header={header} busy={busy} act={act} />;
+      return <PermissionCard interaction={interaction} header={header} busy={busy} act={act} runRespond={runRespond} />;
     case "question":
       return (
         <QuestionCard
@@ -252,11 +263,13 @@ function PermissionCard({
   header,
   busy,
   act,
+  runRespond,
 }: {
   interaction: Extract<InteractionView, { kind: "permission" }>;
   header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
+  runRespond: (key: string, resolution: Resolution) => Promise<void>;
 }) {
   const draftStore = use(InteractionDraftContext);
   const savedDraft = draftStore?.getPermission(interaction.id);
@@ -324,6 +337,7 @@ function PermissionCard({
         bare
         holdMs={0}
         externalBusy={busy}
+        suppressError
         title={header?.title ?? words.title}
         subtitle={interaction.reason}
         command={interaction.summary}
@@ -334,10 +348,10 @@ function PermissionCard({
         headerTrailing={header?.trailing}
         denySlot={denySlot}
         footerOverride={footerOverride}
-        onDeny={deny}
+        onDeny={() => runRespond("deny", { kind: "permission", allow: false })}
         onAllow={
           destructiveScope
-            ? () => act("allow", { kind: "permission", allow: true, scope: destructiveScope })()
+            ? () => runRespond("allow", { kind: "permission", allow: true, scope: destructiveScope })
             : undefined
         }
       />
@@ -350,6 +364,7 @@ function PermissionCard({
       bare
       holdMs={0}
       externalBusy={busy}
+      suppressError
       title={header?.title ?? words.title}
       subtitle={interaction.reason}
       command={interaction.summary}
@@ -368,9 +383,9 @@ function PermissionCard({
       headerTrailing={header?.trailing}
       denySlot={denySlot}
       footerOverride={footerOverride}
-      onDeny={deny}
+      onDeny={() => runRespond("deny", { kind: "permission", allow: false })}
       onAllow={(pickedScope) =>
-        act("allow", { kind: "permission", allow: true, scope: pickedScope as PermissionScope })()
+        runRespond("allow", { kind: "permission", allow: true, scope: pickedScope as PermissionScope })
       }
     />
   );

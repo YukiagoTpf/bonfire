@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { failedLine, resolutionLine } from "@/model/answered";
 import { escalationCard } from "@/model/cards";
 import type { QuestionAnswer } from "@/model/choices";
+import type { FormValues } from "@/model/formSchema";
 import type { NeedRow } from "@/model/home";
 import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
@@ -76,6 +77,7 @@ function createDraftStore(): InteractionDraftStore {
   const questions = new Map<string, { step: number; answers: QuestionAnswer[] }>();
   const permissions = new Map<string, { scope?: PermissionScope; explaining?: boolean; why?: string }>();
   const plans = new Map<string, { rejecting?: boolean; feedback?: string }>();
+  const forms = new Map<string, FormValues>();
   return {
     getQuestion: (id) => questions.get(id),
     setQuestion: (id, draft) => {
@@ -89,10 +91,15 @@ function createDraftStore(): InteractionDraftStore {
     setPlan: (id, draft) => {
       plans.set(id, draft);
     },
+    getForm: (id) => forms.get(id),
+    setForm: (id, draft) => {
+      forms.set(id, draft);
+    },
     clear: (id) => {
       questions.delete(id);
       permissions.delete(id);
       plans.delete(id);
+      forms.delete(id);
     },
   };
 }

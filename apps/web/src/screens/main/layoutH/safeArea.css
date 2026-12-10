@@ -7,6 +7,11 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Keep the last scrolled row clear of the bottom-right 「派活」 button + safe area. */
+[data-safe-bottom-fab] {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
 [data-safe-composer] {
   padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
 }

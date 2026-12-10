@@ -241,8 +241,12 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
   const refBySessionId = new Map<string, SessionRef>();
   const sessionIdByKey = new Map<string, string>();
   for (const s of hub.sessions) {
-    const machineId = resolveMachineId(s.machineId, s.machine);
-    const envId = s.envId || "native";
+    const slash1 = s.id.indexOf("/");
+    const slash2 = slash1 > 0 ? s.id.indexOf("/", slash1 + 1) : -1;
+    const idMachine = slash2 > slash1 ? s.id.slice(0, slash1) : undefined;
+    const idEnv = slash2 > slash1 ? s.id.slice(slash1 + 1, slash2) : undefined;
+    const machineId = resolveMachineId(s.machineId ?? idMachine, s.machine);
+    const envId = s.envId || idEnv || "native";
     const ref = create(SessionRefSchema, { machineId, envId, sessionId: s.id });
     refBySessionId.set(s.id, ref);
     sessionIdByKey.set(sessionKey(ref), s.id);

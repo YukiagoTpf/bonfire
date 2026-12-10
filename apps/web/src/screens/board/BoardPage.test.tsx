@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { homeModelOf } from "@/model/homeSnapshot";
 import { FakeTransport } from "@/dev/FakeTransport";
 import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { Demo } from "@/dev/gallery/Demo";
@@ -93,6 +94,9 @@ describe("Board state, entries, and interactions", () => {
     expect(spaceHasWaiting(snap)).toBe(true);
 
     const expectedBadge = nonBoardNeedYou.length + boardsWaitingTotal(snap.boards);
+    const homeModel = homeModelOf(snap);
+    const homeAllNeeds = [...homeModel.needYou.visible, ...homeModel.needYou.overflow];
+    expect(homeAllNeeds.some((row) => row.kind === "board" && row.targetSessionId === board.id)).toBe(true);
     const rootHtml = renderToStaticMarkup(
       <Demo scenario={SCENARIOS["android-parity"]}>
         <LiveRegionProvider>
@@ -111,8 +115,33 @@ describe("Board state, entries, and interactions", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(rootHtml).toContain("Plaza：1 件等你");
-    expect(rootHtml).toContain(`>${expectedBadge}<`);
+    expect(rootHtml).toContain(`>${homeAllNeeds.length}<`);
+    // When fewer than 3 higher-priority session items wait, the waiting board row is visible in 需要你.
+    const boardOnlySnap = {
+      ...snap,
+      sessions: snap.sessions.map((s) => (isBoardSession(s.id) ? s : { ...s, attention: "quiet" as const, escalation: undefined })),
+      details: {},
+    };
+    const boardOnlyRootHtml = renderToStaticMarkup(
+      <TransportProvider transport={new FakeTransport({ title: "board-only", snapshot: () => boardOnlySnap })}>
+        <LiveRegionProvider>
+          <RootList
+            asks={EMPTY_ASKS}
+            onOpenFireKeeper={noop}
+            onJumpAsk={noop}
+            onOpenProject={noop}
+            onOpenSession={noop}
+            onOpenSolo={noop}
+            onOpenBoard={noop}
+            onDispatch={noop}
+            onManage={noop}
+            onOpenPlugins={noop}
+          />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(boardOnlyRootHtml).toContain("Plaza：1 件等你");
+    expect(boardOnlyRootHtml).toContain('data-need-you-board="m-1/plugin:plaza"');
 
     const sidebarHtml = renderToStaticMarkup(
       <Demo scenario={SCENARIOS["android-parity"]}>

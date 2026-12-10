@@ -1,16 +1,18 @@
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { homeSessions } from "@/model/boards";
 import { ago } from "@/model/format";
-import { fireKeeperForList, type HomeMachine, type HomeProject, type NeedRow } from "@/model/home";
+import { fireKeeperForList, type HomeMachine, type HomeModel, type HomeProject, type NeedRow } from "@/model/home";
 import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
-import { useLocalMachine } from "@/model/localMachine";
+import { runsOnMachine, useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, lastWords, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { failureText } from "@/model/transport";
 import { hasUserTrouble, isLiveOrUserTroubled, troubleLineText } from "@/model/trouble";
 import type { HubSnapshot, ProjectView, SessionView } from "@/model/types";
+import { agentName } from "@/model/words";
 import { liveHubPluginApprovals } from "@/net/hubPluginData";
 import { SpaceBadge, useActiveSpace, useSpaces } from "@/spaces";
 import { useSelectSpace } from "@/spaces/context";
@@ -30,15 +32,14 @@ import { ListRow } from "@/ui/ListRow";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { ContextMenu, Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
-import { SectionHeader } from "@/ui/SectionHeader";
 
-import { BoardEntryRow } from "../../board/BoardEntryRow";
+import { boardEntryTitle } from "../../board/boardState";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "../../project/ProjectDialogs";
 import { BatchInterruptedNotice } from "../../session/TroubleNotice";
 import { DraftMark } from "../DraftMark";
 import { PairRequestCards } from "../PairRequests";
-import { soloBranchKey, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
+import { soloBranchKey, treeReposOf, type Repo } from "../layoutI/model";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { PlatformSettings } from "../platformSettings";
 import type { StartRole } from "../start/startPrefs";
@@ -90,7 +91,47 @@ type NeedDisplayEntry =
   | { kind: "row"; row: NeedRow; key: string }
   | { kind: "batch"; group: BatchInterruptedGroup };
 
+/** Single source of truth for 「独行 N」 count and expanded list on phone home (live + troubled-but-ended, ledger & non-ledger). */
+function homeSoloSessions(hub: HubSnapshot, localMachine?: string): SessionView[] {
+  const byStart = (a: SessionView, b: SessionView) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
+  const order = localMachine
+    ? (a: SessionView, b: SessionView) => Number(runsOnMachine(b.id, localMachine)) - Number(runsOnMachine(a.id, localMachine)) || byStart(a, b)
+    : byStart;
+  return homeSessions(hub)
+    .filter((s) => {
+      if (!isLiveOrUserTroubled(hub, s) || s.role === "super" || s.role === "worker") return false;
+      if (s.role === "solo") return true;
+      if (hub.hub.caps.ledger) {
+        const key = sessionProjectKey(hub, s);
+        return !key || !hub.projects.some((p) => p.id === key);
+      }
+      return !s.project.trim();
+    })
+    .sort(order);
+}
+
+/** Human-readable title for a 需要你 row; never exposes raw `machine/env/id` keys. */
+export function needRowTitle(hub: HubSnapshot, row: NeedRow, item: NeedYouItem | undefined): string {
+  if (row.kind === "board") {
+    const board = hub.boards.find((b) => b.id === row.targetSessionId);
+    const env = hub.envs.find((e) => `${e.machineId}/${e.envId}` === row.targetSessionId);
+    return board?.name?.trim() || env?.name?.trim() || "看板";
+  }
+  const fromItem = item?.title?.trim();
+  if (fromItem) return fromItem;
+  const session = item?.session ?? sessionById(hub, row.targetSessionId);
+  if (session) {
+    const pKey = sessionProjectKey(hub, session);
+    const pName = (pKey ? projectById(hub, pKey)?.name : undefined) ?? session.project?.trim();
+    const aName = session.agent ? agentName(session.agent) : "";
+    const combined = [pName, aName].filter(Boolean).join(" · ");
+    if (combined) return combined;
+  }
+  return "会话";
+}
+
 function buildNeedItem(hub: HubSnapshot, row: NeedRow): NeedYouItem | undefined {
+  if (row.kind === "board") return undefined;
   const session = sessionById(hub, row.targetSessionId);
   if (!session) return undefined;
   const worker = row.worker ? sessionById(hub, row.worker.id) : undefined;
@@ -219,6 +260,7 @@ function machineCountsText(machine: HomeMachine): string {
  */
 export function RootList({
   asks,
+  model: externalModel,
   focus,
   variant = "phone",
   selectedFireKeeper = false,
@@ -241,6 +283,8 @@ export function RootList({
   onOpenPlugins,
 }: {
   asks: AskControls;
+  /** Optional precomputed HomeModel shared with sibling sheets (e.g. DecisionSheet) to avoid computing twice per hub tick. */
+  model?: HomeModel;
   focus?: Place["rootFocus"];
   variant?: "phone" | "fold";
   selectedFireKeeper?: boolean;
@@ -286,7 +330,11 @@ export function RootList({
     }
   }, [focus, scroller]);
 
-  const model = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
+  const computedModel = useMemo(
+    () => (externalModel ? null : homeModelOf(hub, { localMachineId: localMachine })),
+    [externalModel, hub, localMachine],
+  );
+  const model = externalModel ?? computedModel!;
   const allNeeds = useMemo(
     () => [...model.needYou.visible, ...model.needYou.overflow],
     [model.needYou.visible, model.needYou.overflow],
@@ -299,7 +347,7 @@ export function RootList({
 
   const runningFk = (model.fireKeeper.sessionId ? sessionById(hub, model.fireKeeper.sessionId) : undefined) ?? fireKeeperForList(hub);
   const repos = useMemo(() => treeReposOf(hub, localMachine), [hub, localMachine]);
-  const soloSessions = useMemo(() => soloSessionsOf(hub, localMachine), [hub, localMachine]);
+  const soloSessions = useMemo(() => homeSoloSessions(hub, localMachine), [hub, localMachine]);
   const machineExpansion = useMachineExpansion(local?.spaceId ?? activeSpace?.id);
 
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
@@ -367,19 +415,23 @@ export function RootList({
     platform.rootNotice
   ) : null;
 
+  const soloForMachine = (machine: HomeMachine): SessionView[] =>
+    soloSessions.filter((s) => s.machineId === machine.id || (!s.machineId && s.machine === machine.name));
+
   const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk);
   const fkFilament = runningFk?.attention === "waiting" ? "needs" : model.fireKeeper.working > 0 ? "working" : "idle";
   const hasAnyProjects = model.machines.some((m) => m.projects.length > 0);
-  const hasAnySolo = model.machines.some((m) => m.soloCount > 0);
-  const showEmptyHub = !hasAnyProjects && !hasAnySolo && hub.boards.length === 0 && !runningFk;
+  const hasAnySolo = model.machines.some((m) => soloForMachine(m).length > 0);
+  const showEmptyHub = !hasAnyProjects && !hasAnySolo && totalNeeds === 0 && !runningFk;
   const navCompact = variant === "fold";
 
   const waitingByProjectMachine = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of allNeeds) {
+      if (row.kind === "error" || row.kind === "board") continue;
       const s = sessionById(hub, row.targetSessionId);
       if (!s) continue;
-      const pid = sessionProjectKey(hub, s);
+      const pid = sessionProjectKey(hub, s) || (!hub.hub.caps.ledger ? s.project.trim() : "");
       const mid = s.machineId ?? hub.machines.find((m) => m.name === s.machine)?.id ?? s.machine;
       if (!pid || !mid) continue;
       const k = `${mid}::${pid}`;
@@ -387,6 +439,18 @@ export function RootList({
     }
     return counts;
   }, [allNeeds, hub]);
+
+  const workingByProjectMachine = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of homeSessions(hub)) {
+      if (s.ended || s.role === "super") continue;
+      if (s.attention !== "working" && (s.workers?.working ?? 0) <= 0) continue;
+      const pid = sessionProjectKey(hub, s) || (!hub.hub.caps.ledger ? s.project.trim() : "");
+      const mid = s.machineId ?? hub.machines.find((m) => m.name === s.machine)?.id ?? s.machine;
+      if (pid && mid) set.add(`${mid}::${pid}`);
+    }
+    return set;
+  }, [hub]);
 
   const findRepoForProject = (machine: HomeMachine, proj: HomeProject): Repo => {
     const byIdAndMachine = repos.find(
@@ -416,20 +480,28 @@ export function RootList({
     const repoAvatar = projectById(hub, proj.id)?.repoAvatar ?? liveKeeper?.repoAvatar ?? repo.lastSmith?.repoAvatar;
     const subtitle = projectLiveSubtitle(hub, repo, proj);
     const projWaiting = waitingByProjectMachine.get(`${machine.id}::${proj.id}`) ?? 0;
+    const isWorking =
+      proj.mark === "working"
+      || proj.keeperState === "working"
+      || workingByProjectMachine.has(`${machine.id}::${proj.id}`);
     const hasMeta = hasDraft || proj.mark !== "none" || Boolean(proj.progress);
     const rowMeta = hasMeta ? (
       <>
         {hasDraft ? <DraftMark /> : null}
         <ProjectRollupMark mark={proj.mark} waitingCount={projWaiting} />
         {proj.progress ? (
-          <InlineTaskRing done={proj.progress.done} total={proj.progress.total} active={proj.mark === "working"} />
+          <InlineTaskRing done={proj.progress.done} total={proj.progress.total} active={isWorking} />
         ) : null}
       </>
     ) : undefined;
     const spokenParts = [
       proj.name,
       subtitle,
-      projWaiting > 0 ? askSpoken(projWaiting) : "",
+      proj.mark === "error"
+        ? (projWaiting > 0 ? `出错，${askSpoken(projWaiting)}` : "出错")
+        : projWaiting > 0
+          ? askSpoken(projWaiting)
+          : "",
       proj.progress ? `进度 ${proj.progress.done}/${proj.progress.total}` : "",
       hasDraft ? "草稿" : "",
     ].filter(Boolean);
@@ -463,11 +535,8 @@ export function RootList({
     ) : rowEl;
   };
 
-  const renderSoloRow = (machine: HomeMachine) => {
-    if (machine.soloCount <= 0) return null;
-    const machineSolo = soloSessions.filter(
-      (s) => s.machineId === machine.id || (!s.machineId && s.machine === machine.name),
-    );
+  const renderSoloRow = (machine: HomeMachine, machineSolo: SessionView[]) => {
+    if (machineSolo.length === 0) return null;
     const hasNativeEnv = hub.envs.some((e) => e.machineId === machine.id && e.envId === "native");
     const branchScopeKey = hasNativeEnv ? `${machine.id}/native` : machine.id;
     const key = soloBranchKey(branchScopeKey);
@@ -481,10 +550,10 @@ export function RootList({
           size="md"
           muted={!machine.online}
           avatar={<SoloAvatar size="md" />}
-          title={`独行 ${machine.soloCount}`}
+          title={`独行 ${machineSolo.length}`}
           chevron
           expanded={open}
-          label={`独行，${machine.soloCount} 个会话`}
+          label={`独行，${machineSolo.length} 个会话`}
           onOpen={() => machineExpansion.toggle(key, holdsSelected)}
         />
         {open && machineSolo.length > 0 ? (
@@ -526,14 +595,13 @@ export function RootList({
     const machineLabel = isLocal ? `本机 · ${machine.name}` : machine.name;
     const hasNativeEnv = hub.envs.some((e) => e.machineId === machine.id && e.envId === "native");
     const scopeKey = hasNativeEnv ? `${machine.id}/native` : machine.id;
+    const machineSolo = soloForMachine(machine);
     const holdsSelected =
       machine.projects.some((p) => findRepoForProject(machine, p).key === selectedProjectKey)
-      || soloSessions.some(
-        (s) => s.id === selectedSessionId && (s.machineId === machine.id || (!s.machineId && s.machine === machine.name)),
-      );
+      || machineSolo.some((s) => s.id === selectedSessionId);
     const defaultExpanded = machine.expandedByDefault || holdsSelected;
     const expanded = machineExpansion.isExpanded(machine.id, defaultExpanded);
-    const hasRows = machine.projects.length > 0 || machine.soloCount > 0;
+    const hasRows = machine.projects.length > 0 || machineSolo.length > 0;
     const counts = machineCountsText(machine);
     return (
       <section
@@ -579,7 +647,7 @@ export function RootList({
           <Card padding="none">
             <ul aria-label={`${machine.name} 的项目`} className="flex flex-col divide-y divide-border">
               {machine.projects.map((proj) => renderProjectRow(machine, proj))}
-              {renderSoloRow(machine)}
+              {renderSoloRow(machine, machineSolo)}
             </ul>
           </Card>
         ) : null}
@@ -670,7 +738,8 @@ export function RootList({
         onScroll={onScroll}
         onScrollCapture={onScrollCapture}
         data-root-scroller=""
-        className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-8"
+        data-safe-bottom-fab={!showEmptyHub ? "" : undefined}
+        className={cn("min-h-0 flex-1 overflow-y-auto px-4 pt-1", showEmptyHub && "pb-8")}
       >
         <div className={cn("mx-auto flex flex-col gap-4", !navCompact && "max-w-chat")}>
           {banner}
@@ -706,9 +775,35 @@ export function RootList({
                         );
                       }
                       const { row, key } = entry;
+                      if (row.kind === "board") {
+                        const board = hub.boards.find((b) => b.id === row.targetSessionId);
+                        const title = board ? boardEntryTitle(board) : `${needRowTitle(hub, row, undefined)}：${row.subtitle ?? "等你审批"}`;
+                        const machineName = board
+                          ? (hub.machines.find((m) => m.id === board.machineId)?.name
+                            ?? hub.envs.find((e) => e.machineId === board.machineId && e.envId === board.envId)?.machineName)
+                          : undefined;
+                        const subText = machineName ? `${machineName} · 看板` : "看板";
+                        const active = selectedBoardId === row.targetSessionId;
+                        return (
+                          <li key={key} data-row={row.targetSessionId} data-need-you-board={row.targetSessionId}>
+                            <ListRow
+                              look="bleed"
+                              size="md"
+                              leadingSlot="mark"
+                              leading={<NeedMark kind="board" />}
+                              title={title}
+                              subtitle={subText}
+                              chevron
+                              selected={active}
+                              label={`${title}，${subText}，打开看板`}
+                              onOpen={() => onOpenBoard?.(row.targetSessionId)}
+                            />
+                          </li>
+                        );
+                      }
                       const item = buildNeedItem(hub, row);
                       const session = item?.session;
-                      const title = item?.title ?? row.targetSessionId;
+                      const title = needRowTitle(hub, row, item);
                       const where = item?.where ?? "";
                       const subText = row.worker && row.kind === "error"
                         ? `${row.worker.title} 出错 · ${row.subtitle ?? "需要处理"}`
@@ -722,7 +817,7 @@ export function RootList({
                         if (onOpenDecision) onOpenDecision(key);
                         else if (item) onJumpAsk(item);
                       };
-                      const trailing = row.canAllowOnce && row.interactionId ? (
+                      const trailing = row.kind !== "destructive" && row.canAllowOnce && row.interactionId ? (
                         <Button
                           variant="outline"
                           size="sm"
@@ -838,23 +933,6 @@ export function RootList({
               ) : null}
             </section>
           )}
-
-          {hub.boards.length > 0 && onOpenBoard ? (
-            <section aria-label="看板" className="flex flex-col gap-1.5">
-              <SectionHeader title="看板" count={hub.boards.length} inset />
-              <Card padding="none">
-                <ul className="flex flex-col divide-y divide-border">
-                  {hub.boards.map((board) => (
-                    <li key={board.id} data-board-row={board.id}>
-                      <BoardEntryRow board={board} selected={selectedBoardId === board.id} onOpen={onOpenBoard} />
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            </section>
-          ) : null}
-
-          {!showEmptyHub ? <div aria-hidden className="h-16 shrink-0" /> : null}
         </div>
       </div>
 

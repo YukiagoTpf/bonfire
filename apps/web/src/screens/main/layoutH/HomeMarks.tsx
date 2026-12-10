@@ -13,15 +13,24 @@ export function MachineOnlineMark({ online }: { online: boolean }) {
 
 /**
  * Rollup status mark on a project row (design-system 4.2, 4.3, 6).
- * Uses secondary text + hollow ring for waiting counts (never a second red badge).
+ * Matches text to the mark: 「出错」 or 「出错 · N 等你」 on error, 「N 等你」 on needs.
  */
 export function ProjectRollupMark({ mark, waitingCount = 0 }: { mark: HomeMark; waitingCount?: number }) {
   if (mark === "none") return null;
   const state = homeMarkToStatus(mark);
-  if ((mark === "error" || mark === "needs") && waitingCount > 0) {
+  if (mark === "error") {
+    const text = waitingCount > 0 ? `出错 · ${waitingCount} 等你` : "出错";
     return (
       <span className="inline-flex shrink-0 items-center gap-1 text-xs text-secondary tabular-nums">
-        <StatusMark state={state} slot={false} pop={mark === "needs"} />
+        <StatusMark state={state} slot={false} />
+        <span>{text}</span>
+      </span>
+    );
+  }
+  if (mark === "needs" && waitingCount > 0) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-secondary tabular-nums">
+        <StatusMark state={state} slot={false} pop />
         <span>{`${waitingCount} 等你`}</span>
       </span>
     );

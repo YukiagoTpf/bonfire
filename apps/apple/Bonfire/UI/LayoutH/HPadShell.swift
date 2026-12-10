@@ -91,7 +91,9 @@ struct HPadShell: View {
     @State private var machineExpansion = MachineGroupExpansion()
 
     private static let selectionTint = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? .systemGray3 : UIColor(named: "AccentColor") ?? .label
+        traits.userInterfaceStyle == .dark
+            ? .systemGray3
+            : UIColor(red: 0.88, green: 0.86, blue: 0.83, alpha: 1.0)
     })
 
     private var spaceId: String { hubs.activeHub?.id ?? "" }
@@ -375,6 +377,7 @@ struct HPadShell: View {
                 Button("设置", systemImage: "gearshape") { selection = .settings }
             }
         }
+        .tint(Color.ink)
         .onChange(of: selection) { _, next in
             if let next, !spaceId.isEmpty {
                 memory.setPadDestination(next.remembered, for: spaceId)

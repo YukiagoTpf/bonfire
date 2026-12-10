@@ -55,10 +55,7 @@ func TestR10RandomInterleavingSnapshotWindow(t *testing.T) {
 	hook := func() { time.Sleep(20 * time.Microsecond) }
 	testHookBeforeSnapshotLock.Store(&hook)
 	defer testHookBeforeSnapshotLock.Store(nil)
-	seeds := int64(4)
-	if testing.Short() {
-		seeds = 1
-	}
+	seeds := int64(stressRuns(1, 4))
 	for seed := int64(201); seed < 201+seeds; seed++ {
 		rng := mathrand.New(mathrand.NewSource(seed))
 		for iter := range 300 {

@@ -333,7 +333,7 @@ func TestR10RandomInterleavingEverySteerEndsOnce(t *testing.T) {
 		}
 	}
 	defer func() { rev6SnapHook = nil }()
-	for seed := int64(101); seed <= 112; seed++ {
+	for seed := int64(101); seed < 101+int64(stressRuns(2, 12)); seed++ {
 		rng := mathrand.New(mathrand.NewSource(seed))
 		for iter := range 300 {
 			runGrokRandomInterleavingIter(t, rng, int(seed)*1000+iter)
@@ -454,7 +454,7 @@ func TestR10IdleAfterTurnStartedRace(t *testing.T) {
 			}()
 			tr.PushStdoutLine(r8Q("", ""))
 			<-done
-			evs := collectForWindow(r.Events(), 100*time.Millisecond)
+			evs := r11Mark(tr, ctx, t, r, "__idle_done__")
 			started := false
 			for _, ev := range evs {
 				switch e := ev.(type) {

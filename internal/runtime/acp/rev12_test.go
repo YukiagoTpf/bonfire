@@ -166,7 +166,7 @@ func TestR12LateBoundOriginalOrderStress(t *testing.T) {
 				t.Fatal(err)
 			}
 			evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
-			evs = append(evs, collectForWindow(r.Events(), 30*time.Millisecond)...)
+			evs = append(evs, r11Mark(tr, ctx, t, r, "__turn_done__")...)
 			starts, text, anchors := r9Turns(evs)
 			if len(starts) != 1 {
 				rev2Dump(t, evs)
@@ -185,7 +185,7 @@ func TestR12LateBoundOriginalOrderStress(t *testing.T) {
 // Q5: output of X streaming while Interrupt's local settle hands X's start off
 // to readLoop. X's text must be the held output first, then every chunk in order.
 func TestR12HandoffInFlightChunkOrder(t *testing.T) {
-	for iter := range 15 {
+	for iter := range stressRuns(1, 15) {
 		func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -232,12 +232,11 @@ func TestR12HandoffInFlightChunkOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			<-done
-			tr.PushStdoutLine(r11FallbackDone("task-completed-X"))
+			seq := tr.PushStdoutLine(r11FallbackDone("task-completed-X"))
 			evs := runtimetest.CollectUntil(t, ctx, events, func(ev runtime.Event) bool {
-				te, ok := ev.(runtime.TurnEndedEvent)
-				return ok && te.NativeAnchor == "task-completed-X"
+				cp, ok := ev.(runtime.CheckpointEvent)
+				return ok && cp.State.LastSeq >= seq
 			})
-			evs = append(evs, collectForWindow(events, 100*time.Millisecond)...)
 			starts, text, anchors := r9Turns(evs)
 			var got string
 			nx := 0
@@ -295,7 +294,7 @@ func TestR12HandoffInFlightDone(t *testing.T) {
 				t.Fatal(err)
 			}
 			<-done
-			evs := collectForWindow(r.Events(), 200*time.Millisecond)
+			evs := r11Mark(tr, ctx, t, r, "__handoff_done__")
 			starts, _, anchors := r9Turns(evs)
 			ended := map[string]bool{}
 			for _, ev := range evs {

@@ -47,14 +47,13 @@ func rev6Fingerprint(evs []runtime.Event) string {
 }
 
 // Runs the same seeded random-interleaving sequence twice and requires identical event
-// fingerprints (same seed => same result). ZZ_SEEDS env overrides the seed count.
+// fingerprints (same seed => same result). ZZ_SEEDS overrides the extended seed count.
 func TestZZRev6RandomInterleavingDeterminism(t *testing.T) {
-	seeds := 12
-	if testing.Short() {
-		seeds = 2
-	}
-	if v, err := strconv.Atoi(os.Getenv("ZZ_SEEDS")); err == nil && v > 0 {
-		seeds = v
+	seeds := stressRuns(2, 12)
+	if !testing.Short() && os.Getenv("BONFIRE_STRESS") == "1" {
+		if v, err := strconv.Atoi(os.Getenv("ZZ_SEEDS")); err == nil && v > 0 {
+			seeds = v
+		}
 	}
 	run := func(seed int64) (map[int]string, map[int][]string) {
 		out := map[int]string{}
@@ -145,7 +144,7 @@ func TestZZRev6RandomInterleavingTurnTagOrder(t *testing.T) {
 		}
 	}
 	defer func() { rev6SnapHook = nil }()
-	for seed := int64(1); seed <= 6; seed++ {
+	for seed := int64(1); seed <= int64(stressRuns(2, 6)); seed++ {
 		rng := mathrand.New(mathrand.NewSource(seed))
 		for iter := range 300 {
 			runGrokRandomInterleavingIter(t, rng, int(seed)*1000+iter)

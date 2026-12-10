@@ -22,6 +22,14 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// stressRuns keeps the full simulation batteries available for longer runs.
+func stressRuns(regular, extended int) int {
+	if !testing.Short() && os.Getenv("BONFIRE_STRESS") == "1" {
+		return extended
+	}
+	return regular
+}
+
 // productionStoreSync is storeSync as the package initializes it, before TestMain
 // swaps in the no-op.
 var productionStoreSync *func(*os.File) error

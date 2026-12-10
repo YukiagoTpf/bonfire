@@ -436,6 +436,8 @@
   --spacing-ctl-md: var(--ctl-md);
   --spacing-ctl-lg: var(--ctl-lg);
   --spacing-ctl-row: var(--ctl-row);
+  /* Card zone above the composer never exceeds half the viewport (design-system 7.2). */
+  --spacing-dock: 50dvh;
 
   /* Reading column and panel widths (design-system 7.4, web-ui 3.1). */
   --container-chat: 46rem;

@@ -62,8 +62,12 @@ interface ApprovalCommonProps {
   holdMs?: number;
   /** Omit the outer Tray wrapper when already inside a Tray or sheet container. */
   bare?: boolean;
+  /** Optional action control in the header (e.g. 「去 Worker 里看」). */
+  headerAction?: ReactNode;
   /** Optional trailing header slot (e.g. `1 / N` pager in a decision dock). */
   headerTrailing?: ReactNode;
+  /** Optional external busy action key when submission lifecycle is managed by a parent wrapper. */
+  externalBusy?: string | null;
 }
 
 export type ApprovalCardProps = ApprovalCommonProps &
@@ -73,8 +77,19 @@ export type ApprovalCardProps = ApprovalCommonProps &
         title: string;
         subtitle?: string;
         /** Exact command or target shown verbatim in a monospace block (never replaced by a prose summary). */
-        command: string;
+        command?: string;
+        /** Optional custom command display (e.g. RunBox, PermissionFileRow, or null when no subject). */
+        commandNode?: ReactNode;
         scopes?: readonly ApprovalScopeOption[];
+        /** Controlled selected scope (e.g. persisted in InteractionDraftContext). */
+        selectedScope?: string;
+        onScopeChange?: (scopeId: string | undefined) => void;
+        /** When true and no scope is selected yet, show 「选择允许范围」 and omit the allow button until picked (6.4). */
+        allowUnselectedScope?: boolean;
+        /** Optional custom deny control (e.g. Menu with 「拒绝」 and 「拒绝并说明…」). */
+        denySlot?: ReactNode;
+        /** Optional replacement for the footer action row (e.g. inline reject-reason LineInput). */
+        footerOverride?: ReactNode;
         onAllow?: (scopeId: string) => void | Promise<void>;
         onDeny?: () => void | Promise<void>;
       }
@@ -83,8 +98,16 @@ export type ApprovalCardProps = ApprovalCommonProps &
         title: string;
         subtitle?: string;
         /** Exact irreversible command shown verbatim. */
-        command: string;
+        command?: string;
+        /** Optional custom command display (e.g. RunBox, PermissionFileRow, or null when no subject). */
+        commandNode?: ReactNode;
         reason?: string;
+        /** Optional confirmation prompt shown on step 2 of destructive two-step confirmation. */
+        confirmPrompt?: string;
+        /** Optional custom deny control (e.g. Menu with 「拒绝」 and 「拒绝并说明…」). */
+        denySlot?: ReactNode;
+        /** Optional replacement for the footer action row (e.g. inline reject-reason LineInput). */
+        footerOverride?: ReactNode;
         onAllow?: () => void | Promise<void>;
         onDeny?: () => void | Promise<void>;
       }
@@ -282,11 +305,23 @@ export function ApprovalCard(props: ApprovalCardProps) {
 
   // Permission scope selection
   const permScopes =
-    props.variant === "permission" && props.scopes && props.scopes.length > 0
-      ? props.scopes
+    props.variant === "permission"
+      ? props.scopes !== undefined
+        ? props.scopes
+        : DEFAULT_SCOPES
       : DEFAULT_SCOPES;
-  const [scopeId, setScopeId] = useState<string>(() => permScopes[0]?.id ?? "once");
-  const currentScope = permScopes.find((s) => s.id === scopeId) ?? permScopes[0]!;
+  const isControlledScope = props.variant === "permission" && props.onScopeChange !== undefined;
+  const allowUnselected = props.variant === "permission" && Boolean(props.allowUnselectedScope);
+  const [uncontrolledScopeId, setUncontrolledScopeId] = useState<string | undefined>(() =>
+    allowUnselected ? undefined : permScopes[0]?.id,
+  );
+  const effectiveScopeId = isControlledScope ? props.selectedScope : uncontrolledScopeId;
+  const currentScope =
+    permScopes.find((s) => s.id === effectiveScopeId) ?? (allowUnselected ? undefined : permScopes[0]);
+  const selectScope = (next: string | undefined) => {
+    if (isControlledScope) props.onScopeChange?.(next);
+    else setUncontrolledScopeId(next);
+  };
 
   // Destructive two-step confirm state
   const [confirmingDestructive, setConfirmingDestructive] = useState(false);
@@ -308,8 +343,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
     return <ApprovalReceipt text={phase.receipt} fresh />;
   }
 
-  const locked = phase.kind !== "open";
-  const busyFor = (key: string) => phase.kind === "busy" && phase.action === key;
+  const externalBusy = props.externalBusy ?? null;
+  const locked = phase.kind !== "open" || externalBusy !== null;
+  const activeAction = phase.kind !== "open" ? phase.action : externalBusy;
+  const busyFor = (key: string) =>
+    (phase.kind === "busy" && phase.action === key) || externalBusy === key;
   const doneFor = (key: string) =>
     phase.kind === "holding" && phase.action === key ? phase.doneWord : undefined;
 
@@ -365,7 +403,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
             variant="outline"
             busy={busyFor("retry")}
             done={doneFor("retry")}
-            disabled={locked && phase.action !== "retry"}
+            disabled={locked && activeAction !== "retry"}
             onClick={() =>
               void run(
                 "retry",
@@ -528,7 +566,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
             <Button
               size="sm"
               variant="outline"
-              disabled={!canNext || (locked && phase.action !== "submit")}
+              disabled={!canNext || (locked && activeAction !== "submit")}
               busy={busyFor("submit")}
               done={doneFor("submit")}
               onClick={() => {
@@ -545,161 +583,192 @@ export function ApprovalCard(props: ApprovalCardProps) {
   }
 
   if (props.variant === "destructive") {
+    const commandBlock =
+      props.commandNode !== undefined
+        ? props.commandNode
+        : props.command
+          ? <ApprovalCommand command={props.command} />
+          : null;
+    const cmdLabel = props.command ?? props.title;
     return wrap(
       <>
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="text-base font-medium text-text">{props.title}</h3>
-            {props.subtitle ? (
-              <p className="mt-0.5 text-xs text-secondary">{props.subtitle}</p>
-            ) : null}
+          <div className="flex min-w-0 items-center gap-2">
+            <StatusMark state="needs" />
+            <span className="sr-only">要你回答</span>
+            <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{props.title}</h3>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {props.headerAction}
             {props.headerTrailing}
-            <StatusMark state="needs" />
           </div>
         </div>
-        <ApprovalCommand command={props.command} />
+        {commandBlock}
+        {props.subtitle ? <p className="text-sm text-secondary">{props.subtitle}</p> : null}
         <ApprovalDestructiveWarning reason={props.reason} />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {confirmingDestructive ? (
-            <>
-              <span className="text-xs font-medium text-danger">确认执行不可逆操作？</span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={locked}
-                  onClick={() => setConfirmingDestructive(false)}
-                >
-                  取消
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  busy={busyFor("allow")}
-                  done={doneFor("allow")}
-                  disabled={locked && phase.action !== "allow"}
-                  onClick={() =>
-                    void run(
-                      "allow",
-                      "已允许",
-                      `已允许这一次：${props.command}`,
-                      props.onAllow,
-                    )
-                  }
-                >
-                  确认允许这一次
-                </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <span className="text-xs text-tertiary">无快捷放行 · 需二次确认</span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  busy={busyFor("deny")}
-                  done={doneFor("deny")}
-                  disabled={locked && phase.action !== "deny"}
-                  onClick={() =>
-                    void run("deny", "已拒绝", `已拒绝：${props.command}`, props.onDeny)
-                  }
-                >
-                  拒绝
-                </Button>
-                {props.onAllow ? (
+        {props.footerOverride ? (
+          props.footerOverride
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {confirmingDestructive ? (
+              <>
+                <span className="min-w-0 flex-1 text-xs font-medium text-danger">
+                  {props.confirmPrompt ?? "确认执行不可逆操作？"}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     disabled={locked}
-                    onClick={() => setConfirmingDestructive(true)}
+                    onClick={() => setConfirmingDestructive(false)}
                   >
-                    核对并允许…
+                    取消
                   </Button>
-                ) : null}
-              </div>
-            </>
-          )}
-        </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    busy={busyFor("allow")}
+                    done={doneFor("allow")}
+                    disabled={locked && !busyFor("allow")}
+                    onClick={() =>
+                      void run(
+                        "allow",
+                        "已允许",
+                        `已允许这一次：${cmdLabel}`,
+                        props.onAllow,
+                      )
+                    }
+                  >
+                    确认允许这一次
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="text-xs text-tertiary">无快捷放行 · 需二次确认</span>
+                <div className="flex items-center gap-1.5">
+                  {props.denySlot ?? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      busy={busyFor("deny")}
+                      done={doneFor("deny")}
+                      disabled={locked && !busyFor("deny")}
+                      onClick={() =>
+                        void run("deny", "已拒绝", `已拒绝：${cmdLabel}`, props.onDeny)
+                      }
+                    >
+                      拒绝
+                    </Button>
+                  )}
+                  {props.onAllow ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={locked}
+                      onClick={() => setConfirmingDestructive(true)}
+                    >
+                      核对并允许…
+                    </Button>
+                  ) : null}
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </>,
     );
   }
 
   // variant === "permission"
+  const commandBlock =
+    props.commandNode !== undefined
+      ? props.commandNode
+      : props.command
+        ? <ApprovalCommand command={props.command} />
+        : null;
+  const cmdLabel = props.command ?? props.title;
+  const showScopePill = permScopes.length > 0 && (permScopes.length > 1 || !currentScope);
   return wrap(
     <>
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-base font-medium text-text">{props.title}</h3>
-          {props.subtitle ? (
-            <p className="mt-0.5 text-xs text-secondary">{props.subtitle}</p>
-          ) : null}
+        <div className="flex min-w-0 items-center gap-2">
+          <StatusMark state="needs" />
+          <span className="sr-only">要你回答</span>
+          <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{props.title}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {props.headerAction}
           {props.headerTrailing}
-          <StatusMark state="needs" />
         </div>
       </div>
-      <ApprovalCommand command={props.command} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {permScopes.length > 1 ? (
-          <Pill
-            label="范围"
-            tone={currentScope.warning ? "warning" : "default"}
-            disabled={locked}
-            menu={
-              <MenuChoices
-                label="允许的范围"
-                value={currentScope.id}
-                options={permScopes.map((s) => ({
-                  value: s.id,
-                  label: s.label,
-                  detail: s.detail,
-                  warning: s.warning,
-                }))}
-                onChange={(next) => setScopeId(next)}
-              />
-            }
-          >
-            {`范围：${currentScope.label}`}
-          </Pill>
-        ) : (
-          <span />
-        )}
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="secondary"
-            busy={busyFor("deny")}
-            done={doneFor("deny")}
-            disabled={locked && phase.action !== "deny"}
-            onClick={() =>
-              void run("deny", "已拒绝", `已拒绝：${props.command}`, props.onDeny)
-            }
-          >
-            拒绝
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            busy={busyFor("allow")}
-            done={doneFor("allow")}
-            disabled={locked && phase.action !== "allow"}
-            onClick={() =>
-              void run(
-                "allow",
-                "已允许",
-                `已${currentScope.allowText}：${props.command}`,
-                () => props.onAllow?.(currentScope.id),
-              )
-            }
-          >
-            {currentScope.allowText}
-          </Button>
+      {commandBlock}
+      {props.subtitle ? <p className="text-sm text-secondary">{props.subtitle}</p> : null}
+      {props.footerOverride ? (
+        props.footerOverride
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {showScopePill ? (
+            <Pill
+              label="范围"
+              tone={currentScope?.warning ? "warning" : "default"}
+              disabled={locked}
+              menu={
+                <MenuChoices
+                  label="允许的范围"
+                  value={currentScope?.id ?? ""}
+                  options={permScopes.map((s) => ({
+                    value: s.id,
+                    label: s.allowText,
+                    detail: s.detail,
+                    warning: s.warning,
+                  }))}
+                  onChange={(next) => selectScope(next || undefined)}
+                />
+              }
+            >
+              {currentScope ? `范围：${currentScope.label}` : "选择允许范围"}
+            </Pill>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-1.5">
+            {props.denySlot ?? (
+              <Button
+                size="sm"
+                variant="secondary"
+                busy={busyFor("deny")}
+                done={doneFor("deny")}
+                disabled={locked && !busyFor("deny")}
+                onClick={() =>
+                  void run("deny", "已拒绝", `已拒绝：${cmdLabel}`, props.onDeny)
+                }
+              >
+                拒绝
+              </Button>
+            )}
+            {currentScope ? (
+              <Button
+                size="sm"
+                variant="outline"
+                busy={busyFor("allow")}
+                done={doneFor("allow")}
+                disabled={locked && !busyFor("allow")}
+                onClick={() =>
+                  void run(
+                    "allow",
+                    "已允许",
+                    `已${currentScope.allowText}：${cmdLabel}`,
+                    () => props.onAllow?.(currentScope.id),
+                  )
+                }
+              >
+                {currentScope.allowText}
+              </Button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      )}
     </>,
   );
 }

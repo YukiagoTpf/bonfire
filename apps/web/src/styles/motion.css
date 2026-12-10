@@ -214,6 +214,38 @@
   }
 }
 
+/* Needs-you card arrival in the session card zone (design-system 5.1, 7.2): bouncy only for needs-you. */
+@utility motion-card-needs {
+  transition-property: opacity, translate;
+  transition-duration: var(--duration-base), var(--duration-expressive);
+  transition-timing-function: var(--ease-out), var(--ease-bouncy);
+  @starting-style {
+    opacity: 0;
+    translate: 0 0.625rem;
+  }
+}
+
+/* 1/N card zone pager slide (design-system 5.1, 7.2): 340 ms ease-sheet, no bounce. */
+@utility motion-pager-next {
+  transition-property: opacity, translate;
+  transition-duration: var(--duration-base), var(--duration-slow);
+  transition-timing-function: var(--ease-out), var(--ease-sheet);
+  @starting-style {
+    opacity: 0;
+    translate: 1rem 0;
+  }
+}
+
+@utility motion-pager-prev {
+  transition-property: opacity, translate;
+  transition-duration: var(--duration-base), var(--duration-slow);
+  transition-timing-function: var(--ease-out), var(--ease-sheet);
+  @starting-style {
+    opacity: 0;
+    translate: -1rem 0;
+  }
+}
+
 /* Fixed-width 1x1 grid slot swap inside Button (children / busy / done). */
 @utility motion-btn-slot {
   transition-property: opacity, scale;
@@ -496,6 +528,9 @@
   .motion-appear,
   .motion-toast,
   .motion-pop,
+  .motion-card-needs,
+  .motion-pager-next,
+  .motion-pager-prev,
   .motion-btn-slot,
   .motion-fade,
   .motion-collapse,
@@ -530,6 +565,9 @@
   .motion-toast[data-starting-style],
   .motion-toast[data-ending-style],
   .motion-pop,
+  .motion-card-needs,
+  .motion-pager-next,
+  .motion-pager-prev,
   .motion-btn-slot[data-slot-state="hidden"],
   .motion-btn-slot[data-slot-state="visible"],
   .motion-btn-slot[data-slot-state="done"] {
@@ -569,6 +607,9 @@
   .motion-appear,
   .motion-toast,
   .motion-pop,
+  .motion-card-needs,
+  .motion-pager-next,
+  .motion-pager-prev,
   .motion-btn-slot,
   .motion-fade,
   .motion-collapse,
@@ -607,6 +648,9 @@
   .motion-toast[data-starting-style],
   .motion-toast[data-ending-style],
   .motion-pop,
+  .motion-card-needs,
+  .motion-pager-next,
+  .motion-pager-prev,
   .motion-btn-slot[data-slot-state="hidden"],
   .motion-btn-slot[data-slot-state="visible"],
   .motion-btn-slot[data-slot-state="done"]

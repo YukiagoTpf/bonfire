@@ -4,6 +4,7 @@ import { initialFormValues, parseFormSchema, validateFormValues, type FormField,
 import { useNames } from "@/model/names";
 import type { Resolution } from "@/model/transport";
 import type { InteractionView } from "@/model/types";
+import { StatusMark } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Checkbox } from "@/ui/Checkbox";
@@ -11,7 +12,6 @@ import { Field } from "@/ui/Field";
 import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
-import { StatusDot } from "@/ui/StatusDot";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
 import type { InteractionHeader } from "./InteractionCard";
@@ -85,7 +85,7 @@ export function FormCard({
   return (
     <Card padding="sm">
       <div className="flex items-center gap-2">
-        <StatusDot tone="waiting" />
+        <StatusMark state="needs" />
         <span className="sr-only">{names.waiting}</span>
         <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? (interaction.title || "表单")}</h3>
         {header?.action}
@@ -122,14 +122,14 @@ export function FormCard({
             />
           ))}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button type="submit" size="sm" busy={busy === "accept"} disabled={busy !== null && busy !== "accept"}>
-              提交表单
-            </Button>
-            <Button size="sm" variant="ghost" busy={busy === "decline"} disabled={busy !== null && busy !== "decline"} onClick={decline}>
-              拒绝
-            </Button>
             <Button size="sm" variant="ghost" busy={busy === "cancel"} disabled={busy !== null && busy !== "cancel"} onClick={cancel}>
               取消
+            </Button>
+            <Button size="sm" variant="secondary" busy={busy === "decline"} disabled={busy !== null && busy !== "decline"} onClick={decline}>
+              拒绝
+            </Button>
+            <Button type="submit" size="sm" variant="outline" busy={busy === "accept"} disabled={busy !== null && busy !== "accept"}>
+              提交表单
             </Button>
           </div>
         </form>

@@ -10,12 +10,12 @@ import {
   worktreeLossDescription,
   worktreeShortPath,
 } from "@/model/worktree";
+import { StatusMark } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { BranchIcon } from "@/ui/icons";
 import { Notice } from "@/ui/Notice";
-import { StatusDot } from "@/ui/StatusDot";
 
 /** Shared confirmation dialog before resending ResolveWorktree(DELETE, force=true). */
 export function WorktreeDeleteConfirmDialog({
@@ -143,11 +143,11 @@ export function WorktreeAskCard({
 
   return (
     <section data-worktree-ask={session.id} aria-label={WORKTREE_ASK_TITLE}>
-      <div className="motion-appear">
+      <div className="motion-card-needs">
         <Card padding="sm">
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
-              <StatusDot tone="waiting" />
+              <StatusMark state="needs" />
               <span className="min-w-0 flex-1 text-base font-medium text-text">{WORKTREE_ASK_TITLE}</span>
             </div>
             <div className="flex flex-col gap-0.5 pl-4">

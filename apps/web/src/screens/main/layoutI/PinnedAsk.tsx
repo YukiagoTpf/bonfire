@@ -1,23 +1,58 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { resolutionLine } from "@/model/answered";
+import type { QuestionAnswer } from "@/model/choices";
 import { useHub, useTransport } from "@/model/hub";
 import { useNames } from "@/model/names";
-import { destructiveLine } from "@/model/permission";
-import { failureText } from "@/model/transport";
-import type { SessionView as Session } from "@/model/types";
+import { failureText, type Resolution } from "@/model/transport";
+import type { PermissionScope, SessionView as Session } from "@/model/types";
+import {
+  APPROVAL_HOLD_MS,
+  ApprovalCommand,
+  ApprovalDestructiveWarning,
+  ApprovalReceipt,
+  StatusMark,
+} from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
-import { CodeBlock } from "@/ui/CodeBlock";
 import { BackIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
 import { ScrollArea } from "@/ui/ScrollArea";
-import { StatusDot } from "@/ui/StatusDot";
 
-import { InteractionCard } from "../../session/InteractionCard";
+import {
+  InteractionCard,
+  InteractionDraftProvider,
+  type InteractionDraftStore,
+} from "../../session/InteractionCard";
 import { useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { pendingOf, workerAsks, type PendingInteraction } from "./model";
+
+function createDockDraftStore(): InteractionDraftStore {
+  const questions = new Map<string, { step: number; answers: QuestionAnswer[] }>();
+  const permissions = new Map<string, { scope?: PermissionScope; explaining?: boolean; why?: string }>();
+  const plans = new Map<string, { rejecting?: boolean; feedback?: string }>();
+  return {
+    getQuestion: (id) => questions.get(id),
+    setQuestion: (id, draft) => {
+      questions.set(id, draft);
+    },
+    getPermission: (id) => permissions.get(id),
+    setPermission: (id, draft) => {
+      permissions.set(id, draft);
+    },
+    getPlan: (id) => plans.get(id),
+    setPlan: (id, draft) => {
+      plans.set(id, draft);
+    },
+    clear: (id) => {
+      questions.delete(id);
+      permissions.delete(id);
+      plans.delete(id);
+    },
+  };
+}
 
 type Item =
   | { kind: "own"; key: string; interaction: PendingInteraction }
@@ -36,30 +71,84 @@ export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): I
 }
 
 /**
- * The question pinned above a Leader's input (docs/layout.md 12.5), its
- * Workers' too: always rendered as ONE calm neutral card with ONE red waiting dot.
- * For Workers, the Worker title and 「去 Worker 里看」 live directly inside
- * the card header instead of stacking an extra outer header line above the card.
+ * Card zone pinned above the composer (design-system 6, 7.2):
+ * - Capped at half the viewport (`max-h-dock`, 50 dvh) with eased scroll fade.
+ * - Shows a `1 / N` pager with slide motion (`motion-pager-next` / `motion-pager-prev`)
+ *   when several cards wait, preserving per-card drafts across paging.
+ * - Answered cards settle into a one-line `ApprovalReceipt` before sliding to the next card.
  */
 export function PinnedAsk({
   session,
   onOpenWorker,
   onOpenTerminal,
+  className,
 }: {
   session: Session;
   onOpenWorker: (workerId: string) => void;
   onOpenTerminal?: () => void;
+  className?: string;
 }) {
   const hub = useHub();
   const transport = useTransport();
   const names = useNames();
   const items = pinnedItems(hub, session);
+  const [draftStore] = useState(createDockDraftStore);
   const [index, setIndex] = useState(0);
+  const [pageDir, setPageDir] = useState<"none" | "next" | "prev">("none");
+  const [receipt, setReceipt] = useState<{ text: string; key: string } | null>(null);
+  const receiptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (receiptTimer.current !== null) clearTimeout(receiptTimer.current);
+    },
+    [],
+  );
+
   const at = Math.min(index, Math.max(0, items.length - 1));
   const item = items[at];
   const terminal = useTerminalActions(item?.kind === "worker" ? item.worker : session, () => {});
-  if (items.length === 0 || !item) return null;
   const openTerminal = onOpenTerminal ?? terminal.open;
+
+  const showReceiptHold = (text: string, key: string) => {
+    if (receiptTimer.current !== null) clearTimeout(receiptTimer.current);
+    setReceipt({ text, key });
+    receiptTimer.current = setTimeout(() => {
+      receiptTimer.current = null;
+      setReceipt(null);
+      setPageDir("next");
+    }, APPROVAL_HOLD_MS);
+  };
+
+  if (receipt) {
+    return (
+      <div className={className}>
+        <section data-pinned-ask="receipt" aria-label={`${nameOf(session)}处理结果`} className="px-1 py-1.5">
+          <ApprovalReceipt key={receipt.key} text={receipt.text} fresh />
+        </section>
+      </div>
+    );
+  }
+
+  if (items.length === 0 || !item) return null;
+
+  const stepTo = (next: number) => {
+    const clamped = Math.max(0, Math.min(items.length - 1, next));
+    if (clamped === at) return;
+    setPageDir(clamped > at ? "next" : "prev");
+    setIndex(clamped);
+  };
+
+  const handleRespond = async (
+    targetSessionId: string,
+    interaction: PendingInteraction,
+    resolution: Resolution,
+  ) => {
+    await transport.respond(targetSessionId, interaction.id, resolution);
+    draftStore.clear(interaction.id);
+    // Hold a one-line receipt in the card zone before sliding to the next card or settling away.
+    showReceiptHold(resolutionLine(interaction, resolution), `${interaction.id}:${Date.now()}`);
+  };
 
   const title =
     item.kind === "worker"
@@ -68,10 +157,12 @@ export function PinnedAsk({
 
   const stepper =
     items.length > 1 ? (
-      <span className="flex shrink-0 items-center gap-0.5 text-xs text-secondary tabular-nums">
-        <IconButton icon={BackIcon} size="compact" variant="ghost" label="上一件" disabled={at === 0} onClick={() => setIndex(at - 1)} />
-        {at + 1} / {items.length}
-        <IconButton icon={ForwardIcon} size="compact" variant="ghost" label="下一件" disabled={at === items.length - 1} onClick={() => setIndex(at + 1)} />
+      <span data-card-pager="" className="flex shrink-0 items-center gap-0.5 text-xs text-secondary tabular-nums">
+        <IconButton icon={BackIcon} size="sm" variant="ghost" label="上一件" disabled={at === 0} onClick={() => stepTo(at - 1)} />
+        <span data-card-pager-count="">
+          {at + 1} / {items.length}
+        </span>
+        <IconButton icon={ForwardIcon} size="sm" variant="ghost" label="下一件" disabled={at === items.length - 1} onClick={() => stepTo(at + 1)} />
       </span>
     ) : undefined;
 
@@ -96,58 +187,63 @@ export function PinnedAsk({
         ? { trailing: stepper }
         : undefined;
 
+  const slideClass =
+    pageDir === "next" ? "motion-pager-next" : pageDir === "prev" ? "motion-pager-prev" : undefined;
+
   return (
-    <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="-m-1">
-      <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-112">
-        <div className="flex flex-col gap-1.5 p-1">
-          {usesOwnCard ? (
-            <div className="motion-appear">
-              <Card padding="sm">
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <StatusDot tone="waiting" />
-                    <span className="sr-only">{names.waiting}</span>
-                    <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{title}</span>
-                    {stepper}
+    <div className={className}>
+      <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="-m-1">
+      <InteractionDraftProvider store={draftStore}>
+        <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
+          <div key={item.key} className={slideClass ? `${slideClass} flex flex-col gap-1.5 p-1` : "flex flex-col gap-1.5 p-1"}>
+            {usesOwnCard ? (
+              <div className="motion-card-needs">
+                <Card padding="sm">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center gap-2">
+                      <StatusMark state="needs" />
+                      <span className="sr-only">{names.waiting}</span>
+                      <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{title}</span>
+                      {stepper}
+                    </div>
+                    {destructiveWorker ? (
+                      <>
+                        <ApprovalCommand command={destructiveWorker.interaction.summary} />
+                        <ApprovalDestructiveWarning reason={destructiveWorker.interaction.destructiveReason} />
+                        <div className="flex justify-end">
+                          <Button size="sm" variant="outline" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
+                            进去看
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <MessageAsk key={item.key} session={session} />
+                    )}
                   </div>
-                  {destructiveWorker ? (
-                    <>
-                      <CodeBlock code={destructiveWorker.interaction.summary} label="要运行的命令" lines={4} />
-                      <Notice tone="warning" live={false}>
-                        {`${destructiveLine(destructiveWorker.interaction.destructiveReason)}。进去看清楚再定`}
-                      </Notice>
-                      <div>
-                        <Button size="sm" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
-                          进去看
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <MessageAsk key={item.key} session={session} />
-                  )}
-                </div>
-              </Card>
-            </div>
-          ) : item.kind === "own" ? (
-            <InteractionCard
-              key={item.key}
-              interaction={item.interaction}
-              header={header}
-              onOpenTerminal={openTerminal}
-              onRespond={(r) => transport.respond(session.id, item.interaction.id, r)}
-            />
-          ) : (
-            <InteractionCard
-              key={item.key}
-              interaction={item.interaction}
-              header={header}
-              onOpenTerminal={openTerminal}
-              onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)}
-            />
-          )}
-        </div>
-      </ScrollArea>
-    </section>
+                </Card>
+              </div>
+            ) : item.kind === "own" ? (
+              <InteractionCard
+                key={item.key}
+                interaction={item.interaction}
+                header={header}
+                onOpenTerminal={openTerminal}
+                onRespond={(r) => handleRespond(session.id, item.interaction, r)}
+              />
+            ) : (
+              <InteractionCard
+                key={item.key}
+                interaction={item.interaction}
+                header={header}
+                onOpenTerminal={openTerminal}
+                onRespond={(r) => handleRespond(item.worker.id, item.interaction, r)}
+              />
+            )}
+          </div>
+        </ScrollArea>
+      </InteractionDraftProvider>
+      </section>
+    </div>
   );
 }
 
@@ -163,13 +259,14 @@ function MessageAsk({ session }: { session: Session }) {
     <div className="flex flex-col gap-2">
       <p className="text-sm whitespace-pre-wrap text-text select-text">{text}</p>
       {sent ? (
-        <Notice tone="done">{`已回答：${sent}`}</Notice>
+        <ApprovalReceipt text={`已回答：${sent}`} fresh />
       ) : options.length ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           {options.map((label, i) => (
             <Button
               key={label}
               size="sm"
+              variant="outline"
               data-answer={i === 0 ? "" : undefined}
               busy={busy === label}
               disabled={busy !== null && busy !== label}

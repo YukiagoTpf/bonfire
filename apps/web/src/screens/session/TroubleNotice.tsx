@@ -12,6 +12,7 @@ import {
   stalledParentToldText,
 } from "@/model/trouble";
 import type { SessionView as Session, TroubleView } from "@/model/types";
+import { StatusMark } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
@@ -114,7 +115,7 @@ export function TroubleActions({
           <>
             <Button
               size="sm"
-              variant="primary"
+              variant="outline"
               busy={busy === "nudge"}
               disabled={busy !== null}
               onClick={() => void run("nudge", () => transport.nudgeSession(session.id), "打断并继续没成功")}
@@ -147,7 +148,7 @@ export function TroubleActions({
           <>
             <Button
               size="sm"
-              variant="primary"
+              variant="outline"
               busy={busy === "resume"}
               disabled={busy !== null}
               onClick={() => void run("resume", () => transport.resumeSession(session.id), "没恢复成")}
@@ -233,11 +234,11 @@ export function SessionTroubleNotice({ session }: { session: Session }) {
   const name = nameOf(session);
   return (
     <section data-trouble-notice={session.id} aria-label={`${name}需要你处理`}>
-      <div className="motion-appear">
+      <div className="motion-card-needs">
         <Card padding="sm">
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
-              <StatusDot tone="waiting" />
+              <StatusMark state="needs" />
               <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{name}</span>
             </div>
             <TroubleActions session={session} />

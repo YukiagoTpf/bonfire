@@ -93,6 +93,8 @@ struct NewSessionSheet: View {
     var prefs: WelcomePrefs = .shared
     /// When true, omits the outer NavigationStack so DispatchSheet can host it inline (design-system 7.3).
     var embedded = false
+    /// Optional shared prompt binding so switching DispatchSheet modes keeps typed text intact.
+    var sharedPrompt: Binding<String>? = nil
     /// Starts it: the session's page shows at once (Starting).
     let onStart: (Starting) -> Void
 
@@ -403,6 +405,9 @@ struct NewSessionSheet: View {
                 switchProjectContext(from: oldKey, to: newKey)
             }
             .onChange(of: prompt) { _, next in
+                if let sharedPrompt, sharedPrompt.wrappedValue != next {
+                    sharedPrompt.wrappedValue = next
+                }
                 guard seeded, !activeProjectKey.isEmpty else { return }
                 prefs.setDraft(next, for: activeProjectKey)
             }
@@ -1030,7 +1035,14 @@ struct NewSessionSheet: View {
             role = .session
         }
         worktreeOn = prefs.initialWorktree(for: key, role: role, isGit: true)
-        prompt = prefs.draft(for: key)
+        if let shared = sharedPrompt?.wrappedValue, !shared.isEmpty {
+            prompt = shared
+        } else {
+            prompt = prefs.draft(for: key)
+            if let sharedPrompt, !prompt.isEmpty {
+                sharedPrompt.wrappedValue = prompt
+            }
+        }
         draftHex = WelcomeStartRules.randomHex4()
 
         #if DEBUG

@@ -14,11 +14,14 @@ enum DispatchMode: String, CaseIterable, Hashable {
 }
 
 /// Unified Dispatch sheet (docs/design-system.md 7.3):
-/// segmented 「给 Keeper / 自己开」, a target button defaulting to the last used Keeper,
-/// multiline composer, and 「发送」. Switching to 「自己开」 embeds `NewSessionSheet`
-/// directly so role, agent, worktree, and attachment logic are reused without duplication.
+/// segmented 「给 Keeper / 自己开」, a target button defaulting to the last used Keeper
+/// (scoped per space), multiline composer, and 「发送」. Switching to 「自己开」 embeds
+/// `NewSessionSheet` directly with a shared text binding so typed text survives mode switches.
 struct DispatchSheet: View {
-    private static let lastKeeperKey = "bonfire.dispatch.lastKeeper"
+    static func lastKeeperKey(for hubId: String?) -> String {
+        guard let hubId, !hubId.isEmpty else { return "bonfire.dispatch.lastKeeper" }
+        return "bonfire.dispatch.lastKeeper.\(hubId)"
+    }
 
     let hubs: Hubs
     var ask: KeeperAsk = KeeperAsk()
@@ -33,7 +36,6 @@ struct DispatchSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var targetPickerOpen = false
-    @State private var attachHint = false
     @FocusState private var focused: Bool
 
     init(
@@ -49,7 +51,8 @@ struct DispatchSheet: View {
         self.onSentKeeper = onSentKeeper
         self.onStartSession = onStartSession
         let all = Self.choices(hubs)
-        let savedId = UserDefaults.standard.string(forKey: Self.lastKeeperKey) ?? ""
+        let savedKey = Self.lastKeeperKey(for: ask.at?.hubId ?? hubs.activeHub?.id)
+        let savedId = UserDefaults.standard.string(forKey: savedKey) ?? ""
         let initial: String = {
             if ask.project != nil || ask.at != nil, let matched = KeeperMachineChoices.pick(all, ask) {
                 return matched.id
@@ -84,10 +87,11 @@ struct DispatchSheet: View {
         }
     }
 
-    private var choices: [KeeperMachineChoice] { Self.choices(hubs) }
-    private var selectedChoice: KeeperMachineChoice? { choices.first { $0.id == pickedId } ?? choices.first }
-
     var body: some View {
+        // Compute Keeper targets once per render pass and thread them down.
+        let allChoices = Self.choices(hubs)
+        let selectedChoice = allChoices.first { $0.id == pickedId } ?? allChoices.first
+
         NavigationStack {
             VStack(spacing: 0) {
                 if hubs.canStart {
@@ -103,12 +107,13 @@ struct DispatchSheet: View {
                 }
 
                 if mode == .keeper {
-                    keeperPane
+                    keeperPane(choices: allChoices, choice: selectedChoice)
                 } else {
                     NewSessionSheet(
                         hubs: hubs,
                         seed: manualSeed(from: selectedChoice),
                         embedded: true,
+                        sharedPrompt: $text,
                         onStart: onStartSession
                     )
                 }
@@ -123,7 +128,7 @@ struct DispatchSheet: View {
                 }
             }
             .sheet(isPresented: $targetPickerOpen) {
-                targetPickerSheet
+                targetPickerSheet(choices: allChoices, selectedId: selectedChoice?.id)
             }
         }
         .presentationDetents([.medium, .large])
@@ -131,8 +136,7 @@ struct DispatchSheet: View {
         .interactiveDismissDisabled(busy)
     }
 
-    private var keeperPane: some View {
-        let choice = selectedChoice
+    private func keeperPane(choices: [KeeperMachineChoice], choice: KeeperMachineChoice?) -> some View {
         let recipient = choice.map { HNames.projectKeeper($0.project) } ?? "Keeper"
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let canSend = !busy && choice != nil && choice?.runtimeMissing == false && !trimmed.isEmpty
@@ -186,20 +190,6 @@ struct DispatchSheet: View {
                             .bonfireSunken(cornerRadius: Radius.card)
 
                         HStack(spacing: Space.md) {
-                            if hubs.canStart {
-                                Button {
-                                    attachHint = false
-                                    Motion.animate(Motion.snappy) { mode = .manual }
-                                } label: {
-                                    Image(systemName: "paperclip")
-                                        .font(.dsMd)
-                                        .foregroundStyle(Color.textSecondary)
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(.rect)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("添加附件（切换到自己开）")
-                            }
                             Spacer(minLength: 0)
                             Button {
                                 send(choice)
@@ -237,13 +227,13 @@ struct DispatchSheet: View {
         }
     }
 
-    private var targetPickerSheet: some View {
+    private func targetPickerSheet(choices: [KeeperMachineChoice], selectedId: String?) -> some View {
         NavigationStack {
             List {
                 ForEach(choices) { c in
                     Button {
                         pickedId = c.id
-                        UserDefaults.standard.set(c.id, forKey: Self.lastKeeperKey)
+                        UserDefaults.standard.set(c.id, forKey: Self.lastKeeperKey(for: c.hubId))
                         targetPickerOpen = false
                     } label: {
                         BonfireRow(
@@ -256,7 +246,7 @@ struct DispatchSheet: View {
                         } subtitle: {
                             Text(c.scopeLabel + (c.runtimeMissing ? " · 未启用 runtime" : ""))
                         } trailing: {
-                            if c.id == selectedChoice?.id {
+                            if c.id == selectedId {
                                 Image(systemName: "checkmark")
                                     .font(.dsSmMedium)
                                     .foregroundStyle(Color.ink)
@@ -299,7 +289,7 @@ struct DispatchSheet: View {
         error = nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let cwd = c.preferredCwd(ask: ask)
-        UserDefaults.standard.set(c.id, forKey: Self.lastKeeperKey)
+        UserDefaults.standard.set(c.id, forKey: Self.lastKeeperKey(for: c.hubId))
         Task {
             let result = await hubs.askKeeper(
                 c.hubId,

@@ -212,6 +212,7 @@ struct RootView: View {
                     hubs: hubs,
                     spaceId: spaceId,
                     initialId: initialId,
+                    answeredStore: spaceMemory.answeredNeeds(for: spaceId ?? hubs.activeHub?.id ?? ""),
                     onOpenSession: { hubId, key, openAtAsk in
                         sheet = nil
                         AppRouting.apply(

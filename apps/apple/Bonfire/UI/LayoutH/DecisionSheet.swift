@@ -1,15 +1,9 @@
 import SwiftUI
 
-/// Stable identity for one pending item in the Decision queue.
-extension HomeModel.NeedRow {
-    var decisionId: String {
-        "\(targetSessionId)|\(interactionId ?? kind.rawValue)|\(worker?.id ?? "")"
-    }
-}
-
 /// Pure, unit-testable state for the Decision sheet (docs/design-system.md 7.3):
-/// tracks the active card in a 1/N queue, preserves per-card reply drafts across
-/// card switches, and records a brief receipt before advancing.
+/// tracks the active card in a 1/N queue, keeps locally answered keys hidden until
+/// the fleet drops them or a new interaction/question arrives, preserves per-card
+/// reply drafts across card switches, and records a brief receipt before advancing.
 struct DecisionQueueState: Equatable {
     struct Receipt: Equatable {
         let cardId: String
@@ -18,7 +12,15 @@ struct DecisionQueueState: Equatable {
 
     var currentId: String?
     var drafts: [String: String] = [:]
+    var answered: Set<String> = []
     var receipt: Receipt?
+
+    /// Live rows remaining after skipping any locally answered keys (combining local + external store).
+    func liveRows(from rawRows: [HomeModel.NeedRow], externalAnswered: Set<String> = []) -> [HomeModel.NeedRow] {
+        let skip = externalAnswered.isEmpty ? answered : answered.union(externalAnswered)
+        guard !skip.isEmpty else { return rawRows }
+        return rawRows.filter { !skip.contains($0.answeredKey) }
+    }
 
     /// Resolves the active index inside `rows` (clamping smoothly if cards changed).
     func index(in rows: [HomeModel.NeedRow]) -> Int {
@@ -36,20 +38,49 @@ struct DecisionQueueState: Equatable {
         currentId = rows[next].decisionId
     }
 
-    /// Picks the next card after resolving `resolvedId`.
-    mutating func advance(after resolvedId: String, in rows: [HomeModel.NeedRow]) {
+    /// Marks `resolved` answered (so it stays skipped in rows and 1/N until the fleet drops it),
+    /// clears its draft, and advances `currentId` to the next live card.
+    mutating func advance(
+        after resolved: HomeModel.NeedRow,
+        in rawRows: [HomeModel.NeedRow],
+        externalAnswered: Set<String> = []
+    ) {
+        let priorLive = liveRows(from: rawRows, externalAnswered: externalAnswered)
+        let oldIdx = priorLive.firstIndex(where: { $0.decisionId == resolved.decisionId })
         receipt = nil
-        drafts[resolvedId] = nil
-        let remaining = rows.filter { $0.decisionId != resolvedId }
+        drafts[resolved.decisionId] = nil
+        answered.insert(resolved.answeredKey)
+        let remaining = liveRows(from: rawRows, externalAnswered: externalAnswered)
         guard !remaining.isEmpty else {
             currentId = nil
             return
         }
-        if let oldIdx = rows.firstIndex(where: { $0.decisionId == resolvedId }) {
-            let nextIdx = min(oldIdx, remaining.count - 1)
-            currentId = remaining[nextIdx].decisionId
+        if let oldIdx {
+            currentId = remaining[min(oldIdx, remaining.count - 1)].decisionId
         } else {
             currentId = remaining[0].decisionId
+        }
+    }
+
+    /// Convenience overload when only `resolvedId` is available; locates the matching row in `rows`.
+    mutating func advance(after resolvedId: String, in rows: [HomeModel.NeedRow]) {
+        if let matched = rows.first(where: { $0.decisionId == resolvedId }) {
+            advance(after: matched, in: rows)
+            return
+        }
+        receipt = nil
+        drafts[resolvedId] = nil
+        let remaining = liveRows(from: rows).filter { $0.decisionId != resolvedId }
+        currentId = remaining.first?.decisionId
+    }
+
+    /// Prunes answered keys that are no longer present in `rawRows`.
+    mutating func prune(against rawRows: [HomeModel.NeedRow]) {
+        guard !answered.isEmpty else { return }
+        let liveKeys = Set(rawRows.map(\.answeredKey))
+        let kept = answered.intersection(liveKeys)
+        if kept != answered {
+            answered = kept
         }
     }
 
@@ -63,13 +94,16 @@ struct DecisionQueueState: Equatable {
 }
 
 /// Decision sheet (docs/design-system.md 7.3): one pending card at a time with 1/N
-/// navigation, reusing `InteractionPanel`, `WorktreeCardView`, and `TroubleActionsPanel`.
+/// navigation, reusing `InteractionPanel`, `WorktreeCardView`, `TroubleActionsPanel`,
+/// and escalation reply + `EscalationFiles`.
 /// After resolving, displays a brief `Motion.bouncy` receipt (~0.9 s), then advances.
+/// Answered cards stay skipped until the fleet drops them or their interaction/question changes.
 /// Reply drafts are preserved per card.
 struct DecisionSheet: View {
     let hubs: Hubs
     var spaceId: String? = nil
     var initialId: String? = nil
+    var answeredStore: AnsweredNeedsStore? = nil
     let onOpenSession: (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void
     let onOpenTerminal: (_ hubId: String, _ key: String) -> Void
 
@@ -80,19 +114,21 @@ struct DecisionSheet: View {
     @State private var replyError: String?
     @State private var worktreeBusy: Bonfire_V1_WorktreeAction?
     @State private var worktreeError: String?
-    @State private var confirmForceDelete: (hubId: String, session: SessionSummary, warning: String)?
+    @State private var confirmForceDelete: (hubId: String, session: SessionSummary, warning: String, row: HomeModel.NeedRow)?
     @State private var receiptPulse = 0
 
     init(
         hubs: Hubs,
         spaceId: String? = nil,
         initialId: String? = nil,
+        answeredStore: AnsweredNeedsStore? = nil,
         onOpenSession: @escaping (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void,
         onOpenTerminal: @escaping (_ hubId: String, _ key: String) -> Void
     ) {
         self.hubs = hubs
         self.spaceId = spaceId
         self.initialId = initialId
+        self.answeredStore = answeredStore
         self.onOpenSession = onOpenSession
         self.onOpenTerminal = onOpenTerminal
         _queue = State(initialValue: DecisionQueueState(currentId: initialId))
@@ -102,22 +138,27 @@ struct DecisionSheet: View {
         (spaceId.flatMap { hubs.hub($0) }) ?? hubs.activeHub
     }
 
-    private var allRows: [HomeModel.NeedRow] {
-        let model = hubs.homeModel(for: activeHub?.id)
+    private func rawRows(for hub: Hub?) -> [HomeModel.NeedRow] {
+        guard let hub else { return [] }
+        let model = hubs.homeModel(for: hub.id)
         return model.needYou.visible + model.needYou.overflow
     }
 
     var body: some View {
-        let rows = allRows
+        let hub = activeHub
+        let raw = rawRows(for: hub)
+        let externalAnswered = answeredStore?.keys ?? []
+        let rows = queue.liveRows(from: raw, externalAnswered: externalAnswered)
         let idx = queue.index(in: rows)
         let current = rows.indices.contains(idx) ? rows[idx] : nil
+        let rawKeys = raw.map(\.answeredKey)
 
         NavigationStack {
             Group {
                 if let receipt = queue.receipt {
                     receiptView(receipt)
-                } else if let row = current, let hub = activeHub {
-                    cardScroll(row: row, hub: hub, index: idx, total: rows.count)
+                } else if let row = current, let hub {
+                    cardScroll(row: row, hub: hub)
                 } else {
                     emptyDoneView
                 }
@@ -151,6 +192,10 @@ struct DecisionSheet: View {
                     }
                 }
             }
+            .onChange(of: rawKeys) { _, _ in
+                queue.prune(against: raw)
+                answeredStore?.prune(against: raw)
+            }
             .alert(
                 "仍然删掉 worktree？",
                 isPresented: Binding(
@@ -161,7 +206,13 @@ struct DecisionSheet: View {
                 Button("仍然删掉", role: .destructive) {
                     if let pending = confirmForceDelete {
                         confirmForceDelete = nil
-                        resolveWorktree(hubId: pending.hubId, session: pending.session, action: .delete, force: true, cardId: current?.decisionId ?? "")
+                        resolveWorktree(
+                            hubId: pending.hubId,
+                            session: pending.session,
+                            action: .delete,
+                            force: true,
+                            row: pending.row
+                        )
                     }
                 }
                 Button("取消", role: .cancel) { confirmForceDelete = nil }
@@ -205,12 +256,13 @@ struct DecisionSheet: View {
         .padding(Space.xxxl)
     }
 
-    private func cardScroll(row: HomeModel.NeedRow, hub: Hub, index: Int, total: Int) -> some View {
+    private func cardScroll(row: HomeModel.NeedRow, hub: Hub) -> some View {
         let fleet = hub.fleet
         let ledger = hub.hasLedger || !fleet.projects.isEmpty
         let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
-        let targetKey = row.interactionSessionId ?? row.targetSessionId
-        let targetSession = fleet.sessions[targetKey] ?? fleet.sessions[row.targetSessionId]
+        let escalationCtx = row.kind == .escalation ? HomeLayoutRules.escalationContext(for: row, in: fleet) : nil
+        let targetKey = escalationCtx?.session.ref.key ?? row.interactionSessionId ?? row.targetSessionId
+        let targetSession = escalationCtx?.session ?? fleet.sessions[targetKey] ?? fleet.sessions[row.targetSessionId]
         let liveCard = row.interactionId.flatMap { fleet.interactions[$0] }
 
         return ScrollView {
@@ -254,7 +306,7 @@ struct DecisionSheet: View {
                         )
                         if outcome == nil {
                             showReceiptAndAdvance(
-                                cardId: row.decisionId,
+                                row: row,
                                 text: receiptText(for: liveCard, resolution: resolution)
                             )
                         }
@@ -267,10 +319,10 @@ struct DecisionSheet: View {
                         busy: worktreeBusy,
                         error: worktreeError,
                         onKeep: {
-                            resolveWorktree(hubId: hub.id, session: session, action: .keep, force: false, cardId: row.decisionId)
+                            resolveWorktree(hubId: hub.id, session: session, action: .keep, force: false, row: row)
                         },
                         onDelete: {
-                            resolveWorktree(hubId: hub.id, session: session, action: .delete, force: false, cardId: row.decisionId)
+                            resolveWorktree(hubId: hub.id, session: session, action: .delete, force: false, row: row)
                         },
                         onDismissError: { worktreeError = nil }
                     )
@@ -309,7 +361,8 @@ struct DecisionSheet: View {
                     .padding(Space.xl)
                     .bonfireCard(cornerRadius: Radius.sheet)
                 } else {
-                    escalationCard(row: row, hub: hub, session: targetSession, subtitle: info.subtitle)
+                    let ctx = escalationCtx ?? HomeLayoutRules.escalationContext(for: row, in: fleet)
+                    escalationCard(row: row, hub: hub, ctx: ctx, fallbackSession: targetSession, subtitle: info.subtitle)
                 }
             }
             .padding(Space.xl)
@@ -320,24 +373,39 @@ struct DecisionSheet: View {
     private func escalationCard(
         row: HomeModel.NeedRow,
         hub: Hub,
-        session: SessionSummary?,
+        ctx: HomeEscalationContext?,
+        fallbackSession: SessionSummary?,
         subtitle: String
     ) -> some View {
         let cardId = row.decisionId
-        let fullText = session?.escalation.text.trimmed.nonEmpty ?? subtitle
+        let replyTarget = ctx?.session ?? fallbackSession
+        let fullText = ctx?.text ?? subtitle
+        let attachments = ctx?.attachments ?? []
+        let filesKey = ctx?.filesSessionKey
         let draftBinding = Binding<String>(
             get: { queue.draft(for: cardId) },
             set: { queue.setDraft($0, for: cardId) }
         )
         let words = queue.draft(for: cardId).trimmed
-        let canSend = !words.isEmpty && !replyBusy && session != nil
+        let canSend = !words.isEmpty && !replyBusy && replyTarget != nil
 
         return VStack(alignment: .leading, spacing: Space.lg) {
+            if let asker = ctx?.asker, !asker.isEmpty {
+                Text("来自 \(asker)")
+                    .font(.dsXsMedium)
+                    .foregroundStyle(Color.textSecondary)
+            }
+
             Text(fullText)
                 .font(.dsMd)
                 .foregroundStyle(Color.textPrimary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !attachments.isEmpty, let filesKey {
+                EscalationFiles(files: attachments)
+                    .environment(\.blobSource, BlobSource(link: hub.link, session: filesKey))
+            }
 
             TextField("写下你的回答…", text: draftBinding, axis: .vertical)
                 .font(.dsMd)
@@ -353,8 +421,8 @@ struct DecisionSheet: View {
             HStack {
                 Spacer(minLength: 0)
                 Button {
-                    guard let session else { return }
-                    sendEscalationReply(hubId: hub.id, session: session, cardId: cardId, words: words)
+                    guard let replyTarget else { return }
+                    sendEscalationReply(hubId: hub.id, session: replyTarget, row: row, words: words)
                 } label: {
                     HStack(spacing: Space.sm) {
                         if replyBusy { ProgressView().controlSize(.small) }
@@ -369,7 +437,8 @@ struct DecisionSheet: View {
         .bonfireCard(cornerRadius: Radius.sheet)
     }
 
-    private func sendEscalationReply(hubId: String, session: SessionSummary, cardId: String, words: String) {
+    private func sendEscalationReply(hubId: String, session: SessionSummary, row: HomeModel.NeedRow, words: String) {
+        let cardId = row.decisionId
         var draft = replyDrafts[cardId] ?? ReplyDraft()
         let msgId = draft.id(for: words)
         replyDrafts[cardId] = draft
@@ -380,7 +449,7 @@ struct DecisionSheet: View {
                 replyError = "没发出去：\(err)"
             } else {
                 replyDrafts[cardId] = nil
-                showReceiptAndAdvance(cardId: cardId, text: "已回答")
+                showReceiptAndAdvance(row: row, text: "已回答")
             }
             replyBusy = false
         }
@@ -391,7 +460,7 @@ struct DecisionSheet: View {
         session: SessionSummary,
         action: Bonfire_V1_WorktreeAction,
         force: Bool,
-        cardId: String
+        row: HomeModel.NeedRow
     ) {
         worktreeBusy = action
         worktreeError = nil
@@ -409,10 +478,10 @@ struct DecisionSheet: View {
                 let label = action == .keep
                     ? "已保留 worktree"
                     : (result.branchKept ? "已删掉 worktree，分支留着" : "已删掉 worktree")
-                showReceiptAndAdvance(cardId: cardId, text: label)
+                showReceiptAndAdvance(row: row, text: label)
             } else if let result {
                 let warning = WorktreeRules.lossWarning(result: result, base: session.worktree.base)
-                confirmForceDelete = (hubId, session, warning)
+                confirmForceDelete = (hubId, session, warning, row)
             }
         }
     }
@@ -431,19 +500,21 @@ struct DecisionSheet: View {
         }
     }
 
-    private func showReceiptAndAdvance(cardId: String, text: String) {
+    private func showReceiptAndAdvance(row: HomeModel.NeedRow, text: String) {
+        answeredStore?.markAnswered(row)
         AccessibilityNotification.Announcement(text).post()
         Motion.animate(Motion.bouncy) {
-            queue.receipt = DecisionQueueState.Receipt(cardId: cardId, text: text)
+            queue.receipt = DecisionQueueState.Receipt(cardId: row.decisionId, text: text)
             receiptPulse += 1
         }
         Task {
             try? await Task.sleep(for: .milliseconds(900))
-            let rowsNow = allRows
+            let rawNow = rawRows(for: activeHub)
+            let external = answeredStore?.keys ?? []
             Motion.animate(Motion.sheet) {
-                queue.advance(after: cardId, in: rowsNow)
+                queue.advance(after: row, in: rawNow, externalAnswered: external)
             }
-            if rowsNow.filter({ $0.decisionId != cardId }).isEmpty {
+            if queue.liveRows(from: rawNow, externalAnswered: external).isEmpty {
                 dismiss()
             }
         }

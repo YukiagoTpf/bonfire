@@ -802,7 +802,7 @@ struct SessionView: View {
         VStack(spacing: 8) {
             troubleBarIfNeeded()
             if paneUnverified {
-                NoticeLine(kind: .warning, text: "暂时无法确认这个会话所在的窗格，远程操作已暂停")
+                NoticeLine(kind: .warning, text: "暂时无法确认这个会话所在的窗格。可在 Codex 状态栏显示 thread-id。")
             } else if isReadOnlyWorker {
                 readOnlyBottomBar(cards: cards)
             } else {

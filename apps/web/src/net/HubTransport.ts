@@ -403,7 +403,7 @@ function errorOf(e: unknown): Error {
 const REFUSAL: Partial<Record<Refusal, string>> = {
   [Refusal.DIALOG_OPEN]: "终端里有对话框挡着，先处理它",
   [Refusal.INPUT_DRAFT]: "电脑上的输入框里有没发出去的字",
-  [Refusal.PANE_UNVERIFIED]: "暂时无法确认这个会话所在的窗格",
+  [Refusal.PANE_UNVERIFIED]: "暂时无法确认这个会话所在的窗格。可在 Codex 状态栏显示 thread-id。",
   [Refusal.PANE_CHANGED]: "那个窗格里已经换成别的程序或会话了",
   [Refusal.SESSION_OFFLINE]: "agent 没在运行，恢复会话再发",
   [Refusal.ENV_OFFLINE]: "那台电脑离线了",

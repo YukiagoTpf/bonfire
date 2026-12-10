@@ -757,7 +757,7 @@ function SessionComposer({
   ));
 
   if (session.paneUnverified) {
-    return <Notice tone="warning">暂时无法确认这个会话所在的窗格，远程操作已暂停</Notice>;
+    return <Notice tone="warning">暂时无法确认这个会话所在的窗格。可在 Codex 状态栏显示 thread-id。</Notice>;
   }
 
   if (session.ended) {

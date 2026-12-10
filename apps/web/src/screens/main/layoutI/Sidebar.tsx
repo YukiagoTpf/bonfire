@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { fireKeeperForList } from "@/model/home";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
@@ -101,7 +102,7 @@ export function RepoSidebar({
   const machineGroups = machineGroupsOf(hub, projects, soloSessions, local?.machineId);
   const machineExpansion = useMachineExpansion(local?.spaceId);
   const idleBoards = hub.boards.filter((b) => b.waiting === 0);
-  const runningFk = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
+  const runningFk = fireKeeperForList(hub);
   const selectedSessionId = view.kind === "session" ? view.id : view.kind === "board" ? view.sessionId : undefined;
   const activeNeedYouId =
     selectedSessionId ??

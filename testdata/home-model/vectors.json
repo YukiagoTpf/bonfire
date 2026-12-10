@@ -1,0 +1,217 @@
+[
+  {
+    "name": "Empty fleet",
+    "now": 1000,
+    "fleet": {
+      "full": true
+    },
+    "expected": {
+      "needYou": {
+        "visible": [],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 0,
+        "waiting": 0
+      },
+      "machines": []
+    }
+  },
+  {
+    "name": "Desktop grouping, one row per target, ranked overflow and local health",
+    "now": 1000,
+    "localMachineId": "local",
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"remote","online":true},
+        {"machineId":"offline","lastSeenMs":999},
+        {"machineId":"local","online":true,"daemonBuild":7,"daemonVersion":"1.0"}
+      ],
+      "envs": [
+        {"machineId":"local","envId":"native","hostKind":"herdr","status":"ENV_STATUS_HOST_STARTING","error":"Starting"},
+        {"machineId":"local","envId":"runtime","hostKind":"runtime","status":"ENV_STATUS_ONLINE","hostVersion":"1.1"}
+      ],
+      "projects": [
+        {"id":"recent","name":"recent","locations":[{"machineId":"local","envId":"native","dir":"/home/me/recent"}],"createdAtMs":20},
+        {"id":"pinned","name":"pinned","locations":[{"machineId":"local","envId":"native","dir":"/home/me/pinned"}],"pinned":true,"createdAtMs":1}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"local","envId":"native","sessionId":"keep"},"title":"keep","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","role":"SESSION_ROLE_KEEPER","projectId":"pinned","updatedAtMs":100},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"lead"},"title":"lead","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","role":"SESSION_ROLE_LEADER","projectId":"recent","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":250,"escalation":{"from":{"machineId":"local","envId":"native","sessionId":"handed-up"},"interactionId":"released","atMs":200}},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"handed-up"},"title":"handed-up","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","role":"SESSION_ROLE_WORKER","parent":{"machineId":"local","envId":"native","sessionId":"lead"},"projectId":"recent","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":251},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"internal"},"title":"internal","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","role":"SESSION_ROLE_WORKER","parent":{"machineId":"local","envId":"native","sessionId":"lead"},"projectId":"recent","attention":"ATTENTION_TEAM","updatedAtMs":420,"trouble":{"kind":"SESSION_TROUBLE_KIND_STALLED","parentTold":true,"sinceMs":30}},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"working"},"title":"working","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","role":"SESSION_ROLE_WORKER","parent":{"machineId":"local","envId":"native","sessionId":"lead"},"projectId":"recent","attention":"ATTENTION_RUNNING","activity":"Running checks\nMore output","turnStartedAtMs":600,"updatedAtMs":750,"todos":[{"text":"Inspect","status":"TODO_STATUS_DONE"},{"text":"Check","status":"TODO_STATUS_IN_PROGRESS"}]},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"finished"},"title":"finished","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_NEEDS_YOU","role":"SESSION_ROLE_LEADER","projectId":"recent","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":60,"worktree":{"state":"WORKTREE_STATE_ASK"}},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"interrupted"},"title":"interrupted","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","trouble":{"kind":"SESSION_TROUBLE_KIND_INTERRUPTED","sinceMs":20}},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"solo"},"title":"solo","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","turnStartedAtMs":1100,"updatedAtMs":800,"brief":{"now":"Preparing a plan"}},
+        {"ref":{"machineId":"remote","envId":"runtime","sessionId":"fire-keeper"},"title":"fire-keeper","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","role":"SESSION_ROLE_FIRE_KEEPER","updatedAtMs":960},
+        {"ref":{"machineId":"remote","envId":"native","sessionId":"danger"},"title":"danger","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":510},
+        {"ref":{"machineId":"remote","envId":"native","sessionId":"prompt"},"title":"prompt","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":520}
+      ],
+      "interactions": [
+        {"id":"released","session":{"machineId":"local","envId":"native","sessionId":"handed-up"},"createdAtMs":50,"state":"INTERACTION_STATE_PENDING","permission":{"toolName":"Bash","summary":"Approval details","input":"{\"command\":\"echo ready\"}","scopes":["PERMISSION_SCOPE_ONCE"]}},
+        {"id":"own","session":{"machineId":"local","envId":"native","sessionId":"lead"},"createdAtMs":90,"state":"INTERACTION_STATE_PENDING","question":{"questions":[{"question":"Which branch?"}]}},
+        {"id":"team-only","session":{"machineId":"local","envId":"native","sessionId":"internal"},"createdAtMs":5,"state":"INTERACTION_STATE_PENDING","question":{"questions":[{"question":"How do I proceed?"}]},"handledBy":{"machineId":"local","envId":"native","sessionId":"lead"}},
+        {"id":"danger-card","session":{"machineId":"remote","envId":"native","sessionId":"danger"},"createdAtMs":10,"state":"INTERACTION_STATE_PENDING","permission":{"toolName":"Bash","summary":"Approval details","input":"{\"command\":\"example --erase\"}","scopes":["PERMISSION_SCOPE_ONCE"],"options":[{"id":"once","kind":"allow_once","destructive":true}]}},
+        {"id":"prompt-card","session":{"machineId":"remote","envId":"native","sessionId":"prompt"},"createdAtMs":30,"state":"INTERACTION_STATE_PENDING","question":{"questions":[{"question":"Choose a path\nDetails"}]}}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [
+          {"targetSessionId":"remote/native/danger","kind":"destructive","since":10,"canAllowOnce":false,"subtitle":"example --erase","interactionId":"danger-card","interactionSessionId":"remote/native/danger"},
+          {"targetSessionId":"local/native/interrupted","kind":"error","since":20,"canAllowOnce":false,"subtitle":"工作中中断了"},
+          {"targetSessionId":"remote/native/prompt","kind":"question","since":30,"canAllowOnce":false,"subtitle":"Choose a path","interactionId":"prompt-card","interactionSessionId":"remote/native/prompt"}
+        ],
+        "overflow": [
+          {"targetSessionId":"local/native/lead","kind":"approval","since":50,"canAllowOnce":true,"subtitle":"echo ready","interactionId":"released","interactionSessionId":"local/native/handed-up","worker":{"id":"local/native/handed-up","title":"handed-up"}},
+          {"targetSessionId":"local/native/finished","kind":"worktree","since":60,"canAllowOnce":false,"subtitle":"worktree 留着还是删？"}
+        ]
+      },
+      "fireKeeper": {
+        "working": 3,
+        "waiting": 5,
+        "sessionId": "remote/runtime/fire-keeper"
+      },
+      "machines": [
+        {"id":"local","name":"local","working":2,"waiting":3,"online":true,"expandedByDefault":true,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0,"keeperSessionId":"local/native/keep"},{"id":"recent","name":"recent","pinned":false,"mark":"error","keeperState":"none","runningLeaders":1,"progress":{"done":1,"total":2}}],"soloCount":1},
+        {"id":"remote","name":"remote","working":1,"waiting":2,"online":true,"expandedByDefault":true,"projects":[],"soloCount":2},
+        {"id":"offline","name":"offline","working":0,"waiting":0,"online":false,"expandedByDefault":false,"projects":[],"soloCount":0}
+      ],
+      "localOverview": {
+        "machineId": "local",
+        "groups": [
+          {
+            "projectId": "pinned",
+            "projectName": "pinned",
+            "sessions": [
+              {"id":"local/native/keep","state":"none"}
+            ]
+          },
+          {
+            "projectId": "recent",
+            "projectName": "recent",
+            "sessions": [
+              {"id":"local/native/handed-up","state":"needs"},
+              {"id":"local/native/internal","state":"error"},
+              {"id":"local/native/lead","state":"error"},
+              {"id":"local/native/working","state":"working","elapsedMs":400,"currentStep":"Running checks"}
+            ]
+          },
+          {
+            "sessions": [
+              {"id":"local/native/solo","state":"working","elapsedMs":0,"currentStep":"Preparing a plan"}
+            ]
+          }
+        ],
+        "health": {
+          "daemon": {
+            "online": true,
+            "build": 7,
+            "version": "1.0"
+          },
+          "herdr": [
+            {"envId":"native","state":"starting","error":"Starting"}
+          ],
+          "runtime": [
+            {"envId":"runtime","state":"ready","version":"1.1"}
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "Phone expansion uses recent activity and project order uses pinned then recent",
+    "now": 1000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"local","online":true,"lastSeenMs":999},
+        {"machineId":"remote","online":true},
+        {"machineId":"offline","lastSeenMs":900}
+      ],
+      "projects": [
+        {"id":"alpha","name":"alpha","locations":[{"machineId":"local","envId":"native","dir":"/home/me/alpha"}]},
+        {"id":"zeta","name":"zeta","locations":[{"machineId":"local","envId":"native","dir":"/home/me/zeta"}]},
+        {"id":"pinned","name":"pinned","locations":[{"machineId":"local","envId":"native","dir":"/home/me/pinned"}],"pinned":true}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"local","envId":"native","sessionId":"alpha"},"title":"alpha","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","role":"SESSION_ROLE_LEADER","projectId":"alpha","attention":"ATTENTION_RUNNING","updatedAtMs":100},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"zeta"},"title":"zeta","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","role":"SESSION_ROLE_LEADER","projectId":"zeta","attention":"ATTENTION_NEW","updatedAtMs":200},
+        {"ref":{"machineId":"remote","envId":"native","sessionId":"solo"},"title":"solo","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","updatedAtMs":300},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"archived"},"title":"archived","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_ARCHIVED","updatedAtMs":999}
+      ],
+      "spaces": [
+        {"hubId":"another-space","waiting":3,"reachable":true}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 1,
+        "waiting": 0
+      },
+      "machines": [
+        {"id":"remote","name":"remote","working":0,"waiting":0,"online":true,"expandedByDefault":true,"projects":[],"soloCount":1},
+        {"id":"local","name":"local","working":1,"waiting":0,"online":true,"expandedByDefault":false,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0},{"id":"zeta","name":"zeta","pinned":false,"mark":"unread","keeperState":"none","runningLeaders":1},{"id":"alpha","name":"alpha","pinned":false,"mark":"working","keeperState":"none","runningLeaders":1}],"soloCount":0},
+        {"id":"offline","name":"offline","working":0,"waiting":0,"online":false,"expandedByDefault":false,"projects":[],"soloCount":0}
+      ]
+    }
+  },
+  {
+    "name": "Worker takeover and fail-closed one-tap eligibility",
+    "now": 1000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"local","online":true}
+      ],
+      "projects": [
+        {"id":"recent","name":"recent","locations":[{"machineId":"local","envId":"native","dir":"/home/me/recent"}]}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"local","envId":"native","sessionId":"lead"},"title":"lead","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","role":"SESSION_ROLE_LEADER","projectId":"recent","attention":"ATTENTION_QUIET","updatedAtMs":75},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"taken"},"title":"taken","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","role":"SESSION_ROLE_WORKER","parent":{"machineId":"local","envId":"native","sessionId":"lead"},"projectId":"recent","attention":"ATTENTION_WAITING_ON_YOU","takenOver":true},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"description"},"title":"description","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","archivedAtMs":30},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"multiline"},"title":"multiline","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU"},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"wider"},"title":"wider","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU"},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"implicit"},"title":"implicit","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU"},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"gone"},"title":"gone","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","updatedAtMs":12},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"words"},"title":"words","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","escalation":{"text":"Choose next step\nDetails","atMs":40}}
+      ],
+      "interactions": [
+        {"id":"takeover","session":{"machineId":"local","envId":"native","sessionId":"taken"},"createdAtMs":1,"state":"INTERACTION_STATE_PENDING","permission":{"toolName":"Bash","summary":"Approval details","input":"{\"argv\":[\"echo\",\"two words\"]}","scopes":["PERMISSION_SCOPE_ONCE"],"options":[{"id":"one","kind":"allow_once"}]},"via":"INTERACTION_VIA_RUNTIME"},
+        {"id":"description-card","session":{"machineId":"local","envId":"native","sessionId":"description"},"createdAtMs":2,"state":"INTERACTION_STATE_PENDING","permission":{"toolName":"Bash","summary":"Approval details","input":"{\"description\":\"Run checks\"}","scopes":["PERMISSION_SCOPE_ONCE"]}},
+        {"id":"multiline-card","session":{"machineId":"local","envId":"native","sessionId":"multiline"},"createdAtMs":3,"state":"INTERACTION_STATE_PENDING","permission":{"toolName":"Bash","summary":"Approval details","input":"{\"command\":\"echo first\\necho second\"}","scopes":["PERMISSION_SCOPE_ONCE"]}},
+        {"id":"wider-card","session":{"machineId":"local","envId":"native","sessionId":"wider"},"createdAtMs":4,"state":"INTERACTION_STATE_PENDING","permission":{"toolName":"Bash","summary":"Approval details","input":"{\"command\":\"echo wide\"}","scopes":["PERMISSION_SCOPE_SESSION"]}},
+        {"id":"implicit-card","session":{"machineId":"local","envId":"native","sessionId":"implicit"},"createdAtMs":5,"state":"INTERACTION_STATE_PENDING","permission":{"toolName":"Bash","summary":"Approval details","input":"{\"command\":\"echo implicit\"}","scopes":[]}},
+        {"id":"expired-card","session":{"machineId":"local","envId":"native","sessionId":"gone"},"createdAtMs":6,"state":"INTERACTION_STATE_PENDING","question":{"questions":[{"question":"Expired"}]},"expiresAtMs":999}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [
+          {"targetSessionId":"local/native/lead","kind":"approval","since":1,"canAllowOnce":true,"subtitle":"[\"echo\",\"two words\"]","worker":{"id":"local/native/taken","title":"taken"},"interactionId":"takeover","interactionSessionId":"local/native/taken"},
+          {"targetSessionId":"local/native/description","kind":"approval","since":2,"canAllowOnce":false,"subtitle":"Approval details","interactionId":"description-card","interactionSessionId":"local/native/description"},
+          {"targetSessionId":"local/native/multiline","kind":"approval","since":3,"canAllowOnce":false,"subtitle":"Approval details","interactionId":"multiline-card","interactionSessionId":"local/native/multiline"}
+        ],
+        "overflow": [
+          {"targetSessionId":"local/native/wider","kind":"approval","since":4,"canAllowOnce":false,"subtitle":"echo wide","interactionId":"wider-card","interactionSessionId":"local/native/wider"},
+          {"targetSessionId":"local/native/implicit","kind":"approval","since":5,"canAllowOnce":false,"subtitle":"echo implicit","interactionId":"implicit-card","interactionSessionId":"local/native/implicit"},
+          {"targetSessionId":"local/native/words","kind":"escalation","since":40,"canAllowOnce":false,"subtitle":"Choose next step"}
+        ]
+      },
+      "fireKeeper": {
+        "working": 0,
+        "waiting": 6
+      },
+      "machines": [
+        {"id":"local","name":"local","working":0,"waiting":6,"online":true,"expandedByDefault":true,"projects":[{"id":"recent","name":"recent","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":1}],"soloCount":6}
+      ]
+    }
+  }
+]

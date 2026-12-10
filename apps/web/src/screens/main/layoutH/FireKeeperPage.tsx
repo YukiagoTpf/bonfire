@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { fireKeeperForList } from "@/model/home";
 import { useHub } from "@/model/hub";
 import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import { keeperHome } from "@/model/selectors";
@@ -78,7 +79,7 @@ export function FireKeeperPage({
   const [submitted, setSubmitted] = useState<{ message: string; before?: FireKeeperSwapView }>();
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
 
-  const running = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
+  const running = fireKeeperForList(hub);
   const terminal = useTerminalActions(running, (tone, text) => setTerminalNotice({ tone, text }));
   const ended = hub.sessions.filter((s) => s.role === "super" && !isLiveOrUserTroubled(hub, s));
   const previous = ended.find((s) => s.id === running?.fireKeeperReplaces) ??

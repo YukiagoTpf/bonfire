@@ -1,6 +1,7 @@
 import { use, useLayoutEffect, useRef, useState } from "react";
 
 import { ago } from "@/model/format";
+import { fireKeeperForList } from "@/model/home";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
@@ -154,7 +155,7 @@ export function RootList({
     }
   }, [focus, scroller]);
 
-  const runningFk = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
+  const runningFk = fireKeeperForList(hub);
   const needYou = needYouItems(hub);
   const needYouEntries = partitionNeedYou(needYou, hub);
   const waitingBoards = hub.boards.filter((b) => b.waiting > 0);

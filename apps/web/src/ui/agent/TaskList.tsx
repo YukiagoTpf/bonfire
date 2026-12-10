@@ -2,10 +2,10 @@
  * Step-by-step agent task checklist with progress ring (design-system 6).
  *
  * 24 px numbered spinning step ring and expandable sub-step rail adapted from
- * beautifului (https://www.beautifului.dev, components/task-rows.tsx; MIT License,
- * Copyright (c) 2026 Turbo) and affectui (https://www.affectui.com,
- * components/progress-tracker-clean.tsx; MIT License,
- * Copyright (c) 2026 Florian Höller (adfects)).
+ * beautifului (https://github.com/TurboKach/ai-native-react-components,
+ * components/task-rows.tsx; MIT License, Copyright (c) 2026 Turbo) and affectui
+ * (https://github.com/flohoeller/affectui, components/progress-tracker-clean.tsx;
+ * MIT License, Copyright (c) 2026 Florian Höller (adfects)).
  */
 import { useState } from "react";
 
@@ -14,6 +14,7 @@ import type { TodoView, WorkflowStep } from "@/model/types";
 import { Card, Tray } from "../Card";
 import { cn } from "../cn";
 import { AlertIcon, DoneIcon, ForwardIcon } from "../icons";
+import { FoldSection } from "./FoldPanel";
 import { TaskRing } from "./TaskRing";
 
 export type TaskStepStatus = "done" | "running" | "pending" | "error";
@@ -149,7 +150,7 @@ function TaskRow({
       <StepBadge status={item.status} step={stepNum} />
       <span
         className={cn(
-          "min-w-0 flex-1 truncate text-sm font-medium",
+          "min-w-0 flex-1 break-words text-sm font-medium",
           item.status === "done" ? "text-secondary" : "text-text",
         )}
       >
@@ -178,51 +179,58 @@ function TaskRow({
     </>
   );
 
-  const rowClass = "flex min-h-ctl-row w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left transition-colors duration-fast ease-out";
+  const rowClass =
+    "flex min-h-ctl-row w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left transition-colors duration-fast ease-out";
+
+  if (!hasDetails || !item.details) {
+    return (
+      <li
+        data-task-status={item.status}
+        className={cn(!isLast && "border-b-hairline border-border")}
+      >
+        <div className={rowClass}>{inner}</div>
+      </li>
+    );
+  }
 
   return (
     <li
       data-task-status={item.status}
       className={cn(!isLast && "border-b-hairline border-border")}
     >
-      {hasDetails ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className={cn(
-            rowClass,
-            "cursor-pointer outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-          )}
-        >
-          {inner}
-        </button>
-      ) : (
-        <div className={rowClass}>{inner}</div>
-      )}
-      {hasDetails && item.details ? (
-        <div data-open={open ? "true" : "false"} className="motion-fold">
-          <div className="min-h-0 overflow-hidden">
-            <div className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 px-3 pb-2">
-              <span aria-hidden className="mx-auto w-px bg-border" />
-              <div className="flex flex-col gap-1 text-xs text-secondary">
-                {item.details.map((detail, idx) => (
-                  <div
-                    // oxlint-disable-next-line react/no-array-index-key -- sub-step lines may repeat
-                    key={`${idx}:${detail.label}`}
-                    className="flex min-w-0 items-center justify-between gap-2"
-                  >
-                    <span className="min-w-0 truncate">{detail.label}</span>
-                    {detail.meta ? (
-                      <span className="shrink-0 text-tertiary tabular-nums">{detail.meta}</span>
-                    ) : null}
-                  </div>
-                ))}
+      <FoldSection
+        open={open}
+        onOpenChange={setOpen}
+        trigger={
+          <button
+            type="button"
+            className={cn(
+              rowClass,
+              "cursor-pointer outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            )}
+          >
+            {inner}
+          </button>
+        }
+      >
+        <div className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 px-3 pb-2">
+          <span aria-hidden className="mx-auto w-px bg-border" />
+          <div className="flex flex-col gap-1 text-xs text-secondary">
+            {item.details.map((detail, idx) => (
+              <div
+                // oxlint-disable-next-line react/no-array-index-key -- sub-step lines may repeat
+                key={`${idx}:${detail.label}`}
+                className="flex min-w-0 items-center justify-between gap-2"
+              >
+                <span className="min-w-0 break-words">{detail.label}</span>
+                {detail.meta ? (
+                  <span className="shrink-0 text-tertiary tabular-nums">{detail.meta}</span>
+                ) : null}
               </div>
-            </div>
+            ))}
           </div>
         </div>
-      ) : null}
+      </FoldSection>
     </li>
   );
 }
@@ -230,7 +238,8 @@ function TaskRow({
 /**
  * Step checklist with header TaskRing (design-system 6):
  * running step shows an ember spinning numbered ring (static dashed under
- * reduced motion); completed steps use ink checks without strike-through.
+ * reduced motion); completed steps use ink checks without strike-through;
+ * step labels wrap rather than truncating.
  */
 export function TaskList({
   title = "任务清单",

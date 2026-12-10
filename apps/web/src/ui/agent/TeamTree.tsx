@@ -2,8 +2,8 @@
  * Hierarchical team tree: Keeper -> Leader -> Worker (design-system 4.3, 6).
  *
  * Tree guide rails and attention rollup adapted from affectui
- * (https://www.affectui.com, components/tree-view-clean.tsx; MIT License,
- * Copyright (c) 2026 Florian Höller (adfects)).
+ * (https://github.com/flohoeller/affectui, components/tree-view-clean.tsx;
+ * MIT License, Copyright (c) 2026 Florian Höller (adfects)).
  */
 import { useState } from "react";
 
@@ -13,6 +13,7 @@ import type { SessionView } from "@/model/types";
 import { Card, Tray } from "../Card";
 import { cn } from "../cn";
 import { DoneIcon, ForwardIcon, LeaderIcon, LedgerIcon, SoloIcon, WorkerIcon, type Icon } from "../icons";
+import { FoldSection } from "./FoldPanel";
 import { attentionToStatus, StatusMark, type StatusMarkState } from "./StatusMark";
 
 export type TeamRole = "keeper" | "leader" | "worker" | "solo";
@@ -166,76 +167,79 @@ function FullTreeNode({
   if (rollup.errors > 0) rollupParts.push(`${rollup.errors} 出错`);
   if (rollup.needs > 0) rollupParts.push(`${rollup.needs} 等你`);
 
-  return (
-    <div data-tree-node={node.role} className="min-w-0">
-      <button
-        type="button"
-        aria-current={selected ? "true" : undefined}
-        aria-expanded={hasKids ? open : undefined}
-        onClick={() => {
-          onSelect?.(node.id);
-          if (hasKids) setOpen((v) => !v);
-        }}
+  const rowTrigger = (
+    <button
+      type="button"
+      aria-current={selected ? "true" : undefined}
+      onClick={() => onSelect?.(node.id)}
+      className={cn(
+        "flex min-h-ctl-row w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors duration-instant ease-out outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+        selected ? "bg-selected text-text" : "text-text hover:bg-hover active:bg-selected",
+      )}
+    >
+      <span className="inline-grid size-4 shrink-0 place-items-center">
+        {hasKids ? (
+          <ForwardIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 text-tertiary transition-transform duration-fast ease-out",
+              open && "rotate-90",
+            )}
+          />
+        ) : null}
+      </span>
+      <span className="inline-grid size-4 shrink-0 place-items-center text-secondary">
+        <RoleIcon aria-hidden className="size-3.5" />
+      </span>
+      <span
         className={cn(
-          "flex min-h-ctl-row w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors duration-instant ease-out outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-          selected ? "bg-selected text-text" : "text-text hover:bg-hover active:bg-selected",
+          "min-w-0 flex-1 truncate font-medium",
+          node.role === "worker" ? "text-sm" : "text-base",
         )}
       >
-        <span className="inline-grid size-4 shrink-0 place-items-center">
-          {hasKids ? (
-            <ForwardIcon
-              aria-hidden
-              className={cn(
-                "size-3.5 text-tertiary transition-transform duration-fast ease-out",
-                open && "rotate-90",
-              )}
-            />
-          ) : null}
+        {node.title}
+      </span>
+      {rollupParts.length > 0 ? (
+        <span className="shrink-0 text-xs text-secondary tabular-nums whitespace-nowrap">
+          {rollupParts.join(" · ")}
         </span>
-        <span className="inline-grid size-4 shrink-0 place-items-center text-secondary">
-          <RoleIcon aria-hidden className="size-3.5" />
+      ) : null}
+      {node.elapsed ? (
+        <span className="shrink-0 text-xs text-tertiary tabular-nums whitespace-nowrap">
+          {node.elapsed}
         </span>
-        <span
+      ) : null}
+      <StatusMark state={rollup.effective} />
+    </button>
+  );
+
+  if (!hasKids || !node.children) {
+    return (
+      <div data-tree-node={node.role} className="min-w-0">
+        {rowTrigger}
+      </div>
+    );
+  }
+
+  return (
+    <div data-tree-node={node.role} className="min-w-0">
+      <FoldSection open={open} onOpenChange={setOpen} trigger={rowTrigger}>
+        <div
           className={cn(
-            "min-w-0 flex-1 truncate font-medium",
-            node.role === "worker" ? "text-sm" : "text-base",
+            "ml-4 border-l pl-3 transition-colors duration-fast ease-out",
+            activeRail ? "border-border-strong" : "border-border",
           )}
         >
-          {node.title}
-        </span>
-        {rollupParts.length > 0 ? (
-          <span className="shrink-0 text-xs text-secondary tabular-nums whitespace-nowrap">
-            {rollupParts.join(" · ")}
-          </span>
-        ) : null}
-        {node.elapsed ? (
-          <span className="shrink-0 text-xs text-tertiary tabular-nums whitespace-nowrap">
-            {node.elapsed}
-          </span>
-        ) : null}
-        <StatusMark state={rollup.effective} />
-      </button>
-      {hasKids && node.children ? (
-        <div data-open={open ? "true" : "false"} className="motion-fold">
-          <div className="min-h-0 overflow-hidden">
-            <div
-              className={cn(
-                "ml-4 border-l pl-3 transition-colors duration-fast ease-out",
-                activeRail ? "border-border-strong" : "border-border",
-              )}
-            >
-              {node.children.map((child) => (
-                <FullTreeNode
-                  key={child.id}
-                  node={child}
-                  selectedId={selectedId}
-                  onSelect={onSelect}
-                />
-              ))}
-            </div>
-          </div>
+          {node.children.map((child) => (
+            <FullTreeNode
+              key={child.id}
+              node={child}
+              selectedId={selectedId}
+              onSelect={onSelect}
+            />
+          ))}
         </div>
-      ) : null}
+      </FoldSection>
     </div>
   );
 }
@@ -280,43 +284,44 @@ export function TeamTree({
   const doneBlock =
     completed.length > 0 ? (
       <div className="mt-1 border-t-hairline border-border pt-1">
-        <button
-          type="button"
-          aria-expanded={doneOpen}
-          onClick={() => setDoneOpen((v) => !v)}
-          className="flex min-h-ctl-sm w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-tertiary transition-colors duration-fast ease-out outline-none hover:bg-hover hover:text-secondary active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+        <FoldSection
+          open={doneOpen}
+          onOpenChange={setDoneOpen}
+          trigger={
+            <button
+              type="button"
+              className="flex min-h-ctl-sm w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-tertiary transition-colors duration-fast ease-out outline-none hover:bg-hover hover:text-secondary active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+            >
+              <span className="inline-grid size-4 shrink-0 place-items-center">
+                <ForwardIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 text-tertiary transition-transform duration-fast ease-out",
+                    doneOpen && "rotate-90",
+                  )}
+                />
+              </span>
+              <span className="tabular-nums">已完成 {completed.length}</span>
+            </button>
+          }
         >
-          <span className="inline-grid size-4 shrink-0 place-items-center">
-            <ForwardIcon
-              aria-hidden
-              className={cn(
-                "size-3.5 text-tertiary transition-transform duration-fast ease-out",
-                doneOpen && "rotate-90",
-              )}
-            />
-          </span>
-          <span className="tabular-nums">已完成 {completed.length}</span>
-        </button>
-        <div data-open={doneOpen ? "true" : "false"} className="motion-fold">
-          <div className="min-h-0 overflow-hidden">
-            <div className={cn("flex flex-col", !compact && "ml-4 border-l border-border pl-3")}>
-              {completed.map((item, idx) => (
-                <div
-                  key={item.id ?? `${idx}:${item.title}`}
-                  className="flex min-h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-tertiary"
-                >
-                  <span className="inline-grid size-4 shrink-0 place-items-center">
-                    <DoneIcon aria-hidden className="size-3.5 text-tertiary" />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                  {!compact && item.elapsed ? (
-                    <span className="shrink-0 tabular-nums">{item.elapsed}</span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
+          <div className={cn("flex flex-col", !compact && "ml-4 border-l border-border pl-3")}>
+            {completed.map((item, idx) => (
+              <div
+                key={item.id ?? `${idx}:${item.title}`}
+                className="flex min-h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-tertiary"
+              >
+                <span className="inline-grid size-4 shrink-0 place-items-center">
+                  <DoneIcon aria-hidden className="size-3.5 text-tertiary" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                {!compact && item.elapsed ? (
+                  <span className="shrink-0 tabular-nums">{item.elapsed}</span>
+                ) : null}
+              </div>
+            ))}
           </div>
-        </div>
+        </FoldSection>
       </div>
     ) : null;
 

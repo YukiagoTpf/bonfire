@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { duration, elapsed } from "@/model/format";
 
@@ -6,6 +6,8 @@ import { cn } from "../cn";
 import { Elapsed } from "../Elapsed";
 import { ForwardIcon } from "../icons";
 import { OrbitSpinner } from "../OrbitSpinner";
+import { ScrollArea } from "../ScrollArea";
+import { FoldSection } from "./FoldPanel";
 import { StatusMark } from "./StatusMark";
 
 export type ThinkingLineProps =
@@ -41,30 +43,28 @@ const turnTotal = (ms: number) => (ms >= 60_000 ? `这一轮 ${duration(ms)}` : 
 
 /**
  * Zero-jitter rolling label (design-system 6):
- * keeps previous stage in a `contain: inline-size` `::before` pseudo-element
- * so stage transitions never cause horizontal layout shifts.
+ * adjusts state synchronously during render on stage change so the browser
+ * paints each roll-out/roll-in transition exactly once with no flash.
  */
 function RollingStage({ text }: { text: string }) {
-  const prevRef = useRef(text);
-  const [leaving, setLeaving] = useState<string | undefined>(undefined);
-  const [epoch, setEpoch] = useState(0);
+  const [roll, setRoll] = useState<{ current: string; leaving?: string; epoch: number }>({
+    current: text,
+    leaving: undefined,
+    epoch: 0,
+  });
 
-  useEffect(() => {
-    if (prevRef.current === text) return;
-    const old = prevRef.current;
-    prevRef.current = text;
-    setLeaving(old);
-    setEpoch((n) => n + 1);
-  }, [text]);
+  if (roll.current !== text) {
+    setRoll({ current: text, leaving: roll.current, epoch: roll.epoch + 1 });
+  }
 
   return (
     <span
-      key={epoch}
-      data-leaving={leaving}
+      key={roll.epoch}
+      data-leaving={roll.leaving}
       className="min-w-0 font-medium text-secondary motion-roll"
     >
       <span data-roll-current="" className="col-start-1 row-start-1 truncate">
-        {text}
+        {roll.current}
       </span>
     </span>
   );
@@ -74,7 +74,8 @@ function RollingStage({ text }: { text: string }) {
  * Agent thinking indicator and settled trace (design-system 5.3, 6):
  * - `live`: reuses `OrbitSpinner` (`ui/orbit/engine.ts` with ember center dot) +
  *   zero-jitter rolling stage text + optional mono subject and ticking elapsed time.
- * - `settled`: 「思考了 N 秒」 with check mark; expands to show trace lines inside a 1 px rail.
+ * - `settled`: 「思考了 N 秒」 with check mark; expands via `FoldSection` (`hiddenUntilFound`)
+ *   into a `max-h-60` `ScrollArea` with edge fade inside a 1 px rail.
  */
 export function ThinkingLine(props: ThinkingLineProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(
@@ -93,7 +94,9 @@ export function ThinkingLine(props: ThinkingLineProps) {
         </span>
         <span className="flex min-w-0 items-center gap-1.5">
           <RollingStage text={stage} />
-          {subject ? <span className="min-w-0 truncate font-mono text-xs text-secondary">{subject}</span> : null}
+          {subject ? (
+            <span className="min-w-0 truncate font-mono text-xs text-secondary">{subject}</span>
+          ) : null}
         </span>
         {since !== undefined && now !== undefined ? (
           <span className="shrink-0 text-xs text-tertiary tabular-nums">
@@ -114,42 +117,47 @@ export function ThinkingLine(props: ThinkingLineProps) {
   const hasTrace = trace.length > 0;
   const text = label ?? (seconds !== undefined && seconds > 0 ? `思考了 ${seconds} 秒` : "已思考");
 
-  const toggle = () => {
-    if (!hasTrace) return;
-    const next = !isOpen;
+  const handleOpenChange = (next: boolean) => {
     if (controlledOpen === undefined) setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
 
-  return (
-    <div data-thinking-line="settled" className="min-w-0">
-      {hasTrace ? (
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          onClick={toggle}
-          className="inline-flex min-h-ctl-xs max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm font-medium text-secondary transition-colors duration-fast outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
-        >
-          <StatusMark state="done" />
-          <span className="truncate tabular-nums">{text}</span>
-          <ForwardIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 shrink-0 text-tertiary transition-transform duration-fast ease-out",
-              isOpen && "rotate-90",
-            )}
-          />
-        </button>
-      ) : (
+  if (!hasTrace) {
+    return (
+      <div data-thinking-line="settled" className="min-w-0">
         <div className="inline-flex min-h-ctl-xs max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-sm font-medium text-secondary">
           <StatusMark state="done" />
           <span className="truncate tabular-nums">{text}</span>
         </div>
-      )}
-      {hasTrace ? (
-        <div data-open={isOpen ? "true" : "false"} className="motion-fold">
-          <div className="min-h-0 overflow-hidden">
-            <div className="mt-1 ml-2 flex flex-col gap-1 border-l border-border py-0.5 pl-3 text-sm text-secondary select-text">
+      </div>
+    );
+  }
+
+  return (
+    <div data-thinking-line="settled" className="min-w-0">
+      <FoldSection
+        open={isOpen}
+        onOpenChange={handleOpenChange}
+        trigger={
+          <button
+            type="button"
+            className="inline-flex min-h-ctl-xs max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm font-medium text-secondary transition-colors duration-fast outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+          >
+            <StatusMark state="done" />
+            <span className="truncate tabular-nums">{text}</span>
+            <ForwardIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 text-tertiary transition-transform duration-fast ease-out",
+                isOpen && "rotate-90",
+              )}
+            />
+          </button>
+        }
+      >
+        <div className="mt-1 ml-2 border-l border-border pl-3">
+          <ScrollArea edgeFade fadeFrom="bg" aria-label="思考过程" viewportClassName="max-h-60">
+            <div className="flex flex-col gap-1 py-1 text-sm text-secondary select-text">
               {trace.map((line, i) => (
                 // oxlint-disable-next-line react/no-array-index-key -- trace lines are plain strings that may repeat
                 <p key={`${i}:${line.slice(0, 24)}`} className="break-words whitespace-pre-wrap">
@@ -157,9 +165,9 @@ export function ThinkingLine(props: ThinkingLineProps) {
                 </p>
               ))}
             </div>
-          </div>
+          </ScrollArea>
         </div>
-      ) : null}
+      </FoldSection>
     </div>
   );
 }

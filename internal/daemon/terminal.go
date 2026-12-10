@@ -29,6 +29,10 @@ const (
 	// A stream that fails this many times in a row ends.
 	termMaxRestarts = 3
 	termInputQueue  = 64
+	// Keep bounded burst space while a live writer drains the normal FIFO.
+	termInputBurst = 8192
+	termInputBytes = 256 << 10
+	termInputGrace = 250 * time.Millisecond
 )
 
 // termProc is a running herdr terminal stream (herdr.Terminal).
@@ -66,19 +70,22 @@ type termStream struct {
 	sessionID string
 	mu        sync.Mutex // one change of mode at a time
 	// Guarded by Terminals.mu:
-	paneID    string
-	control   *pb.TerminalSize // nil while observing
-	proc      termProc
-	epoch     string
-	cols      int
-	rows      int
-	lease     time.Time
-	restarts  int
-	closed    bool
-	binding   terminalBinding
-	commands  chan terminalCommand
-	failure   string
-	finishing bool
+	paneID        string
+	control       *pb.TerminalSize // nil while observing
+	proc          termProc
+	epoch         string
+	cols          int
+	rows          int
+	lease         time.Time
+	restarts      int
+	closed        bool
+	binding       terminalBinding
+	commands      chan queuedTerminalCommand
+	queuedBytes   int
+	writeProgress uint64
+	overload      *time.Timer
+	failure       string
+	finishing     bool
 }
 
 // NewTerminals creates the relay. binary is the herdr executable ("" when
@@ -268,16 +275,10 @@ func (t *Terminals) startObserver(ctx context.Context, s *termStream, paneID str
 func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID string, c *pb.TerminalSize, force bool) (*pb.TerminalState, error) {
 	if t.check != nil {
 		current, err := t.check(ctx, s.sessionID)
-		if err != nil || current != paneID {
-			t.mu.Lock()
-			if s.commands != nil && s.failure == "" {
-				s.failure = "pane_unverified"
-				t.wake()
-			}
-			t.mu.Unlock()
-			if err != nil {
-				return nil, err
-			}
+		if err != nil {
+			return nil, err
+		}
+		if current != paneID {
 			return nil, paneUnverified()
 		}
 	}
@@ -294,7 +295,7 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 		// Another device drives now. Keep the resize in the same queue as
 		// the accepted input for this controller generation.
 		cols, rows := int(c.Cols), int(c.Rows)
-		if !t.queueLocked(s, t.resizeControl(s.sessionID, c)) {
+		if !t.queueLocked(s, t.resizeControl(s.sessionID, c), 0) {
 			t.mu.Unlock()
 			return nil, protocol.Errorf(protocol.CodeInternal, "terminal input queue is full")
 		}
@@ -308,7 +309,7 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternal, "terminal stream: %v", err)
 	}
-	commands := make(chan terminalCommand, termInputQueue)
+	commands := make(chan queuedTerminalCommand, termInputBurst)
 	t.mu.Lock()
 	if s.failure != "" {
 		t.mu.Unlock()
@@ -317,7 +318,12 @@ func (t *Terminals) takeControl(ctx context.Context, s *termStream, paneID strin
 	}
 	old := s.proc
 	s.proc, s.control, s.paneID, s.epoch, s.cols, s.rows = p, c, paneID, newEpoch(), int(c.Cols), int(c.Rows)
+	if s.overload != nil {
+		s.overload.Stop()
+		s.overload = nil
+	}
 	s.binding, s.commands = binding, commands
+	s.queuedBytes, s.writeProgress = 0, 0
 	epoch := s.epoch
 	t.mu.Unlock()
 	go t.writeControl(s, p, commands)
@@ -450,7 +456,7 @@ func (t *Terminals) refresh(s *termStream, p termProc) {
 		return
 	}
 	if controlling {
-		t.enqueue(s.sessionID, func(p termProc) error { return p.Resize(cols, rows) })
+		t.enqueue(s.sessionID, func(p termProc) error { return p.Resize(cols, rows) }, 0)
 		return
 	}
 	if err := t.startObserver(context.Background(), s, paneID); err != nil {
@@ -513,6 +519,10 @@ func (t *Terminals) finish(s *termStream, reason string) {
 func (t *Terminals) drop(s *termStream) {
 	t.mu.Lock()
 	proc, graceful := s.proc, s.control != nil && s.failure == ""
+	if s.overload != nil {
+		s.overload.Stop()
+		s.overload = nil
+	}
 	s.proc, s.control, s.commands, s.closed = nil, nil, nil, true
 	if t.streams[s.sessionID] == s {
 		delete(t.streams, s.sessionID)
@@ -576,14 +586,31 @@ type terminalBinding struct {
 	verified   bool
 }
 
-func (e *Env) terminalBinding(sid string) terminalBinding {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	s := e.sessions[sid]
-	if !e.hostUp || s == nil || s.ident == nil || !s.live || s.approvalRev != "" {
-		return terminalBinding{}
+// publishTerminalBindingsLocked replaces the immutable view of ownership.
+func (e *Env) publishTerminalBindingsLocked() {
+	if !e.hostUp {
+		e.terminalBindings.Store(nil)
+		return
 	}
-	return terminalBinding{paneID: s.paneID, terminalID: s.pane.TerminalID, pid: s.ident.PID, verified: s.ident.PaneVerified}
+	bindings := make(map[string]terminalBinding, len(e.byPane))
+	for _, s := range e.byPane {
+		if s.live && s.ident != nil {
+			bindings[s.id] = terminalBinding{paneID: s.paneID, terminalID: s.pane.TerminalID, pid: s.ident.PID, verified: codexPaneProven(s.ident)}
+		}
+	}
+	e.terminalBindings.Store(&bindings)
+}
+
+func (e *Env) terminalBinding(sid string) terminalBinding {
+	if bindings := e.terminalBindings.Load(); bindings != nil {
+		return (*bindings)[sid]
+	}
+	return terminalBinding{}
+}
+
+type queuedTerminalCommand struct {
+	write terminalCommand
+	bytes int
 }
 
 func (t *Terminals) wake() {
@@ -594,26 +621,51 @@ func (t *Terminals) wake() {
 }
 
 // enqueue never waits on herdr's pipe or for ownership I/O on the hub link.
-func (t *Terminals) enqueue(sid string, command terminalCommand) {
+func (t *Terminals) enqueue(sid string, command terminalCommand, bytes int) {
 	t.mu.Lock()
 	if s := t.streams[sid]; s != nil && s.commands != nil && s.failure == "" {
-		t.queueLocked(s, command)
+		t.queueLocked(s, command, bytes)
 	}
 	t.mu.Unlock()
 }
 
-func (t *Terminals) queueLocked(s *termStream, command terminalCommand) bool {
-	select {
-	case s.commands <- command:
-		return true
-	default:
+func (t *Terminals) queueLocked(s *termStream, command terminalCommand, bytes int) bool {
+	if len(s.commands) == cap(s.commands) || s.queuedBytes+bytes > termInputBytes {
 		s.failure = "terminal_input_failed"
 		t.wake()
 		return false
 	}
+	s.commands <- queuedTerminalCommand{write: command, bytes: bytes}
+	s.queuedBytes += bytes
+	if len(s.commands) >= termInputQueue && s.overload == nil {
+		t.watchInputProgressLocked(s, s.commands, s.writeProgress)
+	}
+	return true
 }
 
-func (t *Terminals) writeControl(s *termStream, p termProc, commands <-chan terminalCommand) {
+// Watch a saturated queue off the hub link. A stalled consumer gets a
+// short grace period, while a draining paste can keep using the reserve.
+func (t *Terminals) watchInputProgressLocked(s *termStream, commands chan queuedTerminalCommand, progress uint64) {
+	s.overload = time.AfterFunc(termInputGrace, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if s.commands != commands {
+			return
+		}
+		s.overload = nil
+		if s.failure != "" || len(commands) < termInputQueue {
+			return
+		}
+		if s.writeProgress != progress {
+			t.watchInputProgressLocked(s, commands, s.writeProgress)
+			return
+		}
+		s.failure = "terminal_input_failed"
+		t.wake()
+	})
+}
+
+func (t *Terminals) writeControl(s *termStream, p termProc, commands <-chan queuedTerminalCommand) {
 	for {
 		select {
 		case <-p.Done():
@@ -631,8 +683,9 @@ func (t *Terminals) writeControl(s *termStream, p termProc, commands <-chan term
 				t.mu.Unlock()
 				return
 			}
+			s.queuedBytes -= command.bytes
 			t.mu.Unlock()
-			if err := command(p); err != nil {
+			if err := command.write(p); err != nil {
 				t.log.Debug("terminal command failed", "err", err)
 				t.mu.Lock()
 				if s.proc == p && s.failure == "" {
@@ -642,6 +695,11 @@ func (t *Terminals) writeControl(s *termStream, p termProc, commands <-chan term
 				t.mu.Unlock()
 				return
 			}
+			t.mu.Lock()
+			if s.proc == p {
+				s.writeProgress++
+			}
+			t.mu.Unlock()
 		}
 	}
 }
@@ -707,7 +765,7 @@ func (t *Terminals) requestClose(sid string) {
 }
 
 func (t *Terminals) Input(m *pb.TerminalInput) {
-	t.enqueue(m.GetSession().GetSessionId(), func(p termProc) error { return p.Input(m.GetData()) })
+	t.enqueue(m.GetSession().GetSessionId(), func(p termProc) error { return p.Input(m.GetData()) }, len(m.GetData()))
 }
 
 func (t *Terminals) Resize(m *pb.TerminalResize) {
@@ -716,7 +774,7 @@ func (t *Terminals) Resize(m *pb.TerminalResize) {
 		return
 	}
 	sid := m.GetSession().GetSessionId()
-	t.enqueue(sid, t.resizeControl(sid, c))
+	t.enqueue(sid, t.resizeControl(sid, c), 0)
 }
 
 func (t *Terminals) resizeControl(sid string, c *pb.TerminalSize) terminalCommand {
@@ -736,7 +794,7 @@ func (t *Terminals) resizeControl(sid string, c *pb.TerminalSize) terminalComman
 
 func (t *Terminals) Scroll(m *pb.TerminalScroll) {
 	if lines := int(m.GetLines()); lines != 0 {
-		t.enqueue(m.GetSession().GetSessionId(), func(p termProc) error { return p.Scroll(lines) })
+		t.enqueue(m.GetSession().GetSessionId(), func(p termProc) error { return p.Scroll(lines) }, 0)
 	}
 }
 

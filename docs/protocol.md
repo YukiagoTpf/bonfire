@@ -1885,7 +1885,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | `UsageReport` | 网关报的账号和额度，和打开着的会话各用哪个号（第 5.1 节）。每分钟一次 |
 | `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |
 | `TerminalFrame` | 同第 9.1 节 |
-| `TerminalState` | 流自己变了：电脑上的程序抢走了接管位（`taken`，`reason: program`，daemon 接着开观察流）；流结束了（`ended`，带原因）。`pane_unverified` 表示已无法确认窗格归属，`terminal_input_failed` 表示终端输入队列已满或写入失败 |
+| `TerminalState` | 流自己变了：电脑上的程序抢走了接管位（`taken`，`reason: program`，daemon 接着开观察流）；流结束了（`ended`，带原因）。`pane_unverified` 表示已无法确认窗格归属，`terminal_input_failed` 表示终端输入超过队列上限、队列持续无法写出或写入失败 |
 
 `SessionsReport` 的列表里：
 

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/YukiagoTpf/bonfire/internal/agent/proc"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
@@ -128,9 +130,26 @@ func resumedID(info *herdr.ProcessInfo, pid int) string {
 		if p.PID != pid {
 			continue
 		}
-		for i, a := range p.Argv {
-			if a == "resume" && i+1 < len(p.Argv) && !strings.HasPrefix(p.Argv[i+1], "-") {
-				return p.Argv[i+1]
+		for i := 1; i < len(p.Argv); i++ {
+			arg := p.Argv[i]
+			if arg == "resume" {
+				if i+1 < len(p.Argv) && !strings.HasPrefix(p.Argv[i+1], "-") {
+					return p.Argv[i+1]
+				}
+				return ""
+			}
+			flag, _, inline := strings.Cut(arg, "=")
+			switch flag {
+			case "-m", "--model", "-p", "--profile", "-c", "--config", "-C", "--cd",
+				"-a", "--ask-for-approval", "-s", "--sandbox", "--add-dir", "--remote",
+				"--enable", "--disable":
+				if !inline {
+					i++
+				}
+			case "--no-daemon", "--no-alt-screen", "--search", "--full-auto",
+				"--dangerously-bypass-approvals-and-sandbox", "--approve-for-me":
+			default:
+				return "" // prompts, other subcommands and unknown flag operands
 			}
 		}
 	}
@@ -139,10 +158,11 @@ func resumedID(info *herdr.ProcessInfo, pid int) string {
 
 // Identity is what we know about the Codex session in a pane.
 type Identity struct {
-	SessionID  string
-	Cwd        string
-	PID        int
-	Transcript string
+	SessionID    string
+	Cwd          string
+	PID          int
+	Transcript   string
+	StartupProof bool
 	// Codex writes its rollout only when the first turn starts; until then
 	// the session has no id of its own.
 	Provisional bool
@@ -152,13 +172,21 @@ type Identity struct {
 // is unknown: a rollout untouched for this long belongs to an older session.
 const recentWindow = 12 * time.Hour
 
-// Identify maps a pane to its Codex session: herdr's report first, then the
-// command line (`codex resume <id>`), then the newest rollout written in
-// the pane's directory.
+// Identify prefers a native ID from the foreground resume command. The
+// shared service report and the newest rollout in the cwd are hints.
 func Identify(home string, pane *herdr.Pane, info *herdr.ProcessInfo) (*Identity, error) {
 	id := &Identity{Cwd: pane.ForegroundCwd, PID: CodexPID(info)}
 	if id.Cwd == "" {
 		id.Cwd = pane.Cwd
+	}
+	if sid := resumedID(info, id.PID); sid != "" {
+		path, _ := FindTranscript(home, sid)
+		m, _ := readMeta(path)
+		parsed, err := uuid.Parse(sid)
+		if err == nil && parsed.String() == sid || m != nil && m.ID == sid {
+			id.SessionID, id.Transcript, id.StartupProof = sid, path, id.PID > 1
+			return id, nil
+		}
 	}
 	// herdr's report is only a hint: Codex TUIs share one background
 	// service, and herdr's hook runs there with the pane of whichever TUI
@@ -180,6 +208,10 @@ func Identify(home string, pane *herdr.Pane, info *herdr.ProcessInfo) (*Identity
 	if sid := resumedID(info, id.PID); sid != "" {
 		id.SessionID = sid
 		id.Transcript, _ = FindTranscript(home, sid)
+		return id, nil
+	}
+	if sid := resumedID(info, id.PID); sid != "" {
+		id.SessionID = sid
 		return id, nil
 	}
 	since := time.Now().Add(-recentWindow)

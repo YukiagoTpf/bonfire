@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -408,4 +409,118 @@ func TestTerminalCloseCanReopenImmediately(t *testing.T) {
 		t.Fatal("closing the old generation closed its replacement")
 	}
 	r.t.Close(s1.GetSessionId())
+}
+
+func TestTerminalPasteSurvivesLockedReconcile(t *testing.T) {
+	r := newTermRig(t)
+	p := &slowInputProc{
+		fakeProc: &fakeProc{msgs: make(chan herdr.TerminalMessage, 8), done: make(chan struct{})},
+		started:  make(chan struct{}),
+		resume:   make(chan struct{}),
+	}
+	var release sync.Once
+	unblock := func() { release.Do(func() { close(p.resume) }) }
+	t.Cleanup(unblock)
+	r.t.start = func(context.Context, herdr.TerminalOptions) (termProc, error) { return p, nil }
+	p.frame(true, "terminal")
+	if st, err := r.t.Open(t.Context(), control(80, 24)); err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_CONTROL {
+		t.Fatalf("take control: %v, %v", st, err)
+	}
+	t.Cleanup(func() { r.t.Close(s1.SessionId) })
+	s := &stack{env: r.t.env, terms: r.t}
+	const chunk = "a123456789"
+	paste := strings.Repeat(chunk, 400)
+	done := make(chan struct{})
+	// Simulate reconcile holding its state lock across a slow read.
+	r.t.env.mu.Lock()
+	defer r.t.env.mu.Unlock()
+	go func() {
+		for offset := range len(paste) {
+			s.HandleEvent(t.Context(), &pb.Envelope{Body: &pb.Envelope_TerminalInput{TerminalInput: &pb.TerminalInput{
+				Session: s1, Data: []byte(paste[offset : offset+1]),
+			}}})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("paste blocked the hub event reader")
+	}
+	select {
+	case <-p.started:
+	case <-time.After(time.Second):
+		t.Fatal("terminal writer waited for the reconcile lock")
+	}
+	unblock()
+	waitFor(t, "entire paste written in order", func() bool {
+		got, _, _ := p.state()
+		return strings.Join(got, "") == paste
+	})
+}
+
+func TestTerminalFailedTakeoverLeavesCurrentController(t *testing.T) {
+	r := newTermRig(t)
+	r.t.check = func(context.Context, string) (string, error) { return "w1:p1", nil }
+	result := make(chan error, 1)
+	go func() {
+		_, err := r.t.Open(t.Context(), control(80, 24))
+		result <- err
+	}()
+	p := r.proc(t)
+	p.frame(true, "terminal")
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.t.Close(s1.SessionId) })
+	r.t.check = func(context.Context, string) (string, error) { return "", context.DeadlineExceeded }
+	if _, err := r.t.Open(t.Context(), control(90, 30)); err != context.DeadlineExceeded {
+		t.Fatalf("takeover = %v", err)
+	}
+	r.t.checkControllers()
+	r.t.Input(&pb.TerminalInput{Session: s1, Data: []byte("still driving")})
+	waitFor(t, "original controller still forwards input", func() bool {
+		got, _, _ := p.state()
+		return slices.Equal(got, []string{"still driving"})
+	})
+}
+
+func TestTerminalQueueGivesStalledWriterGrace(t *testing.T) {
+	r := newTermRig(t)
+	p := &slowInputProc{
+		fakeProc: &fakeProc{msgs: make(chan herdr.TerminalMessage, 8), done: make(chan struct{})},
+		started:  make(chan struct{}),
+		resume:   make(chan struct{}),
+	}
+	t.Cleanup(func() { close(p.resume) })
+	r.t.start = func(context.Context, herdr.TerminalOptions) (termProc, error) { return p, nil }
+	p.frame(true, "terminal")
+	if _, err := r.t.Open(t.Context(), control(80, 24)); err != nil {
+		t.Fatal(err)
+	}
+	go r.t.Run(t.Context())
+	input := &pb.TerminalInput{Session: s1, Data: []byte("x")}
+	r.t.Input(input)
+	select {
+	case <-p.started:
+	case <-time.After(time.Second):
+		t.Fatal("no write started")
+	}
+	for range termInputQueue {
+		r.t.Input(input)
+	}
+	r.t.mu.Lock()
+	failure := r.t.streams[s1.SessionId].failure
+	r.t.mu.Unlock()
+	if failure != "" {
+		t.Fatalf("terminal did not give the writer time to drain: %q", failure)
+	}
+	waitFor(t, "visible failure for the permanently stalled writer", func() bool {
+		for _, ev := range r.up.snapshot() {
+			if st := ev.GetTerminalState(); st.GetMode() == pb.TerminalMode_TERMINAL_MODE_ENDED && st.GetReason() == "terminal_input_failed" {
+				return true
+			}
+		}
+		return false
+	})
 }

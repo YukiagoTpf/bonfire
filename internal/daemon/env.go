@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -71,8 +72,9 @@ type Env struct {
 	workspaceDirs []string
 	// Agent session id of each pane we launched an agent in, kept in
 	// launchesFile ("" keeps it in memory only) across restarts.
-	paneSession  map[string]string
-	launchesFile string
+	paneSession   map[string]string
+	codexLaunches map[string]codexPaneLaunch
+	launchesFile  string
 	// Keeps transcript images and files sent from phones; nil keeps none.
 	files *Files
 	// Task emoji for sessions; nil picks none.
@@ -87,7 +89,8 @@ type Env struct {
 	// none.
 	team teamPlaces
 	// Set during terminal relay construction, before Env.Run.
-	onReconcile func()
+	onReconcile      func()
+	terminalBindings atomic.Pointer[map[string]terminalBinding]
 }
 
 // teamPlaces is what the environment asks of the daemon's team record: a
@@ -160,7 +163,7 @@ func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *E
 	return &Env{
 		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
 		kick: make(chan struct{}, 1), requests: make(chan func(), 16), stopped: make(chan struct{}),
-		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{}, paneSession: map[string]string{},
+		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{}, paneSession: map[string]string{}, codexLaunches: map[string]codexPaneLaunch{},
 		ambiguityLog: map[string]time.Time{},
 	}
 }
@@ -309,9 +312,6 @@ type paneInfo struct {
 }
 
 func (e *Env) reconcile(ctx context.Context) {
-	if e.onReconcile != nil {
-		defer e.onReconcile()
-	}
 	e.mu.Lock()
 	team := e.team
 	e.mu.Unlock()
@@ -322,6 +322,9 @@ func (e *Env) reconcile(ctx context.Context) {
 	snap, err := e.host.Snapshot(ctx)
 	if err != nil {
 		e.setHostUp(ctx, false)
+		if e.onReconcile != nil {
+			e.onReconcile()
+		}
 		e.log.Debug("snapshot failed", "err", err)
 		return
 	}
@@ -357,8 +360,18 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.log.Debug("process info failed", "pane", p.PaneID, "err", err)
 			continue
 		}
-		id, approvalRev := e.visibleIdentity(ctx, ad, &p, info)
-		if id == nil {
+		var id *agent.Identity
+		var approvalRev string
+		if ad.Kind() == "codex" {
+			id, approvalRev, err = e.observeCodex(ctx, ad, &p, info)
+			if err == nil {
+				if held := e.approvalIdentity(&p, id.PID, approvalRev); held != nil {
+					id = held
+				} else {
+					approvalRev = ""
+				}
+			}
+		} else {
 			if among, ok := ad.(agent.IdentifyAmong); ok {
 				taken := map[string]bool{}
 				for pane, sid := range launched {
@@ -370,15 +383,10 @@ func (e *Env) reconcile(ctx context.Context) {
 			} else {
 				id, err = ad.Identify(&p, info)
 			}
-			if err != nil {
-				e.log.Debug("identify failed", "pane", p.PaneID, "err", err)
-				continue
-			}
-			if held := e.approvalIdentity(&p, id.PID, approvalRev); held != nil {
-				id = held
-			} else {
-				approvalRev = ""
-			}
+		}
+		if err != nil {
+			e.log.Debug("identify failed", "pane", p.PaneID, "err", err)
+			continue
 		}
 		found = append(found, paneInfo{pane: p, agent: agents[p.PaneID], ident: id, ad: ad, approvalRev: approvalRev})
 	}
@@ -388,6 +396,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	panesOf := map[string]int{}
 	owners := map[string]int{}
 	ownerPane := map[string]string{}
+	codexFolders := codexFolderCounts(snap.Panes)
 	observed := map[string]*agent.Identity{}
 	inSnapshot := map[string]bool{}
 	for _, p := range snap.Panes {
@@ -400,7 +409,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		team.prune(mark, func(id string) bool { return inSnapshot[id] })
 	}
 	for _, f := range found {
-		if f.ident.Provisional {
+		if f.ident.Provisional && f.ad.Kind() != "codex" {
 			if want := e.launchedSession(f.pane.PaneID); want != "" {
 				f.ident.SessionID, f.ident.Provisional = want, false
 			}
@@ -408,7 +417,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
 		panesOf[sid]++
 		observed[f.pane.PaneID] = f.ident
-		if f.ident.PaneVerified {
+		if codexPaneProven(f.ident) {
 			owners[sid]++
 			ownerPane[sid] = f.pane.PaneID
 		}
@@ -416,6 +425,11 @@ func (e *Env) reconcile(ctx context.Context) {
 
 	var events []*pb.Envelope
 	var samples []*session
+	type transcriptOpen struct {
+		session               *session
+		path, history, cursor string
+	}
+	var transcripts []transcriptOpen
 	e.mu.Lock()
 	e.workspaceDirs = workspaceDirs
 	now := e.now()
@@ -429,12 +443,14 @@ func (e *Env) reconcile(ctx context.Context) {
 	for _, f := range found {
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
 		s := e.sessions[sid]
-		if !f.ident.PaneVerified && owners[sid] > 0 {
+		proven := codexPaneProven(f.ident)
+		if !proven && owners[sid] > 0 {
 			continue
 		}
-		weakCodex := f.ad.Kind() == "codex" && !f.ident.Provisional && !f.ident.PaneVerified
+		weakCodex := f.ad.Kind() == "codex" && !f.ident.Provisional && !proven
+		moved := s != nil && s.paneID != "" && s.paneID != f.pane.PaneID
 		if owners[sid] > 1 || owners[sid] == 0 && panesOf[sid] > 1 ||
-			weakCodex && f.ident.RequirePaneProof {
+			weakCodex && (f.ident.RequirePaneProof || moved || sharedCodexFolder(codexFolders, &f.pane)) {
 			ambiguous[sid] = true
 			if f.ad.Kind() != "codex" {
 				continue
@@ -515,7 +531,7 @@ func (e *Env) reconcile(ctx context.Context) {
 			// The agent writes on elsewhere (Codex after going back): read
 			// there; a new history makes the hub read it all again.
 			e.log.Info("transcript moved", "session", sid, "path", f.ident.Transcript)
-			s.tr = s.adapter.OpenTranscript(f.ident.Transcript, s.tr.History(), s.prevCursor)
+			transcripts = append(transcripts, transcriptOpen{s, f.ident.Transcript, s.tr.History(), s.prevCursor})
 		}
 		if s.ident == nil || f.ident.Transcript != "" || f.ad.Kind() == "codex" {
 			s.ident = f.ident
@@ -525,13 +541,19 @@ func (e *Env) reconcile(ctx context.Context) {
 			s.lastPaneProof = now
 		}
 		if s.tr == nil && s.ident.Transcript != "" && s.synced {
-			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, "", "")
+			transcripts = append(transcripts, transcriptOpen{s, s.ident.Transcript, "", ""})
 		}
 	}
 	gone := false
 	for pane := range e.paneSession {
 		if !inSnapshot[pane] {
 			delete(e.paneSession, pane)
+			gone = true
+		}
+	}
+	for pane := range e.codexLaunches {
+		if !inSnapshot[pane] {
+			delete(e.codexLaunches, pane)
 			gone = true
 		}
 	}
@@ -542,8 +564,9 @@ func (e *Env) reconcile(ctx context.Context) {
 	// footer without ending the thread. Keep it visible, with no pane.
 	for id, s := range e.sessions {
 		seen := observed[s.paneID]
-		if !live[id] && s.ident != nil && s.ident.PaneVerified && seen != nil &&
-			!seen.PaneVerified && seen.RequirePaneProof && seen.PID == s.ident.PID {
+		if !live[id] && s.adapter.Kind() == "codex" && s.ident != nil && !s.ident.Provisional &&
+			seen != nil && !codexPaneProven(seen) && seen.PID == s.ident.PID &&
+			(s.ident.PaneVerified && seen.RequirePaneProof || sharedCodexFolder(codexFolders, &s.pane)) {
 			ambiguous[id] = true
 		}
 	}
@@ -577,9 +600,21 @@ func (e *Env) reconcile(ctx context.Context) {
 			delete(e.byPane, pane)
 		}
 	}
+	e.publishTerminalBindingsLocked()
 	up := e.uplink
 	e.mu.Unlock()
+	if e.onReconcile != nil {
+		e.onReconcile()
+	}
 
+	// Transcript readers can scan large rollouts. Publish ownership first
+	// so the terminal relay sees it while those readers are opened.
+	for _, open := range transcripts {
+		tr := open.session.adapter.OpenTranscript(open.path, open.history, open.cursor)
+		e.mu.Lock()
+		open.session.tr = tr
+		e.mu.Unlock()
+	}
 	for _, s := range samples {
 		e.sampleStall(ctx, s)
 	}
@@ -734,6 +769,9 @@ func (e *Env) setHostStatus(ctx context.Context, status pb.EnvStatus, fromStarte
 	changed := e.hostStatusLocked() != status
 	e.hostUp = status == pb.EnvStatus_ENV_STATUS_ONLINE
 	e.hostStarting = status == pb.EnvStatus_ENV_STATUS_HOST_STARTING
+	if !e.hostUp {
+		e.terminalBindings.Store(nil)
+	}
 	link := e.uplink
 	e.mu.Unlock()
 	if changed && link != nil {
@@ -1115,9 +1153,19 @@ func (e *Env) KeepLaunches(path string) {
 	defer e.mu.Unlock()
 	e.launchesFile = path
 	if b, err := os.ReadFile(path); err == nil {
-		var kept map[string]string
+		var kept map[string]json.RawMessage
 		if json.Unmarshal(b, &kept) == nil {
-			maps.Copy(e.paneSession, kept)
+			for pane, raw := range kept {
+				var id string
+				if json.Unmarshal(raw, &id) == nil && id != "" {
+					e.paneSession[pane] = id
+					continue
+				}
+				var launch codexPaneLaunch
+				if json.Unmarshal(raw, &launch) == nil && launch.SessionID != "" {
+					e.codexLaunches[pane] = launch
+				}
+			}
 		}
 	}
 }
@@ -1126,7 +1174,14 @@ func (e *Env) saveLaunchesLocked() {
 	if e.launchesFile == "" {
 		return
 	}
-	b, _ := json.Marshal(e.paneSession)
+	saved := make(map[string]any, len(e.paneSession)+len(e.codexLaunches))
+	for pane, id := range e.paneSession {
+		saved[pane] = id
+	}
+	for pane, launch := range e.codexLaunches {
+		saved[pane] = launch
+	}
+	b, _ := json.Marshal(saved)
 	if err := os.WriteFile(e.launchesFile, b, 0o600); err != nil {
 		e.log.Debug("launches not kept", "err", err)
 	}
@@ -1139,8 +1194,14 @@ func (e *Env) expectLaunch(sessionID, launcher, paneID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if paneID != "" {
-		if _, agentID, ok := strings.Cut(sessionID, ":"); ok {
-			e.paneSession[paneID] = agentID
+		if kind, agentID, ok := strings.Cut(sessionID, ":"); ok {
+			if kind == "codex" {
+				delete(e.paneSession, paneID)
+				e.codexLaunches[paneID] = codexPaneLaunch{SessionID: agentID}
+			} else {
+				delete(e.codexLaunches, paneID)
+				e.paneSession[paneID] = agentID
+			}
 			e.saveLaunchesLocked()
 		}
 	}

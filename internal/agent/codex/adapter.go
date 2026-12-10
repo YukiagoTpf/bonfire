@@ -28,8 +28,15 @@ func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Id
 	}
 	return &agent.Identity{
 		SessionID: id.SessionID, Cwd: id.Cwd, PID: id.PID, Transcript: id.Transcript,
-		Provisional: id.Provisional, RequirePaneProof: a.PaneIdentityConfigured(),
+		Provisional: id.Provisional, RequirePaneProof: a.PaneIdentityConfigured(), PaneStartupProof: id.StartupProof,
 	}, nil
+}
+
+// LaunchTranscript resolves the rollout for a native ID supplied by the
+// daemon's launch record, independently of directory and service hints.
+func (a *Adapter) LaunchTranscript(id string) string {
+	path, _ := FindTranscript(a.Home, id)
+	return path
 }
 
 func (a *Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {

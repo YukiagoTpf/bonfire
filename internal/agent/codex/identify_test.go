@@ -77,3 +77,28 @@ func TestLaunch(t *testing.T) {
 		t.Fatal("codex hooks are not used")
 	}
 }
+
+func TestForegroundResumeProofOverridesSharedServiceHint(t *testing.T) {
+	home := t.TempDir()
+	const cwd = "/home/me/project"
+	const actual = "00000000-0000-7000-8000-000000000001"
+	writeRollout(t, home, time.Now(), "other", cwd)
+	pane := &herdr.Pane{PaneID: "w1:p1", Agent: "codex", Cwd: cwd, AgentSession: &herdr.AgentSession{Agent: "codex", Kind: "id", Value: "other"}}
+	info := &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 1000, Argv0: "codex", Argv: []string{"codex", "-m", "fast", "resume", actual}}}}
+	ad := &Adapter{Home: home}
+	id, err := ad.Identify(pane, info)
+	if err != nil || id.SessionID != actual || !id.PaneStartupProof {
+		t.Fatalf("resume proof = %+v, %v", id, err)
+	}
+	for _, argv := range [][]string{
+		{"codex", "--add-dir", "resume", actual},
+		{"codex", "--", "resume", actual},
+		{"codex", "resume", "a saved thread name"},
+	} {
+		info.Foreground[0].Argv = argv
+		id, err = ad.Identify(pane, info)
+		if err != nil || id.PaneStartupProof || id.SessionID != "other" {
+			t.Fatalf("%q supplied false proof: %+v, %v", argv, id, err)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,12 +159,14 @@ func TestCodexPaneOwnership(t *testing.T) {
 
 func TestCodexDefaultPaneClaimsRecover(t *testing.T) {
 	const paneA, paneB, cwd = "w1:p1", "w1:p2", "/home/me/project"
+	const leaderID = "00000000-0000-7000-8000-000000000001"
+	const workerID = "00000000-0000-7000-8000-000000000002"
 	host := newFakeHost()
 	panes := []herdr.Pane{
 		{PaneID: paneA, Agent: "codex", Cwd: cwd},
 		{PaneID: paneB, Agent: "codex", Cwd: cwd},
 	}
-	for i, sid := range []string{"leader", "worker"} {
+	for i, sid := range []string{leaderID, workerID} {
 		host.procs[panes[i].PaneID] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 100 + i, Argv0: "codex", Argv: []string{"codex", "resume", sid}}}}
 	}
 	host.snap.Panes = panes
@@ -175,19 +178,19 @@ func TestCodexDefaultPaneClaimsRecover(t *testing.T) {
 		return act.SendKeys(t.Context(), &pb.SendKeys{Session: &pb.SessionRef{SessionId: "codex:" + id}, Keys: []string{"esc"}})
 	}
 	env.reconcile(t.Context())
-	for _, id := range []string{"leader", "worker"} {
+	for _, id := range []string{leaderID, workerID} {
 		if err := send(act, id); err != nil {
 			t.Fatalf("write to %s: %v", id, err)
 		}
 	}
 	// The duplicate starts after the last reconcile. The regular action
 	// guard still refuses before sending a key.
-	host.procs[paneB].Foreground[0].Argv[2] = "leader"
-	if err := send(act, "leader"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+	host.procs[paneB].Foreground[0].Argv[2] = leaderID
+	if err := send(act, leaderID); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
 		t.Fatalf("first write with duplicate: %v", err)
 	}
 	env.reconcile(t.Context())
-	if err := send(act, "leader"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+	if err := send(act, leaderID); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
 		t.Fatalf("write with duplicate: %v", err)
 	}
 	env.mu.Lock()
@@ -195,7 +198,7 @@ func TestCodexDefaultPaneClaimsRecover(t *testing.T) {
 	env.mu.Unlock()
 	var leader *pb.DaemonSession
 	for _, s := range rep.GetSessions() {
-		if s.SessionId == "codex:leader" {
+		if s.SessionId == "codex:"+leaderID {
 			leader = s
 		}
 	}
@@ -204,12 +207,12 @@ func TestCodexDefaultPaneClaimsRecover(t *testing.T) {
 	}
 	host.snap.Panes = panes[:1]
 	env.reconcile(t.Context())
-	if err := send(act, "leader"); err != nil {
+	if err := send(act, leaderID); err != nil {
 		t.Fatalf("write after close: %v", err)
 	}
 	restarted := NewEnv("native", host, ad, nil)
 	restarted.reconcile(t.Context())
-	if err := send(NewActions(restarted, &Config{}, ad, "", "", nil), "leader"); err != nil {
+	if err := send(NewActions(restarted, &Config{}, ad, "", "", nil), leaderID); err != nil {
 		t.Fatalf("write after restart: %v", err)
 	}
 	if got := host.sentLog(); strings.Join(got, ";") != "keys "+paneA+" esc;keys "+paneB+" esc;keys "+paneA+" esc;keys "+paneA+" esc" {
@@ -241,12 +244,40 @@ func TestCodexApprovalKeepsVerifiedPane(t *testing.T) {
 		t.Fatalf("bordered footer got %q", got)
 	}
 
+	terms := NewTerminals(env, nil, "", "", func(ctx context.Context, id string) (string, error) {
+		target, _, _, err := action.resolvePane(ctx, id, "", true)
+		return target, err
+	}, nil)
+	terms.start = func(context.Context, herdr.TerminalOptions) (termProc, error) {
+		p := &fakeProc{msgs: make(chan herdr.TerminalMessage, 8), done: make(chan struct{})}
+		p.frame(true, "terminal")
+		return p, nil
+	}
+	ref := &pb.SessionRef{SessionId: sid}
+	open := func() {
+		t.Helper()
+		st, err := terms.Open(t.Context(), &pb.TerminalOpen{Session: ref, Control: &pb.TerminalSize{Cols: 80, Rows: 24}})
+		if err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_CONTROL {
+			t.Fatalf("control = %v, %v", st, err)
+		}
+	}
+	t.Cleanup(func() { terms.Close(sid) })
+	open()
+	binding := env.terminalBinding(sid)
+
 	now = now.Add(time.Second)
 	host.setScreen(pane, codexScreen(t, "thread_id_approval"))
 	env.reconcile(t.Context())
 	if got := env.statusOfSession(sid); got != herdr.StatusBlocked {
 		t.Fatalf("approval status = %q", got)
 	}
+	terms.checkControllers()
+	if held := env.terminalBinding(sid); held != binding {
+		t.Fatalf("approval invalidated the control binding: %+v", held)
+	}
+	open() // the existing controller is reusable
+	terms.Close(sid)
+	open() // a fresh controller can also verify the still-visible approval
 	dialogs.scan(t.Context())
 	card := lastOpened(up)
 	if card.GetPermission().GetToolName() != "exec" {
@@ -273,5 +304,151 @@ func TestCodexApprovalKeepsVerifiedPane(t *testing.T) {
 	}
 	if got := host.sentLog(); len(got) != 1 || got[0] != "keys "+pane+" enter" {
 		t.Fatalf("approval keys = %v", got)
+	}
+}
+
+func TestCodexSameFolderRejectsSwappedHintsAndWeakMove(t *testing.T) {
+	const paneA, paneB, cwd = "w1:p1", "w1:p2", "/home/me/project"
+	home := t.TempDir()
+	now := time.Now()
+	dir := filepath.Join(home, "sessions", now.Format("2006/01/02"))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"actual-b", "actual-a"} {
+		path := filepath.Join(dir, "rollout-x-"+id+".jsonl")
+		data := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"` + cwd + `"}}` + "\n"
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := now.Add(time.Duration(i) * time.Second)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host := newFakeHost()
+	panes := []herdr.Pane{{PaneID: paneA, Agent: "codex", Cwd: cwd}, {PaneID: paneB, Agent: "codex", Cwd: cwd}}
+	for i, p := range panes {
+		host.procs[p.PaneID] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: os.Getpid() + i*10000000, Argv0: "codex", Argv: []string{"codex"}}}}
+	}
+	ad := []agent.Adapter{&codex.Adapter{Home: home}}
+	env := NewEnv("native", host, ad, nil)
+	act := NewActions(env, &Config{}, ad, "", "", nil)
+	send := func(thread string) error {
+		return act.SendKeys(t.Context(), &pb.SendKeys{Session: &pb.SessionRef{SessionId: "codex:" + thread}, Keys: []string{"esc"}})
+	}
+	host.snap.Panes = panes[:1]
+	env.reconcile(t.Context())
+	if got := env.sessionInPane(paneA); got != "codex:actual-a" {
+		t.Fatalf("initial pane = %q", got)
+	}
+	// A receives B's service hook. B's directory fallback selects A's
+	// newer rollout. Distinct IDs alone cannot establish either owner.
+	panes[0].AgentSession = &herdr.AgentSession{Agent: "codex", Kind: "id", Value: "actual-b"}
+	host.snap.Panes = panes
+	if err := send("actual-a"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("write before the new snapshot = %v", err)
+	}
+	env.reconcile(t.Context())
+	for _, id := range []string{"actual-a", "actual-b"} {
+		if err := send(id); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+			t.Fatalf("write to %s through swapped hints: %v", id, err)
+		}
+	}
+	host.snap.Panes = panes[1:]
+	env.reconcile(t.Context())
+	if err := send("actual-a"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("weak move after A closed: %v", err)
+	}
+	panes[0].AgentSession = nil
+	host.snap.Panes = panes[:1]
+	env.reconcile(t.Context())
+	if err := send("actual-a"); err != nil {
+		t.Fatalf("surviving original owner: %v", err)
+	}
+	if got := host.sentLog(); strings.Join(got, ";") != "keys "+paneA+" esc" {
+		t.Fatalf("keys = %v", got)
+	}
+}
+
+func TestCodexRecordedLaunchesProveSameFolderLeaderAndWorker(t *testing.T) {
+	const paneA, paneB, cwd = "w1:p1", "w1:p2", "/home/me/project"
+	host := newFakeHost()
+	for i, pane := range []string{paneA, paneB} {
+		host.snap.Panes = append(host.snap.Panes, herdr.Pane{PaneID: pane, TerminalID: pane + "-pty", Agent: "codex", Cwd: cwd})
+		host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 1100 + i, Argv0: "codex", Argv: []string{"codex"}}}}
+	}
+	ad := []agent.Adapter{&codex.Adapter{Home: t.TempDir()}}
+	path := filepath.Join(t.TempDir(), "launched-panes.json")
+	env := NewEnv("native", host, ad, nil)
+	env.KeepLaunches(path)
+	env.expectLaunch("codex:leader", "codex", paneA)
+	env.expectLaunch("codex:worker", "codex", paneB)
+	env.reconcile(t.Context())
+
+	restarted := NewEnv("native", host, ad, nil)
+	restarted.KeepLaunches(path)
+	act := NewActions(restarted, &Config{}, ad, "", "", nil)
+	act.team.started("", paneA, &teamPane{Role: "leader"})
+	act.team.started("", paneB, &teamPane{Role: "worker", Parent: paneA})
+	restarted.reconcile(t.Context())
+	send := func(thread string) error {
+		return act.SendKeys(t.Context(), &pb.SendKeys{Session: &pb.SessionRef{SessionId: "codex:" + thread}, Keys: []string{"esc"}})
+	}
+	for _, id := range []string{"leader", "worker"} {
+		if err := send(id); err != nil {
+			t.Fatalf("recorded %s: %v", id, err)
+		}
+	}
+	host.procs[paneB].Foreground[0].PID++
+	if err := send("worker"); err == nil {
+		t.Fatal("a replacement process inherited the worker launch proof")
+	}
+	if got := host.sentLog(); strings.Join(got, ";") != "keys "+paneA+" esc;keys "+paneB+" esc" {
+		t.Fatalf("keys = %v", got)
+	}
+}
+
+type scrolledCodexHost struct {
+	*fakeHost
+	live string
+	last herdr.ReadRequest
+}
+
+func (h *scrolledCodexHost) Read(ctx context.Context, req herdr.ReadRequest) (*herdr.ReadResult, error) {
+	h.last = req
+	if req.Source == herdr.SourceRecent {
+		return &herdr.ReadResult{PaneID: req.PaneID, Text: h.live, Truncated: true}, nil
+	}
+	return h.fakeHost.Read(ctx, req)
+}
+
+func TestCodexScrolledPaneReadsLiveFooter(t *testing.T) {
+	const pane, thread = "w1:p1", "00000000-0000-7000-8000-000000000001"
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nstatus_line = [\"thread-id\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	screen := codexScreen(t, "thread_id_composer_border")
+	host := &scrolledCodexHost{fakeHost: newFakeHost(), live: screen}
+	host.snap.Panes = []herdr.Pane{{PaneID: pane, Agent: "codex", Cwd: "/home/me/project", Scroll: &herdr.Scroll{ViewportRows: 24}}}
+	host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: os.Getpid(), Argv0: "codex"}}}
+	host.setScreen(pane, screen)
+	ad := []agent.Adapter{&codex.Adapter{Home: home}}
+	env := NewEnv("native", host, ad, nil)
+	act := NewActions(env, &Config{}, ad, "", "", nil)
+	env.reconcile(t.Context())
+	before := env.terminalBinding("codex:" + thread)
+	host.snap.Panes[0].Scroll.OffsetFromBottom = 3
+	host.setScreen(pane, strings.ReplaceAll(screen, thread, "00000000-0000-7000-8000-000000000002"))
+	env.reconcile(t.Context())
+	if after := env.terminalBinding("codex:" + thread); before.paneID != pane || after != before {
+		t.Fatalf("binding while scrolled = %+v, originally %+v", after, before)
+	}
+	if host.last.Source != herdr.SourceRecent || host.last.Format != herdr.FormatANSI || host.last.Lines != 24 {
+		t.Fatalf("identity read = %+v", host.last)
+	}
+	if _, _, _, err := act.resolvePane(t.Context(), "codex:"+thread, "", true); err != nil {
+		t.Fatalf("terminal ownership while scrolled: %v", err)
 	}
 }

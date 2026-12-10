@@ -111,7 +111,7 @@ func refused(r pb.Refusal, msg string) error {
 }
 
 func paneUnverified() error {
-	return refused(pb.Refusal_REFUSAL_PANE_UNVERIFIED, "the session's terminal pane could not be confirmed")
+	return refused(pb.Refusal_REFUSAL_PANE_UNVERIFIED, "the session's terminal pane could not be confirmed. In Codex, enable the thread-id status line")
 }
 
 // pane resolves a live session to its pane after checking that the pane
@@ -128,6 +128,12 @@ func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (str
 // paneWithApproval accepts a continued Codex approval only for its own
 // screen card. Other writers still need the live thread ID.
 func (a *Actions) paneWithApproval(ctx context.Context, sessionID, approvalRev string) (string, agent.Adapter, string, error) {
+	return a.resolvePane(ctx, sessionID, approvalRev, false)
+}
+
+// resolvePane only accepts a covered Codex footer for the specific
+// approval card or for an interactive terminal displaying that approval.
+func (a *Actions) resolvePane(ctx context.Context, sessionID, approvalRev string, terminal bool) (string, agent.Adapter, string, error) {
 	if a.env.unverifiedCodexPane(sessionID) {
 		return "", nil, "", paneUnverified()
 	}
@@ -155,28 +161,27 @@ func (a *Actions) paneWithApproval(ctx context.Context, sessionID, approvalRev s
 		}
 		snap = *p
 	}
-	now, visibleRev := a.env.visibleIdentity(ctx, ad, &snap, info)
-	if now == nil {
-		now, err = ad.Identify(&snap, info)
-		if err == nil && approvalRev != "" && approvalRev == visibleRev {
+	var now *agent.Identity
+	if ad.Kind() == "codex" {
+		var visibleRev string
+		now, visibleRev, err = a.env.observeCodex(ctx, ad, &snap, info)
+		if err == nil && visibleRev != "" && (terminal || approvalRev == visibleRev) {
 			if held := a.env.approvalIdentity(&snap, now.PID, visibleRev); held != nil {
 				now = held
 			}
 		}
-		if err == nil && !now.PaneVerified && now.RequirePaneProof && (ident.PaneVerified || !now.Provisional) {
+		if err == nil && (!now.PaneVerified && now.RequirePaneProof && (ident.PaneVerified || !now.Provisional) ||
+			!now.Provisional && a.env.codexCompetes(ctx, ad, &snap, now)) {
 			a.env.Kick()
 			return "", nil, "", paneUnverified()
 		}
-		if err == nil && ad.Kind() == "codex" && !now.PaneVerified && !now.Provisional &&
-			a.env.codexCompetes(ctx, ad, paneID, now.SessionID) {
-			a.env.Kick()
-			return "", nil, "", paneUnverified()
-		}
+	} else {
+		now, err = ad.Identify(&snap, info)
 	}
 	if err == nil && ad.Kind() == "agy" && ident.PID != now.PID {
 		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs a different agy process")
 	}
-	if err == nil && now.Provisional {
+	if err == nil && now.Provisional && ad.Kind() != "codex" {
 		// Started by us and not written yet (Pi): known by our id.
 		if want := a.env.launchedSession(paneID); want != "" {
 			now.SessionID = want
@@ -187,7 +192,7 @@ func (a *Actions) paneWithApproval(ctx context.Context, sessionID, approvalRev s
 	}
 	if ad.Kind() == "codex" {
 		currentPane, _, current, stillLive := a.env.lookup(sessionID)
-		if !stillLive || currentPane != paneID || current.PaneVerified && !now.PaneVerified {
+		if !stillLive || currentPane != paneID || codexPaneProven(current) && !codexPaneProven(now) {
 			return "", nil, "", paneUnverified()
 		}
 	}

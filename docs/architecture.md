@@ -527,6 +527,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 - 改不回来的权限（`PermissionRequest.destructive`，`protocol.md` 第 7.1 节）不交给 Leader、Keeper，直接给用户、照常推送；Leader 用 `bonfire team answer` 允许它，hub 回 `forbidden`（「only the user can allow this」），拒绝可以。agent 不替人放行改不回来的事（2026-11-29）。
 - Worker 开了别的卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：Leader 在 `wait` 里收到；Leader 空闲着的话，hub 往它的输入框送一句（`SendMessage`，`protocol.md` 第 11.12 节）「Worker <名字> 问：…（bonfire team answer <卡片> …）」。
+- hub 先登记新 Worker 的上级，再发送首条任务。无界面运行时可以在收到任务后立刻开卡，第一张卡也按同样的规则交给 Leader。
 - Leader 答了就结束。Leader 求助或超过 `escalate_after_minutes`（默认 10 分钟）没人答，转给开它的人。转到用户时出现在首页「等你」，带「Leader 求助」。
   - `escalate_after_minutes` 是 hub 存的首页规则（`AttentionRules`），在 App 的「首页规则」里改，0 是不转；不是本机配置。每一级各算一次时间。
   - 管它的那一级已经不在运行了，卡片马上往上转（`internal/hub/team_cards.go`）。

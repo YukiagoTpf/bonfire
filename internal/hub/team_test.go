@@ -193,6 +193,9 @@ func keeperLeaderWorker(t *testing.T) *teamRig {
 	if st.Role != pb.SessionRole_SESSION_ROLE_WORKER || st.ParentPaneId != "w1:p2" || st.TaskTitle != "tests" {
 		t.Fatalf("worker start %v", st)
 	}
+	if m := <-r.d.sends; m.Session.SessionId != "claude:s2" || m.Text != "write tests" {
+		t.Fatalf("worker task %v", m)
+	}
 	r.put(t, &pb.DaemonSession{SessionId: "claude:s2", Agent: "claude", Cwd: "/home/me/proj", Title: "tests",
 		WorkspaceName: "proj", PaneId: "w1:p3", HostStatus: pb.HostStatus_HOST_STATUS_WORKING})
 	waitFor(t, "worker", func() bool { return r.sum("claude:s2").GetPaneId() == "w1:p3" })
@@ -249,6 +252,9 @@ func TestTeamPermissions(t *testing.T) {
 	}
 	if st := <-r.starts; st.Role != pb.SessionRole_SESSION_ROLE_WORKER || st.ParentPaneId != "w1:p3" {
 		t.Fatalf("worker's worker start %v", st)
+	}
+	if m := <-r.d.sends; m.Session.SessionId != "claude:s3" || m.Text != "more" {
+		t.Fatalf("worker's worker task %v", m)
 	}
 	if _, err := r.team(t, "claude:s2", spawn(pb.SessionRole_SESSION_ROLE_LEADER, "", "x")); code(err) != protocol.CodeForbidden {
 		t.Fatalf("worker spawning a leader: %v", err)

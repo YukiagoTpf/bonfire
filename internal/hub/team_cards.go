@@ -52,6 +52,23 @@ func (h *Hub) routeCardLocked(ix *pb.Interaction, now time.Time) {
 	}
 }
 
+// Route cards already open when the hub learns who leads a Worker.
+func (h *Hub) routeUnassignedWorkerCardsLocked(changed []proto.Message, skey string, now time.Time) []proto.Message {
+	hd := h.cardHandlerLocked(skey)
+	if hd == nil {
+		return changed
+	}
+	for _, it := range h.ixs {
+		ix := it.ix
+		if ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && ix.HandledBy == nil &&
+			sessionKey(ix.Session) == skey && !danger.Of(ix.GetPermission()) && !h.escalatedLocked(ix.Id) {
+			h.handToLocked(ix, hd, now)
+			changed = append(changed, ix)
+		}
+	}
+	return changed
+}
+
 func (h *Hub) handToLocked(ix *pb.Interaction, hd *session, now time.Time) {
 	ix.HandledBy = cloneRef(hd.sum.Ref)
 	h.team.routedAt[ix.Id] = now

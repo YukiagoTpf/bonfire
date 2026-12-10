@@ -1060,6 +1060,14 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 		}
 	}
 	var evs []runtime.Event
+	if r.s.PermissionMode == "bypassPermissions" && l.Subtype == "task_started" && l.TaskType == "local_bash" &&
+		l.TaskID != "" && l.ToolUseID != "" {
+		// A task is already executing. The tool_use proposal alone does not
+		// establish that Claude went ahead without this answer.
+		evs = r.closeCardsLocked(at, runtime.IxAnsweredLocally, func(p *pendingIx) bool {
+			return p.Kind == runtime.InteractionPermission && p.AgentID == "" && p.ToolUseID == l.ToolUseID
+		})
+	}
 	if l.Subtype == "task_notification" {
 		// A subagent that finished no longer waits for any of its cards, and what it left
 		// open ends with it, before the task itself is reported as ended (see

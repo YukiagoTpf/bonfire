@@ -1905,6 +1905,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
 3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，或者把回答作为一条消息发给 agent，然后应答 hub。
 4. 交互结束时，daemon 推 `InteractionClosed{id, reason}`。回答生效用 `resolved`，在电脑上答了用 `answered_locally`，交回电脑用 `handed_back`。hook 进程退出用 `hook_exited`，会话结束用 `session_gone`。hook 等待超时或读屏卡被 hook 接管都用 `expired`。
+   - Claude 无界面会话在 `bypassPermissions` 模式下，主会话的 Bash 任务开始执行时，按相同的 `tool_use_id` 关闭还开着的权限卡，原因用 `answered_locally`。从检查点恢复时，已经在执行的 Bash 任务也会关闭同一个调用的旧权限卡。
 5. 重连以后：
    - daemon 把还开着的交互重新推一遍。同一个 id 不会产生新卡片，也不会重复推送。
    - hub 把已经有回答、但还没收到 daemon 应答的交互重新发一遍。
@@ -2246,6 +2247,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 **Worker 的卡片**（hub 管）：
 
+- hub 在 `StartSession` 应答后先登记 Worker 和上级，再用 `SendMessage` 发送首条任务。登记时，已经开着、还没人管、也没转给用户的普通卡片一并交给上级。
 - Worker（没被接管）开卡片时，它的 Leader 还在运行，`handled_by` 设成 Leader；这种卡片没有 App 在线也不交回终端。
 - Leader 空闲（idle、done）时 hub 往它的输入框送一句「Worker <名字> 问：…（bonfire team answer <卡片> …）」，一张卡片只送一次；忙着的 Leader 在 `wait` 里看到，或者等它空下来再送（hub 每 30 秒看一次）。
 - 交给一级以后超过 `escalate_after_minutes`（默认 10 分钟）没人答，或者那一级结束了，往上一级转：Leader → Keeper → 用户，规则同 `escalate`。

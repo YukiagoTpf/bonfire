@@ -49,7 +49,7 @@ func newCoreScenario(t *testing.T) *coreScenario {
 		t.Setenv(key, root)
 	}
 	log := slog.New(slog.NewTextHandler(t.Output(), nil))
-	store, err := hub.OpenStore(filepath.Join(root, "hub.sqlite"))
+	store, err := hub.OpenServerStore(filepath.Join(root, "hub.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

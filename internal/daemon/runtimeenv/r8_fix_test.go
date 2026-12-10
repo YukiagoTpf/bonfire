@@ -98,11 +98,16 @@ func TestR8FixTurnsAtSendLongJoinedPrompt(t *testing.T) {
 	r.turnStart("t0", "", "work")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 	r.mustQueue("A", "qa")
+	sent := strings.Repeat("guide ", 1000) + "\n\n---\n\nA"
+	// Persist the untagged turn whose prompt can only match using sent_text.
+	r.turnEnd("t0")
+	r.turnStart("t1", "", sent)
+	seq := pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
+	r.waitUntil("long joined turn checkpoint", func() bool { return r.h.tr.AckedSeq() >= seq })
 	r.env.Shutdown(r.ctx)
 	r.ad.mu.Lock()
 	r.ad.sendFn = nil
 	r.ad.mu.Unlock()
-	sent := strings.Repeat("guide ", 1000) + "\n\n---\n\nA"
 	r.setHeadSending(1)
 	m, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.queue"))
 	b, _ := os.ReadFile(m[0])
@@ -111,11 +116,8 @@ func TestR8FixTurnsAtSendLongJoinedPrompt(t *testing.T) {
 	qf["entries"].([]any)[0].(map[string]any)["sent_text"] = sent
 	b, _ = json.Marshal(qf)
 	_ = os.WriteFile(m[0], b, 0o600)
-	r.turnEnd("t0")
-	r.turnStart("t1", "", sent)
-	r.turnEnd("t1")
 	r.startEnv()
-	time.Sleep(600 * time.Millisecond)
+	r.waitUntil("reconciled queue removed from disk", func() bool { return len(r.queueFile()) == 0 })
 	if n := len(r.sendsOf("qa")); n != 0 {
 		t.Fatalf("a message the agent took with a long guide was sent again (%d)", n)
 	}

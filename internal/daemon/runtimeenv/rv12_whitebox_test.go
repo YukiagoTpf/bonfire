@@ -35,6 +35,7 @@ func TestDrainWaitsForReplayAfterClosedSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env.started = true
 	ctx := context.Background()
 	runner := &rv12Runner{sendErr: runtime.ErrSessionClosed}
 	s := &rtSession{
@@ -48,8 +49,46 @@ func TestDrainWaitsForReplayAfterClosedSend(t *testing.T) {
 	if got := runner.sends.Load(); got != 1 {
 		t.Fatalf("closed runner received %d send attempts, want 1", got)
 	}
+	reconnected := &rv12Runner{}
+	s.runner = reconnected
+	env.drainQueue(ctx, s)
+	if got := reconnected.sends.Load(); got != 0 {
+		t.Fatalf("reconnected runner received %d sends before replay verification", got)
+	}
 	if len(s.queue) != 1 || s.queue[0].State != queueStateSending {
 		t.Fatalf("expected the head to remain sending for replay, got %+v", s.queue)
+	}
+}
+
+func TestDrainWaitsForRestoredQueueHead(t *testing.T) {
+	env, err := New(Config{HomeDir: t.TempDir(), StateDir: filepath.Join(t.TempDir(), "runtime")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	runner := &rv12Runner{}
+	s := &rtSession{
+		key: "s_replay", id: "pi:replay", ref: runtime.SessionRef{Agent: runtime.KindPi, NativeID: "replay"},
+		runner: runner, queue: []queuedMsg{{ClientMsgID: "qa", Text: "A", State: queueStateSending}},
+	}
+
+	// A replayed turn end can kick the drain before startup settles the queue.
+	env.drainQueue(ctx, s)
+	if got := runner.sends.Load(); got != 0 {
+		t.Fatalf("sent the restored head %d times before recovery", got)
+	}
+	if len(s.queue) != 1 || s.queue[0].State != queueStateSending {
+		t.Fatalf("expected the restored head to remain sending, got %+v", s.queue)
+	}
+
+	// The next replayed turn proves the interrupted send had reached the agent.
+	turn := makeRecordedTurn("t1", "", "A")
+	turn.ClientMsgID = "qa"
+	s.turns = append(s.turns, turn)
+	env.reconcileQueueOnStart(ctx, s)
+	env.drainQueue(ctx, s)
+	if len(s.queue) != 0 || runner.sends.Load() != 0 {
+		t.Fatalf("recovery left %d entries and made %d sends, want zero of each", len(s.queue), runner.sends.Load())
 	}
 }
 

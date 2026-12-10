@@ -464,25 +464,42 @@ func TestProvisionalSessionIsRenamed(t *testing.T) {
 	if err := env.Attach(ctx, up, nil); err != nil {
 		t.Fatal(err)
 	}
+	// The pane index can change before the uplink sees its report.
+	waitForReport := func(sessionID string) *pb.SessionsReport {
+		var report *pb.SessionsReport
+		waitFor(t, "sessions report for "+sessionID, func() bool {
+			for _, ev := range slices.Backward(up.snapshot()) {
+				r := ev.GetSessionsReport()
+				if slices.ContainsFunc(r.GetSessions(), func(s *pb.DaemonSession) bool {
+					return s.SessionId == sessionID
+				}) {
+					report = r
+					return true
+				}
+			}
+			return false
+		})
+		return report
+	}
 	env.expectPane("w1:p1", "codex")
-	waitFor(t, "provisional session", func() bool { return env.sessionInPane("w1:p1") == "codex:pane-w1:p1" })
+	waitForReport("codex:pane-w1:p1")
 
 	// The first turn starts: the rollout appears.
 	day := time.Now()
 	dir := filepath.Join(home, "sessions", day.Format("2006"), day.Format("01"), day.Format("02"))
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "rollout-x-s-real.jsonl"),
-		[]byte(`{"timestamp":"2026-10-30T14:07:35Z","type":"session_meta","payload":{"id":"s-real","cwd":"/home/me/proj"}}`+"\n"), 0o644)
-	env.Kick()
-	waitFor(t, "renamed session", func() bool { return env.sessionInPane("w1:p1") == "codex:s-real" })
-
-	var last *pb.SessionsReport
-	for _, ev := range up.snapshot() {
-		if r := ev.GetSessionsReport(); r != nil {
-			last = r
-		}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if last == nil || len(last.Sessions) != 1 {
+	if err := os.WriteFile(filepath.Join(dir, "rollout-x-s-real.jsonl"),
+		[]byte(`{"timestamp":"2026-10-30T14:07:35Z","type":"session_meta","payload":{"id":"s-real","cwd":"/home/me/proj"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.Kick()
+	last := waitForReport("codex:s-real")
+	if got := env.sessionInPane("w1:p1"); got != "codex:s-real" {
+		t.Fatalf("session in pane = %q, want codex:s-real", got)
+	}
+	if len(last.Sessions) != 1 {
 		t.Fatalf("report %v", last)
 	}
 	s := last.Sessions[0]

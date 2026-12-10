@@ -204,27 +204,127 @@ export function runningMainCheckoutLeader(
   });
 }
 
+/** Synthesize a StartProjectTarget for a recent folder (native, WSL, or project worktree). */
+export function buildFolderTarget(
+  hub: HubSnapshot,
+  folder: {
+    projectId?: string;
+    machineId?: string;
+    envId?: string;
+    dir: string;
+    name?: string;
+    branch?: string;
+  },
+  localMachineId?: string,
+): StartProjectTarget | undefined {
+  const dir = folder.dir.trim();
+  if (!dir) return undefined;
+  // When an explicit machineId is provided, never silently fall back to a different computer.
+  const machine = folder.machineId
+    ? hub.machines.find((m) => m.id === folder.machineId || m.name === folder.machineId)
+    : (localMachineId ? hub.machines.find((m) => m.id === localMachineId) : undefined)
+      ?? hub.machines.find((m) => m.online)
+      ?? hub.machines[0];
+  if (!machine) return undefined;
+
+  const envIdHint = folder.envId ?? "native";
+  const scope = scopeForLocation({
+    machineId: machine.id,
+    machineName: machine.name,
+    envId: envIdHint,
+    dir,
+  });
+  const runtime = runtimeForScope(hub.envs, scope);
+  const exactEnv = hub.envs.find((e) => e.machineId === machine.id && e.envId === envIdHint);
+  const resolvedEnv = runtime ?? exactEnv;
+  const envId = resolvedEnv?.envId ?? envIdHint;
+
+  const wslDistros = new Set<string>();
+  for (const env of hub.envs) {
+    if (env.machineId !== machine.id) continue;
+    const envScope = scopeForLocation({ machineId: env.machineId, machineName: env.machineName, envId: env.envId, dir: "" });
+    if (envScope.wsl) wslDistros.add(envScope.wsl);
+  }
+  const baseLabel = machineScopeLabel(scope, wslDistros.size > 1);
+  const online = resolvedEnv ? resolvedEnv.online : machine.online;
+  const cleanDir = dir.replace(/[\\/]+$/u, "");
+  const fallbackName = cleanDir.split(/[\\/]/u).at(-1) || dir;
+  const projectId = folder.projectId?.trim() ?? "";
+  const canonical = projectId ? hub.projects.find((p) => p.id === projectId) : undefined;
+
+  return {
+    key: `folder:${scope.key}:${normalizePathKey(dir)}`,
+    projectId: canonical?.id ?? projectId,
+    projectName: folder.name?.trim() || canonical?.name || fallbackName,
+    machineId: scope.machineId,
+    machineName: scope.machineName,
+    machineKey: scope.key,
+    machineLabel: baseLabel,
+    local: Boolean(localMachineId && !scope.wsl && scope.machineId === localMachineId),
+    ...(scope.wsl ? { wsl: scope.wsl } : {}),
+    envId,
+    hasRuntime: Boolean(runtime),
+    envCaps: resolvedEnv?.caps ?? [],
+    ...(resolvedEnv?.agentPermissionModes ? { agentPermissionModes: resolvedEnv.agentPermissionModes } : {}),
+    ...(resolvedEnv?.agentSandboxModes ? { agentSandboxModes: resolvedEnv.agentSandboxModes } : {}),
+    dir,
+    ...(canonical?.repoAvatar ? { repoAvatar: canonical.repoAvatar } : {}),
+    isGit: Boolean(folder.branch || canonical?.git || canonical?.remote),
+    branch: folder.branch ?? canonical?.branch ?? "",
+    ...(canonical?.defaultWorktreeOff !== undefined ? { defaultWorktreeOff: canonical.defaultWorktreeOff } : {}),
+    online,
+    latestAt: hub.now,
+  };
+}
+
 export function pickInitialTarget(
   targets: readonly StartProjectTarget[],
   opts: {
     projectId?: string;
     machineId?: string;
+    envId?: string;
+    dir?: string;
     lastProjectKey?: string;
     recentProjects?: readonly string[];
   },
 ): StartProjectTarget | undefined {
+  const matchesMachine = (t: StartProjectTarget): boolean => {
+    if (!opts.machineId) return true;
+    return (
+      t.machineId === opts.machineId
+      || t.machineName === opts.machineId
+      || t.machineKey === opts.machineId
+      || machineScopeKey(t.machineId, t.envId) === opts.machineId
+    );
+  };
+  const matchesEnv = (t: StartProjectTarget): boolean => {
+    if (!opts.envId) return true;
+    if (t.envId === opts.envId) return true;
+    return machineScopeKey(t.machineId, t.envId) === machineScopeKey(opts.machineId || t.machineId, opts.envId);
+  };
+
+  if (opts.dir) {
+    const wantedDir = normalizePathKey(opts.dir);
+    const exactDir =
+      targets.find((t) => normalizePathKey(t.dir) === wantedDir && matchesMachine(t) && matchesEnv(t))
+      ?? targets.find((t) => normalizePathKey(t.dir) === wantedDir && matchesMachine(t))
+      ?? targets.find((t) => normalizePathKey(t.dir) === wantedDir);
+    if (exactDir) return exactDir;
+  }
   if (opts.projectId) {
-    const exact = targets.find((t) => t.key === opts.projectId || t.projectId === opts.projectId);
+    const exact =
+      (opts.machineId || opts.envId
+        ? targets.find(
+            (t) => (t.key === opts.projectId || t.projectId === opts.projectId) && matchesMachine(t) && matchesEnv(t),
+          )
+        : undefined)
+      ?? targets.find((t) => t.key === opts.projectId || t.projectId === opts.projectId);
     if (exact) return exact;
   }
   if (opts.machineId) {
-    const byMachine = targets.find(
-      (t) =>
-        t.machineId === opts.machineId
-        || t.machineName === opts.machineId
-        || t.machineKey === opts.machineId
-        || machineScopeKey(t.machineId, t.envId) === opts.machineId,
-    );
+    const byMachine =
+      (opts.envId ? targets.find((t) => matchesMachine(t) && matchesEnv(t)) : undefined)
+      ?? targets.find((t) => matchesMachine(t));
     if (byMachine) return byMachine;
   }
   if (opts.lastProjectKey) {

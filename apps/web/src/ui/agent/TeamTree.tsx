@@ -31,6 +31,14 @@ export interface TeamTreeNode {
   detail?: ReactNode;
   /** Tone for `detail`: `"waiting"` highlights user-facing trouble. */
   detailTone?: "default" | "waiting";
+  /** Optional inline mark beside the title (e.g. draft mark in sidebar). */
+  badge?: ReactNode;
+  /** Optional secondary line under the title in `compact` mode (e.g. stalled parent-told note). */
+  note?: ReactNode;
+  /** Highlight title as unread (`font-medium text-text`) in `compact` mode. */
+  unseen?: boolean;
+  /** Optional explicit accessible label for compact rows. */
+  ariaLabel?: string;
   /** Initial expanded state in `full` mode. Default true. */
   defaultOpen?: boolean;
   children?: readonly TeamTreeNode[];
@@ -40,6 +48,9 @@ export interface TeamTreeCompletedItem {
   id?: string;
   title: string;
   elapsed?: string;
+  /** Optional inline mark beside the title (e.g. draft mark on ended Leaders). */
+  badge?: ReactNode;
+  ariaLabel?: string;
 }
 
 export interface TeamTreeProps {
@@ -294,7 +305,13 @@ export function TeamTree({
   defaultCompletedOpen = false,
   bare = false,
 }: TeamTreeProps) {
-  const [doneOpen, setDoneOpen] = useState(defaultCompletedOpen);
+  const hasSelectedCompleted = Boolean(selectedId && completed.some((item) => item.id === selectedId));
+  const [doneOpen, setDoneOpen] = useState(() => defaultCompletedOpen || hasSelectedCompleted);
+  const [prevSelectedCompleted, setPrevSelectedCompleted] = useState(hasSelectedCompleted);
+  if (hasSelectedCompleted !== prevSelectedCompleted) {
+    setPrevSelectedCompleted(hasSelectedCompleted);
+    if (hasSelectedCompleted) setDoneOpen(true);
+  }
   const compact = variant === "compact";
   const compactRows = compact ? flattenCompactRows(nodes) : [];
 
@@ -322,72 +339,126 @@ export function TeamTree({
             </button>
           }
         >
-          <div className={cn("flex flex-col", !compact && "ml-4 border-l border-border pl-3")}>
-            {completed.map((item, idx) => (
-              <div
-                key={item.id ?? `${idx}:${item.title}`}
-                className="flex min-h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-tertiary"
-              >
-                <span className="inline-grid size-4 shrink-0 place-items-center">
-                  <DoneIcon aria-hidden className="size-3.5 text-tertiary" />
-                </span>
-                <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                {!compact && item.elapsed ? (
-                  <span className="shrink-0 tabular-nums">{item.elapsed}</span>
-                ) : null}
-              </div>
-            ))}
-          </div>
+          <ul className={cn("flex flex-col", !compact && "ml-4 border-l border-border pl-3")}>
+            {completed.map((item, idx) => {
+              const key = item.id ?? `${idx}:${item.title}`;
+              const selected = Boolean(item.id && selectedId === item.id);
+              const inner = (
+                <>
+                  <span data-row-leading="mark" className="inline-grid size-4 shrink-0 place-items-center">
+                    <DoneIcon aria-hidden className="size-3.5 text-tertiary" />
+                  </span>
+                  <span data-row-title="" className="min-w-0 flex-1 truncate">{item.title}</span>
+                  {item.badge ? <span className="shrink-0">{item.badge}</span> : null}
+                  {!compact && item.elapsed ? (
+                    <span className="shrink-0 tabular-nums">{item.elapsed}</span>
+                  ) : null}
+                </>
+              );
+              if (onSelect && item.id) {
+                const targetId = item.id;
+                return (
+                  <li key={key} className="flex">
+                    <button
+                      type="button"
+                      data-tree-session={targetId}
+                      aria-current={selected ? "page" : undefined}
+                      aria-label={item.ariaLabel}
+                      onClick={() => onSelect(targetId)}
+                      className={cn(
+                        "flex min-h-ctl-sm w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                        selected ? "bg-selected text-text" : "text-tertiary hover:bg-hover hover:text-text active:bg-selected",
+                      )}
+                    >
+                      {inner}
+                    </button>
+                  </li>
+                );
+              }
+              return (
+                <li
+                  key={key}
+                  className="flex min-h-ctl-sm min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-tertiary"
+                >
+                  {inner}
+                </li>
+              );
+            })}
+          </ul>
         </FoldSection>
       </div>
     ) : null;
 
   const content = (
     <div data-team-tree={variant} className="flex flex-col p-1.5">
-      {compact
-        ? compactRows.map((row) => {
+      {compact ? (
+        <ul className="flex flex-col">
+          {compactRows.map((row) => {
             const rollup = computeTeamRollup(row);
             const selected = selectedId === row.id;
             const RoleIcon = ROLE_ICON[row.role];
             const workerCount = row.role === "leader" ? rollup.workers : 0;
+            const unseen = Boolean(row.unseen || row.status === "unread");
             return (
-              <button
-                key={row.id}
-                type="button"
-                data-tree-node={row.role}
-                aria-current={selected ? "true" : undefined}
-                onClick={() => onSelect?.(row.id)}
-                className={cn(
-                  "flex min-h-ctl-row w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-instant ease-out outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-                  selected ? "bg-selected text-text" : "text-text hover:bg-hover active:bg-selected",
-                )}
-              >
-                <span className="inline-grid size-4 shrink-0 place-items-center text-secondary">
-                  <RoleIcon aria-hidden className="size-3.5" />
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.title}</span>
-                <span className="inline-flex shrink-0 items-center gap-1">
-                  {workerCount > 0 ? (
-                    <span
-                      aria-label={`${workerCount} 个 Worker`}
-                      className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-surface-sunken px-1 text-2xs font-medium text-secondary tabular-nums"
-                    >
-                      {workerCount}
+              <li key={row.id} className="flex">
+                <button
+                  type="button"
+                  data-tree-node={row.role}
+                  data-tree-session={row.id}
+                  aria-current={selected ? "page" : undefined}
+                  aria-label={row.ariaLabel}
+                  onClick={() => onSelect?.(row.id)}
+                  className={cn(
+                    "flex min-h-ctl-row w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-instant ease-out outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                    selected
+                      ? "bg-selected text-text"
+                      : unseen
+                        ? "text-text hover:bg-hover active:bg-selected"
+                        : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
+                  )}
+                >
+                  <span data-row-leading="mark" className="inline-grid size-4 shrink-0 place-items-center text-secondary">
+                    <RoleIcon aria-hidden className="size-3.5" />
+                  </span>
+                  {row.note ? (
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span data-row-title="" className={cn("truncate text-sm", (selected || unseen) && "font-medium")}>
+                        {row.title}
+                      </span>
+                      {row.note}
                     </span>
-                  ) : null}
-                  <StatusMark state={rollup.effective} />
-                </span>
-              </button>
+                  ) : (
+                    <span data-row-title="" className={cn("min-w-0 flex-1 truncate text-sm", (selected || unseen) && "font-medium")}>
+                      {row.title}
+                    </span>
+                  )}
+                  {row.badge ? <span className="shrink-0">{row.badge}</span> : null}
+                  <span className="inline-flex shrink-0 items-center gap-1">
+                    {workerCount > 0 ? (
+                      <span
+                        aria-label={`${workerCount} 个 Worker`}
+                        className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-surface-sunken px-1 text-2xs font-medium text-secondary tabular-nums"
+                      >
+                        {workerCount}
+                      </span>
+                    ) : null}
+                    <StatusMark state={rollup.effective} />
+                  </span>
+                </button>
+              </li>
             );
-          })
-        : nodes.map((node) => (
-            <FullTreeNode
-              key={node.id}
-              node={node}
-              selectedId={selectedId}
-              onSelect={onSelect}
-            />
-          ))}
+          })}
+        </ul>
+      ) : (
+        nodes.map((node) => (
+          <FullTreeNode
+            key={node.id}
+            node={node}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
+        ))
+      )}
       {doneBlock}
     </div>
   );

@@ -6,6 +6,7 @@ import { UpdatePrompt } from "@/desktop/UpdatePrompt";
 import LocalPanel from "@/desktop/LocalPanel";
 import { PairForm } from "@/desktop/PairForm";
 import { useHub, useTransport } from "@/model/hub";
+import { LocalMachine } from "@/model/localMachine";
 import { hostProblemMessage } from "@/model/transport";
 import type { EnvHostState, HubSnapshot } from "@/model/types";
 import { MainScreen } from "@/screens/main/MainScreen";
@@ -215,6 +216,8 @@ function PairedDesktop({
     />
   );
 
+  const localMachineId = !spaces || active.id === entries.personal.id ? reviewLocal.machineId : undefined;
+
   return (
     <DesktopFrame
       platform={platform}
@@ -222,16 +225,19 @@ function PairedDesktop({
       switcher={switcher}
       update={update ? <UpdatePrompt update={{ build: update, applying: false }} apply={reviewApply} failed={() => {}} /> : undefined}
       localRef={local}
+      localStatus="online"
       onLocal={() => setOpen("local")}
     >
       <SpaceSwitcherInToolbar value>
-        {spaceScenarios ? (
-          <Demo key={active.id} scenario={active.id === entries.company.id ? spaceScenarios.company : spaceScenarios.personal}>
+        <LocalMachine value={{ spaceId: active.id, machineId: localMachineId, inDesktop: true }}>
+          {spaceScenarios ? (
+            <Demo key={active.id} scenario={active.id === entries.company.id ? spaceScenarios.company : spaceScenarios.personal}>
+              <MainScreen key={session ?? active.id} initial={session ? { page: "agents", session } : undefined} />
+            </Demo>
+          ) : (
             <MainScreen key={session ?? active.id} initial={session ? { page: "agents", session } : undefined} />
-          </Demo>
-        ) : (
-          <MainScreen key={session ?? active.id} initial={session ? { page: "agents", session } : undefined} />
-        )}
+          )}
+        </LocalMachine>
       </SpaceSwitcherInToolbar>
       <DesktopSheet
         open={open === "add"}
@@ -344,6 +350,7 @@ export function DesktopDemo({
           platform={platform}
           windowControls={<ReviewWindowControls platform={platform} />}
           localRef={local}
+          localStatus="offline"
           onLocal={() => setOpen("local")}
         >
           <main data-desktop-pair-area="" className="bg-surface-sunken p-6">

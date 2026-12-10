@@ -484,6 +484,7 @@ export interface MachineGroup {
   solo: Session[];
   projectCount: number;
   waitingCount: number;
+  runningCount: number;
   latestAt: number;
 }
 
@@ -527,6 +528,7 @@ export function machineGroupsOf(
       solo: [],
       projectCount: 0,
       waitingCount: 0,
+      runningCount: 0,
       latestAt: 0,
     };
     groups.set(scope.key, group);
@@ -566,6 +568,7 @@ export function machineGroupsOf(
     group.waitingCount = group.repos.reduce((n, repo) => n + repoAskCount(hub, repo), 0)
       + group.solo.filter((s) => asks(hub, s)).length;
     const sessions = group.repos.flatMap((r) => [...repoSmiths(r), ...r.leaders, ...r.solo]);
+    group.runningCount = [...sessions, ...group.solo].filter((s) => !s.ended && s.attention === "working").length;
     group.latestAt = Math.max(
       0,
       ...sessions.map((s) => Math.max(s.updatedAt, s.startedAt)),

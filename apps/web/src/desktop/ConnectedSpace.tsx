@@ -101,7 +101,7 @@ function SpaceScreen({ transport, space, bridge, initialRoute, local, machineId,
   return (
     <TransportProvider transport={transport}>
       <AccountContext value={{ signOut: () => bridge.forget() }}>
-        <LocalMachine value={{ spaceId: space.id, machineId, identity: localIdentity }}>
+        <LocalMachine value={{ spaceId: space.id, machineId, identity: localIdentity, inDesktop: true }}>
           <div data-desktop-space-enter="" className="h-full motion-fade">
             <MainScreen key={target ?? "workspace"} initial={target ? { page: "agents", session: target } : undefined} />
           </div>

@@ -91,8 +91,14 @@ function Desktop() {
   );
   const local = <LocalPanel bridge={bridge} local={state.local} homeHub={otherHome} open={localOpen} close={closeLocal} finalFocus={localRef} />;
 
+  const localStatus = state.local.state === "running"
+    ? "online" as const
+    : state.local.state === "unknown"
+      ? "error" as const
+      : "offline" as const;
+
   return (
-    <DesktopFrame platform={platform} switcher={switcher} update={update} localRef={localRef} onLocal={() => setLocalOpen(true)}>
+    <DesktopFrame platform={platform} switcher={switcher} update={update} localRef={localRef} localStatus={localStatus} onLocal={() => setLocalOpen(true)}>
       {error && <div className="absolute inset-x-4 top-4 z-20 mx-auto max-w-md"><Notice tone="error" onDismiss={() => setError("")}>{error}</Notice></div>}
       {state.current ? (
         <>

@@ -6,7 +6,7 @@ import { attachmentSendBlock } from "@/model/draftFiles";
 import { prepareDraftFile } from "@/model/draftImage";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
-import { isWslHostEnvId, RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
+import { isWslHostEnvId, machineScopeKey, RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import {
   failureText,
   type LauncherOption,
@@ -20,6 +20,7 @@ import { useActiveSpace, useSpaceDraft } from "@/spaces";
 import type { ComposerAttachment } from "@/ui/ComposerAttachments";
 
 import {
+  buildFolderTarget,
   effortsForStartModel,
   normalizeAgentKind,
   permissionModesForStartAgent,
@@ -46,6 +47,14 @@ import { firstSentenceTitle, randomHex4, sanitizeBranchName, worktreeSlug } from
 export interface StartPageSeed {
   projectId?: string;
   machineId?: string;
+  /** Optional environment id (e.g. `wsl:Ubuntu` or `native`) when seeding a specific location or folder. */
+  envId?: string;
+  /** Optional working directory path when starting directly from a recent folder. */
+  dir?: string;
+  /** Optional display name for an unregistered recent folder. */
+  folderName?: string;
+  /** Optional git branch hint for an unregistered recent folder. */
+  branch?: string;
   role?: StartRole;
   /** Preview/gallery helper: open the 电脑·项目 picker on mount. */
   openProjectPicker?: boolean;
@@ -114,7 +123,37 @@ export function useStartSession({
   const spaceId = activeSpace?.id ?? "default";
   const canUserLeaders = Boolean(hub.hub.caps.userLeaders);
 
-  const targets = useMemo(() => startProjectTargets(hub, localMachine), [hub, localMachine]);
+  const targets = useMemo(() => {
+    const base = startProjectTargets(hub, localMachine);
+    if (!seed?.dir) return base;
+    const wantedDir = normalizePathKey(seed.dir);
+    const hasExact = base.some((t) => {
+      if (normalizePathKey(t.dir) !== wantedDir) return false;
+      if (seed.machineId && t.machineId !== seed.machineId && t.machineName !== seed.machineId && t.machineKey !== seed.machineId) {
+        return false;
+      }
+      if (seed.envId && t.envId !== seed.envId) {
+        if (machineScopeKey(t.machineId, t.envId) !== machineScopeKey(seed.machineId || t.machineId, seed.envId)) {
+          return false;
+        }
+      }
+      return true;
+    });
+    if (hasExact) return base;
+    const synthetic = buildFolderTarget(
+      hub,
+      {
+        projectId: seed.projectId,
+        machineId: seed.machineId,
+        envId: seed.envId,
+        dir: seed.dir,
+        name: seed.folderName,
+        branch: seed.branch,
+      },
+      localMachine,
+    );
+    return synthetic ? [synthetic, ...base] : base;
+  }, [hub, localMachine, seed]);
   const [prefs, setPrefs] = useState<StartPrefs>(() => loadStartPrefs(spaceId));
 
   const updatePrefs = useCallback(
@@ -133,10 +172,12 @@ export function useStartSession({
       pickInitialTarget(targets, {
         projectId: seed?.projectId,
         machineId: seed?.machineId,
+        envId: seed?.envId,
+        dir: seed?.dir,
         lastProjectKey: prefs.lastProjectKey,
         recentProjects: prefs.recentProjects,
       }),
-    [prefs.lastProjectKey, prefs.recentProjects, seed?.machineId, seed?.projectId, targets],
+    [prefs.lastProjectKey, prefs.recentProjects, seed?.dir, seed?.envId, seed?.machineId, seed?.projectId, targets],
   );
 
   const [selectedKey, setSelectedKey] = useState<string>(() => initialTarget?.key ?? "");
@@ -145,13 +186,15 @@ export function useStartSession({
 
   const projectKey = target?.key ?? "none";
 
+  const targetCanLeader = Boolean(canUserLeaders && target?.projectId);
   const [role, setRole] = useState<StartRole>(() => {
     if (!canUserLeaders) return "session";
     if (seed?.role) return seed.role;
+    if (initialTarget && !initialTarget.projectId) return "session";
     if (initialTarget && prefs.roleByProject[initialTarget.key]) return prefs.roleByProject[initialTarget.key]!;
     return "leader";
   });
-  const effectiveRole: StartRole = canUserLeaders ? role : "session";
+  const effectiveRole: StartRole = targetCanLeader ? role : "session";
 
   const [worktreeOn, setWorktreeOn] = useState(() =>
     seed?.initialWorktree ?? initialWorktreeForProject({
@@ -694,7 +737,7 @@ export function useStartSession({
       envId: target.envId,
       launcher: activeLauncher.name,
       cwd: target.dir,
-      projectId: target.projectId,
+      ...(target.projectId ? { projectId: target.projectId } : {}),
       prompt: cleanText,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
@@ -703,9 +746,11 @@ export function useStartSession({
       ...(worktree ? { worktree } : {}),
     };
 
-    updatePrefs((prev) => recordRecentProject(rememberProjectRole(prev, target.key, effectiveRole), target.key));
+    if (target.projectId) {
+      updatePrefs((prev) => recordRecentProject(rememberProjectRole(prev, target.key, effectiveRole), target.key));
+    }
 
-    const startPromise = effectiveRole === "leader" && canUserLeaders && transport.startLeader
+    const startPromise = effectiveRole === "leader" && targetCanLeader && transport.startLeader
       ? transport.startLeader({
           ...payload,
           title: cleanText ? firstSentenceTitle(cleanText, `${target.projectName} 任务`) : `${target.projectName} 任务`,
@@ -756,7 +801,7 @@ export function useStartSession({
             : undefined;
 
   return {
-    canUserLeaders,
+    canUserLeaders: targetCanLeader,
     targets,
     prefs,
     updatePrefs,

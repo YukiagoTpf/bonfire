@@ -15,8 +15,8 @@ for (const [name, viewport] of Object.entries({ phone, fold, desktop })) {
       await page.getByRole("button", { name: "新建会话", exact: true }).click();
     } else {
       await page.getByRole("button", { name: "派活", exact: true }).click();
-      await page.getByRole("tab", { name: "自己开", exact: true }).click();
     }
+    await page.getByRole("tab", { name: "自己开", exact: true }).click();
     await page.getByRole("tab", { name: "会话", exact: true }).click();
     await page.getByRole("button", { name: /选择电脑和项目.*my-mac/u }).click();
     await page.getByRole("region", { name: "build-box" }).getByRole("button", { name: /^web-shop/u }).click();

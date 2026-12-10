@@ -15,6 +15,7 @@ import { classifyDiffLines } from "../CodeBlock";
 import { EditFileIcon, ForwardIcon } from "../icons";
 import { IconButton } from "../IconButton";
 import { Tooltip } from "../Tooltip";
+import { TruncatedPath } from "../TruncatedText";
 import { copyIconProps, useCopy } from "../useCopy";
 import { FoldSection } from "./FoldPanel";
 import { DiffCounts } from "./ToolTrail";
@@ -56,6 +57,8 @@ export interface ChangesProps {
   maxVisible?: number;
   /** Omit the outer Tray wrapper when already nested inside a card/panel. */
   bare?: boolean;
+  /** Use middle-ellipsis `TruncatedPath` for diff-less file rows (e.g. narrow inspector). */
+  truncatePath?: boolean;
 }
 
 const HUNK_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u;
@@ -308,7 +311,7 @@ function ChangeDiffBody({
   );
 }
 
-function ChangeRow({ file, isLast }: { file: ChangeFileItem; isLast: boolean }) {
+function ChangeRow({ file, isLast, truncatePath = false }: { file: ChangeFileItem; isLast: boolean; truncatePath?: boolean }) {
   const hasDiff = Boolean((file.lines && file.lines.length > 0) || (file.diff && file.diff.trim() !== ""));
   const [open, setOpen] = useState(Boolean(file.defaultOpen) && hasDiff);
   const tooltipPath = file.fullPath ?? file.path;
@@ -338,7 +341,17 @@ function ChangeRow({ file, isLast }: { file: ChangeFileItem; isLast: boolean }) 
           />
         ) : null}
       </span>
-      {!hasDiff ? <Tooltip label={tooltipPath}>{pathSpan}</Tooltip> : pathSpan}
+      {!hasDiff ? (
+        truncatePath ? (
+          <TruncatedPath tone="text" className="min-w-0 flex-1 text-xs">
+            {file.path}
+          </TruncatedPath>
+        ) : (
+          <Tooltip label={tooltipPath}>{pathSpan}</Tooltip>
+        )
+      ) : (
+        pathSpan
+      )}
       <DiffCounts added={file.added} removed={file.removed} omitZeroDel />
     </>
   );
@@ -391,6 +404,7 @@ export function Changes({
   files,
   maxVisible,
   bare = false,
+  truncatePath = false,
 }: ChangesProps) {
   const [showAll, setShowAll] = useState(false);
   const added = totalAdded ?? files.reduce((s, f) => s + f.added, 0);
@@ -414,6 +428,7 @@ export function Changes({
             key={file.id ?? file.fullPath ?? file.path}
             file={file}
             isLast={idx === visible.length - 1 && rest === 0}
+            truncatePath={truncatePath}
           />
         ))}
       </ul>

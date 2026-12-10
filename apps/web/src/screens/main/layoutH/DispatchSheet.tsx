@@ -111,6 +111,7 @@ function resolveDefaultKeeperTarget(
   targets: readonly StartProjectTarget[],
   given: string | undefined,
   seedMachineId: string | undefined,
+  seedEnvId: string | undefined,
   lastKeeperKey: string | undefined,
 ): DefaultKeeperResolution {
   const mostRecentKeeperTarget = (onlineOnly = false): StartProjectTarget | undefined => {
@@ -135,9 +136,17 @@ function resolveDefaultKeeperTarget(
   };
 
   if (given) {
-    const exact = (seedMachineId
-      ? targets.find((t) => t.projectId === given && t.machineId === seedMachineId)
+    const exact = (seedMachineId && seedEnvId
+      ? targets.find(
+          (t) =>
+            t.projectId === given
+            && t.machineId === seedMachineId
+            && machineScopeKey(t.machineId, t.envId) === machineScopeKey(seedMachineId, seedEnvId),
+        )
       : undefined)
+      ?? (seedMachineId
+        ? targets.find((t) => t.projectId === given && t.machineId === seedMachineId)
+        : undefined)
       ?? targets.find((t) => t.key === given || keeperLocationKey(t) === given)
       ?? targets.find((t) => t.projectId === given && t.online)
       ?? targets.find((t) => t.projectId === given);
@@ -205,6 +214,7 @@ export function DispatchSheet({
   seed,
   addedProject,
   onOpenAddProject,
+  belowTitleBar = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -215,6 +225,8 @@ export function DispatchSheet({
   /** Newly added project from AddProjectSheet while DispatchSheet stays open; selects it in place. */
   addedProject?: AddedProjectRequest;
   onOpenAddProject?: () => void;
+  /** Render below the custom Electron desktop title bar when opened inside DesktopFrame. */
+  belowTitleBar?: boolean;
 }) {
   const hub = useHub();
   const canLaunch = canOpenNewSession(hub);
@@ -237,6 +249,7 @@ export function DispatchSheet({
       }}
       side="auto"
       layout="scroll"
+      belowTitleBar={belowTitleBar}
       header={
         <div className="flex h-12 shrink-0 items-center gap-2 border-b-hairline border-border px-4">
           <span className="shrink-0 text-lg font-medium text-text">
@@ -263,7 +276,7 @@ export function DispatchSheet({
     >
       {open ? (
         <DispatchSheetBody
-          key={`${given ?? seed?.projectId ?? ""}|${seed?.machineId ?? ""}|${seed?.role ?? ""}`}
+          key={`${given ?? seed?.projectId ?? ""}|${seed?.machineId ?? ""}|${seed?.envId ?? ""}|${seed?.dir ?? ""}|${seed?.role ?? ""}`}
           mode={canLaunch ? mode : "keeper"}
           given={given}
           seed={seed}
@@ -323,10 +336,21 @@ function DispatchSheetBody({
     },
   });
 
+  // Exclude synthetic folder targets without a canonical projectId when choosing a Keeper target.
+  const keeperTargets = useMemo(() => start.targets.filter((t) => Boolean(t.projectId)), [start.targets]);
+
   // Resolve default Keeper target preserving full `proj@machine/env` location.
   const defaultKeeper = useMemo(
-    () => resolveDefaultKeeperTarget(hub, start.targets, given ?? seed?.projectId, seed?.machineId, start.prefs.lastKeeperKey),
-    [given, hub, seed?.machineId, seed?.projectId, start.prefs.lastKeeperKey, start.targets],
+    () =>
+      resolveDefaultKeeperTarget(
+        hub,
+        keeperTargets,
+        given ?? seed?.projectId,
+        seed?.machineId,
+        seed?.envId,
+        start.prefs.lastKeeperKey,
+      ),
+    [given, hub, keeperTargets, seed?.envId, seed?.machineId, seed?.projectId, start.prefs.lastKeeperKey],
   );
   const [pickedTargetKey, setPickedTargetKey] = useState<string | undefined>(() => defaultKeeper.target?.key);
   const [userPicked, setUserPicked] = useState(false);
@@ -484,12 +508,13 @@ function DispatchSheetBody({
   }, [appliedAddSeq]);
 
   const keeperTarget =
-    (pickedTargetKey ? start.targets.find((t) => t.key === pickedTargetKey) : undefined)
+    (pickedTargetKey ? keeperTargets.find((t) => t.key === pickedTargetKey) : undefined)
     ?? defaultKeeper.target
-    ?? start.target;
+    ?? (start.target?.projectId ? start.target : undefined)
+    ?? keeperTargets[0];
 
   const activeTarget = mode === "manual" ? start.target : keeperTarget;
-  const project = activeTarget?.projectId ?? legacyProjectId ?? hub.projects[0]?.id ?? "";
+  const project = activeTarget?.projectId || legacyProjectId || hub.projects[0]?.id || "";
   const fallbackNote = !userPicked && mode === "keeper" ? defaultKeeper.fallbackNote : undefined;
 
   const isBusy = keeperBusy || start.sending;
@@ -809,10 +834,10 @@ function DispatchSheetBody({
       className="flex flex-col gap-3"
     >
       <div className="flex flex-col gap-1.5">
-        {start.targets.length > 0 ? (
+        {(mode === "manual" ? start.targets : keeperTargets).length > 0 ? (
           <div className="flex items-center">
             <ProjectPicker
-              targets={start.targets}
+              targets={mode === "manual" ? start.targets : keeperTargets}
               selected={activeTarget}
               recentKeys={start.prefs.recentProjects}
               open={start.pickerOpen}

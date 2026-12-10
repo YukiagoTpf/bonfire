@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useDesktopToolbar, useRegisterDesktopSearch } from "@/desktop/toolbarContext";
 import { canAddProject } from "@/model/addProject";
 import { fireKeeperForList } from "@/model/home";
 import { useHub, useTransport } from "@/model/hub";
@@ -8,46 +9,60 @@ import { NAMES } from "@/model/names";
 import { canOpenNewSession, projectKeepers, sessionById } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { ProjectView, SessionView as Session } from "@/model/types";
+import { SpaceSwitcher, SpaceSwitcherInToolbar } from "@/spaces/SpaceSwitcher";
+import { StatusMark } from "@/ui/agent";
+import { BonfireMark } from "@/ui/BonfireMark";
+import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { CloseIcon, ComputerIcon, TerminalIcon } from "@/ui/icons";
+import { CloseIcon, ComputerIcon, SearchIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Kbd } from "@/ui/Kbd";
 import { useToast } from "@/ui/Toast";
 
 import { BoardPage } from "../../board/BoardPage";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { SessionView } from "../../session/SessionView";
-import { PairRequestCards } from "../PairRequests";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
-import { DispatchSheet } from "../layoutH/DispatchSheet";
+import { AddProjectSheet } from "../AddProjectSheet";
+import { type AddedProjectRequest } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { ManagePage } from "../ManagePage";
-import { AddProjectSheet } from "../AddProjectSheet";
+import { PairRequestCards } from "../PairRequests";
 import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { StartPage, type StartPageSeed } from "../start/StartPage";
+import { DesktopDispatchSheet, type DesktopDispatchMode } from "./DesktopDispatchSheet";
 import { IInspector } from "./Inspector";
-import { keyAction } from "./keys";
+import { keyAction, MOD } from "./keys";
+import { localHealthSummary, pickOverviewMachine } from "./localOverview";
+import { LocalOverviewPage } from "./LocalOverviewPage";
+import { LocalStatusSheet } from "./LocalStatusSheet";
 import { asks as asksUser, repoOfSession, soloSessionsOf, treeReposOf } from "./model";
 import { Palette } from "./Palette";
 import { SessionPane, SmithPane } from "./Panes";
 import { RepoSidebar, type View } from "./Sidebar";
 
 /**
- * Layout I on a desktop (IA-1, ia-common):
- * - 224 px sidebar project tree: Fire Keeper (+ 新建会话), Projects (click = Keeper chat,
- *   chevron = nested Leaders + 「已完成 N」), bottom 「独行」, and Settings.
- * - Main area: single full-width reading column with breadcrumb header (no tab strip,
- *   no LeaderBoard). Workers fold under a Leader's header and split beside on click.
- * - 332 px inspector (⌘I): Project tabs (流水/沉淀/任务) for Keeper chat,
- *   checklist/Workers/改动 for Leaders, 改动 only for 独行.
+ * Layout I on desktop (D3, design-system 7.4):
+ * - Title bar (Electron via DesktopFrame, or web >= 1100 px inline header):
+ *   space switcher, search (⌘K), update pill when ready, 「本机」 status button.
+ * - 248 px sidebar: Fire Keeper + 「+」 (⌘N dispatch), 「需要你」 (max 3, hover-frozen),
+ *   pinned 「本机 · <name>」 expanded (projects via TeamTree compact + 「独行 N」),
+ *   hairline, collapsed 「其他电脑」, and Settings at bottom.
+ * - Default landing route: 「本机」 overview page.
+ * - Session page: breadcrumb header + non-local MachineChip, 736 px reading column,
+ *   340 px inspector (任务、团队、改动, ⌘I), Leader+Worker side split.
  */
 export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const transport = useTransport();
-  const localMachine = useLocalMachine()?.machineId;
+  const local = useLocalMachine();
+  const localMachine = local?.machineId;
+  const inElectronToolbar = use(SpaceSwitcherInToolbar);
+  const desktopToolbar = useDesktopToolbar();
   const repos = treeReposOf(hub, localMachine);
   const soloSessions = soloSessionsOf(hub, localMachine);
   const given = sessionById(hub, initial?.session);
@@ -59,12 +74,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
     if (initial?.board) return { kind: "board", id: initial.board, sessionId: initial.session };
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
-    if (given && initial?.page === "agents" && given.role !== "super") {
+    if (given?.role === "super") return { kind: "fire-keeper" };
+    if (given && initial?.page === "agents") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
       if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
       return { kind: "session", id: given.id };
     }
-    return { kind: "fire-keeper" };
+    if (initial?.openFireKeeper || initial?.page === "fire-keeper") return { kind: "fire-keeper" };
+    return { kind: "local" };
   });
 
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
@@ -81,14 +98,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     Boolean(given?.role === "worker" && given.parentId && initial?.page === "agents"),
   );
 
-  const [lastTarget, setLastTarget] = useState<Extract<View, { kind: "project" | "session" }> | undefined>(() => {
+  const [lastTarget, setLastTarget] = useState<Extract<View, { kind: "local" | "project" | "session" }>>(() => {
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
     if (given && initial?.page === "agents" && given.role !== "super") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
       if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
       return { kind: "session", id: given.id };
     }
-    return repos[0] ? { kind: "project", key: repos[0].key } : undefined;
+    return { kind: "local" };
   });
 
   const [inspector, setInspector] = useState(() =>
@@ -99,12 +116,25 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   );
   const [sidebar, setSidebar] = useState(true);
   const [palette, setPalette] = useState(false);
+  const [webLocalDrawer, setWebLocalDrawer] = useState(false);
   const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
-  const [dispatching, setDispatching] = useState<{ project?: string } | null>(null);
+  const [dispatchSheet, setDispatchSheet] = useState<{ mode?: DesktopDispatchMode; seed?: StartPageSeed } | null>(null);
+  const [addedProject, setAddedProject] = useState<AddedProjectRequest>();
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [pendingOpen, setPendingOpen] = useState<string>();
   const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
+
+  const openPalette = () => setPalette(true);
+  useRegisterDesktopSearch(openPalette);
+
+  const openLocalDrawer = () => {
+    if (desktopToolbar?.openLocal) {
+      desktopToolbar.openLocal();
+    } else {
+      setWebLocalDrawer(true);
+    }
+  };
 
   const activeRepo =
     view.kind === "project"
@@ -123,6 +153,13 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const ensureExpanded = (key: string | undefined) => {
     if (!key) return;
     setExpanded((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  };
+
+  const goLocal = () => {
+    const next: View = { kind: "local" };
+    setLastTarget(next);
+    setView(next);
+    setWorkerFocused(false);
   };
 
   const goProject = (key: string, smithId?: string, openInspector?: boolean) => {
@@ -206,10 +243,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       delete next[projectId];
       return next;
     });
-    setLastTarget((cur) => (cur?.kind === "project" && cur.key === projectId ? undefined : cur));
+    setLastTarget((cur) => (cur.kind === "project" && cur.key === projectId ? { kind: "local" } : cur));
     if (view.kind === "project" && (activeRepo?.projectId === projectId || view.key === projectId)) {
       setInspector(false);
-      setView({ kind: "fire-keeper" });
+      setView({ kind: "local" });
     }
   };
 
@@ -218,11 +255,19 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     setView({ kind: "start", seed });
   };
 
+  const openDispatch = (mode?: DesktopDispatchMode, seed?: StartPageSeed) => {
+    setDispatchSheet({ mode, seed });
+  };
+
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     setAddingProject(false);
     if (view.kind === "start") {
       setView({ kind: "start", seed: { ...view.seed, projectId } });
+      return;
+    }
+    if (dispatchSheet) {
+      setAddedProject((prev) => ({ projectId, seq: (prev?.seq ?? 0) + 1 }));
       return;
     }
     const latest = transport.getSnapshot();
@@ -241,7 +286,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   useReportPlace(
     {
-      page: view.kind === "fire-keeper" ? "fire-keeper" : "agents",
+      page: view.kind === "local" ? "local" : view.kind === "fire-keeper" ? "fire-keeper" : "agents",
       session: view.kind === "project" ? activeSmith?.id : view.kind === "board" ? view.sessionId : view.kind === "session" ? focusedSession?.id : undefined,
       board: view.kind === "board" ? view.id : undefined,
       project: view.kind === "project" && inspector ? activeRepo?.projectId : undefined,
@@ -250,6 +295,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     initial,
     onPlace,
   );
+
+  const canLaunch = canOpenNewSession(hub);
+  const canDispatch = canLaunch || Boolean(hub.hub.caps.teams && hub.projects.length > 0);
 
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const onKey = (e: KeyboardEvent) => {
@@ -264,18 +312,18 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         || target instanceof HTMLTextAreaElement
         || target instanceof HTMLSelectElement
         || (target instanceof HTMLElement && target.isContentEditable);
-      if (inEditable) return;
+      if (inEditable || !canDispatch) return;
       e.preventDefault();
-      openStart({ projectId: activeRepo?.projectId ?? activeRepo?.key });
+      openDispatch(undefined, { projectId: activeRepo?.projectId ?? activeRepo?.key });
       return;
     }
     e.preventDefault();
     switch (action.kind) {
       case "fire-keeper":
         if (view.kind === "fire-keeper") {
-          const back = lastTarget ?? (repos[0] ? { kind: "project" as const, key: repos[0].key } : undefined);
-          if (back?.kind === "project") goProject(back.key, back.smithId);
-          else if (back?.kind === "session") openSession(back.id);
+          if (lastTarget.kind === "project") goProject(lastTarget.key, lastTarget.smithId);
+          else if (lastTarget.kind === "session") openSession(lastTarget.id);
+          else goLocal();
         } else {
           setView({ kind: "fire-keeper" });
         }
@@ -325,6 +373,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const onView = (next: View) => {
     setPendingOpen(undefined);
+    if (next.kind === "local") {
+      goLocal();
+      return;
+    }
     if (next.kind === "project") {
       goProject(next.key, next.smithId);
       return;
@@ -336,20 +388,40 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     setView(next);
   };
 
-  const canLaunch = canOpenNewSession(hub);
+  const overviewSelection = useMemo(
+    () => pickOverviewMachine(hub, localMachine, { inDesktop: local?.inDesktop }),
+    [hub, local?.inDesktop, localMachine],
+  );
+  const overviewHealth = useMemo(
+    () => localHealthSummary(hub, overviewSelection.machine),
+    [hub, overviewSelection.machine],
+  );
+  const localNavLabel = overviewSelection.machine
+    ? overviewSelection.isLocal
+      ? `本机 · ${overviewSelection.machine.name}`
+      : overviewSelection.machine.name
+    : "本机";
 
   let main;
-  if (view.kind === "fire-keeper") {
+  if (view.kind === "local") {
+    main = (
+      <LocalOverviewPage
+        onOpenSession={openSession}
+        onOpenFireKeeper={() => setView({ kind: "fire-keeper" })}
+        onStartFolder={canLaunch ? (seed) => openDispatch("manual", seed) : undefined}
+        onOpenLocalDrawer={openLocalDrawer}
+      />
+    );
+  } else if (view.kind === "fire-keeper") {
     const line = fleetLine(hub);
     const smithRepo = repos.find((r) => r.key === activeRepo?.key && r.smith) ?? repos.find((r) => r.smith);
-    const canDispatch = repos.length > 0;
+    const hasProjects = repos.length > 0;
     const elsewhere = {
       detail: `还没有 ${NAMES.superAgent}。派活找各项目的 ${NAMES.keeperWord}，在左边的项目里。`,
-      label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : canDispatch ? "派活" : "",
-      go: smithRepo ? () => goProject(smithRepo.key) : canDispatch ? () => setDispatching({}) : undefined,
+      label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : hasProjects ? "派活" : "",
+      go: smithRepo ? () => goProject(smithRepo.key) : hasProjects ? () => openDispatch("keeper") : undefined,
     };
     const activeSuper = fireKeeperForList(hub);
-    // The dock wraps the header too, so the terminal buttons sit in it (no extra row under it).
     main = (
       <TerminalDock sessionId={activeSuper?.id}>
         <div className="flex h-full min-h-0 flex-col">
@@ -396,9 +468,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       <ManagePage
         onBack={() => {
           setOpenPlugins(false);
-          if (lastTarget?.kind === "project") goProject(lastTarget.key, lastTarget.smithId);
-          else if (lastTarget?.kind === "session") openSession(lastTarget.id);
-          else setView({ kind: "fire-keeper" });
+          if (lastTarget.kind === "project") goProject(lastTarget.key, lastTarget.smithId);
+          else if (lastTarget.kind === "session") openSession(lastTarget.id);
+          else goLocal();
         }}
         short={false}
         initialPlugins={initial?.plugins ?? (openPlugins ? true : undefined)}
@@ -500,85 +572,120 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           : view.kind;
 
   return (
-    <div className="flex h-dvh min-h-0 bg-bg">
-      <div
-        data-sidebar-open={sidebar ? "" : undefined}
-        inert={!sidebar || undefined}
-        aria-hidden={!sidebar || undefined}
-        className={cn(
-          "h-full shrink-0 overflow-hidden transition-all duration-slow ease-standard",
-          sidebar ? "visible w-56 opacity-100" : "invisible w-0 opacity-0",
-        )}
-      >
-        <RepoSidebar
-          view={view}
-          expanded={expanded}
-          onToggleProject={(key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))}
-          onView={onView}
-          onJumpAsk={(item) => jumpToQuestion(item.session.id)}
-          onNewSession={canLaunch ? () => openStart({ projectId: activeRepo?.projectId ?? activeRepo?.key }) : undefined}
-          onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
-          onAddProject={canAdd ? () => setAddingProject(true) : undefined}
-          onProjectRemoved={handleProjectRemoved}
-        />
-      </div>
-      <main className="flex min-w-0 flex-1 flex-col">
-        <ConnectionLine />
-        {view.kind !== "settings" ? <PairRequestCards /> : null}
-        {view.kind === "project" || view.kind === "session" ? (
-          <HubPluginApprovalNotice
-            onOpen={() => {
-              setOpenPlugins(true);
-              setView({ kind: "settings" });
-            }}
-          />
-        ) : null}
-        <div key={viewFadeKey} className="motion-fade min-h-0 flex-1">
-          {main}
+    <div className="flex h-dvh min-h-0 flex-col bg-tray">
+      {!inElectronToolbar ? (
+        <header
+          data-web-desktop-titlebar=""
+          className="flex h-11 shrink-0 items-center gap-3 bg-tray px-3 text-text select-none"
+        >
+          <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-text">
+            <BonfireMark size="sm" />
+            <span>Bonfire</span>
+          </span>
+          <SpaceSwitcher variant="toolbar" />
+          <Button size="sm" variant="ghost" onClick={openPalette} aria-label="搜索或跳转" data-desktop-search="">
+            <SearchIcon aria-hidden className="size-3.5 text-secondary" />
+            <span className="text-secondary">搜索</span>
+            <Kbd>{`${MOD}K`}</Kbd>
+          </Button>
+          <span className="flex-1" />
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={openLocalDrawer}
+            aria-haspopup="dialog"
+            data-desktop-local-btn=""
+          >
+            <ComputerIcon aria-hidden />
+            <StatusMark state={overviewHealth.daemonOnline ? "online" : "offline"} slot={false} />
+            本机
+          </Button>
+        </header>
+      ) : null}
+      <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", inElectronToolbar && "pt-2")}>
+        <div
+          data-sidebar-open={sidebar ? "" : undefined}
+          inert={!sidebar || undefined}
+          aria-hidden={!sidebar || undefined}
+          className={cn(
+            "h-full shrink-0 overflow-hidden transition-all duration-slow ease-standard",
+            sidebar ? "visible w-62 opacity-100" : "invisible w-0 opacity-0",
+          )}
+        >
+          <SpaceSwitcherInToolbar value>
+            <RepoSidebar
+              view={view}
+              expanded={expanded}
+              onToggleProject={(key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))}
+              onView={onView}
+              onJumpAsk={(item) => jumpToQuestion(item.session.id)}
+              onNewSession={canDispatch ? () => openDispatch(undefined, { projectId: activeRepo?.projectId ?? activeRepo?.key }) : undefined}
+              onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
+              onAddProject={canAdd ? () => setAddingProject(true) : undefined}
+              onProjectRemoved={handleProjectRemoved}
+            />
+          </SpaceSwitcherInToolbar>
         </div>
-      </main>
-      <div
-        data-inspector-open={showInspector ? "" : undefined}
-        inert={!showInspector || undefined}
-        aria-hidden={!showInspector || undefined}
-        className={cn(
-          "h-full shrink-0 overflow-hidden transition-all duration-slow ease-standard",
-          showInspector ? "visible w-83 opacity-100" : "invisible w-0 opacity-0",
-        )}
-      >
-        {showInspector ? (
-          <IInspector
-            open={showInspector}
-            project={view.kind === "project" ? activeRepo : undefined}
-            session={focusedSession}
-            onOpen={openSession}
-            onOpenWorker={(workerId) => {
-              if (activeSession?.role !== "leader") {
-                openSession(workerId);
-                return;
-              }
-              setOpenWorkers((prev) => ({ ...prev, [activeSession.id]: workerId }));
-              setWorkerFocused(true);
-              setInspector(false);
-              setWorkerFocused(true);
-            }}
-            onOpenProject={openProjectPage}
-            onProjectRemoved={handleProjectRemoved}
-            onOpenBoard={(id) => setView({ kind: "board", id })}
-            onDispatch={(project) => setDispatching({ project })}
-            onNewSession={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
-            onClose={() => setInspector(false)}
-            initialProjectTab={initial?.projectTab}
-            initialProjectConflictNoteId={initial?.projectConflictNoteId}
-            initialProjectSheet={initial?.projectSheet}
-          />
-        ) : null}
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border-hairline border-border bg-bg shadow-card">
+          <ConnectionLine />
+          {view.kind !== "settings" ? <PairRequestCards /> : null}
+          {view.kind === "project" || view.kind === "session" || view.kind === "local" ? (
+            <HubPluginApprovalNotice
+              onOpen={() => {
+                setOpenPlugins(true);
+                setView({ kind: "settings" });
+              }}
+            />
+          ) : null}
+          <div key={viewFadeKey} className="motion-fade min-h-0 flex-1">
+            {main}
+          </div>
+        </main>
+        <div
+          data-inspector-open={showInspector ? "" : undefined}
+          inert={!showInspector || undefined}
+          aria-hidden={!showInspector || undefined}
+          className={cn(
+            "h-full shrink-0 overflow-hidden transition-all duration-slow ease-standard",
+            showInspector ? "visible w-85 opacity-100" : "invisible w-0 opacity-0",
+          )}
+        >
+          {showInspector ? (
+            <IInspector
+              key={view.kind === "project" ? `project:${activeRepo?.key ?? ""}` : `session:${focusedSession?.id ?? ""}`}
+              open={showInspector}
+              project={view.kind === "project" ? activeRepo : undefined}
+              session={focusedSession}
+              onOpen={openSession}
+              onOpenWorker={(workerId) => {
+                if (activeSession?.role !== "leader") {
+                  openSession(workerId);
+                  return;
+                }
+                setOpenWorkers((prev) => ({ ...prev, [activeSession.id]: workerId }));
+                setWorkerFocused(true);
+                setInspector(false);
+              }}
+              onOpenProject={openProjectPage}
+              onProjectRemoved={handleProjectRemoved}
+              onOpenBoard={(id) => setView({ kind: "board", id })}
+              onDispatch={(project) => openDispatch("keeper", { projectId: project })}
+              onNewSession={canLaunch ? (projectId) => openStart({ projectId }) : undefined}
+              onClose={() => setInspector(false)}
+              initialProjectTab={initial?.projectTab}
+              initialProjectConflictNoteId={initial?.projectConflictNoteId}
+              initialProjectSheet={initial?.projectSheet}
+            />
+          ) : null}
+        </div>
       </div>
       <Palette
         open={palette}
         onOpenChange={setPalette}
         repos={repos}
         soloSessions={soloSessions}
+        onLocal={goLocal}
+        localLabel={localNavLabel}
         onRepo={(key) => goProject(key)}
         onProjectPage={(key) => goProject(key, undefined, true)}
         onStart={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
@@ -586,14 +693,20 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onSession={openSession}
         onFireKeeper={() => setView({ kind: "fire-keeper" })}
       />
-      <DispatchSheet
-        open={dispatching !== null}
+      <DesktopDispatchSheet
+        open={dispatchSheet !== null}
         onOpenChange={(next) => {
-          if (!next) setDispatching(null);
+          if (!next) setDispatchSheet(null);
         }}
         onOpen={openSession}
-        project={dispatching?.project}
+        initialMode={dispatchSheet?.mode}
+        seed={dispatchSheet?.seed}
+        addedProject={addedProject}
+        onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
       />
+      {!inElectronToolbar ? (
+        <LocalStatusSheet open={webLocalDrawer} onOpenChange={setWebLocalDrawer} />
+      ) : null}
       {canAdd ? (
         <AddProjectSheet
           open={addingProject}

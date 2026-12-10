@@ -12,7 +12,9 @@ struct SpaceBadge: View {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                 .fill(appearance.color.opacity(active ? 1 : 0.16))
             Image(systemName: appearance.symbol)
-                .font(.system(size: size * 0.46, weight: .semibold))
+                .resizable()
+                .scaledToFit()
+                .frame(width: size * 0.46, height: size * 0.46)
                 .foregroundStyle(active ? Color.white : appearance.color)
         }
         .frame(width: size, height: size)
@@ -30,7 +32,7 @@ struct RelayMark: View {
             Image(systemName: "arrow.triangle.branch")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, Space.sm)
                 .padding(.vertical, 2)
                 .background(Color(uiColor: .tertiarySystemFill), in: .capsule)
                 .accessibilityElement(children: .ignore)
@@ -188,8 +190,8 @@ struct HSpaceStatusBar: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
@@ -227,8 +229,8 @@ struct HSpaceStatusBar: View {
                 if retrying { ProgressView().controlSize(.small) }
             }
             .font(.footnote.weight(.medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.sm)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)

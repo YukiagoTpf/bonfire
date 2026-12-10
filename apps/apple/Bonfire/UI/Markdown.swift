@@ -56,7 +56,7 @@ private struct StreamingMarkdownRow: View {
                     appeared = true
                     return
                 }
-                withAnimation(.easeOut(duration: 0.15)) {
+                Motion.animate(Motion.easeOut(Motion.fast), reduced: reduceMotion) {
                     appeared = true
                 }
             }

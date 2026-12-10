@@ -203,7 +203,7 @@ struct HShell: View {
         hideKeyboard()
         // Moving: not settled on the way, only where it lands.
         if !reduceMotion { resting = false }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) { position.scrollTo(id: p) }
+        Motion.animateOrSkip(Motion.sheet, reduced: reduceMotion) { position.scrollTo(id: p) }
         page = p
     }
 
@@ -310,7 +310,7 @@ struct HBar: View {
                 }
                 .buttonStyle(.plain)
                 .hGlass(.circle)
-                .animation(.smooth, value: onHome)
+                .motion(Motion.snappy, value: onHome)
                 .accessibilityLabel(onHome ? "派活给一个 Keeper" : "新建会话")
             }
         }
@@ -335,10 +335,10 @@ private struct BarBackdrop: View {
     var body: some View {
         let home = Double(max(0, min(1, motion.progress)))
         ZStack {
-            fade(Color(uiColor: .systemBackground))
-                .overlay { fade(Color.ember.opacity(scheme == .dark ? 0.16 : 0.10)) }
+            fade(Color.bg)
+                .overlay { fade(Color.ember.opacity(scheme == .dark ? 0.14 : 0.08)) }
                 .opacity(1 - home)
-            fade(Color(uiColor: .systemGroupedBackground)).opacity(home)
+            fade(Color.tray).opacity(home)
         }
         .padding(.bottom, -16)
         .ignoresSafeArea(edges: .top)

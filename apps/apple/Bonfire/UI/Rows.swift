@@ -8,7 +8,7 @@ extension View {
     /// The row of the session open beside the list (a wide window): the
     /// rows open sessions themselves, not by the list's selection.
     func openHighlight(_ on: Bool) -> some View {
-        listRowBackground(on ? Color.primary.opacity(0.12) : nil)
+        listRowBackground(on ? Color.surfaceSelected : nil)
     }
 }
 
@@ -24,11 +24,197 @@ enum RowShape: Equatable {
     var titleLines: Int { self == .stacked ? 2 : 1 }
 }
 
-/// A session row (docs/layout.md §3.1): its face, its title, the time and
-/// the state's dot on the right; under it the project, the agent, the
-/// machine and what it does. Only "needs you" is spelled out; unread and
-/// needs-you titles are heavier and the others lighter, by more than a
-/// step a Chinese font can show (docs/ui-guidelines.md 3.2).
+// MARK: - Shared Row Anatomy (design-system 3.5)
+
+/// Fixed leading slot widths so every row title in a list aligns on one vertical line
+/// (docs/design-system.md 3.5).
+nonisolated enum RowLeadingSlot: Equatable, Sendable {
+    /// 16 pt fixed slot for status marks, disclosure chevrons, and online/offline rings.
+    case mark
+    /// 28 pt fixed slot for compact/sidebar avatars (iPad sidebar, compact lists).
+    case avatarCompact
+    /// 32 pt fixed slot for phone avatars (projects, sessions, solo groups).
+    case avatar
+
+    var width: CGFloat {
+        switch self {
+        case .mark: HStateMark.slotSize
+        case .avatarCompact: 28
+        case .avatar: 32
+        }
+    }
+}
+
+/// Horizontal gap and minimum hit height by pointer/surface density (design-system 3.5).
+nonisolated enum RowDensity: Equatable, Sendable {
+    /// Phone / touch lists: 12 pt gap, 44 pt minimum tap target.
+    case phone
+    /// iPad sidebar / compact lists: 10 pt gap, 36 pt minimum target.
+    case compact
+
+    var spacing: CGFloat {
+        switch self {
+        case .phone: Space.lg
+        case .compact: 10
+        }
+    }
+
+    var minHeight: CGFloat {
+        switch self {
+        case .phone: 44
+        case .compact: 36
+        }
+    }
+
+    /// Indentation for a nested child row so its leading edge aligns with the parent's title
+    /// (`leadingSlot.width + spacing`, design-system 3.5).
+    func childIndent(for slot: RowLeadingSlot) -> CGFloat {
+        slot.width + spacing
+    }
+}
+
+/// Shared row anatomy (docs/design-system.md 3.5):
+/// `[Leading (fixed 16/28/32)] [gap 12/10] [Title (500, 1 line) + Subtitle (1 line)] [Meta (tabular-nums)] [<= 1 Trailing control]`
+///
+/// State never changes title weight (3.2); offline/muted rows use secondary/tertiary text
+/// colours rather than opacity (3.3). No text links belong in a row (3.5).
+struct BonfireRow<Leading: View, Subtitle: View, Meta: View, Trailing: View>: View {
+    let leadingSlot: RowLeadingSlot
+    var density: RowDensity = .phone
+    var alignment: VerticalAlignment = .center
+    let title: String
+    var titleColor: Color = .textPrimary
+    var titleLineLimit: Int? = nil
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let subtitle: () -> Subtitle
+    @ViewBuilder let meta: () -> Meta
+    @ViewBuilder let trailing: () -> Trailing
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let shape = RowShape(typeSize)
+        HStack(alignment: shape == .stacked ? .top : alignment, spacing: density.spacing) {
+            leading()
+                .frame(width: leadingSlot.width, alignment: .center)
+
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Text(title)
+                        .font(.rowTitle)
+                        .foregroundStyle(titleColor)
+                        .lineLimit(titleLineLimit ?? shape.titleLines)
+                    if shape == .inline {
+                        Spacer(minLength: Space.xs)
+                        meta()
+                            .font(.rowMeta)
+                            .foregroundStyle(Color.textTertiary)
+                            .fixedSize()
+                    }
+                }
+                if shape == .stacked {
+                    meta()
+                        .font(.rowMeta)
+                        .foregroundStyle(Color.textTertiary)
+                }
+                subtitle()
+                    .font(.rowSubtitle)
+                    .foregroundStyle(Color.textSecondary)
+                    .lineLimit(shape == .stacked ? 3 : 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            trailing()
+        }
+        .padding(.vertical, Space.xxs)
+        .contentShape(.rect)
+    }
+}
+
+extension BonfireRow where Subtitle == EmptyView {
+    init(
+        leadingSlot: RowLeadingSlot,
+        density: RowDensity = .phone,
+        alignment: VerticalAlignment = .center,
+        title: String,
+        titleColor: Color = .textPrimary,
+        titleLineLimit: Int? = nil,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder meta: @escaping () -> Meta,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.init(
+            leadingSlot: leadingSlot,
+            density: density,
+            alignment: alignment,
+            title: title,
+            titleColor: titleColor,
+            titleLineLimit: titleLineLimit,
+            leading: leading,
+            subtitle: { EmptyView() },
+            meta: meta,
+            trailing: trailing
+        )
+    }
+}
+
+extension BonfireRow where Meta == EmptyView {
+    init(
+        leadingSlot: RowLeadingSlot,
+        density: RowDensity = .phone,
+        alignment: VerticalAlignment = .center,
+        title: String,
+        titleColor: Color = .textPrimary,
+        titleLineLimit: Int? = nil,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder subtitle: @escaping () -> Subtitle,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.init(
+            leadingSlot: leadingSlot,
+            density: density,
+            alignment: alignment,
+            title: title,
+            titleColor: titleColor,
+            titleLineLimit: titleLineLimit,
+            leading: leading,
+            subtitle: subtitle,
+            meta: { EmptyView() },
+            trailing: trailing
+        )
+    }
+}
+
+extension BonfireRow where Trailing == EmptyView {
+    init(
+        leadingSlot: RowLeadingSlot,
+        density: RowDensity = .phone,
+        alignment: VerticalAlignment = .center,
+        title: String,
+        titleColor: Color = .textPrimary,
+        titleLineLimit: Int? = nil,
+        @ViewBuilder leading: @escaping () -> Leading,
+        @ViewBuilder subtitle: @escaping () -> Subtitle,
+        @ViewBuilder meta: @escaping () -> Meta
+    ) {
+        self.init(
+            leadingSlot: leadingSlot,
+            density: density,
+            alignment: alignment,
+            title: title,
+            titleColor: titleColor,
+            titleLineLimit: titleLineLimit,
+            leading: leading,
+            subtitle: subtitle,
+            meta: meta,
+            trailing: { EmptyView() }
+        )
+    }
+}
+
+/// A session row (docs/design-system.md 3.5, docs/layout.md §3.1): fixed 32 pt
+/// avatar slot, title 500 (never altered by state), one subtitle line, time and
+/// status mark.
 struct SessionRow: View {
     let item: HubSession
     /// Off on the project's own page.
@@ -37,53 +223,42 @@ struct SessionRow: View {
     var showMachine = true
     /// Waiting for a wakeup: shown quieter.
     var quiet = false
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let s = item.session
         let state = item.state
-        let loud = state == .unread || state == .needsYou
-        let shape = RowShape(size)
-        HStack(alignment: .top, spacing: 12) {
-            SessionFace(hubId: item.hubId, session: s, project: item.project)
-                .opacity(state == .offline || quiet ? 0.6 : 1)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(s.displayTitle).font(.body.weight(loud ? .semibold : .regular))
-                        .foregroundStyle(state == .offline || item.stale || quiet ? .secondary : .primary)
-                        .lineLimit(shape.titleLines)
-                    if shape == .inline {
-                        Spacer(minLength: 4)
-                        when
-                    }
-                }
-                if shape == .stacked { when }
-                line.font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+        let muted = state == .offline || item.stale || quiet
+        BonfireRow(
+            leadingSlot: .avatar,
+            alignment: .top,
+            title: s.displayTitle,
+            titleColor: muted ? .textSecondary : .textPrimary
+        ) {
+            SessionFace(hubId: item.hubId, session: s, project: item.project, size: RowLeadingSlot.avatar.width)
+        } subtitle: {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                line
                 ParentToldTroubleNote(item: item)
             }
+        } meta: {
+            HStack(spacing: Space.xs) {
+                TimelineView(.everyMinute) { _ in
+                    Text(ago(state == .working ? workingSince(s) : s.updatedAtMs))
+                }
+                HStateMark(kind: markKind(for: state), size: 9, slot: false)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
-    /// The time and the state's dot: after the title, or a line of their own.
-    private var when: some View {
-        let s = item.session
-        let state = item.state
-        let dot = StateDot(state: state, size: 8)
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-        let time = TimelineView(.everyMinute) { _ in
-            // A working one: since its turn started.
-            Text(ago(state == .working ? workingSince(s) : s.updatedAtMs)).font(.caption).foregroundStyle(.tertiary)
-        }
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if RowShape(size) == .stacked {
-                dot
-                time
-            } else {
-                time
-                dot
-            }
+    private func markKind(for state: SessionState) -> HStateMarkKind {
+        switch state {
+        case .needsYou: .asks
+        case .working: .working
+        case .unread: .unseen
+        case .offline: .offline
+        default: .idle
         }
     }
 
@@ -94,7 +269,7 @@ struct SessionRow: View {
         var parts: [Text] = []
         if state == .needsYou {
             parts.append(Text("等你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
-                .fontWeight(.semibold).foregroundStyle(StateTone.needsYou.text))
+                .foregroundStyle(StateTone.needsYou.text))
         }
         // Being written on some device (docs/architecture.md §8.6).
         if !s.draft.text.isEmpty {
@@ -103,8 +278,6 @@ struct SessionRow: View {
         let meta = [showProject ? projectTitle(item.project) : "", agentLabel(s.agent), showMachine ? item.machine : ""].filter { !$0.isEmpty }
         if !meta.isEmpty { parts.append(Text(meta.joined(separator: " · "))) }
         if state == .working && s.activitySinceMs > 0 {
-            // What it does now (docs/ui-polish.md U1). An icon in the text,
-            // at its size: a Label in a list row gets the row's large icon.
             parts.append(Text("\(Image(systemName: toolSymbol(s.activityKind))) \(activityLabel(s.activityKind, s.activity))"))
         } else if item.waiting {
             parts.append(Text("待唤醒"))
@@ -131,55 +304,37 @@ struct SessionItem: View {
     var body: some View {
         let route = Route.session(hub: item.hubId, key: item.session.ref.key)
         Button { nav.open(route) } label: {
-            SessionRow(item: item, showProject: showProject, showMachine: showMachine, quiet: quiet).contentShape(.rect)
+            SessionRow(item: item, showProject: showProject, showMachine: showMachine, quiet: quiet)
         }
         .openHighlight(nav.wide && nav.detail == route)
         .sessionActions(item, hubs: hubs, board: board, showProject: showProject, onEnd: onEnd)
     }
 }
 
-/// A project row (docs/layout.md §3.2): its tile, its name, how many of its
-/// sessions need you, work and wait unread, where it runs, and when it last
-/// did something.
+/// A project row (docs/design-system.md 3.5, docs/layout.md §3.2): fixed 32 pt
+/// tile slot, title 500, subtitle, relative time and counts.
 struct ProjectRow: View {
     let project: Project
     /// In place of where it runs (on a machine's page).
     var subtitle: String?
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let p = project
-        let counts = StateCounts(needsYou: p.count(.needsYou), working: p.count(.working), unread: p.count(.unread))
-        let time = TimelineView(.everyMinute) { _ in
-            Text(ago(p.lastActiveMs)).font(.caption).foregroundStyle(.tertiary)
-        }
-        HStack(spacing: 12) {
-            ProjectFace(project: p)
-            VStack(alignment: .leading, spacing: 3) {
-                // Large text: the time and the counts on a line of their own,
-                // the title and where it runs on two lines each (3.5).
-                if RowShape(size) == .stacked {
-                    Text(projectTitle(p.name)).font(.body).lineLimit(2)
-                    HStack(spacing: 8) {
-                        time
-                        counts
-                    }
-                    Text(subtitle ?? whereLine(p)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(projectTitle(p.name)).font(.body).lineLimit(1)
-                        Spacer(minLength: 4)
-                        time
-                    }
-                    HStack(spacing: 6) {
-                        Text(subtitle ?? whereLine(p)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                        Spacer(minLength: 4)
-                        counts.fixedSize()
-                    }
+        BonfireRow(
+            leadingSlot: .avatar,
+            title: projectTitle(p.name)
+        ) {
+            ProjectFace(project: p, size: RowLeadingSlot.avatar.width)
+        } subtitle: {
+            Text(subtitle ?? whereLine(p))
+        } meta: {
+            HStack(spacing: Space.sm) {
+                StateCounts(needsYou: p.count(.needsYou), working: p.count(.working), unread: p.count(.unread))
+                TimelineView(.everyMinute) { _ in
+                    Text(ago(p.lastActiveMs))
                 }
             }
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
@@ -198,12 +353,12 @@ struct StateCounts: View {
     let unread: Int
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Space.md) {
             ForEach([(SessionState.needsYou, needsYou), (.working, working), (.unread, unread)], id: \.0) { st, n in
                 if n > 0 {
-                    HStack(spacing: 3) {
+                    HStack(spacing: Space.xs) {
                         Circle().fill(StateTone.of(st).dot).frame(width: 7, height: 7)
-                        Text("\(n)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Text("\(n)").font(.rowMeta).foregroundStyle(Color.textSecondary)
                             .contentTransition(.numericText(value: Double(n)))
                     }
                     .accessibilityElement(children: .ignore)
@@ -224,7 +379,7 @@ struct AddMachineHint: View {
     var body: some View {
         if hub.canInvite {
             Button { nav.open(.addMachine(hub: hub.id)) } label: {
-                NoticeLine(kind: .info, text: "还没有电脑，添加一台", goes: true).font(.subheadline).contentShape(.rect)
+                NoticeLine(kind: .info, text: "还没有电脑，添加一台", goes: true).font(.dsBase).contentShape(.rect)
             }
             .buttonStyle(.plain)
         } else {
@@ -238,7 +393,7 @@ struct AddMachineHint: View {
                        UIPasteboard.general.string = "firelink kindle machine "
                        copied += 1
                    })
-            .font(.subheadline)
+            .font(.dsBase)
             .sensoryFeedback(.success, trigger: copied)
     }
 }

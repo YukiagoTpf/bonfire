@@ -16,7 +16,7 @@ struct BonfireApp: App {
                 .environment(app.personas)
                 .environment(app.repoFaces)
                 .onOpenURL { inbox.take($0) }
-                .animation(.smooth, value: hubs.hubs.isEmpty)
+                .motion(Motion.sheet, value: hubs.hubs.isEmpty)
                 // Once paired, ask to show notifications.
                 .task(id: hubs.hubs.isEmpty) {
                     if !hubs.hubs.isEmpty { await app.authorize() }

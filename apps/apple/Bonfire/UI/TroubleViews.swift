@@ -110,7 +110,7 @@ struct TroubleActionsPanel: View {
                         .transition(.opacity)
                     }
                 }
-                .animation(.smooth, value: error)
+                .motion(Motion.snappy, value: error)
                 .confirmationDialog("放弃这个任务？", isPresented: $confirmAbandon, titleVisibility: .visible) {
                     Button("放弃", role: .destructive) {
                         run(.abandon) {
@@ -212,7 +212,7 @@ struct SessionTroubleBar: View {
             onOpenTerminal: onOpenTerminal,
             onEnd: onEnd
         )
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Space.lg)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
@@ -272,13 +272,13 @@ struct HInterruptedBatchRow: View {
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.vertical, 3)
+                        .padding(.vertical, Space.xs)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.leading, 23)
+            .padding(.leading, RowDensity.phone.childIndent(for: .mark))
 
             if canResumeAll {
                 Button {
@@ -296,7 +296,7 @@ struct HInterruptedBatchRow: View {
                 }
                 .answerStyle(primary: true)
                 .disabled(resuming)
-                .padding(.leading, 23)
+                .padding(.leading, RowDensity.phone.childIndent(for: .mark))
             }
 
             if let error {
@@ -306,7 +306,7 @@ struct HInterruptedBatchRow: View {
                     action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil }
                 )
                 .font(.footnote)
-                .padding(.leading, 23)
+                .padding(.leading, RowDensity.phone.childIndent(for: .mark))
             }
         }
         .padding(.vertical, 2)

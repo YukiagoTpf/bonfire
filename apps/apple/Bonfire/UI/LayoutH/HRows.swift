@@ -94,7 +94,7 @@ final class HAsks {
     private func release(_ id: String) {
         clears["held:" + id]?.cancel()
         clears["longest:" + id]?.cancel()
-        withAnimation(.smooth) {
+        Motion.animate(Motion.sheet) {
             held[id] = nil
             if expanded == id || expanded == "needYou:\(id)" { expanded = nil }
         }
@@ -119,12 +119,12 @@ final class HAsks {
     }
 
     func didSend(_ id: String, _ line: String) {
-        withAnimation(.smooth) {
+        Motion.animate(Motion.sheet) {
             dispatching = nil
             sent[id] = line
         }
         later("sent:" + id) { [weak self] in
-            withAnimation(.smooth) { self?.sent[id] = nil }
+            Motion.animate(Motion.sheet) { self?.sent[id] = nil }
         }
     }
 
@@ -177,7 +177,9 @@ struct HAskDot: View {
 
     var body: some View {
         Image(systemName: "circle.fill")
-            .font(.system(size: size))
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
             .foregroundStyle(StateTone.needsYou.dot)
             .symbolEffect(.bounce.up, options: .nonRepeating, value: came)
             .frame(width: 16, height: 16)
@@ -215,38 +217,32 @@ struct HNeedYouRow: View {
         let shape = RowShape(size)
         let subtitleText = held.map { "\(item.whereLabel) · \($0.line)" } ?? item.subtitle
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.md) {
+            HStack(spacing: Space.md) {
                 Button(action: onOpen) {
-                    HStack(alignment: .center, spacing: 12) {
-                        HStateMark(kind: .asks, size: 11)
+                    BonfireRow(
+                        leadingSlot: .mark,
+                        title: item.title,
+                        titleLineLimit: shape == .stacked ? 2 : 1
+                    ) {
+                        HStateMark(kind: .asks, slot: true)
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(shape == .stacked ? 2 : 1)
-                            if let trouble {
-                                TroubleHeadlineText(trouble: trouble, prefix: item.whereLabel)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(shape == .stacked ? 4 : 1)
-                            } else {
-                                Text(subtitleText)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(shape == .stacked ? 4 : 1)
-                            }
+                    } subtitle: {
+                        if let trouble {
+                            TroubleHeadlineText(trouble: trouble, prefix: item.whereLabel)
+                                .lineLimit(shape == .stacked ? 4 : 1)
+                        } else {
+                            Text(subtitleText)
+                                .lineLimit(shape == .stacked ? 4 : 1)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } trailing: {
                         if !showInPlace {
                             Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
+                                .font(.dsSmMedium)
+                                .foregroundStyle(Color.textTertiary)
                                 .accessibilityHidden(true)
                         }
                     }
-                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
@@ -255,17 +251,17 @@ struct HNeedYouRow: View {
                 .accessibilityHint("打开会话")
                 .accessibilityAction(named: isOpen ? "收起快速回答" : "在这里回答") {
                     guard showInPlace else { return }
-                    withAnimation(.smooth) { asks.toggle(panelKey) }
+                    Motion.animate(Motion.sheet) { asks.toggle(panelKey) }
                 }
 
                 if showInPlace {
                     Button {
-                        withAnimation(.smooth) { asks.toggle(panelKey) }
+                        Motion.animate(Motion.sheet) { asks.toggle(panelKey) }
                     } label: {
                         Image(systemName: isOpen ? "xmark" : "chevron.down")
                             .contentTransition(.symbolEffect(.replace))
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.dsSmMedium)
+                            .foregroundStyle(Color.textSecondary)
                             .frame(width: 44, height: 44, alignment: .trailing)
                             .contentShape(.rect)
                     }
@@ -283,14 +279,13 @@ struct HNeedYouRow: View {
                     onOpen: onOpen,
                     onOpenTerminal: { nav?.open(.terminal(hub: target.hubId, key: target.session.ref.key)) }
                 )
-                .padding(.leading, 23)
+                .padding(.leading, RowDensity.phone.childIndent(for: .mark))
             } else if isOpen {
                 HAskPanel(hubs: hubs, ask: ask, onOpen: onOpen)
-                    .padding(.leading, 23)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .padding(.leading, RowDensity.phone.childIndent(for: .mark))
+                    .motionTransition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.vertical, 2)
         .onChange(of: now, initial: true) { _, q in asks.question(s.id, now: q) }
     }
 }
@@ -306,27 +301,20 @@ struct HProjectListRow: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let shape = RowShape(size)
         let detail = [subtitle, placeNote].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
-        HStack(spacing: 12) {
-            ProjectFace(project: project, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(projectTitle(project.name))
-                    .font(.body.weight(state == .unseen ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(shape == .stacked ? 2 : 1)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(shape == .stacked ? 2 : 1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        BonfireRow(
+            leadingSlot: .avatar,
+            title: projectTitle(project.name)
+        ) {
+            ProjectFace(project: project, size: RowLeadingSlot.avatar.width)
+        } subtitle: {
+            Text(detail)
+        } trailing: {
             if state != .idle {
-                HStateMark(kind: state, size: 10)
+                HStateMark(kind: state, slot: true)
                     .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(projectTitle(project.name))，\(detail)" + (state == .idle ? "" : "，\(state.label)"))
     }
@@ -339,22 +327,25 @@ struct HSoloGroupRow: View {
         case phoneList
         case padSidebar
 
-        /// Matches the project avatar size in the same list:
-        /// `HProjectListRow` uses 36 pt; `HPadShell` sidebar uses `ProjectFace(..., size: 28)`.
-        var avatarSize: CGFloat {
+        var leadingSlot: RowLeadingSlot {
             switch self {
-            case .phoneList: 36
-            case .padSidebar: 28
+            case .phoneList: .avatar
+            case .padSidebar: .avatarCompact
             }
         }
 
-        /// Matches the horizontal spacing of project rows in the same list.
-        var spacing: CGFloat {
+        var density: RowDensity {
             switch self {
-            case .phoneList: 12
-            case .padSidebar: 10
+            case .phoneList: .phone
+            case .padSidebar: .compact
             }
         }
+
+        /// Matches the project avatar size in the same list (design-system 3.5: 32 pt phone, 28 pt compact).
+        var avatarSize: CGFloat { leadingSlot.width }
+
+        /// Matches the horizontal spacing of project rows in the same list (12 pt phone, 10 pt compact).
+        var spacing: CGFloat { density.spacing }
 
         /// Matches the `HStateMark` size on project rows in the same list.
         var markSize: CGFloat {
@@ -365,12 +356,12 @@ struct HSoloGroupRow: View {
         }
 
         /// Leading inset for expanded child solo rows so their content starts
-        /// at the 「独行」 title's x (avatar width + spacing; ui-guidelines 7.6).
-        var childIndent: CGFloat { avatarSize + spacing }
+        /// at the 「独行」 title's x (`avatarSize + spacing`, design-system 3.5).
+        var childIndent: CGFloat { density.childIndent(for: leadingSlot) }
 
         var verticalPadding: CGFloat {
             switch self {
-            case .phoneList: 2
+            case .phoneList: Space.xxs
             case .padSidebar: 0
             }
         }
@@ -381,35 +372,22 @@ struct HSoloGroupRow: View {
     let style: Style
     let toggle: () -> Void
 
-    @Environment(\.dynamicTypeSize) private var size
-
     var body: some View {
-        let shape = RowShape(size)
-        let emphasizeUnseen = !expanded && summary.state == .unseen
         Button(action: toggle) {
-            HStack(spacing: style.spacing) {
+            BonfireRow(
+                leadingSlot: style.leadingSlot,
+                density: style.density,
+                title: "独行",
+                titleLineLimit: 1
+            ) {
                 tile
-                if shape == .stacked {
-                    VStack(alignment: .leading, spacing: 2) {
-                        title(emphasizeUnseen: emphasizeUnseen)
-                        HStack(spacing: 6) {
-                            trailingSummary
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    chevron
-                } else {
-                    title(emphasizeUnseen: emphasizeUnseen)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 6) {
-                        trailingSummary
-                        chevron
-                    }
-                    .fixedSize()
+            } meta: {
+                HStack(spacing: Space.xs) {
+                    trailingSummary
                 }
+            } trailing: {
+                chevron
             }
-            .padding(.vertical, style.verticalPadding)
-            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -421,21 +399,16 @@ struct HSoloGroupRow: View {
     /// Neutral rounded tile with `circle.dashed` (never a folder: ui-guidelines 1.9).
     private var tile: some View {
         RoundedRectangle(cornerRadius: style.avatarSize * 0.28, style: .continuous)
-            .fill(Color(uiColor: .secondarySystemFill))
+            .fill(Color.sunken)
             .overlay {
                 Image(systemName: "circle.dashed")
-                    .font(.system(size: style.avatarSize * 0.48, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: style.avatarSize * 0.48, height: style.avatarSize * 0.48)
+                    .foregroundStyle(Color.textSecondary)
             }
             .frame(width: style.avatarSize, height: style.avatarSize)
             .accessibilityHidden(true)
-    }
-
-    private func title(emphasizeUnseen: Bool) -> some View {
-        Text("独行")
-            .font(.body.weight(emphasizeUnseen ? .semibold : .regular))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
     }
 
     /// Order: [count or 「N 等你」] [mark] (mark only when collapsed and non-idle).
@@ -443,21 +416,21 @@ struct HSoloGroupRow: View {
     private var trailingSummary: some View {
         let badge = summary.trailingText(expanded: expanded)
         Text(badge.text)
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(badge.isWaiting ? StateTone.needsYou.text : Color.secondary)
+            .font(.rowMeta)
+            .foregroundStyle(badge.isWaiting ? StateTone.needsYou.text : Color.textSecondary)
             .lineLimit(1)
             .fixedSize()
             .accessibilityHidden(true)
         if let mark = summary.trailingMark(expanded: expanded) {
-            HStateMark(kind: mark, size: style.markSize)
+            HStateMark(kind: mark, size: style.markSize, slot: true)
                 .accessibilityHidden(true)
         }
     }
 
     private var chevron: some View {
         Image(systemName: "chevron.right")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tertiary)
+            .font(.dsSmMedium)
+            .foregroundStyle(Color.textTertiary)
             .rotationEffect(.degrees(expanded ? 90 : 0))
             .accessibilityHidden(true)
     }
@@ -489,29 +462,30 @@ struct HSmithRow: View {
         let dispatching = asks.dispatching == item.id
         let ownMark = hStateMark(for: item)
         let rowMark: HStateMarkKind = ask != nil ? .asks : (ownMark != .idle ? ownMark : (team.leadersWorking > 0 ? .working : .idle))
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
-                    HStack(spacing: 12) {
-                        ProjectFace(project: Project(name: item.project, sessions: [item]), size: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(name).font(.headline).lineLimit(place == nil ? 1 : 2)
-                                if rowMark != .idle {
-                                    HStateMark(kind: rowMark, size: 10)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            if let shown {
-                                Text(shown.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
-                            } else {
-                                Text(stateLineText).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 3 : 1)
+        VStack(alignment: .leading, spacing: Space.md) {
+            HStack(spacing: Space.lg) {
+                Button { ask != nil ? Motion.animate(Motion.sheet) { asks.toggle(item.id) } : onOpen() } label: {
+                    BonfireRow(
+                        leadingSlot: .avatar,
+                        title: name,
+                        titleLineLimit: place == nil ? 1 : 2
+                    ) {
+                        ProjectFace(project: Project(name: item.project, sessions: [item]), size: RowLeadingSlot.avatar.width)
+                    } subtitle: {
+                        if let shown {
+                            Text(shown.line).lineLimit(size.isAccessibilitySize ? 4 : 1)
+                        } else {
+                            VStack(alignment: .leading, spacing: Space.xxs) {
+                                Text(stateLineText).lineLimit(size.isAccessibilitySize ? 3 : 1)
                                 ParentToldTroubleNote(item: item)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } meta: {
+                        if rowMark != .idle {
+                            HStateMark(kind: rowMark, slot: true)
+                                .accessibilityHidden(true)
+                        }
                     }
-                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
@@ -520,11 +494,11 @@ struct HSmithRow: View {
                 .accessibilityHint(ask != nil ? (asks.isOpen(item) ? "收起" : "在这里回答") : "打开对话")
 
                 Button {
-                    withAnimation(.smooth) { asks.toggleDispatch(item.id) }
+                    Motion.animate(Motion.sheet) { asks.toggleDispatch(item.id) }
                 } label: {
                     Image(systemName: dispatching ? "xmark" : "bubble.left")
                         .contentTransition(.symbolEffect(.replace))
-                        .font(.body.weight(.medium))
+                        .font(.dsMdMedium)
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.glass)
@@ -533,22 +507,22 @@ struct HSmithRow: View {
             }
             if asks.isOpen(item) {
                 HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .motionTransition(.opacity.combined(with: .move(edge: .top)))
             }
             if dispatching {
                 HDispatchLine(hubs: hubs, keeper: item)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .motionTransition(.opacity.combined(with: .move(edge: .top)))
             }
             if let line = asks.sent[item.id] {
                 Button(action: onOpen) {
-                    NoticeLine(kind: .success, text: line, goes: true).font(.footnote).contentShape(.rect)
+                    NoticeLine(kind: .success, text: line, goes: true).font(.dsSm).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("打开对话")
-                .transition(.opacity)
+                .motionTransition(.opacity)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
         .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
@@ -603,47 +577,37 @@ struct HLeaderRow: View {
         let status = LeaderStatus(item, team: team)
         let mark: HStateMarkKind = ask != nil ? .asks : hStateMark(for: item, children: children)
         let shape = RowShape(size)
-        VStack(alignment: .leading, spacing: 10) {
-            Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 32)
+        VStack(alignment: .leading, spacing: Space.md) {
+            Button { ask != nil ? Motion.animate(Motion.sheet) { asks.toggle(item.id) } : onOpen() } label: {
+                BonfireRow(
+                    leadingSlot: .avatar,
+                    alignment: .top,
+                    title: item.goal,
+                    titleLineLimit: shape == .stacked ? 3 : shape.titleLines
+                ) {
+                    SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: RowLeadingSlot.avatar.width)
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(item.goal)
-                                .font(.body.weight(mark == .unseen ? .semibold : .regular))
-                                .lineLimit(shape == .stacked ? 3 : shape.titleLines)
-                            if shape == .inline || ask != nil {
-                                Spacer(minLength: 4)
-                                if ask != nil {
-                                    HStateMark(kind: .asks, size: 10).accessibilityHidden(true)
-                                } else {
-                                    HTime(item: item).font(.caption).foregroundStyle(.secondary)
-                                    if mark != .idle {
-                                        HStateMark(kind: mark, size: 9).accessibilityHidden(true)
-                                    }
-                                }
-                            }
-                        }
-                        // At accessibility text sizes the time moves below the title (ui-guidelines 3.5).
-                        if shape == .stacked && ask == nil {
-                            HStack(spacing: 6) {
-                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
-                                if mark != .idle {
-                                    HStateMark(kind: mark, size: 9).accessibilityHidden(true)
-                                }
-                            }
-                        }
-                        if let shown {
-                            Text(shown.line).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
-                        } else {
+                } subtitle: {
+                    if let shown {
+                        Text(shown.line).lineLimit(shape == .stacked ? 4 : 1)
+                    } else {
+                        VStack(alignment: .leading, spacing: Space.xxs) {
                             HStatusLine(item: item, status: status)
                             ParentToldTroubleNote(item: item)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                } meta: {
+                    HStack(spacing: Space.xs) {
+                        if ask != nil {
+                            HStateMark(kind: .asks, slot: true).accessibilityHidden(true)
+                        } else {
+                            HTime(item: item)
+                            if mark != .idle {
+                                HStateMark(kind: mark, size: 9, slot: true).accessibilityHidden(true)
+                            }
+                        }
+                    }
                 }
-                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
@@ -653,11 +617,10 @@ struct HLeaderRow: View {
             if asks.isOpen(item, asking: ask != nil) {
                 // 「打开会话」 on a Worker's question opens that Worker, where its whole card is.
                 HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: { openAsker(w?.session) })
-                    .padding(.leading, 44)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .padding(.leading, RowDensity.phone.childIndent(for: .avatar))
+                    .motionTransition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.vertical, 2)
         .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
@@ -767,45 +730,34 @@ struct HSoloRow: View {
         let ask = shown?.ask
         let mark: HStateMarkKind = ask != nil ? .asks : hStateMark(for: item)
         let shape = RowShape(size)
-        VStack(alignment: .leading, spacing: 10) {
-            Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
-                HStack(alignment: shape == .stacked ? .top : .center, spacing: 12) {
-                    SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 32)
+        VStack(alignment: .leading, spacing: Space.md) {
+            Button { ask != nil ? Motion.animate(Motion.sheet) { asks.toggle(item.id) } : onOpen() } label: {
+                BonfireRow(
+                    leadingSlot: .avatar,
+                    title: item.goal,
+                    titleLineLimit: shape == .stacked ? 3 : shape.titleLines
+                ) {
+                    SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: RowLeadingSlot.avatar.width)
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(item.goal)
-                                .font(.body.weight(mark == .unseen ? .semibold : .regular))
-                                .lineLimit(shape == .stacked ? 3 : shape.titleLines)
-                            if shape == .inline || ask != nil {
-                                Spacer(minLength: 4)
-                                if ask != nil {
-                                    HStateMark(kind: .asks, size: 10).accessibilityHidden(true)
-                                } else {
-                                    HTime(item: item).font(.caption).foregroundStyle(.secondary)
-                                    if mark != .idle {
-                                        HStateMark(kind: mark, size: 9).accessibilityHidden(true)
-                                    }
-                                }
-                            }
-                        }
-                        // At accessibility text sizes the time moves below the title (ui-guidelines 3.5).
-                        if shape == .stacked && ask == nil {
-                            HStack(spacing: 6) {
-                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
-                                if mark != .idle {
-                                    HStateMark(kind: mark, size: 9).accessibilityHidden(true)
-                                }
-                            }
-                        }
-                        Text(shown?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
+                } subtitle: {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text(shown?.line ?? where_).lineLimit(shape == .stacked ? 4 : 1)
                         if shown == nil {
                             ParentToldTroubleNote(item: item)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                } meta: {
+                    HStack(spacing: Space.xs) {
+                        if ask != nil {
+                            HStateMark(kind: .asks, slot: true).accessibilityHidden(true)
+                        } else {
+                            HTime(item: item)
+                            if mark != .idle {
+                                HStateMark(kind: mark, size: 9, slot: true).accessibilityHidden(true)
+                            }
+                        }
+                    }
                 }
-                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
@@ -813,11 +765,10 @@ struct HSoloRow: View {
             .accessibilityAddTraits(.isButton)
             if asks.isOpen(item) {
                 HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
-                    .padding(.leading, 44)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .padding(.leading, RowDensity.phone.childIndent(for: .avatar))
+                    .motionTransition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.vertical, 2)
         .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
@@ -848,30 +799,30 @@ struct HAskPanel: View {
     @State private var failed = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.md) {
             if let done = asks.held[ask.item.id]?.result {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.sm) {
                     Image(systemName: "checkmark").foregroundStyle(StateTone.unread.text)
                         .symbolEffect(.bounce, value: answered)
                     Text(done).lineLimit(2)
                 }
-                .font(.subheadline)
+                .font(.dsBase)
                 .accessibilityElement(children: .combine)
-                .transition(.blurReplace)
+                .motionTransition(.blurReplace)
             } else {
                 question
                 answers
             }
             if let error {
                 NoticeLine(kind: .error, text: error, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil })
-                    .font(.footnote)
-                    .transition(.opacity)
+                    .font(.dsSm)
+                    .motionTransition(.opacity)
             }
         }
-        .padding(12)
-        .background(Color(uiColor: .tertiarySystemFill).opacity(0.6), in: .rect(cornerRadius: 14, style: .continuous))
-        .animation(.smooth, value: asks.held[ask.item.id])
-        .animation(.smooth, value: error)
+        .padding(Space.lg)
+        .bonfireSunken(cornerRadius: Radius.card)
+        .motion(Motion.bouncy, value: asks.held[ask.item.id])
+        .motion(Motion.snappy, value: error)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
         .accessibilityElement(children: .contain)
@@ -893,8 +844,8 @@ struct HAskPanel: View {
                     .lineLimit(6)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 10))
+                    .padding(Space.md)
+                    .background(Color.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
                     .accessibilityLabel(permissionVerb(p) == "要改" ? "要改的文件：\(subject)" : "要运行的命令：\(subject)")
                 if ask.destructive {
                     NoticeLine(kind: .warning, text: destructiveLine(p) + "。打开会话看清楚再定").font(.footnote)
@@ -1062,7 +1013,7 @@ struct HReplyLine: View {
             }
         }
         .sensoryFeedback(.error, trigger: failed)
-        .animation(.smooth, value: error)
+        .motion(Motion.snappy, value: error)
         // While typing, the page keeps its rows still (7.10).
         .onChange(of: focused) { _, on in
             if on { asks.typing = row } else if asks.typing == row { asks.typing = nil }

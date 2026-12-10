@@ -181,7 +181,7 @@ struct HProjectPage: View {
                 .navigationSubtitle(machinesLine)
                 .toolbar { projectToolbar(p) }
                 .safeAreaInset(edge: .bottom) { noticeBar }
-                .animation(.snappy, value: board.shape)
+                .motion(Motion.snappy, value: board.shape)
                 .environment(board)
                 .environment(activeAsks)
                 .endConfirmation($ending, hubs: hubs, board: board)
@@ -364,7 +364,7 @@ struct HProjectPage: View {
                     if let pins {
                         let pinned = pins.contains(p.name)
                         Button(pinned ? "取消置顶" : "置顶项目", systemImage: pinned ? "pin.slash" : "pin") {
-                            withAnimation(.smooth) { pins.toggle(p.name) }
+                            Motion.animate(Motion.snappy) { pins.toggle(p.name) }
                         }
                     }
                     if let dir = p.directories.first {

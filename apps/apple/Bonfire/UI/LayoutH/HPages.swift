@@ -20,7 +20,9 @@ struct BonfireMark: View {
                     .clipShape(.rect(cornerRadius: size * 0.225, style: .continuous))
             } else {
                 Image(systemName: "flame.fill")
-                    .font(.system(size: size * 0.6))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.6, height: size * 0.6)
                     .foregroundStyle(Color.ember.gradient)
             }
         }
@@ -50,7 +52,9 @@ struct FireKeeperAvatar: View {
                 ZStack {
                     Circle().fill(Color.ember.opacity(0.18))
                     Image(systemName: "flame.fill")
-                        .font(.system(size: size * 0.52))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size * 0.52, height: size * 0.52)
                         .foregroundStyle(Color.ember.gradient)
                 }
             }
@@ -310,10 +314,13 @@ struct FireKeeperGlow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        LinearGradient(colors: [Color.ember.opacity(scheme == .dark ? 0.16 : 0.10), .clear],
-                       startPoint: .top, endPoint: .init(x: 0.5, y: 0.45))
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
+        ZStack {
+            Color.bg
+            LinearGradient(colors: [Color.ember.opacity(scheme == .dark ? 0.14 : 0.08), .clear],
+                           startPoint: .top, endPoint: .init(x: 0.5, y: 0.45))
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
@@ -469,7 +476,7 @@ struct HSidebar: View {
                             }
                         } header: {
                             MachineGroupHeader(group: g, expanded: expanded) {
-                                withAnimation(.snappy) {
+                                Motion.animate(Motion.snappy) {
                                     machineExpansion.toggle(g.id, defaultExpanded: defaultExpanded)
                                 }
                             }
@@ -551,7 +558,7 @@ struct HSidebar: View {
                     .id(n.id)
             }
         }
-        .animation(.snappy, value: board.shape)
+        .motion(Motion.snappy, value: board.shape)
         .onChange(of: activeId) { _, _ in searchQuery = "" }
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }

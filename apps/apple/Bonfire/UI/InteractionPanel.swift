@@ -277,7 +277,7 @@ struct InteractionPanel: View {
         .padding(16)
         .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(StateTone.needsYou.dot.opacity(0.3)) }
-        .animation(.snappy, value: failure)
+        .motion(Motion.snappy, value: failure)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
     }
@@ -327,7 +327,7 @@ private struct CardFailureBanner: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
         .overlay {
@@ -422,7 +422,7 @@ private struct OptionBox<Footer: View>: View {
         }
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
         .clipShape(.rect(cornerRadius: 14))
-        .animation(.snappy, value: picked)
+        .motion(Motion.snappy, value: picked)
     }
 
     @ViewBuilder
@@ -524,7 +524,7 @@ private struct QuestionPreviewPane: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, Space.md)
             Divider()
             PreviewScrollContent(text: preview, minHeight: 140, maxHeight: 300)
         }
@@ -565,7 +565,7 @@ private struct CompactPreviewDisclosure: View {
                         .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.vertical, Space.md)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
@@ -584,7 +584,7 @@ private struct CompactPreviewDisclosure: View {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Color(uiColor: .separator).opacity(0.35))
         }
-        .animation(.snappy, value: expanded)
+        .motion(Motion.snappy, value: expanded)
     }
 }
 
@@ -638,7 +638,7 @@ private struct QuestionsForm: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
             if w > 0 { availableWidth = w }
         }
-        .animation(.snappy, value: form.page)
+        .motion(Motion.snappy, value: form.page)
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
             guard form.paged, abs(v.translation.width) > abs(v.translation.height) else { return }
@@ -707,7 +707,7 @@ private struct QuestionsForm: View {
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .padding(.horizontal, 12).padding(.vertical, Space.md)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain).disabled(busy)
@@ -802,7 +802,7 @@ private struct QuestionsForm: View {
                     .padding(.vertical, 12)
                     .frame(minHeight: 44)
             } else {
-                Button { withAnimation(.snappy) { form.writing[i] = true } } label: {
+                Button { Motion.animate(Motion.snappy) { form.writing[i] = true } } label: {
                     Text(form.noteRowLabel(for: i))
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -839,7 +839,7 @@ private struct PlanForm: View {
         .disabled(busy)
         HStack(spacing: 8) {
             TextField("打回的意见", text: $feedback, axis: .vertical)
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                .padding(.horizontal, 12).padding(.vertical, Space.md)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
             Button("打回计划") { submit(.with { $0.plan = .with { $0.approve = false; $0.feedback = feedback } }) }
                 .answerStyle(primary: false)
@@ -871,7 +871,7 @@ private struct PermissionForm: View {
             Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
+                .padding(Space.lg)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
             if !p.reason.isEmpty {
                 Text(p.reason).font(.footnote).foregroundStyle(.secondary)
@@ -902,7 +902,7 @@ private struct PermissionForm: View {
         // One field for the reason; the button says whether it goes along.
         HStack(spacing: 8) {
             TextField("拒绝的理由（可选）", text: $reason, axis: .vertical)
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                .padding(.horizontal, 12).padding(.vertical, Space.md)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
             let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             Button(why.isEmpty ? "拒绝这个操作" : "拒绝并说明") { submit(.with { $0.permission = .with { $0.allow = false; $0.message = why } }) }
@@ -910,7 +910,7 @@ private struct PermissionForm: View {
                 .contentTransition(.interpolate)
         }
         .disabled(busy)
-        .animation(.snappy, value: reason.isEmpty)
+        .motion(Motion.snappy, value: reason.isEmpty)
     }
 }
 
@@ -927,7 +927,7 @@ private struct DialogForm: View {
         if !d.header.isEmpty { Text(d.header).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
         if !d.question.isEmpty { Text(d.question) }
         if !d.detail.isEmpty {
-            ScrollView { Text(d.detail).font(.mono).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(10) }
+            ScrollView { Text(d.detail).font(.mono).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(Space.lg) }
                 .frame(maxHeight: 200)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
         }
@@ -940,7 +940,7 @@ private struct DialogForm: View {
                     // A password prompt: never shown, never kept.
                     if d.secret { SecureField(typeIn.label, text: $typed) } else { TextField(typeIn.label, text: $typed) }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                .padding(.horizontal, 12).padding(.vertical, Space.md)
                 .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
                 // A round arrow as the box's own, not filled: on this page only the
                 // box's key is (docs/ui-guidelines.md 1.1, 1.6).

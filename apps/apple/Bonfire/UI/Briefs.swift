@@ -327,9 +327,9 @@ struct LeaderFaces: View {
                     .fill(Color(uiColor: .tertiarySystemFill))
                     .overlay {
                         if l.session.emoji.isEmpty {
-                            Text(monogram(l.goal)).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            Text(monogram(l.goal)).font(.ds2xsMedium).foregroundStyle(.secondary)
                         } else {
-                            Text(l.session.emoji).font(.system(size: 14))
+                            Text(l.session.emoji).font(.dsBase)
                         }
                     }
                     .frame(width: 24, height: 24)

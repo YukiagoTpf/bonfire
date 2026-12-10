@@ -38,7 +38,7 @@ struct ChildrenEntry: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, Space.lg)
                 .padding(.vertical, 8)
                 .frame(minHeight: 44)
                 .contentShape(.capsule)

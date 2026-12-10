@@ -419,7 +419,7 @@ final class FleetHold {
         release = Task {
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
-            withAnimation(.smooth) { held = nil }
+            Motion.animate(Motion.sheet) { held = nil }
         }
     }
 }

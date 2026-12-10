@@ -139,7 +139,7 @@ struct ProcessFoldView<B: View>: View {
         let expanded = ProcessToggleState.isOpen(key, defaultOpen: fold.opensByDefault, in: open)
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.snappy) {
+                Motion.animate(Motion.snappy) {
                     ProcessToggleState.toggle(key, defaultOpen: fold.opensByDefault, in: &open)
                 }
                 if ProcessToggleState.isOpen(key, defaultOpen: fold.opensByDefault, in: open) {
@@ -321,7 +321,7 @@ struct ProcessBlockView<B: View>: View {
             if fromTeam {
                 let teamKey = "team:\(turnID):\(block.id)"
                 TeamWordsLine(words: [text], open: open.contains(teamKey)) {
-                    withAnimation(.snappy) {
+                    Motion.animate(Motion.snappy) {
                         if open.contains(teamKey) { open.remove(teamKey) } else { open.insert(teamKey) }
                     }
                 }
@@ -352,7 +352,7 @@ private struct ProcessBatchRow: View {
         let expanded = ProcessToggleState.isOpen(key, defaultOpen: defaultOpen, in: open)
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                withAnimation(.snappy) {
+                Motion.animate(Motion.snappy) {
                     ProcessToggleState.toggle(key, defaultOpen: defaultOpen, in: &open)
                 }
             } label: {
@@ -496,7 +496,7 @@ private struct ProcessCallRow: View {
 
         if hasDetails {
             Button {
-                withAnimation(.snappy) {
+                Motion.animate(Motion.snappy) {
                     ProcessToggleState.toggle(key, defaultOpen: false, in: &open)
                 }
             } label: {
@@ -572,7 +572,7 @@ private struct ProcessOutputBox: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if command.needsFold {
                                 Button(showFullCommand ? "收起命令" : "显示完整命令") {
-                                    withAnimation(.snappy) { showFullCommand.toggle() }
+                                    Motion.animate(Motion.snappy) { showFullCommand.toggle() }
                                 }
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
@@ -628,7 +628,7 @@ private struct ProcessOutputBox: View {
         }
         .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 8))
         .clipShape(.rect(cornerRadius: 8))
-        .animation(.snappy, value: copied)
+        .motion(Motion.snappy, value: copied)
     }
 
     private var copyText: String? {
@@ -724,7 +724,7 @@ private struct ThinkingStepRow: View {
 
             if hasBody && !streaming {
                 Button {
-                    withAnimation(.snappy) {
+                    Motion.animate(Motion.snappy) {
                         ProcessToggleState.toggle(key, defaultOpen: false, in: &open)
                     }
                 } label: {
@@ -820,7 +820,7 @@ private struct SubagentStepRow: View {
 
             if hasBody {
                 Button {
-                    withAnimation(.snappy) {
+                    Motion.animate(Motion.snappy) {
                         ProcessToggleState.toggle(key, defaultOpen: defaultOpen, in: &open)
                     }
                 } label: {
@@ -943,7 +943,7 @@ struct TurnChangesCard: View {
 
             if let more = changes.moreLabel, !showAll {
                 Button {
-                    withAnimation(.snappy) { _ = open.insert(moreKey) }
+                    Motion.animate(Motion.snappy) { _ = open.insert(moreKey) }
                 } label: {
                     Text(more)
                         .font(.caption.weight(.medium))
@@ -964,7 +964,7 @@ struct TurnChangesCard: View {
         let expanded = open.contains(key)
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(.snappy) {
+                Motion.animate(Motion.snappy) {
                     if open.contains(key) { open.remove(key) } else { open.insert(key) }
                 }
                 if open.contains(key) && file.diff == nil {

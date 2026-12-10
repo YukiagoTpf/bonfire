@@ -33,7 +33,9 @@ struct WelcomeView: View {
                 Spacer(minLength: 24)
                 VStack(spacing: 12) {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: 56))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 56, height: 56)
                         .foregroundStyle(Color.ember.gradient)
                         .accessibilityHidden(true)
                     Text("Bonfire").font(.largeTitle.bold())
@@ -66,7 +68,7 @@ struct WelcomeView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity)
-            .animation(.snappy, value: error)
+            .motion(Motion.snappy, value: error)
             .navigationDestination(item: $link) { k in
                 PairView(hubs: hubs, incoming: k, onDone: onDone)
             }
@@ -174,8 +176,8 @@ struct AddMachineView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("以后再说") { onFinish(.later) } }
             }
         }
-        .animation(.smooth, value: joined)
-        .animation(.snappy, value: invite?.code)
+        .motion(Motion.sheet, value: joined)
+        .motion(Motion.snappy, value: invite?.code)
         .sensoryFeedback(.success, trigger: joined)
         .sensoryFeedback(.success, trigger: copied)
         // A machine not there when the code was made is the one it brought.
@@ -301,7 +303,10 @@ struct AddMachineView: View {
         List {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 48))
+                    Image(systemName: "checkmark.circle.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 48, height: 48)
                         .foregroundStyle(StateTone.unread.dot)
                         .accessibilityHidden(true)
                     Text("\(m.name) 连上了").font(.title2.bold())
@@ -510,7 +515,7 @@ struct AddDeviceView: View {
         }
         .navigationTitle("添加设备")
         .navigationBarTitleDisplayMode(.inline)
-        .animation(.snappy, value: invite?.code)
+        .motion(Motion.snappy, value: invite?.code)
         .sensoryFeedback(.success, trigger: copied)
     }
 

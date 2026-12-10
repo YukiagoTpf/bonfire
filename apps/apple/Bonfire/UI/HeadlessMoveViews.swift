@@ -36,7 +36,7 @@ struct HeadlessMoveHeaderNotice: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(minHeight: 32)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, Space.lg)
                     .padding(.vertical, 8)
                     .glassEffect(.regular, in: .rect(cornerRadius: 18))
                 }
@@ -81,7 +81,7 @@ struct HeadlessMoveHeaderNotice: View {
                 .disabled(inFlight != nil)
                 .accessibilityLabel("切到无头")
             }
-            .padding(.leading, 14)
+            .padding(.leading, Space.lg)
             .padding(.trailing, 8)
             .padding(.vertical, 6)
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
@@ -112,8 +112,8 @@ struct HeadlessMoveHeaderNotice: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
 
         case .succeeded(let replacementKey):
@@ -138,7 +138,7 @@ struct HeadlessMoveHeaderNotice: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, Space.lg)
             .padding(.vertical, 6)
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
             .accessibilityLabel("已切到无头，打开新会话")
@@ -183,7 +183,7 @@ struct HeadlessMoveHeaderNotice: View {
                     .accessibilityLabel("再试切到无头")
                 }
             }
-            .padding(.leading, 14)
+            .padding(.leading, Space.lg)
             .padding(.trailing, canRetry ? 8 : 14)
             .padding(.vertical, 8)
             .glassEffect(.regular, in: .rect(cornerRadius: 18))

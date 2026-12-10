@@ -243,7 +243,7 @@ struct OutgoingFiles: View {
                 ForEach(outgoing.files) { f in
                     OutgoingChip(file: f) {
                         f.task?.cancel()
-                        withAnimation(.snappy) { outgoing.files.removeAll { $0.id == f.id } }
+                        Motion.animate(Motion.snappy) { outgoing.files.removeAll { $0.id == f.id } }
                     } retry: { outgoing.send(f) }
                 }
                 // Picked photos not read yet.
@@ -307,7 +307,7 @@ private struct OutgoingChip: View {
             .offset(x: 18, y: -18)
             .accessibilityLabel("去掉 \(file.name)")
         }
-        .animation(.snappy, value: file.sent != nil)
+        .motion(Motion.snappy, value: file.sent != nil)
     }
 }
 
@@ -506,7 +506,7 @@ private struct NamedImage: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .padding(.horizontal, Space.lg).padding(.vertical, 6)
                     .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
                 }
                 .buttonStyle(.plain)
@@ -554,7 +554,7 @@ struct FileCard: View {
                     Text(failed ?? byteSize(file.size)).font(.caption).foregroundStyle(failed == nil ? .secondary : Color.danger)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            .padding(.horizontal, 12).padding(.vertical, Space.md)
             .frame(maxWidth: 260, alignment: .leading)
             .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 16))
         }
@@ -641,7 +641,7 @@ struct NamedFiles: View {
                         }
                         .font(.caption)
                         .foregroundStyle(failed[p] == nil ? .secondary : Color.danger)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .padding(.horizontal, Space.lg).padding(.vertical, 6)
                         .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
                     }
                     .buttonStyle(.plain)

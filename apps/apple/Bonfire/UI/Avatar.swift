@@ -33,7 +33,7 @@ struct SessionAvatar: View {
             }
             .padding(.trailing, corner * 0.22)
             .padding(.bottom, corner * 0.22)
-            .animation(.snappy, value: emoji)
+            .motion(Motion.snappy, value: emoji)
             .accessibilityHidden(true)
     }
 
@@ -155,13 +155,15 @@ struct ProjectAvatar: View {
                 shape.fill(projectColor(name))
                     .overlay {
                         Image(systemName: "folder.fill")
-                            .font(.system(size: size * 0.42, weight: .medium))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: size * 0.44, height: size * 0.44)
                             .foregroundStyle(.white)
                     }
             }
         }
         .frame(width: size, height: size)
-        .animation(.smooth, value: face != nil)
+        .motion(Motion.easeOut(Motion.fast), value: face != nil)
         .accessibilityHidden(true)
     }
 }
@@ -265,12 +267,18 @@ func monogram(_ name: String) -> String {
     return "#"
 }
 
-/// The project tiles' colours (docs/layout.md §5): blues, violets and
-/// magentas, none of the red, amber, green or grey that only the states use
-/// (docs/architecture.md §5.5), all carrying white letters. The same list,
-/// in the same order, as the Android app's: a project has one colour on
-/// every device.
-let projectPalette: [UInt32] = [0x2563EB, 0x0891B2, 0x0369A1, 0x4F46E5, 0x7C3AED, 0x9333EA, 0xC026D3, 0x86198F, 0x1E40AF, 0x5B6CC8]
+/// The project tiles' colours (docs/design-system.md 4.1, apps/web/src/styles/tokens.css):
+/// softer low-chroma washes carrying white folder glyphs (>= 3:1), identical to web
+/// in both light and dark modes so a project has one colour on every platform.
+let projectPalette: [UInt32] = [
+    0x4B6B94, 0x3B7A80, 0x4B6480, 0x5B5994, 0x70598F,
+    0x875679, 0x965664, 0x80615A, 0x4B7561, 0x5F6678,
+]
+
+let projectPaletteDark: [UInt32] = [
+    0x3D587A, 0x30656A, 0x3D526A, 0x4B497B, 0x5D4977,
+    0x724766, 0x804754, 0x6D514B, 0x3E6251, 0x505666,
+]
 
 /// A name's place in the palette: FNV-1a (32 bits) over the UTF-8 bytes of
 /// the name trimmed and lower-cased, the same on every launch, device and
@@ -284,4 +292,7 @@ func paletteIndex(_ name: String) -> Int {
     return Int(h % UInt32(projectPalette.count))
 }
 
-func projectColor(_ name: String) -> Color { Color(hex: projectPalette[paletteIndex(name)]) }
+func projectColor(_ name: String) -> Color {
+    let i = paletteIndex(name)
+    return Color(light: projectPalette[i], dark: projectPaletteDark[i])
+}

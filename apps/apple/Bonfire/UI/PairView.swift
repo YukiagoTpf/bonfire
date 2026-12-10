@@ -56,7 +56,9 @@ struct PairView: View {
             Section {
                 VStack(spacing: 10) {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: 52))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 52, height: 52)
                         .foregroundStyle(Color.ember.gradient)
                         .symbolEffect(.bounce, value: link)
                         .accessibilityHidden(true)
@@ -110,8 +112,8 @@ struct PairView: View {
                 }
             }
         }
-        .animation(.smooth, value: link)
-        .animation(.snappy, value: error)
+        .motion(Motion.sheet, value: link)
+        .motion(Motion.snappy, value: error)
         .sensoryFeedback(.success, trigger: paired)
     }
 

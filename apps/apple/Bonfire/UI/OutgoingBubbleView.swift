@@ -12,8 +12,6 @@ struct OutgoingStatusLine: View {
     let onRetry: () -> Void
     let onOpenTerminal: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         switch phase {
         case .sending(let showLabel):
@@ -22,7 +20,7 @@ struct OutgoingStatusLine: View {
                 .foregroundStyle(.secondary)
                 .opacity(showLabel ? 1 : 0)
                 .accessibilityHidden(!showLabel)
-                .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: showLabel)
+                .motion(Motion.easeOut(Motion.base), value: showLabel)
         case .confirmed:
             EmptyView()
         case .unsure(let retrying):
@@ -138,8 +136,8 @@ struct OutgoingChatBubbleRow: View {
                 if !trimmed.isEmpty {
                     Text(trimmed)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, Space.lg)
+                        .padding(.vertical, Space.md)
                         .background(Color.bubbleOut, in: shape)
                         .contentShape(.contextMenuPreview, shape)
                         .contextMenu {

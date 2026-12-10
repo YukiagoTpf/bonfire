@@ -196,21 +196,9 @@ struct AddProjectTests {
             $0.name = "down"
             $0.locations = [.with { $0.machineID = "m2"; $0.envID = "native"; $0.dir = "/Users/demo/down" }]
         }
-        let hpMulti = HubProject.with {
-            $0.id = "dir:m1:native:/Users/demo/multi"
-            $0.name = "multi"
-            $0.locations = [
-                .with { $0.machineID = "m2"; $0.envID = "native"; $0.dir = "/Users/demo/m2-off" },
-                .with { $0.machineID = "m1"; $0.envID = "ro-rt"; $0.dir = "/workspace/ro" },
-                .with { $0.machineID = "m1"; $0.envID = "native"; $0.dir = "/Users/demo/m1-on" },
-                .with { $0.machineID = "m1"; $0.envID = "rt"; $0.dir = "/workspace/rt-on" },
-            ]
-        }
-
         let p1 = Project(name: "api", sessions: [], hubId: "h", projectId: hp1.id, hubProject: hp1, locationMachines: ["my-mac"], locationDirs: ["/Users/demo/work/api"])
         let p2 = Project(name: "api", sessions: [], hubId: "h", projectId: hp2.id, hubProject: hp2, locationMachines: ["my-mac"], locationDirs: ["/Users/demo/forks/api"])
         let pOff = Project(name: "down", sessions: [], hubId: "h", projectId: hpOffline.id, hubProject: hpOffline)
-        let pMulti = Project(name: "multi", sessions: [], hubId: "h", projectId: hpMulti.id, hubProject: hpMulti)
 
         let targets = KeeperTargets.build(
             [],
@@ -233,24 +221,22 @@ struct AddProjectTests {
             machines: [("m1", "my-mac", true), ("m2", "my-pc", true)],
             envs: [
                 ("m1", "native", "Native", "herdr", .online, ["folders"]),
-                ("m1", "rt", "Docker", "runtime", .online, ["start", "folders"]),
-                ("m1", "ro-rt", "ReadOnly", "runtime", .online, ["folders"]),
+                ("m1", "runtime", "Runtime", "runtime", .online, ["start", "folders"]),
                 ("m2", "native", "Native", "herdr", .offline, ["folders"]),
+                ("m2", "runtime", "Runtime", "runtime", .offline, ["start", "folders"]),
             ]
         )
 
         #expect(newSessionSeed(pOff, fleet: fleet) == nil)
-        let seed = newSessionSeed(pMulti, fleet: fleet)
-        // R2: the seed names the machine's runtime env, not the herdr native
-        // env; the cwd is the project location recorded on that runtime env.
+        let seed = newSessionSeed(p2, fleet: fleet)
+        // The project root belongs to the filesystem shared by native and runtime.
         #expect(seed?.machineId == "m1")
-        #expect(seed?.envId == "rt")
-        #expect(seed?.cwd == "/workspace/rt-on")
+        #expect(seed?.envId == "runtime")
+        #expect(seed?.projectId == hp2.id)
+        #expect(seed?.cwd == "/Users/demo/forks/api")
         #expect(seed?.locationCwds == [
-            "h|m2/native": "/Users/demo/m2-off",
-            "h|m1/ro-rt": "/workspace/ro",
-            "h|m1/native": "/Users/demo/m1-on",
-            "h|m1/rt": "/workspace/rt-on",
+            "h|m1/native": "/Users/demo/forks/api",
+            "h|m1/runtime": "/Users/demo/forks/api",
         ])
     }
 

@@ -36,7 +36,7 @@ struct KeeperTargetsTests {
         #expect(ts[1].keeper == nil)
         #expect(ts[1].whereLine == "还没有 tidepool Keeper，会在 mac-mini 上开一个")
         #expect(ts[1].cwd == "/home/me/tidepool")
-        #expect(ts[0].keeper?.id == "work|my-pc/native|k")
+        #expect(ts[0].keeper?.id == "work|my-pc/native/k")
         #expect(ts[0].whereLine == "my-pc 上的 tidepool Keeper")
     }
 

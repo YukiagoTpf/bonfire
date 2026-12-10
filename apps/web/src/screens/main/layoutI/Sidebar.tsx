@@ -108,7 +108,7 @@ export function RepoSidebar({
     selectedSessionId ??
     (view.kind === "project" ? projects.find((r) => r.key === view.key)?.smith?.id : undefined);
 
-  const renderProject = (repo: Repo) => {
+  const renderProject = (repo: Repo, muted = false) => {
     const liveLeaders = repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l));
     const endedLeaders = repo.leaders.filter((l) => !isLiveOrUserTroubled(hub, l));
     const hasChildren = liveLeaders.length > 0 || endedLeaders.length > 0;
@@ -136,7 +136,8 @@ export function RepoSidebar({
           .join("，")}
         onClick={() => onView({ kind: "project", key: repo.key })}
         className={cn(
-          "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+          "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+          muted && !current ? "text-secondary" : "text-text",
           repo.where && "py-1",
           hasChildren ? "pr-1" : "pr-2",
         )}
@@ -145,7 +146,7 @@ export function RepoSidebar({
         {repo.where ? (
           <span className="flex min-w-0 flex-1 flex-col">
             <span data-row-title="" className="truncate">{repo.project}</span>
-            <span className="truncate text-xs text-secondary">{repo.where}</span>
+            <span className={cn("truncate text-xs", muted ? "text-tertiary" : "text-secondary")}>{repo.where}</span>
           </span>
         ) : (
           <span data-row-title="" className="min-w-0 flex-1 truncate">{repo.project}</span>
@@ -219,9 +220,11 @@ export function RepoSidebar({
                       parentTold && "py-1",
                       active
                         ? "bg-selected text-text"
-                        : state === "unseen"
-                          ? "text-text hover:bg-hover active:bg-selected"
-                          : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
+                        : muted
+                          ? "text-tertiary hover:bg-hover hover:text-text active:bg-selected"
+                          : state === "unseen"
+                            ? "text-text hover:bg-hover active:bg-selected"
+                            : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
                     )}
                   >
                     <StateMark state={state} leading />
@@ -251,7 +254,7 @@ export function RepoSidebar({
     );
   };
 
-  const renderSolo = (s: (typeof soloSessions)[number]) => {
+  const renderSolo = (s: (typeof soloSessions)[number], muted = false) => {
     const state = sessionState(hub, s);
     const active = selectedSessionId === s.id;
     const parentTold = hasParentToldTrouble(hub, s) ? s.trouble : undefined;
@@ -271,9 +274,11 @@ export function RepoSidebar({
             parentTold && "py-1",
             active
               ? "bg-selected text-text"
-              : state === "unseen"
-                ? "text-text hover:bg-hover active:bg-selected"
-                : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
+              : muted
+                ? "text-tertiary hover:bg-hover hover:text-text active:bg-selected"
+                : state === "unseen"
+                  ? "text-text hover:bg-hover active:bg-selected"
+                  : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
           )}
         >
           <StateMark state={state} leading />
@@ -313,7 +318,10 @@ export function RepoSidebar({
           aria-expanded={open}
           aria-label={spoken.join("，")}
           onClick={() => machineExpansion.toggle(key, holdsOpen)}
-          className="mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+          className={cn(
+            "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            group.online ? "text-text" : "text-secondary",
+          )}
         >
           <SoloAvatar size="xs" leading />
           <span data-row-title="" className="min-w-0 flex-1 truncate">独行</span>
@@ -332,7 +340,7 @@ export function RepoSidebar({
         </button>
         {open ? (
           <ul aria-label={`${group.label} 的独行会话`} className="mt-0.5 mr-2 mb-1 ml-6 flex flex-col gap-0.5 border-l border-border pl-2">
-            {group.solo.map(renderSolo)}
+            {group.solo.map((s) => renderSolo(s, !group.online))}
           </ul>
         ) : null}
       </li>
@@ -352,12 +360,7 @@ export function RepoSidebar({
         aria-label={label}
         data-machine-group={group.key}
         data-machine-offline={group.online ? undefined : ""}
-        className={cn(
-          "flex flex-col",
-          // lint-allow:no-opacity-text design-system slice S1
-          // oxlint-disable-next-line bonfire/no-opacity-text
-          !group.online && "opacity-60",
-        )}
+        className="flex flex-col"
       >
         <button
           type="button"
@@ -366,7 +369,10 @@ export function RepoSidebar({
           aria-expanded={isExpanded}
           aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${isExpanded ? "收起" : "展开"}`}
           onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
-          className="mx-2 mt-1 flex min-h-ctl-sm items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+          className={cn(
+            "mx-2 mt-1 flex min-h-ctl-sm items-center gap-1.5 rounded-md px-2 text-left text-xs outline-none select-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            group.online ? "text-secondary" : "text-tertiary",
+          )}
         >
           <span data-row-leading="" aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
             <ForwardIcon className="size-3" />
@@ -381,7 +387,7 @@ export function RepoSidebar({
         </button>
         {isExpanded && (group.repos.length > 0 || group.solo.length > 0) ? (
           <ul className="flex flex-col gap-0.5">
-            {group.repos.map(renderProject)}
+            {group.repos.map((repo) => renderProject(repo, !group.online))}
             {renderSoloBranch(group)}
           </ul>
         ) : null}

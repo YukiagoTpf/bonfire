@@ -98,7 +98,7 @@ function ToastViewportList() {
               swipeDirection={["down", "right"]}
               className={cn(
                 toastCardClass,
-                "motion-toast data-[limited]:hidden data-[behind]:scale-95 data-[behind]:opacity-85 data-[expanded]:scale-100 data-[expanded]:opacity-100",
+                "motion-toast data-[limited]:hidden data-[behind]:scale-95 data-[behind]:bg-surface data-[expanded]:scale-100 data-[expanded]:bg-surface-raised",
               )}
             >
               <ToastToneIcon tone={tone} />

@@ -441,6 +441,7 @@ export function SoloRow({
   asks,
   onOpen,
   selected = false,
+  muted = false,
   look = "auto",
   inset = false,
 }: {
@@ -448,6 +449,7 @@ export function SoloRow({
   asks: AskControls;
   onOpen: OpenSession;
   selected?: boolean;
+  muted?: boolean;
   look?: "auto" | "inset" | "bleed";
   /** One step in, under a computer's 「独行」 row (7.6). */
   inset?: boolean;
@@ -467,6 +469,7 @@ export function SoloRow({
       <ListRow
         look={look}
         inset={inset}
+        muted={muted}
         avatar={
           <SessionAvatar
             project={session.project}
@@ -488,7 +491,7 @@ export function SoloRow({
             </span>
           ) : (
             <>
-              <span className="text-secondary">{word}</span>
+              <span className={muted ? "text-tertiary" : "text-secondary"}>{word}</span>
               {parentTold ? (
                 <>
                   {" "}· <ParentToldNote session={session} />

@@ -273,7 +273,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
   - `mono-numeral`：同一处只用 `font-mono` 或 `tabular-nums`（`design-system.md` 第 3.4 节）。
   - `no-opacity-text`：灰字用文字色阶，检查 `opacity-*` 和 `text-颜色/透明度`（`design-system.md` 第 3.3 节）。允许 `opacity-0` / `opacity-100` 做显隐，以及 `starting:`、`data-[starting-style]:`、`data-[ending-style]:` 上的元素透明度。禁用态允许 `disabled:`、`aria-disabled:`、`aria-[disabled=true]:`、`data-disabled:`、`data-[disabled]:` 和 `has-[input:disabled]:`。
   - 另外：页面不直接引 Base UI、lucide；App 不引 `src/dev/`。
-- 四条排版规则检查 `src/` 下的应用和 gallery 源码，测试文件除外。需等 S1 定样式的旧代码，用 `// lint-allow:<rule> design-system slice S1` 作为紧邻的 `oxlint-disable-next-line bonfire/<rule>` 的理由。纯图标、图片的透明度用单行豁免说明对象。
+- 四条排版规则检查 `src/` 下的应用和 gallery 源码，测试文件除外。纯图标、图片的透明度用单行豁免说明对象。
 - 每条规则在 `lint/rules.test.ts` 里有一个故意违规的例子，确认会报红；加规则时一起加。
 - `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、轮次不折叠（只折「已处理」）、项目色。
 - `make web-check`：类型检查、lint、单测、网页 / Android / 预览 / 审阅构建和包检查。改了 `apps/web` 合并前要过。

@@ -76,6 +76,13 @@ describe("Surface primitives", () => {
     expect(lg).toContain('data-row-leading="avatar"');
     expect(lg).toContain("bg-selected");
     expect(lg).toContain("px-4");
+
+    const muted = renderToStaticMarkup(
+      <ListRow muted title="离线电脑" subtitle="离线" time="昨天" label="离线电脑" onOpen={() => {}} />,
+    );
+    expect(muted).toContain("text-secondary");
+    expect(muted).toContain("text-tertiary");
+    expect(muted).not.toContain("opacity-");
   });
 
   it("Notice uses motion-appear, neutral error surface, and Button/IconButton controls", () => {

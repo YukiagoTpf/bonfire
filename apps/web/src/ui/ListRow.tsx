@@ -65,6 +65,7 @@ export function ListRow({
   chevron = false,
   size = "md",
   selected = false,
+  muted = false,
   inset = false,
   look = "auto",
   previewState,
@@ -92,6 +93,8 @@ export function ListRow({
   chevron?: boolean;
   size?: "md" | "lg";
   selected?: boolean;
+  /** Steps title/subtitle down one text tier (design-system 3.3) for offline or quiet rows instead of opacity. */
+  muted?: boolean;
   /** The second level of a fold, one step in (design-system 3.5, ui-guidelines 7.6). */
   inset?: boolean;
   /** Row edge style: `"auto"` keeps full-bleed inside divided lists/cards and rounded-inset elsewhere. */
@@ -153,22 +156,31 @@ export function ListRow({
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
             <span
               data-row-title=""
-              className="min-w-0 truncate text-base font-medium text-text @max-3xs:line-clamp-2 @max-3xs:whitespace-normal"
+              className={cn(
+                "min-w-0 truncate text-base font-medium @max-3xs:line-clamp-2 @max-3xs:whitespace-normal",
+                muted ? "text-secondary" : "text-text",
+              )}
             >
               {title}
             </span>
-            {qualifier ? <span className={cn("shrink-0 text-secondary", lg ? "text-sm" : "text-xs")}>· {qualifier}</span> : null}
+            {qualifier ? (
+              <span className={cn("shrink-0", muted ? "text-tertiary" : "text-secondary", lg ? "text-sm" : "text-xs")}>· {qualifier}</span>
+            ) : null}
           </span>
           {meta || time || tone ? (
             <span className="flex shrink-0 items-center gap-2">
               {meta}
-              {time ? <span className="text-xs text-secondary tabular-nums">{time}</span> : null}
+              {time ? <span className={cn("text-xs tabular-nums", muted ? "text-tertiary" : "text-secondary")}>{time}</span> : null}
               {tone ? <StatusDot tone={tone} /> : null}
             </span>
           ) : null}
         </span>
-        {subtitle ? <span className={cn("text-sm text-secondary", lg ? "line-clamp-2" : "truncate")}>{subtitle}</span> : null}
-        {detail ? <span className={cn("line-clamp-2 text-secondary", lg ? "text-sm" : "text-xs")}>{detail}</span> : null}
+        {subtitle ? (
+          <span className={cn("text-sm", muted ? "text-tertiary" : "text-secondary", lg ? "line-clamp-2" : "truncate")}>{subtitle}</span>
+        ) : null}
+        {detail ? (
+          <span className={cn("line-clamp-2", muted ? "text-tertiary" : "text-secondary", lg ? "text-sm" : "text-xs")}>{detail}</span>
+        ) : null}
         {below ? <span className="pt-1">{below}</span> : null}
       </span>
       {aside ? <span className="pointer-events-none flex shrink-0 items-start">{aside}</span> : null}

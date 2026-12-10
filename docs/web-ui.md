@@ -262,6 +262,12 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
   - `e2e/checks.spec.ts` 用故意出错的页面确认每种检查会报。
   - `e2e/caps.spec.ts` 在 390 宽的手机上（会话从根列表推入）按能力点一遍输入栏和排队（8.13）：不能中途插话的 agent 没有「忙时」胶囊，排队的消息只能撤回；能插话的有胶囊，排队的消息能立即发送、撤回；权限模式按适配器的 id 传（`acceptEdits`），屏上显示 agent 自己的叫法（「accept edits」），对照表只在 `model/words.ts` 一处。
 
+### 交互流程
+
+- `src/dev/sessionFlows.test.tsx` 随 `make web-check` 运行。用 Testing Library 操作真实会话组件，核对 `FakeTransport` 收到的消息、投递方式、消息 ID 和卡片决定，也查按钮显隐及回答回执。
+- `cd apps/web && npm run test:flows` 用 Chromium 跑 `e2e/flows/`。覆盖手机 402×874、折叠屏 816×616、桌面 1440×900 的启动入口，以及跨宽度切换时的草稿和最终回复。独立服务固定在本机 4321，测试结束后自动停止。
+- 浏览器流程走 `e2e/flows/app.html`，以相同的 `MainScreen` 和假数据运行。`window.flow` 用来读启动请求和回合状态，以及让假 agent 在指定时刻发出提问。通过角色、读屏名和显示的消息定位；流程不进 `npm run scan`，也不需要截图基线。
+
 ### 截图基线
 
 - 每个状态、五种尺寸、浅深两套各一张截图。和基线差超过 20 个像素就失败（同一台机器上两次截图逐字节一样；按比例算的话，1280 宽的图上多一个胶囊都不报）。

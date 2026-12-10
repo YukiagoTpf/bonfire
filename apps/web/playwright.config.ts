@@ -15,7 +15,7 @@ const PORT = 4319;
 
 export default defineConfig({
   testDir: "e2e",
-  testIgnore: "**/live/**",
+  testIgnore: ["**/live/**", "**/flows/**"],
   outputDir: "e2e/results",
   snapshotPathTemplate: `${BASELINE_DIR}/{platform}/{arg}{ext}`,
   updateSnapshots: UPDATING ? "all" : "none",

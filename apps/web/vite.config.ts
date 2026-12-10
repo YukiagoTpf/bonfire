@@ -115,7 +115,7 @@ export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
 } : ({
   base: mode === "review" ? "./" : "/",
   plugins: [react(), tailwindcss(), contentSecurityPolicy(mode === "preview" || mode === "review", mode === "android")],
-  server: command === "serve" && mode !== "android" ? devHub() : undefined,
+  server: command === "serve" && mode !== "android" && mode !== "flows" ? devHub() : undefined,
   resolve: {
     alias: { "@": source },
   },

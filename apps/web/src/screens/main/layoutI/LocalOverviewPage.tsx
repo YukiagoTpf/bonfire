@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+
 import { agoFor, duration } from "@/model/format";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
@@ -56,12 +58,15 @@ export function LocalOverviewPage({
 }) {
   const hub = useHub();
   const local = useLocalMachine();
-  const selection = pickOverviewMachine(hub, local?.machineId);
+  const selection = useMemo(
+    () => pickOverviewMachine(hub, local?.machineId, { inDesktop: local?.inDesktop }),
+    [hub, local?.inDesktop, local?.machineId],
+  );
   const targetMachine = selection.machine;
-  const health = localHealthSummary(hub, targetMachine);
-  const runningSessions = runningSessionsOnMachine(hub, targetMachine);
-  const folders = recentFoldersOnMachine(hub, targetMachine);
-  const activities = teamActivityForMachine(hub, targetMachine);
+  const health = useMemo(() => localHealthSummary(hub, targetMachine), [hub, targetMachine]);
+  const runningSessions = useMemo(() => runningSessionsOnMachine(hub, targetMachine), [hub, targetMachine]);
+  const folders = useMemo(() => recentFoldersOnMachine(hub, targetMachine), [hub, targetMachine]);
+  const activities = useMemo(() => teamActivityForMachine(hub, targetMachine), [hub, targetMachine]);
 
   const headingName = targetMachine?.name ?? "本机";
   const heading = selection.isLocal ? `本机 · ${headingName}` : headingName;
@@ -70,6 +75,10 @@ export function LocalOverviewPage({
     onStartFolder?.({
       projectId: folder.projectId,
       machineId: folder.machineId,
+      envId: folder.envId,
+      dir: folder.dir,
+      folderName: folder.name,
+      branch: folder.branch,
       role: "session",
     });
   };
@@ -120,7 +129,7 @@ export function LocalOverviewPage({
             </Button>
           </header>
 
-          {!selection.isLocal && targetMachine ? (
+          {selection.isBrowser && targetMachine ? (
             <Notice tone="info">
               当前在浏览器中查看，没有连接本机服务，已显示最近活跃的电脑。
             </Notice>
@@ -179,7 +188,6 @@ export function LocalOverviewPage({
                             <Card
                               key={session.id}
                               padding="sm"
-                              accent={status === "needs" ? "waiting" : "none"}
                               onOpen={() => onOpenSession(session.id)}
                               label={`打开会话 ${title}`}
                             >
@@ -210,7 +218,7 @@ export function LocalOverviewPage({
                                 </div>
 
                                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                                  <Rhythm bars={bars} size="sm" caption="近 10 分钟" />
+                                  <Rhythm bars={bars} size="sm" caption="最近几步" />
                                   <div className="flex shrink-0 items-center gap-3">
                                     {progress ? (
                                       <TaskRing

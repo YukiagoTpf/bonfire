@@ -229,7 +229,7 @@ function PairedDesktop({
       onLocal={() => setOpen("local")}
     >
       <SpaceSwitcherInToolbar value>
-        <LocalMachine value={{ spaceId: active.id, machineId: localMachineId }}>
+        <LocalMachine value={{ spaceId: active.id, machineId: localMachineId, inDesktop: true }}>
           {spaceScenarios ? (
             <Demo key={active.id} scenario={active.id === entries.company.id ? spaceScenarios.company : spaceScenarios.personal}>
               <MainScreen key={session ?? active.id} initial={session ? { page: "agents", session } : undefined} />

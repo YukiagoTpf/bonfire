@@ -24,7 +24,7 @@ export function LocalStatusSheet({
 }) {
   const hub = useHub();
   const local = useLocalMachine();
-  const selection = pickOverviewMachine(hub, local?.machineId);
+  const selection = pickOverviewMachine(hub, local?.machineId, { inDesktop: local?.inDesktop });
   const machine = selection.machine;
   const health = localHealthSummary(hub, machine);
   const envs = [...health.runtimeEnvs, ...health.herdrEnvs];

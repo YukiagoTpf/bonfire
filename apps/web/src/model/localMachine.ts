@@ -7,6 +7,8 @@ export const LocalMachine = createContext<{
   spaceId: string;
   machineId?: string;
   identity?: LocalMachineIdentity;
+  /** True inside the Electron desktop shell (even when viewing another space or while the daemon is unknown). */
+  inDesktop?: boolean;
 } | undefined>(undefined);
 
 export function useLocalMachine() {

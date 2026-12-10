@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { hasSessionDraft } from "@/model/selectors";
-import { boardEntryTitle, boardsWaitingTotal } from "@/screens/board/boardState";
+import { boardEntryTitle } from "@/screens/board/boardState";
 import { StatusMark } from "@/ui/agent";
 import { cn } from "@/ui/cn";
 import { BoardIcon, ForwardIcon } from "@/ui/icons";
@@ -23,9 +23,11 @@ function rowKeyOf(entry: NeedYouEntry): string {
 
 /**
  * Desktop sidebar 「需要你」 section (design-system 3.5, 4.2, 5.2, 7.4; ui-guidelines 7.10):
- * - Capped at 3 visible rows with an overflow 「还有 N 项」 entry.
- * - Holds the one red count badge on desktop (design-system 4.2).
- * - Freezes row order while hovered so items never jump under the pointer.
+ * - Capped at 3 visible rows with an overflow 「还有 N 项」 entry opening the first hidden item.
+ * - Holds the one red count badge on desktop (boards counted one per board, matching main).
+ * - Freezes row order while hovered so items never jump under the pointer, while still filling
+ *   any free slots (< 3) with newly arrived asks; clears freeze on empty list, mouse leave,
+ *   pointer outside (portals), window blur, or tab hide.
  */
 export function SidebarNeedYou({
   activeSessionId,
@@ -39,14 +41,10 @@ export function SidebarNeedYou({
   onSelectBoard?: (boardId: string) => void;
 }) {
   const hub = useHub();
-  const [frozenKeys, setFrozenKeys] = useState<string[] | null>(null);
-  const sectionRef = useRef<HTMLElement>(null);
-  const liveKeysRef = useRef<string[]>([]);
-
   const items = needYouItems(hub);
   const entries = partitionNeedYou(items, hub);
   const waitingBoards = onSelectBoard ? hub.boards.filter((b) => b.waiting > 0) : [];
-  const waitingCount = entries.length + boardsWaitingTotal(waitingBoards);
+  const waitingCount = entries.length + waitingBoards.length;
 
   const liveRows: SidebarNeedRow[] = [
     ...entries.map((entry): SidebarNeedRow => ({ key: rowKeyOf(entry), kind: "entry", entry })),
@@ -59,7 +57,39 @@ export function SidebarNeedYou({
     })),
   ];
 
-  const hasRows = liveRows.length > 0;
+  // Unmounting when empty guarantees freeze state is always cleared when no rows remain.
+  if (liveRows.length === 0) return null;
+
+  return (
+    <SidebarNeedYouList
+      liveRows={liveRows}
+      waitingCount={waitingCount}
+      activeSessionId={activeSessionId}
+      activeBoardId={activeBoardId}
+      onSelect={onSelect}
+      onSelectBoard={onSelectBoard}
+    />
+  );
+}
+
+function SidebarNeedYouList({
+  liveRows,
+  waitingCount,
+  activeSessionId,
+  activeBoardId,
+  onSelect,
+  onSelectBoard,
+}: {
+  liveRows: SidebarNeedRow[];
+  waitingCount: number;
+  activeSessionId?: string;
+  activeBoardId?: string;
+  onSelect: (item: NeedYouItem) => void;
+  onSelectBoard?: (boardId: string) => void;
+}) {
+  const [frozenKeys, setFrozenKeys] = useState<string[] | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const liveKeysRef = useRef<string[]>([]);
 
   useEffect(() => {
     liveKeysRef.current = liveRows.map((row) => row.key);
@@ -67,30 +97,59 @@ export function SidebarNeedYou({
 
   useEffect(() => {
     const el = sectionRef.current;
-    if (!el || !hasRows) return;
+    if (!el) return;
     const onEnter = () => setFrozenKeys((prev) => prev ?? [...liveKeysRef.current]);
-    const onLeave = () => setFrozenKeys(null);
+    const clear = () => setFrozenKeys(null);
+    const onVisibility = () => {
+      if (document.hidden) setFrozenKeys(null);
+    };
     el.addEventListener("mouseenter", onEnter);
-    el.addEventListener("mouseleave", onLeave);
+    el.addEventListener("mouseleave", clear);
+    window.addEventListener("blur", clear);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       el.removeEventListener("mouseenter", onEnter);
-      el.removeEventListener("mouseleave", onLeave);
+      el.removeEventListener("mouseleave", clear);
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [hasRows]);
+  }, []);
 
-  if (liveRows.length === 0) return null;
+  useEffect(() => {
+    if (!frozenKeys) return;
+    const onPointerMove = (event: PointerEvent) => {
+      const el = sectionRef.current;
+      if (!el) return;
+      if (event.target instanceof Node && !el.contains(event.target)) {
+        setFrozenKeys(null);
+      }
+    };
+    document.addEventListener("pointermove", onPointerMove);
+    return () => document.removeEventListener("pointermove", onPointerMove);
+  }, [frozenKeys]);
 
-  // Keep the hovered snapshot order stable; new arrivals wait until pointer leaves.
   const byKey = new Map(liveRows.map((row) => [row.key, row]));
-  const orderedRows = frozenKeys
-    ? frozenKeys.map((key) => byKey.get(key)).filter((row): row is SidebarNeedRow => Boolean(row))
-    : liveRows;
+  let orderedRows: SidebarNeedRow[];
+  if (frozenKeys) {
+    // Keep hovered rows fixed in their slots; append newly arrived rows so free slots (< 3)
+    // fill immediately and hidden overflow rows stay reachable in order.
+    const kept = frozenKeys
+      .map((key) => byKey.get(key))
+      .filter((row): row is SidebarNeedRow => Boolean(row));
+    const keptSet = new Set(kept.map((row) => row.key));
+    const newcomers = liveRows.filter((row) => !keptSet.has(row.key));
+    orderedRows = [...kept, ...newcomers];
+  } else {
+    orderedRows = liveRows;
+  }
+
   const visibleRows = orderedRows.slice(0, MAX_SIDEBAR_NEEDS);
-  const overflowCount = Math.max(0, liveRows.length - visibleRows.length);
-  const firstOverflow = orderedRows[MAX_SIDEBAR_NEEDS] ?? liveRows[MAX_SIDEBAR_NEEDS];
+  const hiddenRows = orderedRows.slice(MAX_SIDEBAR_NEEDS);
+  const overflowCount = hiddenRows.length;
+  const firstOverflow = hiddenRows[0];
 
   const openOverflow = () => {
-    const target = firstOverflow ?? liveRows[0];
+    const target = firstOverflow;
     if (!target) return;
     if (target.kind === "board") {
       onSelectBoard?.(target.boardId);
@@ -209,10 +268,12 @@ export function SidebarNeedYou({
           type="button"
           data-needs-overflow=""
           onClick={openOverflow}
-          className="mx-2 mt-0.5 flex min-h-ctl-sm cursor-pointer items-center justify-between gap-2 rounded-md px-2 text-left text-xs font-medium text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+          className="mx-2 mt-0.5 flex min-h-ctl-sm cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
-          <span className="tabular-nums">{`还有 ${overflowCount} 项`}</span>
-          <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+          <span data-row-leading="mark" aria-hidden className="inline-grid size-4 shrink-0 place-items-center text-tertiary">
+            <ForwardIcon className="size-3" />
+          </span>
+          <span data-row-title="" className="min-w-0 flex-1 truncate tabular-nums">{`还有 ${overflowCount} 项`}</span>
         </button>
       ) : null}
     </section>

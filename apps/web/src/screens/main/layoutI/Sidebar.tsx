@@ -6,10 +6,11 @@ import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, projectById, workersOf } from "@/model/selectors";
-import { isLiveOrUserTroubled } from "@/model/trouble";
+import { hasParentToldTrouble, isLiveOrUserTroubled, parentToldLabel, stalledParentToldText } from "@/model/trouble";
 import type { ProjectView, SessionView as Session } from "@/model/types";
 import { boardEntryTitle } from "@/screens/board/boardState";
 import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "@/screens/project/ProjectDialogs";
+import { ParentToldNote } from "@/screens/session/TroubleNotice";
 import { SpaceSwitcher } from "@/spaces";
 import { useMachineExpansion } from "@/spaces/useMachineExpansion";
 import { StatusMark, TeamTree, type StatusMarkState, type TeamTreeCompletedItem, type TeamTreeNode } from "@/ui/agent";
@@ -30,6 +31,7 @@ import { askSpoken, needYouItems, partitionNeedYou, type NeedYouItem } from "../
 import type { StartPageSeed } from "../start/StartPage";
 import type { StartRole } from "../start/startPrefs";
 import { MOD } from "./keys";
+import { pickOverviewMachine } from "./localOverview";
 import {
   machineGroupsOf,
   projectTreeAskCount,
@@ -130,7 +132,7 @@ export function RepoSidebar({
   );
   const sidebarBoards = hub.boards.filter((b) => b.waiting === 0 || !shownWaitingBoards.has(b.id));
   const runningFk = fireKeeperForList(hub);
-  const anyWorking = hub.sessions.some((s) => !s.ended && s.role !== "super" && s.attention === "working");
+  const fkState: IState = runningFk ? sessionState(hub, runningFk, true) : "idle";
   const selectedSessionId = view.kind === "session" ? view.id : view.kind === "board" ? view.sessionId : undefined;
   const activeNeedYouId =
     selectedSessionId ??
@@ -156,21 +158,36 @@ export function RepoSidebar({
     }));
   const allGroups = [...baseGroups, ...extraGroups];
 
-  // D3 / design-system 7.4: pin 「本机 · <name>」 at top; if no local daemon (web browser), pin most recently active computer.
-  const explicitLocalGroup = allGroups.find((g) => g.local);
-  const pinnedGroup = explicitLocalGroup ?? allGroups[0];
-  const otherGroups = allGroups.filter((g) => g !== pinnedGroup);
+  // D3 / design-system 7.4: use the exact same computer selection as LocalOverviewPage;
+  // local WSL groups belong under the pinned 「本机」 section, never under 「其他电脑」.
+  const overviewSelection = pickOverviewMachine(hub, local?.machineId, { inDesktop: local?.inDesktop });
+  const pinnedMachineId = overviewSelection.machine?.id ?? local?.machineId;
+  const pinnedGroup =
+    (pinnedMachineId
+      ? allGroups.find((g) => g.machineId === pinnedMachineId && !g.wsl)
+        ?? allGroups.find((g) => g.machineId === pinnedMachineId)
+      : undefined)
+    ?? allGroups[0];
+  const pinnedWslGroups = pinnedGroup
+    ? allGroups.filter((g) => g !== pinnedGroup && g.machineId === pinnedGroup.machineId && Boolean(g.wsl))
+    : [];
+  const otherGroups = pinnedGroup
+    ? allGroups.filter((g) => g.machineId !== pinnedGroup.machineId)
+    : [];
+  const pinnedRunningCount =
+    (pinnedGroup?.runningCount ?? 0) + pinnedWslGroups.reduce((n, g) => n + g.runningCount, 0);
 
   const buildCompactTeam = (repo: Repo): { nodes: TeamTreeNode[]; completed: TeamTreeCompletedItem[]; keeperNodeId: string } => {
     const liveLeaders = repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l));
     const endedLeaders = repo.leaders.filter((l) => !isLiveOrUserTroubled(hub, l));
     const smith = repo.smith ?? repo.smiths?.[0];
     const keeperNodeId = smith?.id ?? `keeper:${repo.key}`;
-    const keeperStatus: StatusMarkState = smith
-      ? iStateToMark(sessionState(hub, smith, true))
+    const keeperState: IState = smith
+      ? sessionState(hub, smith, true)
       : repo.lastSmith
-        ? "done"
+        ? "ended"
         : "idle";
+    const keeperStatus: StatusMarkState = iStateToMark(keeperState);
 
     const leaderNodes: TeamTreeNode[] = liveLeaders.map((l) => {
       const liveWorkers = workersOf(hub, l.id).filter((w) => !w.ended);
@@ -180,11 +197,19 @@ export function RepoSidebar({
         title: nameOf(w),
         status: iStateToMark(sessionState(hub, w, true)),
       }));
+      const lState = sessionState(hub, l);
+      const parentTold = hasParentToldTrouble(hub, l) ? l.trouble : undefined;
+      const toldWords = parentTold
+        ? `，${stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, l))}`
+        : "";
       return {
         id: l.id,
         role: "leader",
         title: nameOf(l),
-        status: iStateToMark(sessionState(hub, l)),
+        status: iStateToMark(lState),
+        unseen: lState === "unseen",
+        note: parentTold ? <ParentToldNote session={l} compact truncate /> : undefined,
+        ariaLabel: `${nameOf(l)}，${lState === "asks" ? askSpoken() : STATE_WORDS[lState]}${toldWords}${hasSessionDraft(l) ? "，草稿" : ""}`,
         workerCount: liveWorkers.length,
         badge: hasSessionDraft(l) ? <DraftMark /> : undefined,
         children: workerNodes,
@@ -197,12 +222,16 @@ export function RepoSidebar({
         role: "keeper",
         title: NAMES.keeperWord,
         status: keeperStatus,
+        unseen: keeperState === "unseen",
+        badge: smith && hasSessionDraft(smith) ? <DraftMark /> : undefined,
         children: leaderNodes,
       },
     ];
     const completed: TeamTreeCompletedItem[] = endedLeaders.map((l) => ({
       id: l.id,
       title: nameOf(l),
+      badge: hasSessionDraft(l) ? <DraftMark /> : undefined,
+      ariaLabel: `${nameOf(l)}，已结束${hasSessionDraft(l) ? "，草稿" : ""}`,
     }));
     return { nodes, completed, keeperNodeId };
   };
@@ -328,16 +357,21 @@ export function RepoSidebar({
   const renderSolo = (s: Session, muted = false) => {
     const state = sessionState(hub, s);
     const active = selectedSessionId === s.id;
+    const parentTold = hasParentToldTrouble(hub, s) ? s.trouble : undefined;
+    const toldWords = parentTold
+      ? `，${stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, s))}`
+      : "";
     return (
       <li key={s.id} className="flex">
         <button
           type="button"
           data-tree-session={s.id}
           aria-current={active ? "page" : undefined}
-          aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${hasSessionDraft(s) ? "，草稿" : ""}`}
+          aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${toldWords}${hasSessionDraft(s) ? "，草稿" : ""}`}
           onClick={() => onView({ kind: "session", id: s.id })}
           className={cn(
             "flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            parentTold && "py-1",
             active
               ? "bg-selected text-text"
               : muted
@@ -348,7 +382,18 @@ export function RepoSidebar({
           )}
         >
           <StatusMark state={iStateToMark(state)} leading />
-          <span data-row-title="" className="min-w-0 flex-1 truncate font-medium">{nameOf(s)}</span>
+          {parentTold ? (
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span data-row-title="" className={cn("truncate", (active || state === "unseen") && "font-medium")}>
+                {nameOf(s)}
+              </span>
+              <ParentToldNote session={s} compact truncate />
+            </span>
+          ) : (
+            <span data-row-title="" className={cn("min-w-0 flex-1 truncate", (active || state === "unseen") && "font-medium")}>
+              {nameOf(s)}
+            </span>
+          )}
           {hasSessionDraft(s) ? <DraftMark /> : null}
         </button>
       </li>
@@ -462,7 +507,7 @@ export function RepoSidebar({
   };
 
   const pinnedLabel = pinnedGroup
-    ? pinnedGroup.local
+    ? overviewSelection.isLocal
       ? `本机 · ${pinnedGroup.name}`
       : pinnedGroup.label
     : "本机";
@@ -488,7 +533,11 @@ export function RepoSidebar({
           >
             <FireKeeperAvatar size="xs" />
             <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
-            {runningFk && hasSessionDraft(runningFk) ? <DraftMark /> : anyWorking ? <StatusMark state="working" slot={false} /> : null}
+            {runningFk && hasSessionDraft(runningFk) ? (
+              <DraftMark />
+            ) : fkState !== "idle" && fkState !== "ended" ? (
+              <StatusMark state={iStateToMark(fkState)} slot={false} />
+            ) : null}
           </button>
         </Tooltip>
         {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" hint={`${MOD}N`} onClick={onNewSession} /> : null}
@@ -534,18 +583,40 @@ export function RepoSidebar({
                 >
                   <StatusMark state={pinnedGroup ? (pinnedGroup.online ? "online" : "offline") : "offline"} slot={false} />
                   <span className="min-w-0 flex-1 truncate">{pinnedLabel}</span>
-                  {pinnedGroup && pinnedGroup.runningCount > 0 ? (
-                    <span className="shrink-0 text-tertiary tabular-nums">{`${pinnedGroup.runningCount} 在跑`}</span>
+                  {pinnedRunningCount > 0 ? (
+                    <span className="shrink-0 text-tertiary tabular-nums">{`${pinnedRunningCount} 在跑`}</span>
                   ) : null}
                 </button>
                 {onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : null}
               </div>
 
-              {pinnedGroup && (pinnedGroup.repos.length > 0 || pinnedGroup.solo.length > 0) ? (
-                <ul aria-label={`${pinnedLabel} 的项目`} className="mt-0.5 flex flex-col gap-0.5">
-                  {pinnedGroup.repos.map((repo) => renderProject(repo, !pinnedGroup.online))}
-                  {renderSoloBranch(pinnedGroup)}
-                </ul>
+              {pinnedGroup && (pinnedGroup.repos.length > 0 || pinnedGroup.solo.length > 0 || pinnedWslGroups.length > 0) ? (
+                <>
+                  {pinnedGroup.repos.length > 0 || pinnedGroup.solo.length > 0 ? (
+                    <ul aria-label={`${pinnedLabel} 的项目`} className="mt-0.5 flex flex-col gap-0.5">
+                      {pinnedGroup.repos.map((repo) => renderProject(repo, !pinnedGroup.online))}
+                      {renderSoloBranch(pinnedGroup)}
+                    </ul>
+                  ) : null}
+                  {pinnedWslGroups.map((wslGroup) => (
+                    <div
+                      key={wslGroup.key}
+                      data-machine-group={wslGroup.key}
+                      data-machine-local={overviewSelection.isLocal ? "true" : undefined}
+                      className="mt-1 flex flex-col"
+                    >
+                      <h3 className="px-4 py-1 text-2xs font-medium text-tertiary">
+                        {pinnedWslGroups.length > 1 && wslGroup.wsl ? `WSL (${wslGroup.wsl})` : "WSL"}
+                      </h3>
+                      {wslGroup.repos.length > 0 || wslGroup.solo.length > 0 ? (
+                        <ul aria-label={`${wslGroup.label} 的项目`} className="flex flex-col gap-0.5">
+                          {wslGroup.repos.map((repo) => renderProject(repo, !wslGroup.online))}
+                          {renderSoloBranch(wslGroup)}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ))}
+                </>
               ) : (
                 <div className="flex flex-col items-start gap-2 px-4 py-1.5">
                   <p className="text-xs text-tertiary">还没有项目</p>

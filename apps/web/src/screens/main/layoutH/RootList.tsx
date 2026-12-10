@@ -817,10 +817,10 @@ export function RootList({
                         <Button
                           variant="secondary"
                           size="sm"
-                          aria-label={`回答 ${title}`}
+                          aria-label={`${row.kind === "worktree" ? "处理" : "回答"} ${title}`}
                           onClick={openDecisionForRow}
                         >
-                          回答
+                          {row.kind === "worktree" ? "处理" : "回答"}
                         </Button>
                       ) : undefined;
                       return (

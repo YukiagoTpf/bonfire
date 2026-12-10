@@ -97,7 +97,7 @@ struct CodeBlock: View {
                 if hasToggle {
                     Rectangle().fill(Color(uiColor: .separator).opacity(0.35)).frame(height: 0.5)
                     Button {
-                        withAnimation(.snappy) { expanded.toggle() }
+                        Motion.animate(Motion.snappy) { expanded.toggle() }
                     } label: {
                         Text(CodeBlockLayout.toggleLabel(totalLines: total, expanded: expanded))
                             .font(.caption.weight(.medium))
@@ -112,7 +112,7 @@ struct CodeBlock: View {
         }
         .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 12))
         .clipShape(.rect(cornerRadius: 12))
-        .animation(.snappy, value: copied)
+        .motion(Motion.snappy, value: copied)
     }
 
     @ViewBuilder private func lineView(_ runs: [HighlightRun]) -> some View {
@@ -148,7 +148,7 @@ struct DiffView: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if lines.count > Self.shown && !all {
-                Button("显示全部 \(lines.count) 行") { withAnimation(.snappy) { all = true } }
+                Button("显示全部 \(lines.count) 行") { Motion.animate(Motion.snappy) { all = true } }
                     .font(.caption.weight(.medium)).buttonStyle(.borderless)
                     .frame(minHeight: 44)
                     .padding(.horizontal, 12)

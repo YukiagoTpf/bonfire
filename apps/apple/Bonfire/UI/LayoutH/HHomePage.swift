@@ -113,7 +113,7 @@ struct HHomePage: View {
                                 let soloExpanded = machineExpansion.isExpanded(soloId, defaultExpanded: false)
                                 let soloSummary = HSoloGroup(sessions: g.solo, children: home.sections.children)
                                 HSoloGroupRow(summary: soloSummary, expanded: soloExpanded, style: .phoneList) {
-                                    withAnimation(.snappy) {
+                                    Motion.animate(Motion.snappy) {
                                         machineExpansion.toggle(soloId, defaultExpanded: false)
                                     }
                                 }
@@ -128,7 +128,7 @@ struct HHomePage: View {
                         }
                     } header: {
                         MachineGroupHeader(group: g, expanded: expanded) {
-                            withAnimation(.snappy) {
+                            Motion.animate(Motion.snappy) {
                                 machineExpansion.toggle(g.id, defaultExpanded: defaultExpanded)
                             }
                         }
@@ -193,8 +193,8 @@ struct HHomePage: View {
                 scrollPosition.scrollTo(y: saved)
             }
         }
-        .animation(.smooth, value: home.sections.shape)
-        .animation(.smooth, value: home.asking)
+        .motion(Motion.sheet, value: home.sections.shape)
+        .motion(Motion.bouncy, value: home.asking)
         .holdsFleets(hold, hubs)
         .onChange(of: home.needYou.map(\.id), initial: true) { _, ids in
             needYouSeen.update(ids)
@@ -218,7 +218,7 @@ struct HHomePage: View {
                     .id(n.id)
             }
         }
-        .animation(.snappy, value: board.shape)
+        .motion(Motion.snappy, value: board.shape)
         .environment(board)
         .endConfirmation($ending, hubs: hubs, board: board)
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
@@ -284,7 +284,7 @@ struct HHomePage: View {
             }
         }
         .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
-            withAnimation(.smooth) { pins?.toggle(p.name) }
+            Motion.animate(Motion.snappy) { pins?.toggle(p.name) }
         }
     }
 

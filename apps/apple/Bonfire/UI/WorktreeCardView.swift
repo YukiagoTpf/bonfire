@@ -67,8 +67,8 @@ struct WorktreeCardView: View {
             RoundedRectangle(cornerRadius: 22)
                 .strokeBorder(StateTone.needsYou.dot.opacity(0.3))
         }
-        .animation(.snappy, value: error)
-        .animation(.snappy, value: busy)
+        .motion(Motion.snappy, value: error)
+        .motion(Motion.snappy, value: busy)
     }
 
     @ViewBuilder

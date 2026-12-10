@@ -531,12 +531,12 @@ struct NewSessionSheet: View {
         .padding(.bottom, 6)
         .frame(maxWidth: readableWidth)
         .frame(maxWidth: .infinity)
-        .animation(.snappy, value: error)
-        .animation(.snappy, value: launchersFailed)
-        .animation(.snappy, value: mainCheckoutConflict?.id)
-        .animation(.snappy, value: effectiveWorktreeOn)
-        .animation(.snappy, value: outgoing.files.map(\.id))
-        .animation(.snappy, value: outgoing.loading)
+        .motion(Motion.snappy, value: error)
+        .motion(Motion.snappy, value: launchersFailed)
+        .motion(Motion.snappy, value: mainCheckoutConflict?.id)
+        .motion(Motion.snappy, value: effectiveWorktreeOn)
+        .motion(Motion.snappy, value: outgoing.files.map(\.id))
+        .motion(Motion.snappy, value: outgoing.loading)
     }
 
     private var projectComputerRow: some View {

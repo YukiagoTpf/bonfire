@@ -32,7 +32,7 @@ struct StateDot: View {
 
     private func bounceOnce() {
         guard !still else { appeared = true; return }
-        withAnimation(.spring(duration: 0.35, bounce: 0.45)) { appeared = true }
+        Motion.animate(Motion.bouncy, reduced: still) { appeared = true }
     }
 }
 
@@ -134,7 +134,7 @@ struct HStateMark: View {
 
     private func bounceOnce() {
         guard !still else { appeared = true; return }
-        withAnimation(.spring(duration: 0.35, bounce: 0.45)) { appeared = true }
+        Motion.animate(Motion.bouncy, reduced: still) { appeared = true }
     }
 }
 

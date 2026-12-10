@@ -64,7 +64,7 @@ struct ChatTimeline: View {
                 .transition(.identity)
             }
         }
-        .animation(.smooth, value: built.map(\.id))
+        .motion(Motion.sheet, value: built.map(\.id))
     }
 
     private func outgoingSpacing(index: Int, built: [ChatItem], outgoing: [OutgoingMessage]) -> CGFloat {
@@ -150,7 +150,7 @@ struct ChatTimeline: View {
         h.hubId = smith.hubId
         h.machineId = smith.session.ref.machineID
         if !smith.projectId.isEmpty { h.projectId = smith.projectId }
-        withAnimation(.smooth) { store.drafts[key, default: []].append(h) }
+        Motion.animate(Motion.sheet) { store.drafts[key, default: []].append(h) }
     }
 }
 
@@ -313,7 +313,7 @@ struct HandoffCard: View {
                 card
             }
         }
-        .animation(.smooth, value: handoff.sentAt > 0 && !justSent)
+        .motion(Motion.sheet, value: handoff.sentAt > 0 && !justSent)
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
     }
@@ -369,7 +369,7 @@ struct HandoffCard: View {
                 .disabled(busy || justSent)
                 Spacer(minLength: 0)
                 Menu {
-                    Button(more ? "收起" : "看全部", systemImage: "text.alignleft") { withAnimation(.smooth) { more.toggle() } }
+                    Button(more ? "收起" : "看全部", systemImage: "text.alignleft") { Motion.animate(Motion.sheet) { more.toggle() } }
                     Button("复制这段话", systemImage: "doc.on.doc") { UIPasteboard.general.string = handoff.text }
                     Button("不发了", systemImage: "xmark", role: .destructive) { drop() }
                 } label: {
@@ -414,7 +414,7 @@ struct HandoffCard: View {
                 try? await Task.sleep(for: .seconds(2))
                 store.sent[handoff.id] = nowMs()
                 if handoff.id.hasPrefix("draft-") { markDraft() }
-                withAnimation(.smooth) { justSent = false }
+                Motion.animate(Motion.sheet) { justSent = false }
             case .failure(let e):
                 error = "没交出去：\(e.text)"
                 failed += 1
@@ -453,7 +453,7 @@ struct HandoffCard: View {
     }
 
     private func drop() {
-        withAnimation(.smooth) {
+        Motion.animate(Motion.sheet) {
             for (k, list) in store.drafts { store.drafts[k] = list.filter { $0.id != handoff.id } }
             // One from the conversation: put away as if sent nowhere.
             if !handoff.id.hasPrefix("draft-") { store.sent[handoff.id] = -1 }
@@ -489,7 +489,7 @@ struct ProtocolHandoffCard: View {
                 card
             }
         }
-        .animation(.smooth, value: handoff.state)
+        .motion(Motion.sheet, value: handoff.state)
         .sensoryFeedback(.success, trigger: sentPulse)
         .sensoryFeedback(.error, trigger: failedPulse)
     }
@@ -532,7 +532,7 @@ struct ProtocolHandoffCard: View {
                 Spacer(minLength: 0)
                 Menu {
                     Button(expanded ? "收起" : "看全部", systemImage: "text.alignleft") {
-                        withAnimation(.smooth) { expanded.toggle() }
+                        Motion.animate(Motion.sheet) { expanded.toggle() }
                     }
                     Button("复制这段话", systemImage: "doc.on.doc") {
                         UIPasteboard.general.string = handoff.text

@@ -135,7 +135,7 @@ struct StartingView: View {
                     Button {
                         let t = starting.typing.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !t.isEmpty else { return }
-                        withAnimation(.smooth) { starting.extra.append(t) }
+                        Motion.animate(Motion.sheet) { starting.extra.append(t) }
                         starting.typing = ""
                     } label: {
                         Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 40, height: 40)

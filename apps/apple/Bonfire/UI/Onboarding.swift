@@ -68,7 +68,7 @@ struct WelcomeView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity)
-            .animation(.snappy, value: error)
+            .motion(Motion.snappy, value: error)
             .navigationDestination(item: $link) { k in
                 PairView(hubs: hubs, incoming: k, onDone: onDone)
             }
@@ -176,8 +176,8 @@ struct AddMachineView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("以后再说") { onFinish(.later) } }
             }
         }
-        .animation(.smooth, value: joined)
-        .animation(.snappy, value: invite?.code)
+        .motion(Motion.sheet, value: joined)
+        .motion(Motion.snappy, value: invite?.code)
         .sensoryFeedback(.success, trigger: joined)
         .sensoryFeedback(.success, trigger: copied)
         // A machine not there when the code was made is the one it brought.
@@ -515,7 +515,7 @@ struct AddDeviceView: View {
         }
         .navigationTitle("添加设备")
         .navigationBarTitleDisplayMode(.inline)
-        .animation(.snappy, value: invite?.code)
+        .motion(Motion.snappy, value: invite?.code)
         .sensoryFeedback(.success, trigger: copied)
     }
 

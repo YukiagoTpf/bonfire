@@ -473,7 +473,7 @@ struct HSidebar: View {
                             }
                         } header: {
                             MachineGroupHeader(group: g, expanded: expanded) {
-                                withAnimation(.snappy) {
+                                Motion.animate(Motion.snappy) {
                                     machineExpansion.toggle(g.id, defaultExpanded: defaultExpanded)
                                 }
                             }
@@ -555,7 +555,7 @@ struct HSidebar: View {
                     .id(n.id)
             }
         }
-        .animation(.snappy, value: board.shape)
+        .motion(Motion.snappy, value: board.shape)
         .onChange(of: activeId) { _, _ in searchQuery = "" }
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }

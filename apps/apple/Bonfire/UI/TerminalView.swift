@@ -46,7 +46,7 @@ struct TerminalView: View {
         .safeAreaBar(edge: .bottom) {
             if model.driving { KeyBar(model: model).transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
-        .animation(.smooth, value: model.driving)
+        .motion(Motion.sheet, value: model.driving)
         .navigationTitle(hub.fleet.sessions[key]?.displayTitle ?? model.ref.sessionID)
         .navigationSubtitle(modeLabel)
         .navigationBarTitleDisplayMode(.inline)
@@ -318,6 +318,6 @@ private struct KeyBar: View {
         }
         .padding(.bottom, 6)
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
-        .animation(.snappy, value: ctrl)
+        .motion(Motion.snappy, value: ctrl)
     }
 }

@@ -94,7 +94,7 @@ final class HAsks {
     private func release(_ id: String) {
         clears["held:" + id]?.cancel()
         clears["longest:" + id]?.cancel()
-        withAnimation(.smooth) {
+        Motion.animate(Motion.sheet) {
             held[id] = nil
             if expanded == id || expanded == "needYou:\(id)" { expanded = nil }
         }
@@ -119,12 +119,12 @@ final class HAsks {
     }
 
     func didSend(_ id: String, _ line: String) {
-        withAnimation(.smooth) {
+        Motion.animate(Motion.sheet) {
             dispatching = nil
             sent[id] = line
         }
         later("sent:" + id) { [weak self] in
-            withAnimation(.smooth) { self?.sent[id] = nil }
+            Motion.animate(Motion.sheet) { self?.sent[id] = nil }
         }
     }
 
@@ -257,12 +257,12 @@ struct HNeedYouRow: View {
                 .accessibilityHint("打开会话")
                 .accessibilityAction(named: isOpen ? "收起快速回答" : "在这里回答") {
                     guard showInPlace else { return }
-                    withAnimation(.smooth) { asks.toggle(panelKey) }
+                    Motion.animate(Motion.sheet) { asks.toggle(panelKey) }
                 }
 
                 if showInPlace {
                     Button {
-                        withAnimation(.smooth) { asks.toggle(panelKey) }
+                        Motion.animate(Motion.sheet) { asks.toggle(panelKey) }
                     } label: {
                         Image(systemName: isOpen ? "xmark" : "chevron.down")
                             .contentTransition(.symbolEffect(.replace))
@@ -495,7 +495,7 @@ struct HSmithRow: View {
         let rowMark: HStateMarkKind = ask != nil ? .asks : (ownMark != .idle ? ownMark : (team.leadersWorking > 0 ? .working : .idle))
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
+                Button { ask != nil ? Motion.animate(Motion.sheet) { asks.toggle(item.id) } : onOpen() } label: {
                     HStack(spacing: 12) {
                         ProjectFace(project: Project(name: item.project, sessions: [item]), size: 36)
                         VStack(alignment: .leading, spacing: 2) {
@@ -524,7 +524,7 @@ struct HSmithRow: View {
                 .accessibilityHint(ask != nil ? (asks.isOpen(item) ? "收起" : "在这里回答") : "打开对话")
 
                 Button {
-                    withAnimation(.smooth) { asks.toggleDispatch(item.id) }
+                    Motion.animate(Motion.sheet) { asks.toggleDispatch(item.id) }
                 } label: {
                     Image(systemName: dispatching ? "xmark" : "bubble.left")
                         .contentTransition(.symbolEffect(.replace))
@@ -608,7 +608,7 @@ struct HLeaderRow: View {
         let mark: HStateMarkKind = ask != nil ? .asks : hStateMark(for: item, children: children)
         let shape = RowShape(size)
         VStack(alignment: .leading, spacing: 10) {
-            Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
+            Button { ask != nil ? Motion.animate(Motion.sheet) { asks.toggle(item.id) } : onOpen() } label: {
                 HStack(alignment: .top, spacing: 12) {
                     SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 32)
                         .accessibilityHidden(true)
@@ -772,7 +772,7 @@ struct HSoloRow: View {
         let mark: HStateMarkKind = ask != nil ? .asks : hStateMark(for: item)
         let shape = RowShape(size)
         VStack(alignment: .leading, spacing: 10) {
-            Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
+            Button { ask != nil ? Motion.animate(Motion.sheet) { asks.toggle(item.id) } : onOpen() } label: {
                 HStack(alignment: shape == .stacked ? .top : .center, spacing: 12) {
                     SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 32)
                         .accessibilityHidden(true)
@@ -874,8 +874,8 @@ struct HAskPanel: View {
         }
         .padding(12)
         .background(Color(uiColor: .tertiarySystemFill).opacity(0.6), in: .rect(cornerRadius: 14, style: .continuous))
-        .animation(.smooth, value: asks.held[ask.item.id])
-        .animation(.smooth, value: error)
+        .motion(Motion.bouncy, value: asks.held[ask.item.id])
+        .motion(Motion.snappy, value: error)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
         .accessibilityElement(children: .contain)
@@ -1066,7 +1066,7 @@ struct HReplyLine: View {
             }
         }
         .sensoryFeedback(.error, trigger: failed)
-        .animation(.smooth, value: error)
+        .motion(Motion.snappy, value: error)
         // While typing, the page keeps its rows still (7.10).
         .onChange(of: focused) { _, on in
             if on { asks.typing = row } else if asks.typing == row { asks.typing = nil }

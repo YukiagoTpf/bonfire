@@ -33,7 +33,7 @@ struct SessionAvatar: View {
             }
             .padding(.trailing, corner * 0.22)
             .padding(.bottom, corner * 0.22)
-            .animation(.snappy, value: emoji)
+            .motion(Motion.snappy, value: emoji)
             .accessibilityHidden(true)
     }
 
@@ -163,7 +163,7 @@ struct ProjectAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .animation(.smooth, value: face != nil)
+        .motion(Motion.easeOut(Motion.fast), value: face != nil)
         .accessibilityHidden(true)
     }
 }

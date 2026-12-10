@@ -24,7 +24,6 @@ struct ControlBar: View {
     /// Its environment takes changes to the settings (docs/protocol.md §11.11); else they only show.
     var canChange = true
     @Environment(NoticeBoard.self) private var board
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var models = false
     @State private var showUsage = false
     @State private var showBackground = false
@@ -45,7 +44,7 @@ struct ControlBar: View {
         let showSettings = session.hostStatus != .notRunning
             && (!session.model.isEmpty || session.contextWindow > 0 || !session.permissionMode.isEmpty)
         chips(showSettings: showSettings, showBackgroundChip: chipVisible, running: running)
-            .animation(reduceMotion ? nil : .snappy, value: chipVisible)
+            .motion(Motion.snappy, value: chipVisible)
             .onChange(of: running > 0, initial: true) { wasRunning, isRunning in
                 backgroundWasRunning = isRunning
                 lastRunningEnd = wasRunning && !isRunning ? .now : nil
@@ -165,7 +164,7 @@ struct ControlBar: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
             .sensoryFeedback(.success, trigger: done)
-            .animation(.snappy, value: changing)
+            .motion(Motion.snappy, value: changing)
         }
     }
 
@@ -261,7 +260,7 @@ struct ContextBar: View {
             Text("\(Int((f * 100).rounded()))%").monospacedDigit()
                 .contentTransition(.numericText(value: f))
         }
-        .animation(.smooth, value: f)
+        .motion(Motion.easeOut(Motion.base), value: f)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("上下文 \(Int((f * 100).rounded()))%")
     }
@@ -452,8 +451,8 @@ struct BackgroundPanel: View {
                 Text(t.description_p.isEmpty ? "停了就不能接着跑" : "「\(t.description_p)」停了就不能接着跑")
             }
             .sensoryFeedback(.success, trigger: done)
-            .animation(.snappy, value: stopping)
-            .animation(.snappy, value: error)
+            .motion(Motion.snappy, value: stopping)
+            .motion(Motion.snappy, value: error)
         }
     }
 
@@ -707,7 +706,7 @@ struct ApiErrorCard: View {
                 Button("重试这一轮", systemImage: "arrow.clockwise", action: onRetry)
                     .buttonStyle(.bordered)
             }
-            DisclosureGroup("原文", isExpanded: $raw.animation(.snappy)) {
+            DisclosureGroup("原文", isExpanded: $raw.motion(Motion.snappy)) {
                 Text(step.text).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 4)

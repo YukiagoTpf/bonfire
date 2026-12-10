@@ -58,8 +58,8 @@ struct EmojiSheet: View {
             }
             .navigationTitle("换头像")
             .navigationBarTitleDisplayMode(.inline)
-            .animation(.snappy, value: error)
-            .animation(.snappy, value: notOne)
+            .motion(Motion.snappy, value: error)
+            .motion(Motion.snappy, value: notOne)
             .onChange(of: typed) { notOne = nil }
             .sensoryFeedback(.selection, trigger: done)
         }
@@ -218,7 +218,7 @@ struct AvatarSettings: View {
         .listStyle(.insetGrouped)
         .navigationTitle("头像")
         .navigationBarTitleDisplayMode(.inline)
-        .animation(.smooth, value: mode)
+        .motion(Motion.sheet, value: mode)
         .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
         .onChange(of: picked) { _, item in
             guard let item, let t = target else { return }

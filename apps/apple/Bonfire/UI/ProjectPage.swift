@@ -10,7 +10,7 @@ struct FoldRow: View {
     let toggle: () -> Void
 
     var body: some View {
-        Button { withAnimation(.snappy) { toggle() } } label: {
+        Button { Motion.animate(Motion.snappy) { toggle() } } label: {
             HStack {
                 Text(text).foregroundStyle(.secondary)
                     .padding(.leading, inset ? 16 : 0)
@@ -38,7 +38,7 @@ struct ProjectMenu: View {
     var body: some View {
         let pinned = pins.contains(project.name)
         Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
-            withAnimation(.smooth) { pins.toggle(project.name) }
+            Motion.animate(Motion.snappy) { pins.toggle(project.name) }
         }
         if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
             if canStartLeader {
@@ -443,7 +443,7 @@ struct ProjectPage: View {
         }
         .listStyle(.insetGrouped)
         .holdsFleets(hold, hubs)
-        .animation(.smooth, value: project.sessions.map { "\($0.id)\($0.state.rawValue)\($0.attention.rawValue)" })
+        .motion(Motion.sheet, value: project.sessions.map { "\($0.id)\($0.state.rawValue)\($0.attention.rawValue)" })
         .navigationTitle(projectTitle(name))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await hubs.refresh() }
@@ -459,7 +459,7 @@ struct ProjectPage: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 let pinned = pins.contains(name)
                 Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
-                    withAnimation(.smooth) { pins.toggle(name) }
+                    Motion.animate(Motion.snappy) { pins.toggle(name) }
                 }
                 Menu("\(projectTitle(name)) 的更多操作", systemImage: "ellipsis.circle") {
                     ProjectMenu(
@@ -538,7 +538,7 @@ struct ProjectPage: View {
                 Text(d).font(.mono).foregroundStyle(.secondary)
                     .lineLimit(showFullDirs ? nil : 1).truncationMode(.middle)
                     .textSelection(.enabled)
-                    .onTapGesture { withAnimation(.snappy) { showFullDirs.toggle() } }
+                    .onTapGesture { Motion.animate(Motion.snappy) { showFullDirs.toggle() } }
             }
             StateCounts(needsYou: p.count(.needsYou), working: p.count(.working), unread: p.count(.unread))
         }

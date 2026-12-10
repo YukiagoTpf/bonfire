@@ -119,7 +119,7 @@ struct HPadShell: View {
                             .id(n.id)
                     }
                 }
-                .animation(.snappy, value: board.shape)
+                .motion(Motion.snappy, value: board.shape)
         } detail: {
             NavigationStack(path: $boundNav.path) {
                 detailRoot
@@ -324,7 +324,7 @@ struct HPadShell: View {
                                 let soloExpanded = machineExpansion.isExpanded(soloId, defaultExpanded: soloDefaultExpanded)
                                 let soloSummary = HSoloGroup(sessions: g.solo, children: home.sections.children)
                                 HSoloGroupRow(summary: soloSummary, expanded: soloExpanded, style: .padSidebar) {
-                                    withAnimation(.snappy) {
+                                    Motion.animate(Motion.snappy) {
                                         machineExpansion.toggle(soloId, defaultExpanded: soloDefaultExpanded)
                                     }
                                 }
@@ -362,7 +362,7 @@ struct HPadShell: View {
                         }
                     } header: {
                         MachineGroupHeader(group: g, expanded: expanded) {
-                            withAnimation(.snappy) {
+                            Motion.animate(Motion.snappy) {
                                 machineExpansion.toggle(g.id, defaultExpanded: defaultExpanded)
                             }
                         }

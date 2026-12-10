@@ -277,7 +277,7 @@ struct InteractionPanel: View {
         .padding(16)
         .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(StateTone.needsYou.dot.opacity(0.3)) }
-        .animation(.snappy, value: failure)
+        .motion(Motion.snappy, value: failure)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
     }
@@ -422,7 +422,7 @@ private struct OptionBox<Footer: View>: View {
         }
         .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
         .clipShape(.rect(cornerRadius: 14))
-        .animation(.snappy, value: picked)
+        .motion(Motion.snappy, value: picked)
     }
 
     @ViewBuilder
@@ -584,7 +584,7 @@ private struct CompactPreviewDisclosure: View {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Color(uiColor: .separator).opacity(0.35))
         }
-        .animation(.snappy, value: expanded)
+        .motion(Motion.snappy, value: expanded)
     }
 }
 
@@ -638,7 +638,7 @@ private struct QuestionsForm: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
             if w > 0 { availableWidth = w }
         }
-        .animation(.snappy, value: form.page)
+        .motion(Motion.snappy, value: form.page)
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
             guard form.paged, abs(v.translation.width) > abs(v.translation.height) else { return }
@@ -802,7 +802,7 @@ private struct QuestionsForm: View {
                     .padding(.vertical, 12)
                     .frame(minHeight: 44)
             } else {
-                Button { withAnimation(.snappy) { form.writing[i] = true } } label: {
+                Button { Motion.animate(Motion.snappy) { form.writing[i] = true } } label: {
                     Text(form.noteRowLabel(for: i))
                         .font(.subheadline).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -910,7 +910,7 @@ private struct PermissionForm: View {
                 .contentTransition(.interpolate)
         }
         .disabled(busy)
-        .animation(.snappy, value: reason.isEmpty)
+        .motion(Motion.snappy, value: reason.isEmpty)
     }
 }
 

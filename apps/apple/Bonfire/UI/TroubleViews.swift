@@ -110,7 +110,7 @@ struct TroubleActionsPanel: View {
                         .transition(.opacity)
                     }
                 }
-                .animation(.smooth, value: error)
+                .motion(Motion.snappy, value: error)
                 .confirmationDialog("放弃这个任务？", isPresented: $confirmAbandon, titleVisibility: .visible) {
                     Button("放弃", role: .destructive) {
                         run(.abandon) {

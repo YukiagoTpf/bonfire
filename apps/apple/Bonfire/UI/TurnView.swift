@@ -185,7 +185,7 @@ struct TurnView<B: View>: View {
     }
 
     private func flip(_ k: String) {
-        withAnimation(.snappy) {
+        Motion.animate(Motion.snappy) {
             if open.contains(k) { open.remove(k) } else { open.insert(k) }
         }
     }
@@ -307,7 +307,7 @@ private struct AnswerActions: View {
         .foregroundStyle(.secondary)
         .buttonStyle(.borderless)
         .sensoryFeedback(.success, trigger: copied) { _, new in new > 0 }
-        .animation(.snappy, value: copied)
+        .motion(Motion.snappy, value: copied)
     }
 }
 

@@ -340,15 +340,15 @@ struct SessionView: View {
             .padding(.bottom, 56)
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
-            .animation(.smooth, value: cards.map(\.id))
-            .animation(.smooth, value: (summary?.queued ?? []) + model.pending)
-            .animation(.smooth, value: live)
+            .motion(Motion.sheet, value: cards.map(\.id))
+            .motion(Motion.sheet, value: (summary?.queued ?? []) + model.pending)
+            .motion(Motion.sheet, value: live)
         }
         .scrollPosition($position)
         // The brief's "见下方": to the card it asks about.
         .onChange(of: cardShown) { _, id in
             guard let id else { return }
-            withAnimation(.smooth) { proxy.scrollTo(id, anchor: .center) }
+            Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
             cardShown = nil
         }
         .onChange(of: pendingAskScroll, initial: true) { _, shouldScroll in
@@ -610,12 +610,12 @@ struct SessionView: View {
             try? await Task.sleep(for: .milliseconds(60))
             switch target {
             case .card(let id):
-                withAnimation(.smooth) { proxy.scrollTo(id, anchor: .center) }
+                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
             case .briefAsk:
                 nearBottom = false
-                withAnimation(.smooth) { proxy.scrollTo("brief-ask", anchor: .top) }
+                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("brief-ask", anchor: .top) }
             case .worktreeAsk:
-                withAnimation(.smooth) { proxy.scrollTo("worktree-ask", anchor: .center) }
+                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("worktree-ask", anchor: .center) }
             }
         }
     }
@@ -677,7 +677,7 @@ struct SessionView: View {
             headlessMoveHeaderNotice
             if hub.status.isOffline && !hub.demo { linkNotice }
         }
-        .animation(.smooth, value: hub.status.isOffline)
+        .motion(Motion.easeOut(Motion.base), value: hub.status.isOffline)
     }
 
     private var headlessMoveHeaderNotice: some View {
@@ -1243,7 +1243,7 @@ struct SessionView: View {
             let (taken, error) = await model.queueAction(kind, index: i, text: text)
             if let taken, kind == .withdraw {
                 draft = draft.isEmpty ? taken : draft + "\n" + taken
-                if local { withAnimation(.smooth) { model.forgetPending(text) } }
+                if local { Motion.animate(Motion.easeOut(Motion.base)) { model.forgetPending(text) } }
             }
             if let error {
                 board.fail((kind == .withdraw ? "没撤回：" : "没发出去：") + error)
@@ -1555,14 +1555,14 @@ private struct Composer: View {
         .padding(.bottom, 6)
         .frame(maxWidth: readableWidth)
         .frame(maxWidth: .infinity)
-        .animation(.snappy, value: stop)
-        .animation(.snappy, value: board.shape)
-        .animation(.snappy, value: model.error)
-        .animation(.snappy, value: model.suggestion)
-        .animation(.snappy, value: slashQuery == nil)
-        .animation(.snappy, value: atQuery == nil)
-        .animation(.snappy, value: outgoing.files.map(\.id))
-        .animation(.snappy, value: outgoing.loading)
+        .motion(Motion.snappy, value: stop)
+        .motion(Motion.snappy, value: board.shape)
+        .motion(Motion.snappy, value: model.error)
+        .motion(Motion.snappy, value: model.suggestion)
+        .motion(Motion.snappy, value: slashQuery == nil)
+        .motion(Motion.snappy, value: atQuery == nil)
+        .motion(Motion.snappy, value: outgoing.files.map(\.id))
+        .motion(Motion.snappy, value: outgoing.loading)
         .onAppear {
             outgoing.upload = { [model] in try await model.upload($0) }
             outgoing.fail = { [board] in board.fail($0) }

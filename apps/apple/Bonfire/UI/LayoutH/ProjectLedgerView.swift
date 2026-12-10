@@ -150,7 +150,7 @@ struct ProjectLedgerPage: View {
     var body: some View {
         let base = listView
             .safeAreaInset(edge: .bottom) { noticeBar }
-            .animation(.snappy, value: board.shape)
+            .motion(Motion.snappy, value: board.shape)
             .environment(board)
             .endConfirmation($endingSession, hubs: hubs, board: board)
         Group {
@@ -285,7 +285,7 @@ struct ProjectLedgerPage: View {
                 if let t = projectTasks.first(where: { $0.id == tid }), isTaskFinished(t.state) {
                     showFinishedTasks = true
                 }
-                withAnimation(.smooth) { proxy.scrollTo("task-\(tid)", anchor: .center) }
+                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("task-\(tid)", anchor: .center) }
                 scrollToTaskId = nil
             }
         }
@@ -305,7 +305,7 @@ struct ProjectLedgerPage: View {
                 }
                 let pinned = pins.contains(canonical.name)
                 Button(pinned ? "取消置顶" : "置顶项目", systemImage: pinned ? "pin.slash" : "pin") {
-                    withAnimation(.smooth) { pins.toggle(canonical.name) }
+                    Motion.animate(Motion.snappy) { pins.toggle(canonical.name) }
                 }
                 if hub.canManageProjects {
                     Button("改项目名", systemImage: "character.cursor.ibeam") { renameOpen = true }
@@ -369,7 +369,7 @@ struct ProjectLedgerPage: View {
                                 .textSelection(.enabled)
                                 .lineLimit(showFullPaths ? nil : 2)
                                 .truncationMode(.middle)
-                                .onTapGesture { withAnimation(.snappy) { showFullPaths.toggle() } }
+                                .onTapGesture { Motion.animate(Motion.snappy) { showFullPaths.toggle() } }
                             Spacer(minLength: 4)
                             Button {
                                 UIPasteboard.general.string = loc.dir
@@ -387,7 +387,7 @@ struct ProjectLedgerPage: View {
                     }
                     if canonical.locations.count > 2 {
                         Button {
-                            withAnimation(.snappy) { showAllLocations.toggle() }
+                            Motion.animate(Motion.snappy) { showAllLocations.toggle() }
                         } label: {
                             Text(showAllLocations ? "收起位置" : "还有 \(canonical.locations.count - 2) 处")
                                 .font(.caption)
@@ -476,7 +476,7 @@ struct ProjectLedgerPage: View {
                         ForEach(options, id: \.self) { seg in
                             let selected = embeddedSegmentBinding.wrappedValue == seg
                             Button {
-                                withAnimation(.snappy) { embeddedSegmentBinding.wrappedValue = seg }
+                                Motion.animate(Motion.snappy) { embeddedSegmentBinding.wrappedValue = seg }
                             } label: {
                                 Text(seg.label)
                                     .font(.dsBaseMedium)
@@ -514,7 +514,7 @@ struct ProjectLedgerPage: View {
                     ForEach(ProjectTab.allCases, id: \.self) { t in
                         let selected = tab == t
                         Button {
-                            withAnimation(.snappy) { tab = t }
+                            Motion.animate(Motion.snappy) { tab = t }
                         } label: {
                             Text(t.label)
                                 .font(.dsBaseMedium)
@@ -836,7 +836,7 @@ struct ProjectLedgerPage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
                 .onTapGesture {
-                    withAnimation(.snappy) { expandedEntries.formSymmetricDifference([entry.id]) }
+                    Motion.animate(Motion.snappy) { expandedEntries.formSymmetricDifference([entry.id]) }
                 }
 
             ledgerEntryRefView(entry)
@@ -876,7 +876,7 @@ struct ProjectLedgerPage: View {
             case .task:
                 if let t = fleet.tasks[ref] {
                     Button {
-                        withAnimation(.snappy) { tab = .tasks }
+                        Motion.animate(Motion.snappy) { tab = .tasks }
                         scrollToTaskId = t.id
                     } label: {
                         HStack(spacing: 4) {
@@ -1112,7 +1112,7 @@ struct ProjectLedgerPage: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
                     .onTapGesture {
-                        withAnimation(.snappy) { expandedNotes.formSymmetricDifference([note.id]) }
+                        Motion.animate(Motion.snappy) { expandedNotes.formSymmetricDifference([note.id]) }
                     }
             }
 
@@ -1151,7 +1151,7 @@ struct ProjectLedgerPage: View {
         .padding(.vertical, 2)
         .contentShape(.rect)
         .onTapGesture {
-            withAnimation(.snappy) { expandedNotes.formSymmetricDifference([note.id]) }
+            Motion.animate(Motion.snappy) { expandedNotes.formSymmetricDifference([note.id]) }
         }
     }
 
@@ -1169,7 +1169,7 @@ struct ProjectLedgerPage: View {
                 justConfirmedNoteIds.insert(note.id)
                 AccessibilityNotification.Announcement("已确认").post()
                 try? await Task.sleep(for: .milliseconds(900))
-                withAnimation(.smooth) {
+                Motion.animate(Motion.sheet) {
                     _ = justConfirmedNoteIds.remove(note.id)
                 }
             }
@@ -1244,7 +1244,7 @@ struct ProjectLedgerPage: View {
         let summary = LedgerTaskGroups.summaryLine(task)
 
         return Button {
-            withAnimation(.snappy) { expandedTasks.formSymmetricDifference([task.id]) }
+            Motion.animate(Motion.snappy) { expandedTasks.formSymmetricDifference([task.id]) }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 if stacked {

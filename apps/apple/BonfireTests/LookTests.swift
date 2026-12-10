@@ -138,4 +138,24 @@ struct LookTests {
                 == [2, 4, 6, 8, 12, 16, 20, 24, 32])
         #expect(Radius.tray == Radius.card + Space.trayPadding)
     }
+
+    /// Design-system 5.1/5.2 motion durations and Reduce Motion resolution.
+    @Test func motionTokensAndReduceMotionFallback() {
+        #expect(Motion.instant == 0.08)
+        #expect(Motion.fast == 0.14)
+        #expect(Motion.base == 0.22)
+        #expect(Motion.slow == 0.34)
+        #expect(Motion.expressive == 0.42)
+        #expect(Motion.reducedFade == 0.12)
+
+        // Exits are 0.65-0.75x of enter (5.2).
+        #expect(Motion.exitFast / Motion.fast >= 0.65 && Motion.exitFast / Motion.fast <= 0.75)
+        #expect(Motion.exitBase / Motion.base >= 0.65 && Motion.exitBase / Motion.base <= 0.75)
+
+        // Reduce Motion collapses springs to the 120 ms opacity fade, and optional() returns nil.
+        #expect(Motion.resolve(Motion.bouncy, reduced: true) == Motion.reduced)
+        #expect(Motion.resolve(Motion.sheet, reduced: false) == Motion.sheet)
+        #expect(Motion.optional(Motion.sheet, reduced: true) == nil)
+        #expect(Motion.optional(Motion.snappy, reduced: false) == Motion.snappy)
+    }
 }

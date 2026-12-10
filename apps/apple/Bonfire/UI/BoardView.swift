@@ -67,7 +67,7 @@ struct BoardPage: View {
         // The cards' grey under the board itself: the inspector's column has its own.
         .background(Color(uiColor: .systemGroupedBackground))
         return titles(dialogs(board, hub, all), envName(env), subtitle)
-            .animation(.smooth, value: shape)
+            .motion(Motion.sheet, value: shape)
             .onAppear { if shown == nil { shown = column ?? cards.columns.first?.id } }
             // A filter that leaves no card goes with the last one.
             .onChange(of: cards.groups) { _, gs in if let g = group, !gs.contains(g) { group = nil } }
@@ -87,7 +87,7 @@ struct BoardPage: View {
                 }
             }
             .safeAreaInset(edge: .bottom) { noticeBar }
-            .animation(.snappy, value: notices.shape)
+            .motion(Motion.snappy, value: notices.shape)
     }
 
     /// The confirmation of a move; the open card's session beside the board.
@@ -166,7 +166,7 @@ struct BoardPage: View {
                     ForEach(cards.columns, id: \.id) { c in
                         let on = shown == c.id
                         Button {
-                            withAnimation(.smooth) { shown = c.id }
+                            Motion.animate(Motion.sheet) { shown = c.id }
                         } label: {
                             HStack(spacing: 6) {
                                 Text(c.name)
@@ -191,7 +191,7 @@ struct BoardPage: View {
                 .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
-            .onChange(of: shown) { _, c in withAnimation(.smooth) { proxy.scrollTo(c, anchor: .center) } }
+            .onChange(of: shown) { _, c in Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(c, anchor: .center) } }
         }
     }
 

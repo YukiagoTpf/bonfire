@@ -76,7 +76,7 @@ struct RenameSheet: View {
                         .disabled(sending != nil || hub.fleet.sessions[key] == nil)
                 }
             }
-            .animation(.snappy, value: error)
+            .motion(Motion.snappy, value: error)
             .sensoryFeedback(.success, trigger: done)
             .onAppear {
                 if let s = hub.fleet.sessions[key] {

@@ -243,7 +243,7 @@ struct OutgoingFiles: View {
                 ForEach(outgoing.files) { f in
                     OutgoingChip(file: f) {
                         f.task?.cancel()
-                        withAnimation(.snappy) { outgoing.files.removeAll { $0.id == f.id } }
+                        Motion.animate(Motion.snappy) { outgoing.files.removeAll { $0.id == f.id } }
                     } retry: { outgoing.send(f) }
                 }
                 // Picked photos not read yet.
@@ -307,7 +307,7 @@ private struct OutgoingChip: View {
             .offset(x: 18, y: -18)
             .accessibilityLabel("去掉 \(file.name)")
         }
-        .animation(.snappy, value: file.sent != nil)
+        .motion(Motion.snappy, value: file.sent != nil)
     }
 }
 

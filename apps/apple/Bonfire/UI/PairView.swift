@@ -112,8 +112,8 @@ struct PairView: View {
                 }
             }
         }
-        .animation(.smooth, value: link)
-        .animation(.snappy, value: error)
+        .motion(Motion.sheet, value: link)
+        .motion(Motion.snappy, value: error)
         .sensoryFeedback(.success, trigger: paired)
     }
 

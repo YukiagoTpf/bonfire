@@ -219,10 +219,17 @@ type ResolvePhase =
   | { kind: "holding"; action: string; doneWord: string; receipt: string }
   | { kind: "settled"; receipt: string };
 
-function useApprovalResolution(holdMs: number) {
+function useApprovalResolution(holdMs: number, resolved: boolean) {
   const [phase, setPhase] = useState<ResolvePhase>({ kind: "open" });
   const [error, setError] = useState<string | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (resolved && timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    }
+  }, [resolved]);
 
   useEffect(
     () => () => {
@@ -269,7 +276,8 @@ function useApprovalResolution(holdMs: number) {
  */
 export function ApprovalCard(props: ApprovalCardProps) {
   const holdMs = props.holdMs ?? APPROVAL_HOLD_MS;
-  const { phase, error, run } = useApprovalResolution(holdMs);
+  const [startedResolved] = useState(() => Boolean(props.resolved));
+  const { phase, error, run } = useApprovalResolution(holdMs, Boolean(props.resolved));
 
   // Permission scope selection
   const permScopes =
@@ -290,7 +298,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
   );
 
   if (props.resolved) {
-    return <ApprovalReceipt text={props.receipt ?? "已处理"} />;
+    const fallbackReceipt =
+      phase.kind === "holding" || phase.kind === "settled" ? phase.receipt : "已处理";
+    return <ApprovalReceipt text={props.receipt ?? fallbackReceipt} fresh={!startedResolved} />;
   }
 
   if (phase.kind === "settled") {

@@ -7,6 +7,7 @@ import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { TransportProvider } from "@/model/hub";
 import { turnFileEdits } from "@/model/process";
 import { ProcessFold } from "@/screens/session/ToolCalls";
+import { Timeline } from "@/screens/session/Timeline";
 import { Composer } from "../Composer";
 import { TooltipProvider } from "../Tooltip";
 import {
@@ -310,6 +311,162 @@ describe("ToolTrail & Changes", () => {
     expect(container.querySelector("[data-tool-trail]")).toBeTruthy();
     expect(screen.getByText("思考了 4 秒")).toBeTruthy();
     expect(screen.getByText("查看了 2 个文件")).toBeTruthy();
+  });
+
+  it("auto-opens a live ToolTrail batch on late failure and opens the last active batch when activeBatchOpen is set (rev2 #2)", () => {
+    const baseEntries = [
+      {
+        entryKind: "batch" as const,
+        batch: {
+          id: "b-explore",
+          family: "explore" as const,
+          label: "查看了 2 个文件",
+          rows: [
+            { id: "r1", kind: "read" as const, chip: "a.ts" },
+            { id: "r2", kind: "read" as const, chip: "b.ts" },
+          ],
+          failed: 0,
+        },
+      },
+      {
+        entryKind: "batch" as const,
+        batch: {
+          id: "b-run",
+          family: "run" as const,
+          label: "运行了 2 条命令",
+          rows: [
+            { id: "c1", kind: "run" as const, chip: "npm run lint" },
+            { id: "c2", kind: "run" as const, chip: "npm test" },
+          ],
+          failed: 0,
+          running: true,
+        },
+      },
+    ];
+
+    const { rerender } = renderUi(
+      <ToolTrail summary="处理中" entries={baseEntries} defaultOpen activeBatchOpen />,
+    );
+    const exploreBtn = screen.getByRole("button", { name: /查看了 2 个文件/u });
+    const runBtn = screen.getByRole("button", { name: /运行了 2 条命令/u });
+    expect(exploreBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(runBtn.getAttribute("aria-expanded")).toBe("true");
+
+    // Earlier batch fails while live -> auto-opens even though it was initially closed.
+    const failedLater = [
+      { ...baseEntries[0]!, batch: { ...baseEntries[0]!.batch, failed: 1 } },
+      baseEntries[1]!,
+    ];
+    rerender(
+      <TooltipProvider>
+        <ToolTrail summary="处理中" entries={failedLater} defaultOpen activeBatchOpen={false} />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole("button", { name: /查看了 2 个文件/u }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: /运行了 2 条命令/u }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("renders mixed running ProcessFold outside TransportProvider and avoids duplicate file pills under Timeline Changes (rev2 #4, #5)", () => {
+    // 1. Mixed turn with a running tool call renders StillRunning cleanly with no TransportProvider.
+    renderUi(
+      <ProcessFold
+        blocks={[
+          { id: "th", kind: "thinking", text: "检查测试", seconds: 2 },
+          {
+            id: "tl",
+            kind: "tools",
+            calls: [{ id: "c1", kind: "run", summary: "npm test", running: true, startedAt: 1000 }],
+          },
+        ]}
+        autoOpen
+      />,
+    );
+    expect(screen.getByText("在跑")).toBeTruthy();
+
+    // 2. Finished mixed turn in Timeline lists edited file once in Changes, not duplicated as pills inside ProcessFold.
+    const { container } = renderUi(
+      <Timeline
+        turns={[
+          {
+            id: "turn-1",
+            cause: "you",
+            prompt: "fix token.go",
+            startedAt: 1000,
+            endedAt: 5000,
+            state: "done",
+            blocks: [
+              { id: "th1", kind: "thinking", text: "定位问题", seconds: 2 },
+              {
+                id: "tl1",
+                kind: "tools",
+                calls: [
+                  {
+                    id: "e1",
+                    kind: "edit",
+                    summary: "internal/auth/token.go",
+                    added: 3,
+                    removed: 1,
+                    diff: "-old\n+new",
+                  },
+                ],
+              },
+              { id: "ans", kind: "text", text: "修好了。" },
+            ],
+          },
+        ]}
+        live={false}
+        now={10_000}
+        onRespond={async () => {}}
+      />,
+    );
+    const changesEl = container.querySelector("[data-changes]");
+    const trailEl = container.querySelector("[data-tool-trail]");
+    expect(changesEl?.textContent).toContain("internal/auth/token.go");
+    // No duplicate file-diff pill footer inside the fold when Changes follows under Timeline.
+    expect(trailEl?.querySelector("[data-trail-files]")).toBeNull();
+
+    // Standalone ProcessFold (e.g. ChatTimeline with no Changes card) keeps the file pills once.
+    const standalone = renderUi(
+      <ProcessFold
+        blocks={[
+          {
+            id: "tl-solo",
+            kind: "tools",
+            calls: [{ id: "e-solo", kind: "edit", summary: "internal/auth/token.go", added: 3, removed: 1 }],
+          },
+        ]}
+        autoOpen
+      />,
+    );
+    expect(standalone.container.querySelector("[data-trail-files]")?.textContent).toContain("token.go");
+  });
+
+  it("preserves removed SQL/Lua '-- x' lines in parseUnifiedDiff and joins distant edits with gap rows (rev2 #1, #3)", () => {
+    const removedSql = parseUnifiedDiff("--- x\n+-- y");
+    expect(removedSql.lines.map((l) => [l.type, l.ln, l.code])).toEqual([
+      ["del", "", "-- x"],
+      ["add", "", "-- y"],
+    ]);
+
+    const joined = turnFileEdits([
+      {
+        id: "t1",
+        kind: "tools",
+        calls: [
+          { id: "e1", kind: "edit", summary: "q.sql", added: 1, removed: 1, diff: "--- old\n+-- new" },
+          { id: "e2", kind: "edit", summary: "q.sql", added: 1, removed: 1, diff: "-select 1\n+select 2" },
+        ],
+      },
+    ]);
+    expect(joined.files[0]?.diff).toBe("--- old\n+-- new\n@@\n-select 1\n+select 2");
+    const parsed = parseUnifiedDiff(joined.files[0]!.diff!);
+    expect(parsed.lines.map((l) => [l.type, l.ln, l.code])).toEqual([
+      ["del", "", "-- old"],
+      ["add", "", "-- new"],
+      ["gap", "", "…"],
+      ["del", "", "select 1"],
+      ["add", "", "select 2"],
+    ]);
   });
 
   it("parses unified diffs without fake line numbers, renders bare @@ gaps and joined edits, lazy-mounts and caps at 320px (rev1 #3)", () => {
@@ -650,5 +807,66 @@ describe("ApprovalCard", () => {
     expect(staticReceipt?.className).not.toContain("border-hairline");
     expect(staticReceipt?.className).not.toContain("motion-appear");
     expect(staticReceipt?.innerHTML).not.toContain("motion-pop");
+  });
+
+  it("still plays the receipt entrance once when hub resolved arrives during the 900 ms hold, without animating on remount (rev2 #6)", async () => {
+    vi.useFakeTimers();
+    const onAllow = vi.fn();
+    const { container, rerender } = renderUi(
+      <ApprovalCard
+        variant="permission"
+        title="允许运行命令？"
+        command="npm test"
+        onAllow={onAllow}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "允许这一次" }));
+    });
+    expect(onAllow).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("已允许")).toBeTruthy();
+
+    // Hub pushes `resolved={true}` 200 ms into the 900 ms hold.
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    rerender(
+      <TooltipProvider>
+        <ApprovalCard
+          variant="permission"
+          title="允许运行命令？"
+          command="npm test"
+          resolved
+          receipt="已允许这一次：npm test"
+          onAllow={onAllow}
+        />
+      </TooltipProvider>,
+    );
+    const receiptEl = container.querySelector("[data-approval-receipt]");
+    expect(receiptEl).toBeTruthy();
+    expect(receiptEl?.textContent).toContain("已允许这一次：npm test");
+    expect(receiptEl?.className).toContain("motion-appear");
+    expect(receiptEl?.innerHTML).toContain("motion-pop");
+
+    // Advancing past the original 900 ms hold keeps the exact same DOM node (entrance plays once).
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS);
+    });
+    expect(container.querySelector("[data-approval-receipt]")).toBe(receiptEl);
+
+    // Remounting an already-resolved card never plays the pop/appear animation.
+    const remounted = renderUi(
+      <ApprovalCard
+        variant="permission"
+        title="允许运行命令？"
+        command="npm test"
+        resolved
+        receipt="已允许这一次：npm test"
+      />,
+    );
+    const remountReceipt = remounted.container.querySelector("[data-approval-receipt]");
+    expect(remountReceipt?.className).not.toContain("motion-appear");
+    expect(remountReceipt?.innerHTML).not.toContain("motion-pop");
   });
 });

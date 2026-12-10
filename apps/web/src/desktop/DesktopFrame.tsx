@@ -20,8 +20,8 @@ export function DesktopFrame({ platform, switcher, windowControls, update, local
   children: ReactNode;
 }) {
   return (
-    <div data-desktop-shell="" data-platform={platform}>
-      <header data-desktop-toolbar="" className="bg-surface-sunken text-text">
+    <div data-desktop-shell="" data-platform={platform} className="bg-tray">
+      <header data-desktop-toolbar="" className="bg-tray text-text">
         {windowControls}
         <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-text">
           <BonfireMark size="sm" /><span data-desktop-app-name="">Bonfire</span>

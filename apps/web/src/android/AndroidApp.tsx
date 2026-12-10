@@ -202,7 +202,7 @@ export function AndroidApp({ bridge }: { bridge: AndroidBridge }) {
             </Sheet>
           </>
         ) : (
-          <main className="flex min-h-dvh items-center justify-center bg-bg p-6">{pairForm}</main>
+          <main className="flex min-h-dvh items-center justify-center bg-tray p-6">{pairForm}</main>
         )}
       </OpenActionsContext>
     </BackContext>

@@ -22,7 +22,6 @@ import app.bonfire.live.LiveNotification
 import app.bonfire.live.agentLabel
 import app.bonfire.live.displayLabel
 import app.bonfire.live.duration
-import app.bonfire.live.EMBER_ARGB
 import bonfire.v1.Answer
 import bonfire.v1.Answers
 import bonfire.v1.Attention
@@ -166,7 +165,7 @@ object Notifier {
         )
         val b = NotificationCompat.Builder(ctx, NEEDS_YOU)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(EMBER_ARGB)
+            .setColor(ctx.getColor(R.color.shell_ember))
             .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)
             .setAutoCancel(true)
@@ -192,7 +191,7 @@ object Notifier {
         )
         val b = NotificationCompat.Builder(ctx, NEEDS_YOU)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(EMBER_ARGB)
+            .setColor(ctx.getColor(R.color.shell_ember))
             .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)
             .setAutoCancel(true)
@@ -277,7 +276,7 @@ object Notifier {
     private fun base(ctx: Context, channel: String, hub: String, session: String, d: Map<String, String>) =
         NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(EMBER_ARGB)
+            .setColor(ctx.getColor(R.color.shell_ember))
             .setSubText(listOf(d["machine"].orEmpty(), d["agent"]?.let(::agentLabel).orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
             .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)

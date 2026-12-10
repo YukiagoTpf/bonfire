@@ -38,10 +38,10 @@ const signInFeedbackMs = 900;
 const maxClipboardBytes = 1024 * 1024;
 
 function titleBarOverlay() {
-  // Keep these in sync with --surface and --text in web/src/styles/tokens.css.
+  // The window and title bar share --tray. Windows caption buttons use --text.
   return nativeTheme.shouldUseDarkColors
-    ? { color: '#18181b', symbolColor: '#f4f4f5', height: 44 }
-    : { color: '#ffffff', symbolColor: '#18181b', height: 44 };
+    ? { color: '#0d0d0c', symbolColor: '#f3f2ee', height: 44 }
+    : { color: '#f1f0ec', symbolColor: '#171615', height: 44 };
 }
 
 function withSender(event) {
@@ -197,11 +197,12 @@ function createSpaceWindow(record) {
   const isolated = session.fromPartition(`bonfire-space-${randomUUID()}`);
   isolated.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
   isolated.setPermissionCheckHandler(() => false);
+  const overlay = titleBarOverlay();
   const win = new BrowserWindow({
     title: 'Bonfire', width: 1320, height: 880, minWidth: 480, minHeight: 520, show: false,
-    backgroundColor: titleBarOverlay().color,
+    backgroundColor: overlay.color,
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 } } : {}),
-    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(), autoHideMenuBar: true } : {}),
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: overlay, autoHideMenuBar: true } : {}),
     webPreferences: {
       session: isolated, preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true,
       sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true,
@@ -624,9 +625,13 @@ else {
     const startHidden = await updater.consumeStartHidden();
     if (quitting) return;
     if (await updater.applyAtStartup() || quitting) return;
-    if (process.platform === 'win32') nativeTheme.on('updated', () => {
+    nativeTheme.on('updated', () => {
       const overlay = titleBarOverlay();
-      for (const { win } of contexts.values()) if (!win.isDestroyed()) win.setTitleBarOverlay(overlay);
+      for (const { win } of contexts.values()) {
+        if (win.isDestroyed()) continue;
+        win.setBackgroundColor(overlay.color);
+        if (process.platform === 'win32') win.setTitleBarOverlay(overlay);
+      }
     });
     await daemon.refresh();
     const initial = defaultSpace(spaces.view(), daemon.status);

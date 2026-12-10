@@ -115,7 +115,7 @@ function Desktop() {
         </>
       ) : (
         <>
-          <main data-desktop-pair-area="" className="bg-bg p-6">
+          <main data-desktop-pair-area="" className="p-6">
             <PairForm bridge={bridge} local={localPairing} />
           </main>
           {local}

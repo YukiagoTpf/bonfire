@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <style>
+      /* Match the native window before the renderer sets data-theme. */
+      html { background-color: var(--tray, #f1f0ec); }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]) { background-color: #0d0d0c; color-scheme: dark; }
+      }
+    </style>
     <title>Bonfire</title>
   </head>
   <body>

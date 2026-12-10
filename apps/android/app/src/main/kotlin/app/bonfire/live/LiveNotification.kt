@@ -67,7 +67,7 @@ object LiveNotification {
         val head = o.top.first()
         val b = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(EMBER_ARGB)
+            .setColor(ctx.getColor(R.color.shell_ember))
             .setContentTitle(head.title.ifBlank { "Bonfire" })
             .setContentText(headline(head))
             .setOngoing(true)

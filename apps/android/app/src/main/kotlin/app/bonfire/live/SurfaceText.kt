@@ -2,8 +2,6 @@ package app.bonfire.live
 
 import bonfire.v1.SessionSummary
 
-internal val EMBER_ARGB = 0xFFE8833A.toInt()
-
 /** How many need you, work, finished unseen: "1 件等你 · 2 个工作中 · 1 个新进展"; none left out, "" for none at all. */
 internal fun stateCounts(needsYou: Int, working: Int, unread: Int): String =
     listOf(needsYou to "件等你", working to "个工作中", unread to "个新进展")

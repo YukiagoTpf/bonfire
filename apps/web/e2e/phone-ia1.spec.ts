@@ -23,7 +23,20 @@ test.describe("phone IA-1 navigation", () => {
     await expect(root.locator("[data-solo-branch]").first()).toBeVisible();
 
     // Jump straight from 需要你 to a waiting Leader conversation and check the question card is visible.
-    await needYou.locator('[data-row="claude:l-login"] button').first().click();
+    await needYou.locator('[data-row="grok:l-ci"] button').first().click();
+    const askLayer = page.locator('[data-nav-layer="top"]');
+    await expect(askLayer.locator("header").getByRole("heading", { name: "CI 提速到 5 分钟内" })).toBeVisible();
+    await expect(askLayer.locator("[data-pending-card]").first()).toBeInViewport();
+    await askLayer.getByRole("button", { name: /回到列表（Bonfire）/ }).click();
+
+    // Open overflow Decision sheet -> advance to 「修登录超时」 -> open its conversation.
+    await needYou.locator("[data-need-you-overflow] button").first().click();
+    const decisionSheet = page.getByRole("dialog", { name: "决定" });
+    await expect(decisionSheet).toBeVisible();
+    while ((await decisionSheet.locator('[data-decision-card="claude:l-login"]').count()) === 0) {
+      await decisionSheet.getByRole("button", { name: "下一张" }).click();
+    }
+    await decisionSheet.getByRole("button", { name: "打开会话" }).click();
     const topLayer = page.locator('[data-nav-layer="top"]');
     await expect(topLayer.locator("header").getByRole("heading", { name: "修登录超时" })).toBeVisible();
     await expect(topLayer.locator("[data-pending-card]").first()).toBeInViewport();

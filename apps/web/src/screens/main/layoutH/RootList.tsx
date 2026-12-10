@@ -524,6 +524,8 @@ export function RootList({
   const renderMachineSection = (machine: HomeMachine) => {
     const isLocal = Boolean(localMachine && machine.id === localMachine);
     const machineLabel = isLocal ? `本机 · ${machine.name}` : machine.name;
+    const hasNativeEnv = hub.envs.some((e) => e.machineId === machine.id && e.envId === "native");
+    const scopeKey = hasNativeEnv ? `${machine.id}/native` : machine.id;
     const holdsSelected =
       machine.projects.some((p) => findRepoForProject(machine, p).key === selectedProjectKey)
       || soloSessions.some(
@@ -537,14 +539,14 @@ export function RootList({
       <section
         key={machine.id}
         aria-label={machineLabel}
-        data-machine-group={machine.id}
+        data-machine-group={scopeKey}
         data-machine-offline={machine.online ? undefined : ""}
         className="flex flex-col gap-1.5"
       >
         <div className="flex items-center gap-1 px-1">
           <button
             type="button"
-            data-machine-toggle={machine.id}
+            data-machine-toggle={scopeKey}
             aria-expanded={expanded}
             aria-label={`${machineLabel}，${counts}，${expanded ? "收起" : "展开"}`}
             onClick={() => machineExpansion.toggle(machine.id, defaultExpanded)}

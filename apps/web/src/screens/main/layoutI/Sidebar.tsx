@@ -544,9 +544,9 @@ function EndedTreeLeaders({
           <span
             data-row-leading=""
             aria-hidden
-            className={cn("inline-flex size-2.5 shrink-0 items-center justify-center transition-transform duration-fast ease-standard", open && "rotate-90")}
+            className={cn("inline-flex size-4 shrink-0 items-center justify-center transition-transform duration-fast ease-standard", open && "rotate-90")}
           >
-            <ForwardIcon className="size-2.5 text-tertiary" />
+            <ForwardIcon className="size-3 text-tertiary" />
           </span>
           <span data-row-title="" className="tabular-nums">{`已完成 ${leaders.length}`}</span>
         </button>

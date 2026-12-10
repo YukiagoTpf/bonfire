@@ -101,7 +101,7 @@ for (const width of [402, 1440]) {
 test("the phone root still opens the dispatch sheet", async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   await page.goto("/dev/frame/main/default?theme=light");
-  await page.getByRole("button", { name: "派活给一个 Keeper" }).click();
+  await page.getByRole("button", { name: "派活", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "派活" })).toBeVisible();
 });
 

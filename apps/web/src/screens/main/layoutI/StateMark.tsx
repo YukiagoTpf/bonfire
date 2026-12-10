@@ -27,37 +27,38 @@ export const STATE_WORDS: Record<IState, string> = {
  * - done and not seen: an ink dot (the row puts its name in bold);
  * - ended: a check, on a Leader's tab; idle: nothing.
  */
-export function StateMark({ state, slot = true }: { state: IState; slot?: boolean }) {
+export function StateMark({ state, slot = true, leading = false }: { state: IState; slot?: boolean; leading?: boolean }) {
   const box = cn("inline-flex shrink-0 items-center justify-center", slot && "size-2.5");
+  const leadingSlot = leading ? "" : undefined;
   const mark = (() => {
     switch (state) {
       case "asks":
         return (
-          <span aria-hidden data-mark="asks" className={box}>
+          <span aria-hidden data-row-leading={leadingSlot} data-mark="asks" className={box}>
             <span className="size-2.5 rounded-full border-3 border-waiting" />
           </span>
         );
       case "error":
         return (
-          <span aria-hidden data-mark="error" className={cn(box, "text-danger")}>
+          <span aria-hidden data-row-leading={leadingSlot} data-mark="error" className={cn(box, "text-danger")}>
             <AlertIcon className="size-2.5" />
           </span>
         );
       case "working":
         return (
-          <span aria-hidden data-mark="working" className={box}>
+          <span aria-hidden data-row-leading={leadingSlot} data-mark="working" className={box}>
             <span className="size-2 rounded-full bg-working" />
           </span>
         );
       case "unseen":
         return (
-          <span aria-hidden data-mark="unseen" className={box}>
+          <span aria-hidden data-row-leading={leadingSlot} data-mark="unseen" className={box}>
             <span className="size-2 rounded-full bg-ink" />
           </span>
         );
       case "ended":
         return (
-          <span aria-hidden data-mark="ended" className={cn(box, "text-secondary")}>
+          <span aria-hidden data-row-leading={leadingSlot} data-mark="ended" className={cn(box, "text-secondary")}>
             <DoneIcon className="size-2.5" />
           </span>
         );
@@ -65,6 +66,6 @@ export function StateMark({ state, slot = true }: { state: IState; slot?: boolea
         return null;
     }
   })();
-  if (!mark) return slot ? <span aria-hidden className={box} /> : null;
+  if (!mark) return slot ? <span aria-hidden data-row-leading={leadingSlot} className={box} /> : null;
   return <Tooltip label={STATE_WORDS[state]}>{mark}</Tooltip>;
 }

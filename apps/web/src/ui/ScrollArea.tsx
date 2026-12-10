@@ -46,7 +46,7 @@ export type ScrollAreaProps = VariantProps<typeof edgeFadeTop> & {
 
 /**
  * Scrollable region built on Base UI ScrollArea with thin overlay scrollbars
- * (6 px, widening on hover, fading in on hover/scroll) and an optional
+ * (6 px on fine pointers, widening on hover, fading in on hover/scroll) and an optional
  * top/bottom edge fade mask driven by Base UI's overflow data attributes.
  */
 export function ScrollArea({
@@ -76,16 +76,18 @@ export function ScrollArea({
       {edgeFade ? <div aria-hidden data-edge-fade="bottom" className={edgeFadeBottom({ fadeFrom })} /> : null}
       {showVertical ? (
         <BaseScrollArea.Scrollbar
+          data-overlay-scrollbar=""
           orientation="vertical"
-          className="m-0.5 flex w-1.5 touch-none justify-center rounded-full opacity-0 transition-[opacity,width] duration-fast ease-out select-none hover:w-2 hover:opacity-100 data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
+          className="m-0.5 flex w-1.5 touch-none justify-center rounded-full opacity-0 transition-[opacity,width] duration-fast ease-out select-none hover:w-2 hover:opacity-100 pointer-coarse:hidden data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
         >
           <BaseScrollArea.Thumb className="w-full rounded-full bg-border-strong" />
         </BaseScrollArea.Scrollbar>
       ) : null}
       {showHorizontal ? (
         <BaseScrollArea.Scrollbar
+          data-overlay-scrollbar=""
           orientation="horizontal"
-          className="m-0.5 flex h-1.5 touch-none items-center rounded-full opacity-0 transition-[opacity,height] duration-fast ease-out select-none hover:h-2 hover:opacity-100 data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
+          className="m-0.5 flex h-1.5 touch-none items-center rounded-full opacity-0 transition-[opacity,height] duration-fast ease-out select-none hover:h-2 hover:opacity-100 pointer-coarse:hidden data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
         >
           <BaseScrollArea.Thumb className="h-full rounded-full bg-border-strong" />
         </BaseScrollArea.Scrollbar>

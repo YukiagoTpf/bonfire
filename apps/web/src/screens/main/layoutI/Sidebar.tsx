@@ -141,14 +141,14 @@ export function RepoSidebar({
           hasChildren ? "pr-1" : "pr-2",
         )}
       >
-        <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
+        <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" leading />
         {repo.where ? (
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate">{repo.project}</span>
+            <span data-row-title="" className="truncate">{repo.project}</span>
             <span className="truncate text-xs text-secondary">{repo.where}</span>
           </span>
         ) : (
-          <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+          <span data-row-title="" className="min-w-0 flex-1 truncate">{repo.project}</span>
         )}
         {hasSmithDraft ? <DraftMark /> : null}
         {isExpanded ? null : (
@@ -224,14 +224,14 @@ export function RepoSidebar({
                           : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
                     )}
                   >
-                    <StateMark state={state} />
+                    <StateMark state={state} leading />
                     {parentTold ? (
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">{nameOf(l)}</span>
+                        <span data-row-title="" className="truncate">{nameOf(l)}</span>
                         <ParentToldNote session={l} compact truncate />
                       </span>
                     ) : (
-                      <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(l)}</span>
+                      <span data-row-title="" className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(l)}</span>
                     )}
                     {hasSessionDraft(l) ? <DraftMark /> : null}
                   </button>
@@ -276,14 +276,14 @@ export function RepoSidebar({
                 : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
           )}
         >
-          <StateMark state={state} />
+          <StateMark state={state} leading />
           {parentTold ? (
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate">{nameOf(s)}</span>
+              <span data-row-title="" className="truncate">{nameOf(s)}</span>
               <ParentToldNote session={s} compact truncate />
             </span>
           ) : (
-            <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
+            <span data-row-title="" className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
           )}
           {hasSessionDraft(s) ? <DraftMark /> : null}
         </button>
@@ -315,8 +315,8 @@ export function RepoSidebar({
           onClick={() => machineExpansion.toggle(key, holdsOpen)}
           className="mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
-          <SoloAvatar size="xs" />
-          <span className="min-w-0 flex-1 truncate">独行</span>
+          <SoloAvatar size="xs" leading />
+          <span data-row-title="" className="min-w-0 flex-1 truncate">独行</span>
           {/* Folded and someone waits: 「N 等你」 takes the count's place, so two numbers never sit side by side. */}
           {!open && asks > 0 ? (
             <span className="shrink-0 text-xs text-waiting-text tabular-nums">{asks} 等你</span>
@@ -362,15 +362,16 @@ export function RepoSidebar({
         <button
           type="button"
           data-machine-toggle={group.key}
+          data-list-row=""
           aria-expanded={isExpanded}
           aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${isExpanded ? "收起" : "展开"}`}
           onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
           className="mx-2 mt-1 flex min-h-ctl-sm items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
-          <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
+          <span data-row-leading="" aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
             <ForwardIcon className="size-3" />
           </span>
-          <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+          <span data-row-title="" className="min-w-0 flex-1 truncate font-medium">{label}</span>
           <span className="shrink-0 tabular-nums text-tertiary">{group.projectCount} 个项目</span>
           {group.waitingCount > 0 ? (
             <span className="shrink-0 rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
@@ -424,7 +425,7 @@ export function RepoSidebar({
             onSelect={(item) => (onJumpAsk ? onJumpAsk(item) : onView({ kind: "session", id: item.session.id }))}
             onSelectBoard={(id) => onView({ kind: "board", id })}
           />
-          <section aria-label="项目">
+          <section data-list="Machine groups" aria-label="项目">
             <div className="flex items-center justify-between gap-2 pt-4 pb-1 pr-2">
               <h2 className="px-4 text-xs font-medium text-secondary">项目</h2>
               {onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : null}
@@ -465,8 +466,8 @@ export function RepoSidebar({
                           active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                         )}
                       >
-                        <BoardIcon aria-hidden className="size-3.5 shrink-0 text-secondary" />
-                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                        <BoardIcon data-row-leading="" aria-hidden className="size-3.5 shrink-0 text-secondary" />
+                        <span data-row-title="" className="min-w-0 flex-1 truncate">{label}</span>
                       </button>
                     </li>
                   );
@@ -534,7 +535,7 @@ function EndedTreeLeaders({
           onClick={() => setOpen((v) => !v)}
           className="flex min-h-ctl-xs min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
-          <span className="tabular-nums">{`已完成 ${leaders.length}`}</span>
+          <span data-row-title="" className="tabular-nums">{`已完成 ${leaders.length}`}</span>
           <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>
             <ForwardIcon aria-hidden className="size-3.5 text-tertiary" />
           </span>
@@ -557,8 +558,8 @@ function EndedTreeLeaders({
                     active ? "bg-selected text-text" : "hover:bg-hover hover:text-text active:bg-selected",
                   )}
                 >
-                  <StateMark state="ended" />
-                  <span className="min-w-0 flex-1 truncate">{nameOf(l)}</span>
+                  <StateMark state="ended" leading />
+                  <span data-row-title="" className="min-w-0 flex-1 truncate">{nameOf(l)}</span>
                   {hasSessionDraft(l) ? <DraftMark /> : null}
                 </button>
               </li>

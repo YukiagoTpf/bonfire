@@ -1,7 +1,12 @@
 import { expect, test } from "@playwright/test";
 
 import { unnamedFocusables } from "./focusables";
-import { inspectPage } from "./page-checks";
+import { inspectLayout, inspectPage } from "./page-checks";
+
+test.use({ launchOptions: {
+  ignoreDefaultArgs: ["--hide-scrollbars"],
+  args: ["--disable-features=OverlayScrollbar"],
+} });
 
 // The scan's checks on pages made to break them, and on one that breaks
 // none, so a check that stopped working cannot look green (like the lint's
@@ -43,4 +48,59 @@ test("the checks pass what is fine", async ({ page }) => {
   const found = await page.evaluate(inspectPage);
   expect(found).toEqual({ overflow: 0, overlaps: [], clipped: [], words: [] });
   expect(await unnamedFocusables(page)).toEqual([]);
+});
+
+test("row alignment checks the full span of titles and leading slots", async ({ page }) => {
+  await page.setContent(`<!doctype html>
+    <style>[data-row-leading] { display:inline-block; width:16px }</style>
+    <div data-list="Explicit">
+      <div data-list-row><span data-row-leading></span><span data-row-title>Middle</span></div>
+      <div data-list-row style="transform:translateX(-0.375px)"><span data-row-leading></span><span data-row-title>Left</span></div>
+      <div data-list-row style="transform:translateX(0.375px)"><span data-row-leading></span><span data-row-title>Right</span></div>
+    </div>
+    <ul aria-label="Native">
+      <li><span data-row-leading></span><span data-row-title>Regular</span>
+        <ul><li><span data-row-title>Nested</span></li></ul>
+      </li>
+      <li style="padding-left:0.5px"><span data-row-leading></span><span data-row-title>At tolerance</span></li>
+      <li hidden><span data-row-title>Hidden</span></li>
+    </ul>
+    <div role="list" aria-label="ARIA">
+      <div role="listitem"><span data-row-leading></span><span data-row-title>With slot</span></div>
+      <div role="listitem" style="padding-left:16px"><span data-row-title>Missing slot</span></div>
+    </div>`);
+  expect((await page.evaluate(inspectLayout, false)).alignment).toEqual([
+    expect.stringMatching(/^Explicit: title x spans .*Left.*Right/),
+    expect.stringMatching(/^ARIA: leading width spans 0.00–16.00px/),
+  ]);
+});
+
+test.describe("touch scrollbars", () => {
+  test.use({ hasTouch: true, viewport: { width: 402, height: 874 } });
+
+  test("finds scrollbar geometry and ignores borders and hidden scrollbars", async ({ page }) => {
+    await page.setContent(`<!doctype html>
+      <style>
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        .box { width: 100px; height: 40px; border: 2px solid; overflow: auto; }
+      </style>
+      <div class="box" id="vertical"><div style="height:100px"></div></div>
+      <div class="box" id="horizontal"><div style="width:150px"></div></div>
+      <div class="box" id="stable" style="scrollbar-gutter:stable"></div>
+      <div class="box" id="border"></div>
+      <div class="box" id="hidden" style="scrollbar-width:none"><div style="height:100px"></div></div>
+      <div class="box" id="clipped" style="overflow:hidden"><div style="height:100px"></div></div>
+      <div style="width:6px;height:20px" id="overlay" data-overlay-scrollbar></div>
+      <div style="width:6px;height:20px;opacity:0" id="invisible-overlay" data-overlay-scrollbar></div>
+    `);
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    const { scrollbars } = await page.evaluate(inspectLayout, true);
+    expect(scrollbars).toEqual([
+      "overlay: visible overlay scrollbar",
+      "vertical: vertical scrollbar/gutter 8px",
+      "horizontal: horizontal scrollbar 8px",
+      "stable: vertical scrollbar/gutter 8px",
+    ]);
+    expect((await page.evaluate(inspectLayout, false)).scrollbars).toEqual([]);
+  });
 });

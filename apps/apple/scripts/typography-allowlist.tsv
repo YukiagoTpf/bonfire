@@ -1,0 +1,33 @@
+# Swift source path, normalized source text, and reason (tab-separated).
+# The size calls are the existing inventory for design-system slice S2.
+Bonfire/UI/Avatar.swift	Text(emoji).font(.system(size: size * 0.26))	design-system slice S2
+Bonfire/UI/Avatar.swift	.font(.system(size: size * 0.42, weight: .medium))	design-system slice S2
+Bonfire/UI/Avatar.swift	.font(.system(size: size * 0.46, weight: .semibold, design: .rounded))	design-system slice S2
+Bonfire/UI/Avatar.swift	.overlay { Text(emoji).font(.system(size: size * 0.56)) }	design-system slice S2
+Bonfire/UI/Avatar.swift	case "codex": Text(">_").font(.system(size: s * 0.46, weight: .heavy, design: .monospaced)).kerning(-0.5)	design-system slice S2
+Bonfire/UI/Avatar.swift	case "pi": Text("π").font(.system(size: s * 0.66, weight: .semibold, design: .serif))	design-system slice S2
+Bonfire/UI/Avatar.swift	default: Text(agentLabel(agent).prefix(1).uppercased()).font(.system(size: s * 0.56, weight: .bold, design: .rounded))	design-system slice S2
+Bonfire/UI/AvatarPages.swift	Text(s.agentEmoji).font(.system(size: 26))	design-system slice S2
+Bonfire/UI/AvatarPages.swift	Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)	icon art: selection checkmark
+Bonfire/UI/AvatarPages.swift	Text(e).font(.system(size: 28))	design-system slice S2
+Bonfire/UI/Briefs.swift	Text(l.session.emoji).font(.system(size: 14))	design-system slice S2
+Bonfire/UI/Cards.swift	.font(.system(size: size * 0.46, weight: .semibold))	design-system slice S2
+Bonfire/UI/Components.swift	.font(.system(size: size, weight: .semibold))	design-system slice S2
+Bonfire/UI/Components.swift	.font(.system(size: size * 0.9, weight: .semibold))	design-system slice S2
+Bonfire/UI/LayoutH/HPages.swift	.font(.system(size: size * 0.6))	design-system slice S2
+Bonfire/UI/LayoutH/HPages.swift	.font(.system(size: size * 0.52))	design-system slice S2
+Bonfire/UI/LayoutH/HRows.swift	.font(.system(size: size))	design-system slice S2
+Bonfire/UI/LayoutH/HRows.swift	.font(.system(size: style.avatarSize * 0.48, weight: .medium))	design-system slice S2
+Bonfire/UI/LayoutH/HShell.swift	.font(.system(size: Self.cappedIconSize(actionIcon, max: Self.actionIconMax), weight: .medium))	design-system slice S2
+Bonfire/UI/LayoutH/HSpaceSwitcher.swift	.font(.system(size: size * 0.46, weight: .semibold))	design-system slice S2
+Bonfire/UI/Markdown.swift	Text(inline(s)).font(level <= 1 ? .title2.bold() : level == 2 ? .title3.weight(.semibold) : .headline)	title: semantic heading
+Bonfire/UI/Onboarding.swift	.font(.system(size: 56))	design-system slice S2
+Bonfire/UI/Onboarding.swift	Text("Bonfire").font(.largeTitle.bold())	title: semantic heading
+Bonfire/UI/Onboarding.swift	Image(systemName: "checkmark.circle.fill").font(.system(size: 48))	design-system slice S2
+Bonfire/UI/Onboarding.swift	Text("\(m.name) 连上了").font(.title2.bold())	title: semantic heading
+Bonfire/UI/PairRequestsView.swift	.font(.system(size: 36))	design-system slice S2
+Bonfire/UI/PairView.swift	.font(.system(size: 52))	design-system slice S2
+Bonfire/UI/PairView.swift	Text("点燃篝火").font(.title.bold())	title: semantic heading
+Bonfire/UI/Rows.swift	.fontWeight(.semibold).foregroundStyle(StateTone.needsYou.text))	design-system slice S2: existing status emphasis
+Bonfire/UI/SessionView.swift	let dot = Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: dotSize))	design-system slice S2
+Bonfire/UI/TerminalView.swift	var t = Text(s).font(.system(size: fontSize, weight: st.bold ? .bold : .regular, design: .monospaced))	design-system slice S2

@@ -85,3 +85,72 @@ export function inspectPage(): PageFindings {
 
   return { overflow: document.documentElement.scrollWidth - window.innerWidth, overlaps, clipped, words };
 }
+
+// Also self-contained for page.evaluate. Native lists and explicit list
+// containers form independent groups, including lists inside other rows.
+export function inspectLayout(coarse: boolean) {
+  const listSelector = "ul, ol, [role=list], [data-list]";
+  const rowSelector = "li, [role=listitem], [data-list-row]";
+  const rendered = (el: Element) =>
+    el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.getBoundingClientRect().height > 0;
+  const lists = new Map<Element, Array<{ title: string; x: number; leading: number }>>();
+  for (const title of document.querySelectorAll("[data-row-title]")) {
+    const list = title.closest(listSelector);
+    const row = title.closest(rowSelector);
+    if (!list || !row || row.closest(listSelector) !== list || !rendered(title)) continue;
+    const leading = [...row.querySelectorAll("[data-row-leading]")].find((slot) => slot.closest(rowSelector) === row);
+    const rows = lists.get(list) ?? [];
+    rows.push({
+      title: (title.textContent ?? "").trim().slice(0, 40),
+      x: title.getBoundingClientRect().left,
+      leading: leading?.getBoundingClientRect().width ?? 0,
+    });
+    lists.set(list, rows);
+  }
+
+  const alignment: string[] = [];
+  for (const [list, rows] of lists) {
+    for (const [key, label] of [["x", "title x"], ["leading", "leading width"]] as const) {
+      if (rows.length < 2) continue;
+      const min = rows.reduce((a, b) => a[key] <= b[key] ? a : b);
+      const max = rows.reduce((a, b) => a[key] >= b[key] ? a : b);
+      if (max[key] - min[key] <= 0.5) continue;
+      const name = list.getAttribute("data-list") || list.getAttribute("aria-label") ||
+        list.closest("section[aria-label]")?.getAttribute("aria-label") || list.tagName.toLowerCase();
+      alignment.push(`${name}: ${label} spans ${min[key].toFixed(2)}–${max[key].toFixed(2)}px (「${min.title}」 / 「${max.title}」)`);
+    }
+  }
+
+  const scrollbars: string[] = [];
+  if (coarse) {
+    for (const el of document.querySelectorAll("[data-overlay-scrollbar], [role=scrollbar]")) {
+      if (rendered(el) && el.getBoundingClientRect().width > 0) {
+        scrollbars.push(`${el.getAttribute("aria-label") || el.id || el.tagName.toLowerCase()}: visible overlay scrollbar`);
+      }
+    }
+    const root = document.scrollingElement;
+    const scrolls = (overflow: string, scrollSize: number, clientSize: number, stable: boolean) =>
+      overflow === "scroll" || ((overflow === "auto" || overflow === "overlay") && (scrollSize > clientSize || stable));
+    for (const el of document.querySelectorAll("html, body, body *")) {
+      if (!(el instanceof HTMLElement) || !rendered(el)) continue;
+      const style = getComputedStyle(el);
+      if (style.scrollbarWidth === "none") continue;
+      const stable = style.scrollbarGutter.includes("stable");
+      const isRoot = el === root;
+      const vertical = isRoot
+        ? window.innerWidth - el.clientWidth
+        : el.offsetWidth - el.clientWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+      const horizontal = isRoot
+        ? window.innerHeight - el.clientHeight
+        : el.offsetHeight - el.clientHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+      // At the viewport, visible overflow behaves as auto. Offsets are
+      // integer-rounded, so ignore residual sub-pixel borders.
+      const y = scrolls(isRoot && style.overflowY === "visible" ? "auto" : style.overflowY, el.scrollHeight, el.clientHeight, stable);
+      const x = scrolls(isRoot && style.overflowX === "visible" ? "auto" : style.overflowX, el.scrollWidth, el.clientWidth, false);
+      const name = el.getAttribute("aria-label") || el.id || el.tagName.toLowerCase();
+      if (y && vertical >= 1) scrollbars.push(`${name}: vertical scrollbar/gutter ${vertical}px`);
+      if (x && horizontal >= 1) scrollbars.push(`${name}: horizontal scrollbar ${horizontal}px`);
+    }
+  }
+  return { alignment, scrollbars };
+}

@@ -82,6 +82,7 @@ export function ProjectAvatar({
   repoAvatar,
   size,
   round = false,
+  leading = false,
 }: {
   project: string;
   projectId?: string;
@@ -90,6 +91,7 @@ export function ProjectAvatar({
   size?: AvatarSize;
   /** Clip to a circle instead of the default rounded square. */
   round?: boolean;
+  leading?: boolean;
 }) {
   const syncedRepoAvatar = useProjectRepoAvatar(project, projectId);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -101,6 +103,7 @@ export function ProjectAvatar({
     return (
       <span
         aria-hidden
+        data-row-leading={leading ? "" : undefined}
         data-project-avatar="repo"
         className={cn(
           tile({ size }),
@@ -122,6 +125,7 @@ export function ProjectAvatar({
   return (
     <span
       aria-hidden
+      data-row-leading={leading ? "" : undefined}
       data-project-avatar="folder"
       className={cn(tile({ size }), round ? "rounded-full" : null, SOLID[projectColorIndex(project)], "text-on-project")}
     >
@@ -238,9 +242,9 @@ export function SessionAvatar({
 
 /** The SuperAgent: not a project's, so no project colour; a neutral tile. */
 /** The 「独行」 row under a computer (docs/layout.md 12.1): a neutral tile with a dashed circle, never the project folder (1.9). */
-export function SoloAvatar({ size }: { size?: AvatarSize }) {
+export function SoloAvatar({ size, leading = false }: { size?: AvatarSize; leading?: boolean }) {
   return (
-    <span aria-hidden data-solo-avatar="" className={cn(tile({ size }), "border border-border bg-surface text-secondary")}>
+    <span aria-hidden data-row-leading={leading ? "" : undefined} data-solo-avatar="" className={cn(tile({ size }), "border border-border bg-surface text-secondary")}>
       <SoloIcon strokeWidth={1.75} />
     </span>
   );

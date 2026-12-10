@@ -269,7 +269,7 @@
 | 字重只有 400、500，600 只在白名单（标题、回答正文） | 3.2 | 网页 lint |
 | 等宽字体和等宽数字不写在一起 | 3.4 | 网页 lint |
 | 灰字不用透明度 | 3.3 | 网页 lint |
-| iOS 不写 `.font(.system(size:))`，不在白名单外用 `.bold`、`.semibold` | 3.1、3.2 | iOS 检查脚本，`make ios-test` 前跑 |
+| iOS 不写 `.font(.system(size:))`，不在白名单外用 `.bold()` 或 `.fontWeight(.bold/.semibold)` | 3.1、3.2 | `make ios-test` 在启动 Xcode 前检查生产 Swift 源码，例外登记在 `apps/apple/scripts/typography-allowlist.tsv` |
 | 同一列表的行标题左边对齐、前导槽同宽 | 3.5 | 截图扫描（`npm run scan`）新增一项 |
 | 触屏宽度下没有可见滚动条 | 3.7 | 截图扫描 |
 

@@ -14,7 +14,7 @@ struct HomeS5Tests {
         return d
     }
 
-    private func makeHub(id: String, name: String, fleet: Fleet = Fleet()) -> (HubAccount, Fleet, Bool, Bool, String?) {
+    private func makeHub(id: String, name: String, fleet: Fleet = Fleet()) -> (HubAccount, Fleet, Bool, Bool, Date?) {
         let account = HubAccount(
             url: "https://hub.example.com/\(id)",
             hubId: id,
@@ -54,7 +54,7 @@ struct HomeS5Tests {
             $0.ref = sRef
             $0.projectID = projectId
             $0.role = .leader
-            $0.hostStatus = .running
+            $0.hostStatus = .working
             $0.state = .working
             $0.attention = .running
             $0.title = "修登录超时"
@@ -71,7 +71,7 @@ struct HomeS5Tests {
                 $0.ref = ref
                 $0.projectID = projectId
                 $0.role = .leader
-                $0.hostStatus = .running
+                $0.hostStatus = .working
                 $0.state = .needsYou
                 $0.attention = .waitingOnYou
                 $0.title = "待答 \(i)"
@@ -84,7 +84,7 @@ struct HomeS5Tests {
                 $0.title = "要运行 make test"
                 $0.createdAtMs = Int64(1_700_000_000_000 + i * 1000)
                 $0.content = .permission(.with {
-                    $0.tool = "bash"
+                    $0.toolName = "bash"
                     $0.summary = "make test"
                     $0.input = "{\"command\":\"make test\"}"
                     $0.scopes = [.once]
@@ -124,9 +124,13 @@ struct HomeS5Tests {
             .deletingLastPathComponent()
             .appendingPathComponent("Bonfire/UI/LayoutH/HHomePage.swift")
         if let src = try? String(contentsOf: srcURL, encoding: .utf8) {
-            let prominentCount = src.components(separatedBy: ".borderedProminent").count - 1
+            let codeOnly = src
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            let prominentCount = codeOnly.components(separatedBy: ".borderedProminent").count - 1
             #expect(prominentCount == 1)
-            let answerPrimaryCount = src.components(separatedBy: "answerStyle(primary: true)").count - 1
+            let answerPrimaryCount = codeOnly.components(separatedBy: "answerStyle(primary: true)").count - 1
             #expect(answerPrimaryCount == 0)
         }
     }

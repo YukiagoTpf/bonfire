@@ -197,14 +197,14 @@ struct RemoveProjectTests {
         #expect(nav.lastClosedProject?.token == 1)
         #expect(nav.lastClosedProject?.projectId == "proj-bonfire")
 
-        // iPad SpaceViewMemory resets matching project destination to .agents while preserving other spaces/projects.
+        // iPad SpaceViewMemory resets matching project destination to .fireKeeper while preserving other spaces/projects.
         let mem = SpaceViewMemory()
         mem.setPadDestination(.project(name: "bonfire", hubId: "h1", projectId: "proj-bonfire", tab: .sessions), for: "h1")
         mem.setPadDestination(.project(name: "bonfire", hubId: "h2", projectId: "proj-bonfire", tab: .sessions), for: "h2")
         mem.navigator(for: "h1").path = [rBonfireSessions, rBonfireLog]
 
         mem.didRemoveProject(hubId: "h1", projectId: "proj-bonfire", name: "bonfire")
-        #expect(mem.padDestination(for: "h1") == .agents)
+        #expect(mem.padDestination(for: "h1") == .fireKeeper)
         #expect(mem.navigator(for: "h1").path.isEmpty)
         #expect(mem.padDestination(for: "h2") == .project(name: "bonfire", hubId: "h2", projectId: "proj-bonfire", tab: .sessions))
     }

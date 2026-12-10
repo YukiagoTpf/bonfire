@@ -296,11 +296,10 @@ struct LayoutHTests {
         asks.cancelClears()
     }
 
-    @Test func layoutHWordsOnlyInLayoutH() {
-        // The tests run the tabs: their words stay.
-        #expect(AppLayout.current == .tabs)
-        #expect(HNames.waiting == "等你")
-        #expect(HNames.cardHeadline("plan", agent: "claude") == nil)
+    @Test func layoutHUsesWaitingAndCardWording() {
+        #expect(HNames.waiting == "要你回答")
+        #expect(HNames.cardHeadline("plan", agent: "claude") == "计划要你批")
+        #expect(HNames.cardHeadline("permission", agent: "claude") == nil)
     }
 
     @Test func aSmithCountsOnlyItsLeadersAtWork() {
@@ -424,10 +423,11 @@ struct LayoutHTests {
         #expect(asks.held.isEmpty && asks.sent.isEmpty && asks.holding.isEmpty)
     }
 
-    @Test func theTabsKeepTheKeepersTitle() {
+    @Test func keeperTitleUsesTheProjectUnlessTheUserNamedIt() {
         var k = session("k", role: .keeper)
         k.title = "Keeper"
-        // The tests run the tabs: the session page keeps its title there.
+        #expect(sessionTitle(k, project: "acme") == "acme Keeper")
+        k.titleByUser = true
         #expect(sessionTitle(k, project: "acme") == "Keeper")
     }
 

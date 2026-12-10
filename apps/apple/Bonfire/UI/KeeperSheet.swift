@@ -27,8 +27,8 @@ struct KeeperSheet: View {
     }
 
     private static func targets(_ hubs: Hubs) -> [KeeperTarget] {
-        let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
-        let scoped = scopeId.flatMap { hubs.hub($0).map { [$0] } } ?? hubs.scopedHubs
+        let scopeId = hubs.activeHub?.id
+        let scoped = hubs.scopedHubs
         return KeeperTargets.build(
             hubs.listed(hubId: scopeId),
             projects: hubs.projects(hubId: scopeId),
@@ -51,19 +51,15 @@ struct KeeperSheet: View {
 
     private var choices: [KeeperMachineChoice] { Self.choices(hubs) }
 
-    /// Layout H keeps the shorter 「派活」 title; spec R5 makes the role word
-    /// Keeper in every layout (ui-guidelines 11.10 superseded 2026-12-07).
-    private var h: Bool { AppLayout.current == .h }
-    private var keeperWord: String { "Keeper" }
-
     var body: some View {
         let choices = choices
         let choice = choices.first { $0.id == picked }
+        let recipient = choice.map { HNames.projectKeeper($0.project) } ?? "Keeper"
         NavigationStack {
             Form {
                 if choices.isEmpty {
                     Section {
-                        NoticeLine(kind: .info, text: "还没有能开 \(keeperWord) 的项目。先自己开一个会话，项目就有了").font(.subheadline)
+                        NoticeLine(kind: .info, text: "还没有能开 Keeper 的项目。先自己开一个会话，项目就有了").font(.subheadline)
                     }
                 } else {
                     Section {
@@ -90,7 +86,7 @@ struct KeeperSheet: View {
                         }
                     }
                     Section {
-                        TextField(h ? "派活给 \(choice.map { HNames.projectKeeper($0.project) } ?? "Keeper")" : "想让 Keeper 做什么", text: $text, axis: .vertical)
+                        TextField("派活给 \(recipient)", text: $text, axis: .vertical)
                             .lineLimit(3...8)
                             .focused($focused)
                     }
@@ -99,7 +95,7 @@ struct KeeperSheet: View {
                     Section { NoticeLine(kind: .error, text: error).font(.subheadline) }
                 }
             }
-            .navigationTitle(h ? "派活" : "跟 Keeper 说")
+            .navigationTitle("派活")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -107,7 +103,7 @@ struct KeeperSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button { send(choice) } label: {
-                        if busy { ProgressView() } else { Label("发给 \(h ? choice.map { HNames.projectKeeper($0.project) } ?? "Keeper" : "Keeper")", systemImage: "arrow.up") }
+                        if busy { ProgressView() } else { Label("发给 \(recipient)", systemImage: "arrow.up") }
                     }
                     .disabled(busy || choice == nil || choice?.runtimeMissing == true
                              || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -161,7 +157,7 @@ struct KeeperSheet: View {
             busy = false
             switch r {
             case .success(let key): onDone(c.hubId, key)
-            case .failure(let f): error = (h ? "没发出去：" : "没发给 Keeper：") + f.text
+            case .failure(let f): error = "没发出去：" + f.text
             }
         }
     }
@@ -195,12 +191,12 @@ struct HomeRulesView: View {
         Form {
             if ruled.isEmpty {
                 Section {
-                    NoticeLine(kind: .info, text: "Firelink 的版本还没有\(HNames.rules)，升级 Firelink 再来").font(.subheadline)
+                    NoticeLine(kind: .info, text: "Firelink 的版本还没有\(HNames.agentsRules)，升级 Firelink 再来").font(.subheadline)
                 }
             }
             ForEach(ruled) { h in HubRules(hubs: hubs, hub: h, named: ruled.count > 1) }
         }
-        .navigationTitle(HNames.rules)
+        .navigationTitle(HNames.agentsRules)
     }
 }
 

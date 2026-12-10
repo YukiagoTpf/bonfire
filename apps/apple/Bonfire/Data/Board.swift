@@ -4,8 +4,7 @@ typealias BoardColumn = Bonfire_V1_BoardColumn
 
 // A plugin's board (docs/protocol.md §11.11, docs/layout.md §6): the
 // sessions of a platform with many of them, a card each, in the platform's
-// own columns. They stay off the home page, which has one line for the
-// board instead.
+// own columns. Their entry is in Manage, and the cards stay off Agents.
 
 extension Bonfire_V1_Env {
     /// Its sessions go on a board: it says it can, and has columns.
@@ -17,7 +16,7 @@ extension Fleet {
     func env(of s: SessionSummary) -> Bonfire_V1_Env? { envs[s.ref.machineID + "/" + s.ref.envID] }
 }
 
-/// A board on the home page and the Machines tab: where it is and how
+/// A board entry: where it is and how
 /// many of its cards wait on you.
 struct BoardEntry: Identifiable, Equatable {
     let hubId: String
@@ -71,9 +70,9 @@ private func boardOrder(_ a: HubSession, _ b: HubSession) -> Bool {
 
 extension Hubs {
     /// The boards in reach: one a plugin environment that has one, A–Z.
-    func boards(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> [BoardEntry] {
-        let listed = listed(fleet).filter(\.onBoard)
-        return hubs.flatMap { h -> [BoardEntry] in
+    func boards(hubId: String? = nil, _ fleet: (Hub) -> Fleet = { $0.fleet }) -> [BoardEntry] {
+        let listed = listed(hubId: hubId, fleet).filter(\.onBoard)
+        return hubs.filter { hubId == nil || $0.id == hubId }.flatMap { h -> [BoardEntry] in
             let f = fleet(h)
             return f.envs.filter { $0.value.showsBoard && shows(h, machineID: $0.value.machineID) }.map { key, e in
                 let mine = listed.filter { $0.hubId == h.id && $0.session.ref.machineID + "/" + $0.session.ref.envID == key }

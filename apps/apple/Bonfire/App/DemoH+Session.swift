@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-// Rich session-level demo fixtures for Layout H screenshots & unit tests (BONFIRE_LAYOUT=h BONFIRE_DEMO=1).
+// Rich session-level demo fixtures for Layout H screenshots & unit tests (BONFIRE_DEMO=1).
 // Placeholder names only (CLAUDE.md): my-mac, my-pc, /home/me/...
 
 extension DemoFleet {

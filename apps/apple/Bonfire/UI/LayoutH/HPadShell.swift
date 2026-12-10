@@ -407,6 +407,11 @@ struct HPadShell: View {
                         Label("插件", systemImage: "puzzlepiece.extension")
                             .modifier(sidebarRow(.plugins))
                     }
+                    if let activeHub {
+                        ForEach(hubs.boards(hubId: activeHub.id)) { entry in
+                            Button("\(entry.name) 看板", systemImage: "rectangle.split.3x1") { openFromSidebar(entry.route) }
+                        }
+                    }
                     Button { openFromSidebar(.avatars) } label: { Label("头像", systemImage: "face.smiling") }
                     if activeHub?.hasBriefs == true {
                         Button { openFromSidebar(.homeRules) } label: { Label(HNames.agentsRules, systemImage: "slider.horizontal.3") }
@@ -427,6 +432,9 @@ struct HPadShell: View {
                             Image(systemName: "arrow.down.circle")
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                    if let activeHub {
+                        FirelinkManagementRows(hubs: hubs, hub: activeHub)
                     }
                 }
                 .tint(Color("AccentColor"))
@@ -515,8 +523,6 @@ struct HPadShell: View {
         switch route {
         case .project(let name, let at, let hubId, let projectId, .sessions):
             HProjectPage(hubs: hubs, name: name, at: at, hubId: hubId ?? spaceId, projectId: projectId)
-        case .solo:
-            HSoloAllPage(hubs: hubs, spaceId: spaceId)
         default:
             RouteView(hubs: hubs, route: route, wide: true, starting: starting)
         }

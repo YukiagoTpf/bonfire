@@ -2,7 +2,7 @@
 import Foundation
 
 // Demo transcripts and raw items for Layout H timeline rendering verification
-// (`BONFIRE_LAYOUT=h`, `BONFIRE_DEMO=1`). Kept in a separate file so existing
+// (`BONFIRE_DEMO=1`). Kept in a separate file so existing
 // session/home demo scenarios remain intact.
 
 extension DemoFleet {

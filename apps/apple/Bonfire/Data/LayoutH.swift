@@ -5,25 +5,6 @@ import Foundation
 // that asks, answered in place. Only the words on screen change: code,
 // fields and the protocol keep keeper.
 
-/// Which shell the app shows: the tabs, or layout H (docs/layout.md 12).
-/// A release build shows layout H (from 2026-11-29); the user default
-/// BONFIRE_LAYOUT = "tabs" brings the tabs back. Debug builds, which the
-/// tests and the simulator drivers run, keep the tabs unless BONFIRE_LAYOUT=h
-/// is in the environment (SIMCTL_CHILD_BONFIRE_LAYOUT=h) or given as
-/// `-BONFIRE_LAYOUT h` at launch.
-enum AppLayout: Equatable {
-    case tabs, h
-
-    static let current: AppLayout = {
-        #if DEBUG
-        let v = ProcessInfo.processInfo.environment["BONFIRE_LAYOUT"] ?? UserDefaults.standard.string(forKey: "BONFIRE_LAYOUT")
-        return v?.lowercased() == "h" ? .h : .tabs
-        #else
-        return UserDefaults.standard.string(forKey: "BONFIRE_LAYOUT")?.lowercased() == "tabs" ? .tabs : .h
-        #endif
-    }()
-}
-
 /// Fallback Fire Keeper session id for legacy hubs / demos before SESSION_ROLE_FIRE_KEEPER.
 let fireKeeperSessionID = "claude:fire-keeper"
 
@@ -39,14 +20,10 @@ enum HNames {
     /// The home page: in English in every language, like the Fire Keeper.
     static let agents = "Agents"
 
-    /// A session waiting on the user's answer: 「要你回答」 in layout H,
-    /// 「等你」 in the tabs (ui-guidelines 11.10).
-    static var waiting: String { AppLayout.current == .h ? "要你回答" : "等你" }
+    static let waiting = "要你回答"
 
-    /// A card's headline in layout H's words, where they differ from the
-    /// tabs' 「…等你…」 (ui-guidelines 11.10); nil: the same in both.
+    /// A card-specific headline, or nil to use the default (ui-guidelines 11.10).
     static func cardHeadline(_ kind: String, agent: String) -> String? {
-        guard AppLayout.current == .h else { return nil }
         let who = agentLabel(agent).isEmpty ? "agent" : agentLabel(agent)
         switch kind {
         case "plan": return "计划要你批"
@@ -57,19 +34,12 @@ enum HNames {
         }
     }
 
-    /// The rules for what the Agents page shows (「首页规则」 in the tabs).
     static let agentsRules = "Agents 规则"
-
-    /// The rules page's name as the shown layout calls it.
-    static var rules: String { AppLayout.current == .h ? agentsRules : "首页规则" }
 
     /// A project's keeper on screen: "acme-api Keeper". Spec R5 (2026-12-07)
     /// replaces the old "… Smith" copy in every layout; code and protocol
     /// names still use `keeper`.
     static func projectKeeper(_ project: String) -> String { "\(projectTitle(project)) Keeper" }
-
-    /// A project's keeper's name; R5 makes both layouts use the same wording.
-    static func keeper(_ project: String) -> String { projectKeeper(project) }
 
     /// A session's name on a row: a keeper's "… Keeper", else its goal.
     static func of(_ s: HubSession) -> String {
@@ -83,10 +53,9 @@ enum HNames {
     }
 }
 
-/// A session's name on its page. Layout H: a project's keeper is shown as
-/// 「<项目> Keeper」 (spec R5), unless the user named it. The tabs keep its title.
+/// A project's keeper is shown as 「<项目> Keeper」 unless the user named it.
 func sessionTitle(_ s: SessionSummary, project: String) -> String {
-    AppLayout.current == .h && s.role == .keeper && !s.titleByUser && !project.isEmpty ? HNames.projectKeeper(project) : s.displayTitle
+    s.role == .keeper && !s.titleByUser && !project.isEmpty ? HNames.projectKeeper(project) : s.displayTitle
 }
 
 /// Where each row first came on a page that keeps rows put (ui-guidelines

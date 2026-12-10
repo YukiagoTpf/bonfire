@@ -38,7 +38,6 @@ struct HomeTests {
         #expect(home.waiting.map(\.session.ref.sessionID) == ["n"])
         #expect(home.fresh.map(\.session.ref.sessionID) == ["u"])
         #expect(home.solo.map(\.session.ref.sessionID) == ["w", "i"])
-        #expect(home.summary == "1 个工作中 · 1 个新进展 · 1 件等你")
         // The goal falls back on the title, now on the last words.
         let u = home.fresh[0]
         #expect(u.goal == "u")
@@ -76,9 +75,6 @@ struct HomeTests {
             keeper("g", machine: "my-mac", project: "blog"),
         ])
         #expect(home.keepers.map(\.session.ref.sessionID) == ["f", "c", "b", "d", "g"])
-        #expect(home.saysPlace(home.keepers[1]) && !home.saysPlace(home.keepers[4]))
-        #expect(HomeTree.projects(home) == ["atlas", "blog"])
-        #expect(home.summary.hasPrefix("5 个 Keeper"))
     }
 
     @Test func keepersAndLeadersByProject() {
@@ -111,8 +107,7 @@ struct HomeTests {
         let team = home.team(home.leaders[0].leaders[2])
         #expect(team.workers == 2 && team.working == 1 && team.waiting == 1)
         #expect(home.leaders[0].leaders[0].askLine == "Leader 求助：要不要连港股一起支持？")
-        #expect(home.summary == "2 个 Keeper · 4 个 Leader 在跑 · 2 件等你")
-        #expect(!home.isEmpty)
+        #expect(home.leaderCount == 4)
     }
 
     @Test func aTakenOverWorkerWaitsOnYou() {
@@ -124,11 +119,10 @@ struct HomeTests {
     }
 
     @Test func nothingWaiting() {
-        let home = HomeSections([item(session("i", .idle)), item(session("w", .working))])
-        #expect(home.isEmpty)
+        let home = HHome([item(session("i", .idle)), item(session("w", .working))])
+        #expect(home.needYou.isEmpty)
         #expect(home.solo.count == 2)
-        #expect(home.summary == "1 个工作中")
-        #expect(HomeSections([]).summary == "")
+        #expect(HHome([]).isEmpty)
     }
 
     @Test func theUsersCardIsNotTheLeaders() {
@@ -165,14 +159,12 @@ struct HomeTests {
         #expect(parts.finished.map(\.session.ref.sessionID) == ["a", "l0", "x"])
     }
 
-    @Test func soloSectionsLeaveTeamsOut() {
-        let solo = SoloSections([
+    @Test func agentsSoloListLeavesTeamsOut() {
+        let home = HHome([
             item(session("a", .working)), item(session("b", .unread)), item(session("c", .idle)),
             item(session("l", .working, role: .leader)), item(session("x", .offline)),
         ])
-        #expect(solo.working.map(\.session.ref.sessionID) == ["a"])
-        #expect(solo.fresh.map(\.session.ref.sessionID) == ["b"])
-        #expect(solo.quiet.map(\.session.ref.sessionID) == ["c"])
+        #expect(Set(home.solo.map(\.session.ref.sessionID)) == ["a", "b", "c"])
     }
 
     @Test func aPassedOnQuestionKeepsItsFilesAndAsker() {

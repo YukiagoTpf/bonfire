@@ -163,3 +163,54 @@ final class Driver: XCTestCase {
         throw NotFound(label: label)
     }
 }
+
+@MainActor
+final class LayoutHSmokeTests: XCTestCase {
+    func testManageOpensBoardAndFirelinkUpdate() {
+        continueAfterFailure = false
+        let app = ProcessInfo.processInfo.environment["APP"].map { XCUIApplication(bundleIdentifier: $0) } ?? XCUIApplication()
+        app.launchEnvironment["BONFIRE_DEMO"] = "1"
+        app.launchEnvironment["BONFIRE_DEMO_FIRELINK"] = "v0.5.0"
+        app.launch()
+
+        let keeper = app.buttons.matching(NSPredicate(format: "label IN %@", ["Fire Keeper", "Fire Keeper，当前页"])).firstMatch
+        guard keeper.waitForExistence(timeout: 15) else {
+            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            return XCTFail("Layout H did not open on Fire Keeper")
+        }
+        let padSidebar = app.collectionViews["Sidebar"]
+        let isPad = padSidebar.exists
+        if !isPad { keeper.tap() }
+        let sidebar = isPad ? padSidebar : app.collectionViews.firstMatch
+        let board = sidebar.buttons.matching(NSPredicate(format: "label CONTAINS %@", "plaza 看板")).firstMatch
+        guard reveal(board, in: sidebar) else { return XCTFail("Manage has no plaza board") }
+        board.tap()
+        XCTAssertTrue(app.navigationBars["plaza"].waitForExistence(timeout: 5))
+        if isPad {
+            app.buttons["关闭看板"].tap()
+        } else {
+            app.navigationBars["plaza"].buttons.firstMatch.tap()
+        }
+        XCTAssertFalse(app.navigationBars["plaza"].exists)
+
+        let update = sidebar.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Firelink 有新版")).firstMatch
+        guard reveal(update, in: sidebar) else { return XCTFail("Manage has no Firelink update") }
+        update.tap()
+        XCTAssertTrue(app.navigationBars["Firelink 有新版"].waitForExistence(timeout: 5))
+        let copy = app.buttons["复制更新命令"]
+        XCTAssertTrue(copy.exists)
+        copy.tap()
+        XCTAssertTrue(app.buttons["已复制"].exists)
+    }
+
+    private func reveal(_ row: XCUIElement, in list: XCUIElement) -> Bool {
+        for _ in 0..<5 {
+            if row.exists && row.isHittable { return true }
+            guard list.exists else { return false }
+            list.swipeUp()
+        }
+        return row.exists && row.isHittable
+    }
+}

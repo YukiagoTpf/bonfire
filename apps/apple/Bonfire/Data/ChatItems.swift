@@ -44,12 +44,9 @@ struct ChatHandoff: Codable, Equatable, Identifiable {
         return (here ?? keepers.first)?.ref.key
     }
 
-    /// The Firelink it goes to, among the ones on this device: the one it
-    /// was drafted for, else the Fire Keeper's. Nil: that Firelink is gone
-    /// from this device; it is not sent anywhere else.
-    func hubId(among ids: [String], fireKeeper: String) -> String? {
-        guard let hubId else { return fireKeeper }
-        return ids.contains(hubId) ? hubId : nil
+    /// Legacy handoffs without a space id belong to the Fire Keeper's space.
+    func belongs(to hub: String) -> Bool {
+        hubId == nil || hubId == "" || hubId == hub
     }
 
     static func decode(_ step: Step, id: String) -> ChatHandoff? {

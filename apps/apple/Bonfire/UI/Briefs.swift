@@ -251,7 +251,7 @@ struct KeeperRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 // Where it runs wraps onto a second line, not cut: it is what
                 // tells two apart.
-                Text([HNames.keeper(item.project), place].compactMap { $0 }.joined(separator: " · "))
+                Text([HNames.projectKeeper(item.project), place].compactMap { $0 }.joined(separator: " · "))
                     .font(.headline).lineLimit(place == nil ? (big ? 2 : 1) : (big ? 4 : 2))
                 HStack(spacing: 6) {
                     StateDot(state: dotState, size: 7).accessibilityHidden(true)

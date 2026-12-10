@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-// Layout H's made-up fleet (BONFIRE_LAYOUT=h with BONFIRE_DEMO=1): the
+// Layout H's made-up fleet (BONFIRE_DEMO=1): the
 // demo's, with a third Smith, six Leaders at work with what they are on
 // (to-dos, lines changed, Workers), the Fire Keeper's conversation, and
 // three things to answer on rows: a permission, a question with one

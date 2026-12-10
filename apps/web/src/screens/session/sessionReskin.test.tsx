@@ -12,14 +12,15 @@ import { ContextRing } from "@/ui/ContextRing";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
 
-import { ConversationScreen } from "../main/layoutH/ConversationScreen";
-import { PinnedAsk, pinnedItems } from "../main/layoutI/PinnedAsk";
+import { ConversationScreen, WorkerScreen } from "../main/layoutH/ConversationScreen";
+import { FoldH } from "../main/layoutH/FoldH";
+import { ANSWER_STALE_MS, PinnedAsk, pinnedItems } from "../main/layoutI/PinnedAsk";
 import { SessionPane } from "../main/layoutI/Panes";
 import { TerminalOverlay } from "../terminal/TerminalOverlay";
 import { BackgroundTaskStopButton } from "./BackgroundHistory";
 import { InteractionCard } from "./InteractionCard";
 import { SessionModelPill } from "./ModelPill";
-import { BriefLines } from "./SessionParts";
+import { BriefLines, WorkerBanner } from "./SessionParts";
 import { WorkerPane } from "./WorkerPane";
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -793,5 +794,239 @@ describe("S7 session reskin: card zone, ApprovalCard integration, phone chrome, 
     });
     expect(host.querySelector('button[aria-label="停止 go test ./..."]')).toBeTruthy();
     expect(host.querySelector("[data-context-ring]")?.textContent).toContain("43%");
+  });
+
+  it("switches a taken_over Worker into full SessionView (composer + cards, no 只读) on phone, fold, and desktop", async () => {
+    vi.useFakeTimers();
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    const workerId = "codex:w-login-1";
+    const leaderId = "claude:l-login";
+    transport = new FakeTransport({ title: "takeover-all-layouts", snapshot: () => snap });
+
+    // 1) Phone (WorkerScreen): starts read-only -> confirm TakeOver -> switches to full SessionView with composer & card zone.
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <TerminalOverlay>
+                <WorkerScreen workerId={workerId} backLabel="修登录超时" onBack={() => {}} />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(host.querySelector("[data-worker-subbar]")?.textContent).toContain("只读");
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "接管")!
+        .click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'))
+        .find((b) => b.textContent?.trim() === "接管")!
+        .click();
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(host.querySelector("textarea")).toBeTruthy();
+    expect(host.querySelector("[data-pinned-ask]")).toBeTruthy();
+    expect(host.querySelector('[data-worker-subbar="taken-over"]')?.textContent).toContain("已接管");
+    expect(host.querySelector("[data-worker-subbar]")?.textContent).not.toContain("只读");
+
+    // 2) Fold (FoldH): opening the taken_over Worker shows full SessionView with composer & cards in the right pane.
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <TerminalOverlay>
+                <FoldH initial={{ page: "agents", session: leaderId }} />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-workers-subbar] button")!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-workers-sheet] [data-tree-node="worker"] button')!.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-worker-subbar="taken-over"]')?.textContent).toContain("已接管");
+    expect(host.querySelector('[data-nav-layer="top"] textarea')).toBeTruthy();
+    expect(host.querySelector('[data-nav-layer="top"] [data-pinned-ask]')).toBeTruthy();
+
+    // 3) Desktop (SessionPane split pane): opening the taken_over Worker renders full SessionView with composer & cards beside Leader.
+    const leader = transport.getSnapshot().sessions.find((s) => s.id === leaderId)!;
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <TerminalOverlay>
+                <SessionPane session={leader} worker={workerId} onWorker={() => {}} onOpen={() => {}} />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+    const panes = Array.from(host.querySelectorAll<HTMLElement>("[data-pane]"));
+    expect(panes.length).toBe(2);
+    const workerSplit = panes[1]!;
+    expect(workerSplit.querySelector('[data-worker-subbar="taken-over"]')?.textContent).toContain("已接管");
+    expect(workerSplit.textContent).not.toContain("只读");
+    expect(workerSplit.querySelector("textarea")).toBeTruthy();
+    expect(workerSplit.querySelector("[data-pinned-ask]")).toBeTruthy();
+  });
+
+  it("requires confirmation in WorkerBanner before sending TakeOver", async () => {
+    vi.useFakeTimers();
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    transport = new FakeTransport({ title: "banner-confirm", snapshot: () => snap });
+    const takeOverSpy = vi.spyOn(transport, "takeOver");
+    const worker = transport.getSnapshot().sessions.find((s) => s.id === "codex:w-login-1")!;
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <WorkerBanner session={worker} />
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "接管")!
+        .click();
+      await Promise.resolve();
+    });
+    expect(takeOverSpy).not.toHaveBeenCalled();
+    const dialog = document.body.querySelector('[role="alertdialog"]');
+    expect(dialog).toBeTruthy();
+
+    await act(async () => {
+      Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "接管")!
+        .click();
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(takeOverSpy).toHaveBeenCalledWith("codex:w-login-1");
+  });
+
+  it("lands on card B after answering card X in [A, X, B], respects coarse pointer focus, and unhides stuck pending cards after 30 s", async () => {
+    vi.useFakeTimers();
+    const snap = structuredClone(SCENARIOS.default.snapshot());
+    const leaderId = "claude:l-login";
+    snap.details["codex:w-login-1"] = { queued: [], background: [], turns: [] };
+    snap.details[leaderId]!.turns.push({
+      id: "t-axb",
+      cause: "you",
+      prompt: "三件审批",
+      startedAt: snap.now - 10_000,
+      state: "running",
+      blocks: [
+        {
+          kind: "interaction",
+          id: "b-a",
+          interaction: { kind: "permission", id: "ix-a", tool: "shell", summary: "cmd-A", scopes: ["once"], state: "pending" },
+        },
+        {
+          kind: "interaction",
+          id: "b-x",
+          interaction: { kind: "permission", id: "ix-x", tool: "shell", summary: "cmd-X", scopes: ["once"], state: "pending" },
+        },
+        {
+          kind: "interaction",
+          id: "b-b",
+          interaction: { kind: "permission", id: "ix-b", tool: "shell", summary: "cmd-B", scopes: ["once"], state: "pending" },
+        },
+      ],
+    });
+    transport = new FakeTransport({ title: "axb-coarse-stale", snapshot: () => snap });
+    // Simulate hub accepting respond without dropping the card (tests both [A, X, B] -> B and 30 s stale unhide!).
+    vi.spyOn(transport, "respond").mockResolvedValue(undefined);
+
+    // Simulate a coarse-pointer touch phone.
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q === "(pointer: coarse)",
+      media: q,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+
+    const onReceiptSettled = vi.fn();
+    const leader = transport.getSnapshot().sessions.find((s) => s.id === leaderId)!;
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <TransportProvider transport={transport!}>
+              <TerminalOverlay>
+                <PinnedAsk session={leader} onOpenWorker={() => {}} onReceiptSettled={onReceiptSettled} />
+              </TerminalOverlay>
+            </TransportProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    // Page to card 2 (cmd-X) and answer it.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="下一件"]')!.click();
+    });
+    expect(host.querySelector("[data-card-pager-count]")?.textContent).toBe("2 / 3");
+    expect(host.querySelector("[data-pinned-ask]")?.textContent).toContain("cmd-X");
+
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+        .find((b) => b.textContent?.trim() === "允许这一次")!
+        .click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-pinned-ask="receipt"]')?.textContent).toContain("cmd-X");
+
+    // After 900 ms hold: lands on cmd-B (2 / 2), NOT cmd-A; coarse pointer moves focus to heading (tabIndex -1).
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS + 50);
+    });
+    expect(host.querySelector("[data-card-pager-count]")?.textContent).toBe("2 / 2");
+    expect(host.querySelector("[data-pinned-ask]")?.textContent).toContain("cmd-B");
+    expect(document.activeElement?.getAttribute("data-card-heading")).toBe("");
+    expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+
+    // Answer remaining two cards (B and A) on coarse pointer -> onReceiptSettled is NEVER called (never pops keyboard).
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+          .find((b) => b.textContent?.trim() === "允许这一次")!
+          .click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(APPROVAL_HOLD_MS + 50);
+      });
+    }
+    expect(onReceiptSettled).not.toHaveBeenCalled();
+
+    // Advance past ANSWER_STALE_MS (30 s): since hub never dropped the cards, they unhide with 「还在等电脑确认」.
+    await act(async () => {
+      vi.advanceTimersByTime(ANSWER_STALE_MS + 100);
+    });
+    expect(host.querySelector("[data-pinned-ask]")?.textContent).toContain("还在等电脑确认");
+    expect(host.querySelector("[data-pinned-ask]")?.textContent).toContain("cmd-");
   });
 });

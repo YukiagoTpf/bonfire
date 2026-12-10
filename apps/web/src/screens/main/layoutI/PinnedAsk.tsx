@@ -92,6 +92,9 @@ function itemInteractionId(item: Item): string | undefined {
   return item.kind === "own" || item.kind === "worker" ? item.interaction.id : undefined;
 }
 
+/** If the hub accepts an answer but leaves the card pending this long, unhide it with a waiting note. */
+export const ANSWER_STALE_MS = 30_000;
+
 function sameKeys(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -135,32 +138,54 @@ export function PinnedAsk({
   const rawItems = pinnedItems(hub, session);
   const [draftStore] = useState(createDockDraftStore);
   const [answeredIds, setAnsweredIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [receipt, setReceipt] = useState<{ text: string; key: string; answeredKey: string; knownKeys: ReadonlySet<string> } | null>(null);
+  const [slowConfirmIds, setSlowConfirmIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [receipt, setReceipt] = useState<{
+    text: string;
+    key: string;
+    answeredKey: string;
+    resumeKey: string | null;
+    knownKeys: ReadonlySet<string>;
+  } | null>(null);
   const [nav, setNav] = useState<DockNav>({ keys: [], activeKey: null, pageDir: "none", announcement: null });
   const receiptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const staleTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const dockRef = useRef<HTMLDivElement | null>(null);
   const pendingFocusRef = useRef(false);
 
-  // Prune locally answered ids during render once the hub snapshot drops them.
-  if (answeredIds.size > 0) {
+  // Prune locally answered and slow-confirm ids during render once the hub snapshot drops them.
+  if (answeredIds.size > 0 || slowConfirmIds.size > 0) {
     const liveIds = new Set<string>();
     for (const it of rawItems) {
       const id = itemInteractionId(it);
       if (id) liveIds.add(id);
     }
-    let stale = false;
+    let staleAnswered = false;
     for (const id of answeredIds) {
       if (!liveIds.has(id)) {
-        stale = true;
+        staleAnswered = true;
         break;
       }
     }
-    if (stale) {
+    if (staleAnswered) {
       const pruned = new Set<string>();
       for (const id of answeredIds) {
         if (liveIds.has(id)) pruned.add(id);
       }
       setAnsweredIds(pruned);
+    }
+    let staleSlow = false;
+    for (const id of slowConfirmIds) {
+      if (!liveIds.has(id)) {
+        staleSlow = true;
+        break;
+      }
+    }
+    if (staleSlow) {
+      const pruned = new Set<string>();
+      for (const id of slowConfirmIds) {
+        if (liveIds.has(id)) pruned.add(id);
+      }
+      setSlowConfirmIds(pruned);
     }
   }
 
@@ -182,9 +207,11 @@ export function PinnedAsk({
   const displayKeys = displayItems.map((it) => it.key);
 
   // Reconcile activeKey by interaction key during render so cards never silently swap under the user.
-  const activeMissing = nav.activeKey !== null && !displayKeys.includes(nav.activeKey);
-  const needsInit = nav.activeKey === null && displayKeys.length > 0;
-  if (!sameKeys(nav.keys, displayKeys) || activeMissing || needsInit) {
+  // While holding a receipt with no new arrival, keep nav intact so resuming after the hold lands on `resumeKey` (not index 0).
+  const holdingQuietly = receipt !== null && displayKeys.length === 0;
+  const activeMissing = !holdingQuietly && nav.activeKey !== null && !displayKeys.includes(nav.activeKey);
+  const needsInit = !holdingQuietly && nav.activeKey === null && displayKeys.length > 0;
+  if (!holdingQuietly && (!sameKeys(nav.keys, displayKeys) || activeMissing || needsInit)) {
     let nextActiveKey = nav.activeKey;
     let nextPageDir = nav.pageDir;
     let nextAnnouncement = nav.announcement;
@@ -226,12 +253,24 @@ export function PinnedAsk({
   const terminal = useTerminalActions(item?.kind === "worker" ? item.worker : session, () => {});
   const openTerminal = onOpenTerminal ?? terminal.open;
 
-  useEffect(
-    () => () => {
+  // Clear stale-confirm timers once the hub drops an answered id.
+  useEffect(() => {
+    for (const [id, timer] of staleTimersRef.current) {
+      if (!answeredIds.has(id)) {
+        clearTimeout(timer);
+        staleTimersRef.current.delete(id);
+      }
+    }
+  }, [answeredIds]);
+
+  useEffect(() => {
+    const staleTimers = staleTimersRef.current;
+    return () => {
       if (receiptTimer.current !== null) clearTimeout(receiptTimer.current);
-    },
-    [],
-  );
+      for (const timer of staleTimers.values()) clearTimeout(timer);
+      staleTimers.clear();
+    };
+  }, []);
 
   // Announce external card disappearance via aria-live.
   const announcedSeqRef = useRef(0);
@@ -241,7 +280,9 @@ export function PinnedAsk({
     announce(nav.announcement.text);
   }, [announce, nav.announcement]);
 
-  // Move focus to the next card (or back to the composer) after a receipt finishes holding.
+  // Move focus after a receipt finishes holding:
+  // - On coarse pointers (phones/tablets): focus the next card's heading (tabIndex -1) or nowhere, never the composer (avoids popping the on-screen keyboard).
+  // - On fine pointers (desktop): focus the next card's first interactive control, or return focus to the composer when no cards remain.
   useEffect(() => {
     if (!pendingFocusRef.current || receipt !== null) return;
     pendingFocusRef.current = false;
@@ -249,24 +290,44 @@ export function PinnedAsk({
     const safeToMove =
       !active || active === document.body || active === document.documentElement || Boolean(dockRef.current?.contains(active));
     if (!safeToMove) return;
+    const coarse =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse)").matches;
     if (displayItems.length > 0) {
-      const focusable = dockRef.current?.querySelector<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [role="radio"]:not([aria-disabled="true"]), [tabindex="0"]',
-      );
-      focusable?.focus({ preventScroll: true });
-    } else {
+      const heading = dockRef.current?.querySelector<HTMLElement>("[data-card-heading]");
+      if (coarse) {
+        heading?.focus({ preventScroll: true });
+      } else {
+        const focusable = dockRef.current?.querySelector<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [role="radio"]:not([aria-disabled="true"]), [tabindex="0"]',
+        );
+        (focusable ?? heading)?.focus({ preventScroll: true });
+      }
+    } else if (!coarse) {
       onReceiptSettled?.();
     }
   }, [displayItems.length, onReceiptSettled, receipt]);
 
-  const showReceiptHold = (text: string, key: string, answeredKey: string, knownKeys: ReadonlySet<string>) => {
+  const showReceiptHold = (
+    text: string,
+    key: string,
+    answeredKey: string,
+    resumeKey: string | null,
+    knownKeys: ReadonlySet<string>,
+  ) => {
     if (receiptTimer.current !== null) clearTimeout(receiptTimer.current);
-    setReceipt({ text, key, answeredKey, knownKeys });
+    setReceipt({ text, key, answeredKey, resumeKey, knownKeys });
     receiptTimer.current = setTimeout(() => {
       receiptTimer.current = null;
       pendingFocusRef.current = true;
       setReceipt(null);
-      setNav((prev) => ({ ...prev, pageDir: "next" }));
+      setNav((prev) => ({
+        ...prev,
+        // Preserve a newly arrived card if one appeared during the hold; otherwise advance to the neighbor after the answered card.
+        activeKey: prev.activeKey && !knownKeys.has(prev.activeKey) ? prev.activeKey : resumeKey,
+        pageDir: "next",
+      }));
     }, APPROVAL_HOLD_MS);
   };
 
@@ -290,15 +351,46 @@ export function PinnedAsk({
     itemKey: string,
   ) => {
     const knownKeys = new Set(items.map((it) => it.key));
+    const answeredIdx = items.findIndex((it) => it.key === itemKey);
+    const remaining = items.filter((it) => it.key !== itemKey);
+    const resumeKey =
+      answeredIdx >= 0 && remaining.length > 0
+        ? (remaining[Math.min(answeredIdx, remaining.length - 1)]?.key ?? null)
+        : (remaining[0]?.key ?? null);
     await transport.respond(targetSessionId, interaction.id, resolution);
     draftStore.clear(interaction.id);
+    setSlowConfirmIds((prev) => {
+      if (!prev.has(interaction.id)) return prev;
+      const next = new Set(prev);
+      next.delete(interaction.id);
+      return next;
+    });
     setAnsweredIds((prev) => {
       const next = new Set(prev);
       next.add(interaction.id);
       return next;
     });
+    const prevTimer = staleTimersRef.current.get(interaction.id);
+    if (prevTimer !== undefined) clearTimeout(prevTimer);
+    staleTimersRef.current.set(
+      interaction.id,
+      setTimeout(() => {
+        staleTimersRef.current.delete(interaction.id);
+        setAnsweredIds((prev) => {
+          if (!prev.has(interaction.id)) return prev;
+          const next = new Set(prev);
+          next.delete(interaction.id);
+          return next;
+        });
+        setSlowConfirmIds((prev) => {
+          const next = new Set(prev);
+          next.add(interaction.id);
+          return next;
+        });
+      }, ANSWER_STALE_MS),
+    );
     // Hold a one-line receipt in the card zone before sliding to the next card or settling away.
-    showReceiptHold(resolutionLine(interaction, resolution), `${interaction.id}:${Date.now()}`, itemKey, knownKeys);
+    showReceiptHold(resolutionLine(interaction, resolution), `${interaction.id}:${Date.now()}`, itemKey, resumeKey, knownKeys);
   };
 
   const receiptNode = receipt ? (
@@ -355,6 +447,9 @@ export function PinnedAsk({
   const slideClass =
     nav.pageDir === "next" ? "motion-pager-next" : nav.pageDir === "prev" ? "motion-pager-prev" : undefined;
 
+  const currentItemId = itemInteractionId(item);
+  const waitingComputerConfirm = Boolean(currentItemId && slowConfirmIds.has(currentItemId));
+
   return (
     <div ref={dockRef} className={className}>
       {receiptNode}
@@ -362,6 +457,11 @@ export function PinnedAsk({
         <InteractionDraftProvider store={draftStore}>
           <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
             <div key={item.key} className={slideClass ? `${slideClass} flex flex-col gap-1.5 p-1` : "flex flex-col gap-1.5 p-1"}>
+              {waitingComputerConfirm ? (
+                <Notice tone="warning" live={false}>
+                  还在等电脑确认
+                </Notice>
+              ) : null}
               {usesOwnCard ? (
                 <div className="motion-card-needs">
                   <Card padding="sm">
@@ -369,7 +469,7 @@ export function PinnedAsk({
                       <div className="flex items-center gap-2">
                         <StatusMark state="needs" />
                         <span className="sr-only">{names.waiting}</span>
-                        <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{title}</span>
+                        <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{title}</h3>
                         {stepper}
                       </div>
                       {destructiveWorker ? (

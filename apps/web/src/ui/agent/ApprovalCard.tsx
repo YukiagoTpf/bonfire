@@ -380,7 +380,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
           <div className="flex min-w-0 items-center gap-2">
             <StatusMark state="error" />
             <div className="min-w-0">
-              <h3 className="truncate text-base font-medium text-text">{props.title}</h3>
+              <h3 tabIndex={-1} data-card-heading="" className="truncate text-base font-medium text-text outline-none">{props.title}</h3>
               {props.subtitle ? (
                 <p className="mt-0.5 text-xs text-secondary">{props.subtitle}</p>
               ) : null}
@@ -448,7 +448,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
       <>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="text-base font-medium text-text">{q?.title ?? "提问"}</h3>
+            <h3 tabIndex={-1} data-card-heading="" className="text-base font-medium text-text outline-none">{q?.title ?? "提问"}</h3>
             <p className="mt-0.5 text-xs text-secondary tabular-nums">
               {questions.length > 1
                 ? `第 ${step + 1} / ${questions.length} 题`
@@ -598,7 +598,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
           <div className="flex min-w-0 items-center gap-2">
             <StatusMark state="needs" />
             <span className="sr-only">要你回答</span>
-            <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{props.title}</h3>
+            <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{props.title}</h3>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {props.headerAction}
@@ -697,7 +697,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
         <div className="flex min-w-0 items-center gap-2">
           <StatusMark state="needs" />
           <span className="sr-only">要你回答</span>
-          <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{props.title}</h3>
+          <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{props.title}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {props.headerAction}

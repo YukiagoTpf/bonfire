@@ -220,7 +220,7 @@ function CardHeader({ title, header }: { title: string; header?: InteractionHead
     <div className="flex items-center gap-2">
       <StatusMark state="needs" />
       <span className="sr-only">{names.waiting}</span>
-      <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? title}</h3>
+      <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{header?.title ?? title}</h3>
       {header?.action}
       {header?.trailing}
     </div>
@@ -547,7 +547,7 @@ function QuestionCard({
                   <span className="sr-only">{names.waiting}</span>
                 </>
               ) : null}
-              <h3 className="min-w-0 flex-1 text-base font-medium text-text">
+              <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 text-base font-medium text-text outline-none">
                 {q.header ? (
                   <span className="mr-2 inline-flex align-middle">
                     <Badge>{q.header}</Badge>

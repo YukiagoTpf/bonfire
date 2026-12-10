@@ -95,7 +95,7 @@ export function FormCard({
       <div className="flex items-center gap-2">
         <StatusMark state="needs" />
         <span className="sr-only">{names.waiting}</span>
-        <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? (interaction.title || "表单")}</h3>
+        <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{header?.title ?? (interaction.title || "表单")}</h3>
         {header?.action}
         {header?.trailing}
       </div>

@@ -5,6 +5,7 @@ const { mkdir, mkdtemp, readFile, realpath, rm, writeFile } = require('node:fs/p
 const { connect, createServer } = require('node:net');
 const path = require('node:path');
 const { _electron } = require('../../web/node_modules/playwright');
+const { expect } = require('../../web/node_modules/@playwright/test');
 const jsQR = require('../../web/node_modules/jsqr');
 const WebSocket = require('ws');
 const { pairPost, verifiedAgent } = require('../src/network.cjs');
@@ -69,16 +70,22 @@ mode = "self"
 [update]
 check = false
 `);
-  const env = { ...process.env, BONFIRE_HOME: path.join(root, 'unused-bonfire-home'), FIRELINK_LOG: 'debug' };
+  const home = path.join(root, `${name}-home`);
+  await mkdir(home);
+  const env = { PATH: '/usr/bin:/bin', HOME: home, TMPDIR: root,
+    BONFIRE_HOME: path.join(home, '.bonfire'), FIRELINK_LOG: 'debug' };
   const cli = (args) => execFileSync(firelink, args, { encoding: 'utf8', env });
   if (link) {
     const forward = path.join(root, 'fixture-tailcat');
     const address = path.join(root, 'fixture-tailcat-address');
     // The private endpoint is already on loopback. Stand in for tailcat's
     // process and report that endpoint only to this disposable Firelink.
-    await writeFile(forward, `#!/bin/sh
-printf '# forwarding %s -> remote localhost\n' '${link.listen}' >&2
-exec /bin/sleep 3600
+    await writeFile(forward, `#!${process.execPath}
+const ready = ${JSON.stringify(`# forwarding ${link.listen} -> remote localhost\n`)};
+// Exit even if Firelink shuts down before it can signal the forwarder.
+process.stderr.on('error', () => process.exit(0));
+process.stderr.write(ready);
+setInterval(() => process.stderr.write(ready), 100);
 `, { mode: 0o700 });
     await writeFile(address, 'fixture-address\n', { mode: 0o600 });
     await writeFile(config, `[[links]]
@@ -134,7 +141,12 @@ async function startDaemon(root, hub, children, name) {
   const env = { PATH: '/usr/bin:/bin', HOME: user, TMPDIR: root, BONFIRE_HOME: home,
     XDG_CONFIG_HOME: path.join(user, 'config'), HERDR_SOCKET_PATH: path.join(root, 'no-herdr.sock'),
     CLAUDE_CONFIG_DIR: path.join(user, 'claude'), CODEX_HOME: path.join(user, 'codex') };
-  await writeFile(path.join(home, 'config.toml'), `auto_update = false\nherdr_socket = "${env.HERDR_SOCKET_PATH}"\n[runtime]\nenabled = true\n`);
+  await writeFile(path.join(home, 'config.toml'), `auto_update = false
+herdr_socket = "${env.HERDR_SOCKET_PATH}"
+herdr_path = "${path.join(root, 'no-herdr')}"
+[runtime]
+enabled = true
+`);
   assert.throws(() => execFileSync(bonfire, ['install', '--fresh'], { env, stdio: 'ignore' }), (e) => e.status === 1);
   const { address, pin } = hub.pair;
   execFileSync(bonfire, ['kindle', '-pin', pin, address, hub.machineCode(name)], { env, stdio: 'ignore' });
@@ -251,6 +263,8 @@ async function persona(window, color) {
 async function smoke() {
   const root = await realpath(await mkdtemp('/tmp/bonfire-desktop-smoke-'));
   const profile = path.join(root, 'profile');
+  const localName = 'desktop-smoke-local';
+  const remoteName = 'desktop-smoke-remote';
   const children = [];
   let instance;
   let local;
@@ -271,8 +285,8 @@ async function smoke() {
     const alpha = await startHub(root, 'desktop-alpha', children, { link: beta });
     const spareRoot = path.join(root, 'remote');
     await mkdir(spareRoot);
-    const remote = await startDaemon(spareRoot, alpha, children, 'desktop-smoke-remote');
-    local = await startDaemon(root, alpha, children, 'desktop-smoke-local');
+    await startDaemon(spareRoot, alpha, children, remoteName);
+    local = await startDaemon(root, alpha, children, localName);
     const empty = await open();
     const request = await approvalLink(instance, empty, alpha);
     const shell = await instance.browserWindow(empty);
@@ -283,6 +297,8 @@ async function smoke() {
       await empty.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
       assert.ok(await empty.getByRole('button', { name: '用配对码登录', exact: true }).isVisible());
     }
+    // An allowed URL goes to the system browser while the app denies the popup.
+    await instance.evaluate(({ shell }) => { shell.openExternal = async () => {}; });
     assert.deepEqual(await empty.evaluate(() => [typeof require, typeof process, window.open('https://example.invalid')]),
       ['undefined', 'undefined', null]);
     assert.equal(await empty.evaluate(() => fetch('/v1/pair').then((r) => r.status)), 404);
@@ -319,13 +335,18 @@ async function smoke() {
     assert.equal(stateA.current.id, local.identity.hub_id);
     assert.equal(stateA.local.machineId, local.identity.machine_id);
     await localButton(a).click();
-    await a.getByRole('dialog', { name: '本机' }).getByText('desktop-smoke-local', { exact: true }).waitFor();
-    await a.getByRole('button', { name: '新建会话' }).click();
-    const destinations = a.getByLabel('电脑与环境');
-    await destinations.locator(`option[value^="${remote.identity.machine_id}/"]`).waitFor({ state: 'attached' });
-    assert.ok((await destinations.inputValue()).startsWith(`${local.identity.machine_id}/`));
-    await a.getByRole('button', { name: '返回本机', exact: true }).click();
+    const localPanel = a.getByRole('dialog', { name: '本机', exact: true });
+    await localPanel.getByText(localName, { exact: true }).waitFor();
+    await localPanel.getByRole('button', { name: '新建会话', exact: true }).click();
+    const launcher = a.getByRole('dialog', { name: '新建会话', exact: true });
+    const destination = launcher.getByRole('combobox', { name: '电脑与 WSL', exact: true });
+    await expect(destination).toHaveText(`本机 · ${localName}`);
+    await destination.click();
+    await a.getByRole('option', { name: remoteName, exact: true }).click();
+    await expect(destination).toHaveText(remoteName);
+    await launcher.getByRole('button', { name: '返回本机', exact: true }).click();
     await close(a).click();
+    console.log('New-session picker defaulted to the local machine and accepted the remote machine');
     await until(alpha.connections, 'first hub did not receive the desktop Hello');
     const tagA = await persona(a, '#bf3400');
     console.log('Local daemon sign-in: QR decoded, owner denied and approved on retry, desktop connected over pinned TLS');

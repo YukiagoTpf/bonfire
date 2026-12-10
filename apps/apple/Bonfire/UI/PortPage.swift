@@ -50,7 +50,7 @@ struct PortChips: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, Space.lg).padding(.vertical, 6)
         .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
     }
 

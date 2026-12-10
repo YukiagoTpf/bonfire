@@ -136,8 +136,8 @@ struct OutgoingChatBubbleRow: View {
                 if !trimmed.isEmpty {
                     Text(trimmed)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, Space.lg)
+                        .padding(.vertical, Space.md)
                         .background(Color.bubbleOut, in: shape)
                         .contentShape(.contextMenuPreview, shape)
                         .contextMenu {

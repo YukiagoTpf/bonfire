@@ -130,7 +130,7 @@ struct StartingView: View {
                     TextField("先写着，启动好了接着发", text: $starting.typing, axis: .vertical)
                         .lineLimit(1...6).focused($focused)
                         .onChange(of: focused) { _, f in starting.typingFocused = f }
-                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                         .glassEffect(.regular, in: .rect(cornerRadius: 22))
                     Button {
                         let t = starting.typing.trimmingCharacters(in: .whitespacesAndNewlines)

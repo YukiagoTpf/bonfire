@@ -582,7 +582,7 @@ struct NewSessionSheet: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 11)
+            .padding(.vertical, Space.lg)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
@@ -649,7 +649,7 @@ struct NewSessionSheet: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, Space.md)
         .frame(minHeight: 44)
         .accessibilityElement(children: .contain)
     }
@@ -773,7 +773,7 @@ struct NewSessionSheet: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, Space.md)
         .noticeSurface()
     }
 
@@ -788,7 +788,7 @@ struct NewSessionSheet: View {
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .padding(.vertical, Space.md)
                 .background(Color(uiColor: .tertiarySystemFill), in: .capsule)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
@@ -1610,7 +1610,7 @@ private struct PickRow: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 11)
+        .padding(.vertical, Space.lg)
         .frame(minHeight: 44)
         .contentShape(.rect)
     }

@@ -481,7 +481,7 @@ struct ProjectLedgerPage: View {
                                 Text(seg.label)
                                     .font(.dsBaseMedium)
                                     .fixedSize()
-                                    .padding(.horizontal, 14)
+                                    .padding(.horizontal, Space.lg)
                                     .padding(.vertical, 8)
                                     .foregroundStyle(selected ? Color.primary : Color.secondary)
                                     .background(
@@ -519,7 +519,7 @@ struct ProjectLedgerPage: View {
                             Text(t.label)
                                 .font(.dsBaseMedium)
                                 .fixedSize()
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, Space.lg)
                                 .padding(.vertical, 8)
                                 .foregroundStyle(selected ? Color.primary : Color.secondary)
                                 .background(
@@ -1476,7 +1476,7 @@ struct ProjectLedgerPage: View {
                                     #endif
                                 }
                             }
-                            .padding(10)
+                            .padding(Space.lg)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
                         }
@@ -1514,7 +1514,7 @@ private struct DemoEvidencePreview: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, Space.md)
         .background(Color(uiColor: .tertiarySystemGroupedBackground), in: .rect(cornerRadius: 12))
     }
 }

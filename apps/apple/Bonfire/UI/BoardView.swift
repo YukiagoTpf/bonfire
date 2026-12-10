@@ -175,7 +175,7 @@ struct BoardPage: View {
                                     .contentTransition(.numericText())
                             }
                             .font(.subheadline)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, Space.lg)
                             .frame(minHeight: 36)
                             .foregroundStyle(on ? Color(uiColor: .systemBackground) : .primary)
                             .background(on ? Color.ink : Color(uiColor: .secondarySystemGroupedBackground), in: .capsule)
@@ -271,7 +271,7 @@ struct BoardPage: View {
         Button(action: action) {
             Text(text)
                 .font(.subheadline)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, Space.lg)
                 .frame(minHeight: 32)
                 .foregroundStyle(on ? Color(uiColor: .systemBackground) : .primary)
                 .background(on ? Color.ink : Color(uiColor: .secondarySystemGroupedBackground), in: .capsule)

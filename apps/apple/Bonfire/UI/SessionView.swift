@@ -1370,7 +1370,7 @@ struct Bubble: View {
             if !text.isEmpty {
                 Text(text).lineLimit(30)
                     .foregroundStyle(queued ? .secondary : .primary)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
                     .overlay {
                         if queued {
@@ -1474,7 +1474,7 @@ private struct Composer: View {
                 } label: {
                     Label(model.suggestion, systemImage: "sparkles")
                         .font(.subheadline).lineLimit(2).multilineTextAlignment(.center)
-                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
@@ -1687,7 +1687,7 @@ private struct Composer: View {
         } label: {
             Text(words)
                 .font(.subheadline).lineLimit(1)
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                 .frame(minHeight: 40)
         }
         .buttonStyle(.plain)

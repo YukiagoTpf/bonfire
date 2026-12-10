@@ -128,7 +128,7 @@ struct ControlBar: View {
                     if showSettings && s.contextWindow > 0 {
                         Button { showUsage = true } label: {
                             ContextBar(used: s.contextTokens, window: s.contextWindow)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .padding(.horizontal, Space.lg).padding(.vertical, 6)
                                 .glassEffect(.regular.interactive(), in: .capsule)
                                 .frame(minHeight: 44)
                                 .contentShape(.rect)

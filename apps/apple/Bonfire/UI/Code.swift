@@ -181,7 +181,7 @@ struct DiffView: View {
                 Text(l.count > 1 ? String(l.dropFirst()) : " ").fixedSize()
                     .foregroundStyle(sign == " " ? Color.secondary : Color.primary)
             }
-            .padding(.leading, 10).padding(.trailing, 12)
+            .padding(.leading, Space.lg).padding(.trailing, 12)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .background(sign == "+" ? Color.diffAdded.opacity(0.14) : sign == "-" ? Color.diffRemoved.opacity(0.14) : .clear)
         }

@@ -296,7 +296,7 @@ private struct KeyBar: View {
                 .autocorrectionDisabled()
                 .submitLabel(.send)
                 .focused($typing)
-                .padding(.horizontal, 16).padding(.vertical, 11)
+                .padding(.horizontal, 16).padding(.vertical, Space.lg)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .padding(.horizontal, 12)
                 .onSubmit {

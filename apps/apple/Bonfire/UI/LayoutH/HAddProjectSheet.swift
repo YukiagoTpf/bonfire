@@ -396,7 +396,7 @@ struct HAddProjectSheet: View {
                 .disabled(!canSubmit)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
+            .padding(.top, Space.md)
             .padding(.bottom, 12)
             .background(.regularMaterial)
             .overlay(alignment: .top) {

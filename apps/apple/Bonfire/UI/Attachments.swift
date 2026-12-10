@@ -506,7 +506,7 @@ private struct NamedImage: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .padding(.horizontal, Space.lg).padding(.vertical, 6)
                     .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
                 }
                 .buttonStyle(.plain)
@@ -554,7 +554,7 @@ struct FileCard: View {
                     Text(failed ?? byteSize(file.size)).font(.caption).foregroundStyle(failed == nil ? .secondary : Color.danger)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            .padding(.horizontal, 12).padding(.vertical, Space.md)
             .frame(maxWidth: 260, alignment: .leading)
             .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 16))
         }
@@ -641,7 +641,7 @@ struct NamedFiles: View {
                         }
                         .font(.caption)
                         .foregroundStyle(failed[p] == nil ? .secondary : Color.danger)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .padding(.horizontal, Space.lg).padding(.vertical, 6)
                         .background(Color(uiColor: .secondarySystemBackground), in: .capsule)
                     }
                     .buttonStyle(.plain)

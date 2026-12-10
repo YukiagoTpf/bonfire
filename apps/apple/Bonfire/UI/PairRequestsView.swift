@@ -337,7 +337,7 @@ struct PairApprovalBody: View {
                             .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
                             .kerning(6)
                             .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, Space.md)
                             .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 12, style: .continuous))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)

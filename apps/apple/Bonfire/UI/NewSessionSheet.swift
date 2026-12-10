@@ -91,6 +91,8 @@ struct NewSessionSheet: View {
     let hubs: Hubs
     var seed = NewSessionSeed()
     var prefs: WelcomePrefs = .shared
+    /// When true, omits the outer NavigationStack so DispatchSheet can host it inline (design-system 7.3).
+    var embedded = false
     /// Starts it: the session's page shows at once (Starting).
     let onStart: (Starting) -> Void
 
@@ -352,7 +354,16 @@ struct NewSessionSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        if embedded {
+            sheetContent
+        } else {
+            NavigationStack {
+                sheetContent
+            }
+        }
+    }
+
+    private var sheetContent: some View {
             VStack(alignment: .leading, spacing: 8) {
                 Spacer(minLength: 24)
                 VStack(alignment: .leading, spacing: 8) {
@@ -491,7 +502,6 @@ struct NewSessionSheet: View {
             } message: {
                 Text("agent 认得的模型名字")
             }
-        }
     }
 
     // MARK: - The bottom

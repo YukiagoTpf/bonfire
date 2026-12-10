@@ -401,7 +401,7 @@ describe("layoutH components", () => {
         turns: [
           {
             id: "t-destr",
-            cause: "user",
+            cause: "you",
             prompt: "删库",
             startedAt: snap.now - 60_000,
             blocks: [

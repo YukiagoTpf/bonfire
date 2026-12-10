@@ -210,7 +210,7 @@ describe("DecisionSheet", () => {
         turns: [
           {
             id: "t-danger",
-            cause: "user",
+            cause: "you",
             prompt: "清理旧数据",
             startedAt: snap.now - 5000,
             blocks: [

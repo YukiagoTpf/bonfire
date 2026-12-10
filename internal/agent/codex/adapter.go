@@ -13,7 +13,8 @@ import (
 // Adapter implements agent.Adapter for Codex.
 type Adapter struct {
 	// Home is Codex's state directory (see Home).
-	Home string
+	Home         string
+	footerConfig footerConfigCache
 }
 
 var _ agent.Adapter = (*Adapter)(nil)

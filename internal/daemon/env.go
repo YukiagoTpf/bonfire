@@ -86,6 +86,8 @@ type Env struct {
 	// The team places the daemon gave panes (~/.bonfire/team.json); nil:
 	// none.
 	team teamPlaces
+	// Set during terminal relay construction, before Env.Run.
+	onReconcile func()
 }
 
 // teamPlaces is what the environment asks of the daemon's team record: a
@@ -107,33 +109,34 @@ func (e *Env) useTeam(t teamPlaces) {
 }
 
 type session struct {
-	id        string
-	input     *sessionInput
-	adapter   agent.Adapter
-	ident     *agent.Identity
-	paneID    string
-	pane      herdr.Pane
-	status    string
-	stall     paneStall
-	workspace string
-	tab       string
-	title     string
-	paneTitle string
-	launcher  string
-	launched  bool
-	live      bool
-	// After a Codex pane conflict or a verified observation, hints alone
-	// cannot retarget this session, even if a competing pane closes.
-	requirePaneProof bool
-	updatedAt        int64
-	touchedAt        time.Time // last time we wrote to the pane
-	remoteAt         time.Time // last time a device acted on it from afar (bonfire warp)
-	continued        string
-	renamed          string
-	tr               agent.Transcript
-	synced           bool   // the hub's cursor for this session is known
-	prevCursor       string // cursor the hub holds
-	answers          int    // assistant texts reported, for LiveTails
+	id             string
+	input          *sessionInput
+	adapter        agent.Adapter
+	ident          *agent.Identity
+	paneID         string
+	pane           herdr.Pane
+	status         string
+	stall          paneStall
+	workspace      string
+	tab            string
+	title          string
+	paneTitle      string
+	launcher       string
+	launched       bool
+	live           bool
+	lastPaneProof  time.Time
+	approvalRev    string
+	teamRole       pb.SessionRole
+	teamParentPane string
+	updatedAt      int64
+	touchedAt      time.Time // last time we wrote to the pane
+	remoteAt       time.Time // last time a device acted on it from afar (bonfire warp)
+	continued      string
+	renamed        string
+	tr             agent.Transcript
+	synced         bool   // the hub's cursor for this session is known
+	prevCursor     string // cursor the hub holds
+	answers        int    // assistant texts reported, for LiveTails
 	// The seq the hub gives the next item reported; 0: not known (an
 	// older hub). Turn digests name their turn by it.
 	nextSeq uint64
@@ -298,13 +301,17 @@ func (e *Env) watch(ctx context.Context, panes []string) chan struct{} {
 }
 
 type paneInfo struct {
-	pane  herdr.Pane
-	agent *herdr.Agent
-	ident *agent.Identity
-	ad    agent.Adapter
+	pane        herdr.Pane
+	agent       *herdr.Agent
+	ident       *agent.Identity
+	ad          agent.Adapter
+	approvalRev string
 }
 
 func (e *Env) reconcile(ctx context.Context) {
+	if e.onReconcile != nil {
+		defer e.onReconcile()
+	}
 	e.mu.Lock()
 	team := e.team
 	e.mu.Unlock()
@@ -350,25 +357,30 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.log.Debug("process info failed", "pane", p.PaneID, "err", err)
 			continue
 		}
-		var id *agent.Identity
-		if seen := e.visibleIdentity(ctx, ad, &p, info); seen != nil {
-			id = seen
-		} else if among, ok := ad.(agent.IdentifyAmong); ok {
-			taken := map[string]bool{}
-			for pane, sid := range launched {
-				if pane != p.PaneID {
-					taken[sid] = true
+		id, approvalRev := e.visibleIdentity(ctx, ad, &p, info)
+		if id == nil {
+			if among, ok := ad.(agent.IdentifyAmong); ok {
+				taken := map[string]bool{}
+				for pane, sid := range launched {
+					if pane != p.PaneID {
+						taken[sid] = true
+					}
 				}
+				id, err = among.IdentifyAmong(&p, info, taken)
+			} else {
+				id, err = ad.Identify(&p, info)
 			}
-			id, err = among.IdentifyAmong(&p, info, taken)
-		} else {
-			id, err = ad.Identify(&p, info)
+			if err != nil {
+				e.log.Debug("identify failed", "pane", p.PaneID, "err", err)
+				continue
+			}
+			if held := e.approvalIdentity(&p, id.PID, approvalRev); held != nil {
+				id = held
+			} else {
+				approvalRev = ""
+			}
 		}
-		if err != nil {
-			e.log.Debug("identify failed", "pane", p.PaneID, "err", err)
-			continue
-		}
-		found = append(found, paneInfo{pane: p, agent: agents[p.PaneID], ident: id, ad: ad})
+		found = append(found, paneInfo{pane: p, agent: agents[p.PaneID], ident: id, ad: ad, approvalRev: approvalRev})
 	}
 
 	// A verified owner can displace hints. Two verified owners (or
@@ -377,7 +389,6 @@ func (e *Env) reconcile(ctx context.Context) {
 	owners := map[string]int{}
 	ownerPane := map[string]string{}
 	observed := map[string]*agent.Identity{}
-	codexDirs := codexDirectories(snap.Panes)
 	inSnapshot := map[string]bool{}
 	for _, p := range snap.Panes {
 		inSnapshot[p.PaneID] = true
@@ -421,10 +432,9 @@ func (e *Env) reconcile(ctx context.Context) {
 		if !f.ident.PaneVerified && owners[sid] > 0 {
 			continue
 		}
-		needsProof := s != nil && s.requirePaneProof
 		weakCodex := f.ad.Kind() == "codex" && !f.ident.Provisional && !f.ident.PaneVerified
 		if owners[sid] > 1 || owners[sid] == 0 && panesOf[sid] > 1 ||
-			weakCodex && (f.ident.RequirePaneProof || needsProof || codexDirs[paneDirectory(&f.pane)] > 1) {
+			weakCodex && f.ident.RequirePaneProof {
 			ambiguous[sid] = true
 			if f.ad.Kind() != "codex" {
 				continue
@@ -433,18 +443,20 @@ func (e *Env) reconcile(ctx context.Context) {
 				s = e.newSessionLocked(sid, f.ad)
 				s.ident = f.ident
 			}
-			s.requirePaneProof = true
 			continue
 		}
 		live[sid] = true
+		firstBinding := s == nil || f.ad.Kind() == "codex" && s.paneID == ""
 		if s == nil {
 			s = e.newSessionLocked(sid, f.ad)
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
 		}
-		for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
-			if name, ok := e.expected[key]; ok {
-				s.launcher, s.launched = name, true
-				delete(e.expected, key)
+		if firstBinding {
+			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
+				if name, ok := e.expected[key]; ok {
+					s.launcher, s.launched = name, true
+					delete(e.expected, key)
+				}
 			}
 		}
 		prevStatus := s.status
@@ -478,6 +490,9 @@ func (e *Env) reconcile(ctx context.Context) {
 		if f.agent != nil && f.agent.AgentStatus != "" {
 			status = f.agent.AgentStatus
 		}
+		if f.approvalRev != "" {
+			status = herdr.StatusBlocked
+		}
 		if s.status == herdr.StatusDone && status == herdr.StatusIdle && now.Sub(s.touchedAt) > seenGrace {
 			events = append(events, &pb.Envelope{Body: &pb.Envelope_PaneSeen{PaneSeen: &pb.PaneSeen{
 				EnvId: e.ID, SessionId: sid, AtMs: now.UnixMilli(),
@@ -502,10 +517,13 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.log.Info("transcript moved", "session", sid, "path", f.ident.Transcript)
 			s.tr = s.adapter.OpenTranscript(f.ident.Transcript, s.tr.History(), s.prevCursor)
 		}
-		if s.ident == nil || f.ident.Transcript != "" || f.ident.PaneVerified {
+		if s.ident == nil || f.ident.Transcript != "" || f.ad.Kind() == "codex" {
 			s.ident = f.ident
 		}
-		s.requirePaneProof = s.requirePaneProof || f.ident.PaneVerified
+		s.approvalRev = f.approvalRev
+		if f.ident.PaneVerified && f.approvalRev == "" {
+			s.lastPaneProof = now
+		}
 		if s.tr == nil && s.ident.Transcript != "" && s.synced {
 			s.tr = s.adapter.OpenTranscript(s.ident.Transcript, "", "")
 		}
@@ -525,7 +543,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	for id, s := range e.sessions {
 		seen := observed[s.paneID]
 		if !live[id] && s.ident != nil && s.ident.PaneVerified && seen != nil &&
-			!seen.PaneVerified && seen.PID == s.ident.PID {
+			!seen.PaneVerified && seen.RequirePaneProof && seen.PID == s.ident.PID {
 			ambiguous[id] = true
 		}
 	}
@@ -546,6 +564,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	for id, s := range e.sessions {
 		if !live[id] && s.live {
 			s.live = false
+			s.approvalRev = ""
 			s.stall.endTurn()
 			s.updatedAt = now.UnixMilli()
 			if !ambiguous[id] || s.adapter.Kind() != "codex" {
@@ -617,16 +636,15 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	for _, id := range ids {
 		s := e.sessions[id]
 		ds := s.proto()
+		if e.team != nil && !e.ambiguous[id] {
+			s.teamRole, s.teamParentPane = e.team.place(s.paneID)
+		}
+		ds.TeamRole, ds.TeamParentPane = s.teamRole, s.teamParentPane
 		if e.ambiguous[id] {
 			ds.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
 			ds.PaneId, ds.WorkspaceName, ds.TabName = "", "", ""
 			ds.ContinuedBy, ds.RenamedFrom = "", ""
 			ds.StalledSinceMs, ds.StallStep = 0, 0
-			r.Sessions = append(r.Sessions, ds)
-			continue
-		}
-		if e.team != nil {
-			ds.TeamRole, ds.TeamParentPane = e.team.place(s.paneID)
 		}
 		// Only a title of the agent's own says what the task is; and no
 		// hub, no use for a pick.

@@ -1885,13 +1885,13 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 | `UsageReport` | 网关报的账号和额度，和打开着的会话各用哪个号（第 5.1 节）。每分钟一次 |
 | `PaneSeen` | 窗格在电脑上的 herdr 里被看过（`done` 变成 `idle`，而 Bonfire 没碰过它），见 `architecture.md` 第 8.1 节 |
 | `TerminalFrame` | 同第 9.1 节 |
-| `TerminalState` | 流自己变了：电脑上的程序抢走了接管位（`taken`，`reason: program`，daemon 接着开观察流）；流结束了（`ended`，带原因） |
+| `TerminalState` | 流自己变了：电脑上的程序抢走了接管位（`taken`，`reason: program`，daemon 接着开观察流）；流结束了（`ended`，带原因）。`pane_unverified` 表示已无法确认窗格归属，`terminal_input_failed` 表示终端输入队列已满或写入失败 |
 
 `SessionsReport` 的列表里：
 
 - 带 `renamed_from` 的会话，是同一个会话换了 id（比如 Codex 第一轮开始前用的临时 id）。hub 删掉旧 id 的会话。
 - 带 `continued_by` 的，是这个窗格里换了一个会话接着干，hub 记进会话摘要。
-- 原生会话的窗格归属无法确认时，daemon 仍报告该会话，`host_status = pane_unverified`（7），窗格、工作区和标签页留空。hub 保留对话和开放的轮次，清掉实时窗格片段。客户端提示归属待确认并暂停远程操作。daemon 拒绝向该会话写入或重复恢复，回 `REFUSAL_PANE_UNVERIFIED`（82），`delivery = NONE`。
+- 原生会话的窗格归属无法确认时，daemon 仍报告该会话，`host_status = pane_unverified`（7），窗格、工作区和标签页留空，已确认的队伍身份仍会上报。hub 保留对话和开放的轮次，清掉实时窗格片段。客户端提示归属待确认并暂停远程操作。daemon 拒绝向该会话写入或重复恢复，回 `REFUSAL_PANE_UNVERIFIED`（82），`delivery = NONE`。
 - 消失的会话，hub 标成 `not_running`。一条条目都没有的独行会话干净退出时删除，在工作中中断时保留提醒（第 5.10 节）。队伍成员保留位置。插件明确报 `forget` 时按第 11.11 节删除，Leader 的任务先按退出情况写流水。
 
 会话在跑的时候，daemon 一直把条目推给 hub，不管有没有人订阅。这样 hub 才能算状态、折叠轮次、决定推送，机器离线时也能在手机上看到历史。工具输出和图片照第 6.1 节截断或延迟加载。

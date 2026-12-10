@@ -492,7 +492,7 @@ func (d *ScreenDialogs) Resolve(ctx context.Context, id string, res *pb.Resoluti
 	if choice == nil && res.GetPermission() == nil && res.GetAnswers() == nil {
 		return true, protocol.Errorf(protocol.CodeInvalid, "a screen dialog needs a dialog choice")
 	}
-	paneID, ad, err := d.actions.pane(ctx, sid)
+	paneID, ad, _, err := d.actions.paneWithApproval(ctx, sid, cur.rev)
 	if err != nil {
 		return true, err
 	}

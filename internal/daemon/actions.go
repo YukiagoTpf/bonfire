@@ -122,6 +122,12 @@ func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Ada
 }
 
 func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (string, agent.Adapter, string, error) {
+	return a.paneWithApproval(ctx, sessionID, "")
+}
+
+// paneWithApproval accepts a continued Codex approval only for its own
+// screen card. Other writers still need the live thread ID.
+func (a *Actions) paneWithApproval(ctx context.Context, sessionID, approvalRev string) (string, agent.Adapter, string, error) {
 	if a.env.unverifiedCodexPane(sessionID) {
 		return "", nil, "", paneUnverified()
 	}
@@ -149,21 +155,22 @@ func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (str
 		}
 		snap = *p
 	}
-	now := a.env.visibleIdentity(ctx, ad, &snap, info)
+	now, visibleRev := a.env.visibleIdentity(ctx, ad, &snap, info)
 	if now == nil {
 		now, err = ad.Identify(&snap, info)
-		if ident.PaneVerified || err == nil && now.RequirePaneProof && !now.Provisional {
+		if err == nil && approvalRev != "" && approvalRev == visibleRev {
+			if held := a.env.approvalIdentity(&snap, now.PID, visibleRev); held != nil {
+				now = held
+			}
+		}
+		if err == nil && !now.PaneVerified && now.RequirePaneProof && (ident.PaneVerified || !now.Provisional) {
 			a.env.Kick()
 			return "", nil, "", paneUnverified()
 		}
-		if ad.Kind() == "codex" && (err != nil || !now.Provisional || now.PID <= 1 || now.PID != ident.PID) {
-			// Another pane can start after the last reconcile. A directory
-			// or hook hint from that point on cannot authorize a write.
-			current, err := a.env.host.Snapshot(ctx)
-			if err != nil || codexDirectories(current.Panes)[paneDirectory(&snap)] > 1 {
-				a.env.Kick()
-				return "", nil, "", paneUnverified()
-			}
+		if err == nil && ad.Kind() == "codex" && !now.PaneVerified && !now.Provisional &&
+			a.env.codexCompetes(ctx, ad, paneID, now.SessionID) {
+			a.env.Kick()
+			return "", nil, "", paneUnverified()
 		}
 	}
 	if err == nil && ad.Kind() == "agy" && ident.PID != now.PID {

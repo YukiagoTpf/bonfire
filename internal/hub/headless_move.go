@@ -76,7 +76,7 @@ func (h *Hub) headlessOfferLocked(s *session) (string, pb.HeadlessMoveMethod) {
 	source := h.envs[machine+"/"+env].GetHostKind()
 	d := h.daemons[machine]
 	if d == nil || d.link != nil || !h.envOnlineLocked(machine, env) || source != "" && source != herdrHostKind ||
-		sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED || !running(sum) || sum.ContinuedBy != "" ||
+		sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED || sum.HostStatus == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || !running(sum) || sum.ContinuedBy != "" ||
 		sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole ||
 		moveInProgress(sum.HeadlessMove) || sum.GetHeadlessMove().GetPhase() == moveSucceeded {
 		return "", 0

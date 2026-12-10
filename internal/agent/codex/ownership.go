@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -46,22 +48,42 @@ func (a *Adapter) IdentifyVisible(pane *herdr.Pane, info *herdr.ProcessInfo, ans
 	return &agent.Identity{SessionID: id, PID: pid, Cwd: cwd, Transcript: path, PaneVerified: true}
 }
 
+type footerConfigCache struct {
+	mu      sync.Mutex
+	path    string
+	modTime time.Time
+	size    int64
+	enabled bool
+}
+
 // PaneIdentityConfigured requires the dedicated native ID because a plain
 // UUID can also be a user-assigned thread title.
 func (a *Adapter) PaneIdentityConfigured() bool {
 	if a.Home == "" {
 		return false
 	}
+	path := filepath.Join(a.Home, "config.toml")
+	cache := &a.footerConfig
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		cache.path, cache.enabled = "", false
+		return false
+	}
+	if path == cache.path && info.ModTime().Equal(cache.modTime) && info.Size() == cache.size {
+		return cache.enabled
+	}
 	var config struct {
 		TUI struct {
 			StatusLine []string `toml:"status_line"`
 		} `toml:"tui"`
 	}
-	if _, err := toml.DecodeFile(filepath.Join(a.Home, "config.toml"), &config); err != nil {
-		return false
-	}
+	_, err = toml.DecodeFile(path, &config)
 	items := config.TUI.StatusLine
-	return len(items) == 1 && (items[0] == "thread-id" || items[0] == "session-id")
+	cache.path, cache.modTime, cache.size = path, info.ModTime(), info.Size()
+	cache.enabled = err == nil && len(items) == 1 && (items[0] == "thread-id" || items[0] == "session-id")
+	return cache.enabled
 }
 
 func displayedThread(ansi string) string {
@@ -80,7 +102,8 @@ func displayedThread(ansi string) string {
 		return ""
 	}
 	match := threadFooter.FindStringSubmatch(lines[end].Text())
-	if match == nil || shaded(lines[end]) || strings.TrimSpace(lines[end-1].Text()) != "" {
+	belowComposer := strings.TrimSpace(lines[end-1].Text())
+	if match == nil || shaded(lines[end]) || strings.Trim(belowComposer, "─") != "" {
 		return ""
 	}
 	// The configured footer is below the live composer, never an ID from

@@ -155,3 +155,123 @@ func TestCodexPaneOwnership(t *testing.T) {
 		t.Fatalf("unexpected writes: %v", got)
 	}
 }
+
+func TestCodexDefaultPaneClaimsRecover(t *testing.T) {
+	const paneA, paneB, cwd = "w1:p1", "w1:p2", "/home/me/project"
+	host := newFakeHost()
+	panes := []herdr.Pane{
+		{PaneID: paneA, Agent: "codex", Cwd: cwd},
+		{PaneID: paneB, Agent: "codex", Cwd: cwd},
+	}
+	for i, sid := range []string{"leader", "worker"} {
+		host.procs[panes[i].PaneID] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 100 + i, Argv0: "codex", Argv: []string{"codex", "resume", sid}}}}
+	}
+	host.snap.Panes = panes
+	ad := []agent.Adapter{&codex.Adapter{Home: t.TempDir()}}
+	env := NewEnv("native", host, ad, nil)
+	act := NewActions(env, &Config{}, ad, "", "", nil)
+	act.team.started("", paneA, &teamPane{Role: "leader", Parent: "w1:keeper"})
+	send := func(act *Actions, id string) error {
+		return act.SendKeys(t.Context(), &pb.SendKeys{Session: &pb.SessionRef{SessionId: "codex:" + id}, Keys: []string{"esc"}})
+	}
+	env.reconcile(t.Context())
+	for _, id := range []string{"leader", "worker"} {
+		if err := send(act, id); err != nil {
+			t.Fatalf("write to %s: %v", id, err)
+		}
+	}
+	// The duplicate starts after the last reconcile. The regular action
+	// guard still refuses before sending a key.
+	host.procs[paneB].Foreground[0].Argv[2] = "leader"
+	if err := send(act, "leader"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("first write with duplicate: %v", err)
+	}
+	env.reconcile(t.Context())
+	if err := send(act, "leader"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("write with duplicate: %v", err)
+	}
+	env.mu.Lock()
+	rep := env.sessionsReportLocked().GetSessionsReport()
+	env.mu.Unlock()
+	var leader *pb.DaemonSession
+	for _, s := range rep.GetSessions() {
+		if s.SessionId == "codex:leader" {
+			leader = s
+		}
+	}
+	if leader.GetTeamRole() != pb.SessionRole_SESSION_ROLE_LEADER || leader.GetTeamParentPane() != "w1:keeper" || leader.GetPaneId() != "" {
+		t.Fatalf("unverified leader report = %v", leader)
+	}
+	host.snap.Panes = panes[:1]
+	env.reconcile(t.Context())
+	if err := send(act, "leader"); err != nil {
+		t.Fatalf("write after close: %v", err)
+	}
+	restarted := NewEnv("native", host, ad, nil)
+	restarted.reconcile(t.Context())
+	if err := send(NewActions(restarted, &Config{}, ad, "", "", nil), "leader"); err != nil {
+		t.Fatalf("write after restart: %v", err)
+	}
+	if got := host.sentLog(); strings.Join(got, ";") != "keys "+paneA+" esc;keys "+paneB+" esc;keys "+paneA+" esc;keys "+paneA+" esc" {
+		t.Fatalf("keys routed to %v", got)
+	}
+}
+
+func TestCodexApprovalKeepsVerifiedPane(t *testing.T) {
+	const pane = "w1:p1"
+	const sid = "codex:00000000-0000-7000-8000-000000000001"
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nstatus_line = [\"thread-id\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	host := newFakeHost()
+	host.snap.Panes = []herdr.Pane{{PaneID: pane, TerminalID: "term-1", Agent: "codex", Cwd: "/home/me/project", AgentStatus: herdr.StatusIdle}}
+	host.procs[pane] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: os.Getpid(), Argv0: "codex"}}}
+	host.setScreen(pane, codexScreen(t, "thread_id_composer_border"))
+	ad := []agent.Adapter{&codex.Adapter{Home: home}}
+	env := NewEnv("native", host, ad, nil)
+	now := time.Now()
+	env.now = func() time.Time { return now }
+	action := NewActions(env, &Config{}, ad, "", "", nil)
+	dialogs := NewScreenDialogs(env, NewInteractions(env, ad, nil), action, nil)
+	up := &fakeUplink{}
+	dialogs.SetUplink(t.Context(), up)
+	env.reconcile(t.Context())
+	if got := env.sessionInPane(pane); got != sid {
+		t.Fatalf("bordered footer got %q", got)
+	}
+
+	now = now.Add(time.Second)
+	host.setScreen(pane, codexScreen(t, "thread_id_approval"))
+	env.reconcile(t.Context())
+	if got := env.statusOfSession(sid); got != herdr.StatusBlocked {
+		t.Fatalf("approval status = %q", got)
+	}
+	dialogs.scan(t.Context())
+	card := lastOpened(up)
+	if card.GetPermission().GetToolName() != "exec" {
+		t.Fatalf("approval card = %v", card)
+	}
+	// The first sighting had recent proof. Keeping that very same
+	// approval on screen keeps the card usable while the user decides.
+	now = now.Add(time.Minute)
+	env.reconcile(t.Context())
+	if env.unverifiedCodexPane(sid) {
+		t.Fatal("the unchanged approval lost its verified pane")
+	}
+	if _, _, err := action.pane(t.Context(), sid); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("generic writer could use approval proof: %v", err)
+	}
+	host.procs[pane].Foreground[0].PID++
+	answer := &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{Allow: true}}}
+	if _, err := dialogs.Resolve(t.Context(), card.Id, answer); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("approval in a replacement process: %v", err)
+	}
+	host.procs[pane].Foreground[0].PID--
+	if handled, err := dialogs.Resolve(t.Context(), card.Id, answer); !handled || err != nil {
+		t.Fatalf("approval resolution: handled=%t, %v", handled, err)
+	}
+	if got := host.sentLog(); len(got) != 1 || got[0] != "keys "+pane+" enter" {
+		t.Fatalf("approval keys = %v", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
@@ -49,5 +50,38 @@ func TestIdentifyVisibleRequiresCodexThreadIDFooter(t *testing.T) {
 	}
 	if got := ad.IdentifyVisible(pane, &herdr.ProcessInfo{}, string(fixture)); got != nil {
 		t.Fatalf("accepted a pane without a foreground Codex process: %+v", got)
+	}
+}
+
+func TestPaneIdentityConfigCache(t *testing.T) {
+	ad := &Adapter{Home: t.TempDir()}
+	path := filepath.Join(ad.Home, "config.toml")
+	write := func(item string, when time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("[tui]\nstatus_line = [\""+item+"\"]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := time.Unix(1700000000, 0)
+	write("thread-id", first)
+	if !ad.PaneIdentityConfigured() || !ad.PaneIdentityConfigured() {
+		t.Fatal("initial footer config was not enabled")
+	}
+	write("something", first.Add(time.Second))
+	if ad.PaneIdentityConfigured() {
+		t.Fatal("cache retained a config after its timestamp changed")
+	}
+	write("session-id", first.Add(time.Second))
+	if !ad.PaneIdentityConfigured() {
+		t.Fatal("cache retained a config after its size changed")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if ad.PaneIdentityConfigured() {
+		t.Fatal("removed config still enabled the footer")
 	}
 }

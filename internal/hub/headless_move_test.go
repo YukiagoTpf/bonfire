@@ -216,7 +216,9 @@ func TestHeadlessMoveNegotiationAndOffers(t *testing.T) {
 	pending.AgentSessionId = "pane-test"
 	keeper := headlessOld("claude", "claude:fire", ledgerIdle)
 	keeper.TeamRole = fireKeeperRole
-	d.send(t, sessionsReport(old, pending, keeper))
+	unverified := headlessOld("codex", "codex:unverified", pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED)
+	unverified.PaneId = ""
+	d.send(t, sessionsReport(old, pending, keeper, unverified))
 	move := func(id string) *pb.HeadlessMove { return h.fleet.session(h.skey(id)).GetHeadlessMove() }
 	waitFor(t, "old session without runtime capability", func() bool { return h.fleet.session(h.skey(old.SessionId)) != nil })
 	if move(old.SessionId).GetTargetEnvId() != "" {
@@ -225,8 +227,8 @@ func TestHeadlessMoveNegotiationAndOffers(t *testing.T) {
 	update("runtime", runtimeHostKind, protocol.CapHeadlessMove)
 	waitFor(t, "runtime offer without another session report", func() bool { return move(old.SessionId).GetTargetEnvId() == "runtime" })
 	if move(old.SessionId).GetOfferMethod() != headlessTestResume || move(pending.SessionId).GetOfferMethod() != headlessTestByNote ||
-		move(keeper.SessionId).GetTargetEnvId() != "" {
-		t.Fatal("wrong offer for known id, provisional id, or Fire Keeper")
+		move(keeper.SessionId).GetTargetEnvId() != "" || move(unverified.SessionId).GetTargetEnvId() != "" {
+		t.Fatal("wrong offer for known ID, provisional ID, Fire Keeper, or unverified pane")
 	}
 	update("native", pluginHostKind)
 	waitFor(t, "plugin offer removed", func() bool { return move(old.SessionId).GetTargetEnvId() == "" })

@@ -210,9 +210,13 @@ struct DispatchSheet: View {
                                     }
                                     Text("发送").lineLimit(1)
                                 }
+                                .font(.dsBaseMedium)
+                                .foregroundStyle(canSend ? Color.onInk : Color.textSecondary)
                                 .padding(.horizontal, Space.sm)
                             }
-                            .answerStyle(primary: true)
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
+                            .tint(.ink)
                             .disabled(!canSend)
                             .accessibilityLabel("发给 \(recipient)")
                         }

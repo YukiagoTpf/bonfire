@@ -388,11 +388,12 @@ func sameIDs(a, b []string) bool {
 
 type wireClient struct {
 	conn    *protocol.Conn
+	ws      *websocket.Conn
 	events  chan *pb.Envelope
 	welcome *pb.Welcome
 }
 
-func dialWire(ctx context.Context, t *testing.T, hubURL, pin, deviceID, token string) *wireClient {
+func dialWire(ctx context.Context, t *testing.T, hubURL, pin, deviceID, token string, capabilities ...string) *wireClient {
 	t.Helper()
 	u := hubURL
 	if len(u) >= 8 && u[:8] == "https://" {
@@ -409,12 +410,15 @@ func dialWire(ctx context.Context, t *testing.T, hubURL, pin, deviceID, token st
 	if err != nil {
 		t.Fatal(err)
 	}
-	cl := &wireClient{events: make(chan *pb.Envelope, 4096)}
+	cl := &wireClient{ws: ws, events: make(chan *pb.Envelope, 4096)}
 	cl.conn = protocol.NewConn(protocol.NewWebSocket(ws), cl, slog.New(slog.DiscardHandler))
 	go cl.conn.Run(context.WithoutCancel(ctx))
+	if len(capabilities) == 0 {
+		capabilities = []string{protocol.CapAddProject, protocol.CapLedger}
+	}
 	reply, err := cl.conn.Call(dctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
 		ProtocolVersion: protocol.Version, AppVersion: version.Version, Platform: "test", DeviceId: deviceID,
-		Capabilities: []string{protocol.CapAddProject, protocol.CapLedger},
+		Capabilities: capabilities,
 	}}})
 	if err != nil {
 		cl.Close()

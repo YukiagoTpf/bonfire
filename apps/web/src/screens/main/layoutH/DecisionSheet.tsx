@@ -115,11 +115,10 @@ export function DecisionSheet({
   const queueKeys = useMemo(() => queue.map(needRowKey), [queue]);
 
   // Persistent per-card drafts (survive 1/N paging and sheet close/reopen).
-  const cardDraftStoreRef = useRef<InteractionDraftStore | null>(null);
-  if (!cardDraftStoreRef.current) cardDraftStoreRef.current = createDraftStore();
-  const textDraftsRef = useRef<Map<string, TextDraftEntry>>(new Map());
-  const [, setDraftVersion] = useState(0);
+  const [cardDraftStore] = useState(createDraftStore);
+  const [textDrafts, setTextDrafts] = useState<ReadonlyMap<string, TextDraftEntry>>(() => new Map());
 
+  const [wasOpen, setWasOpen] = useState(open);
   const [selectedKey, setSelectedKey] = useState<string | undefined>(initialKey);
   const [lastIndex, setLastIndex] = useState(0);
   const [receipt, setReceipt] = useState<{ text: string; index: number; total: number } | null>(null);
@@ -133,19 +132,24 @@ export function DecisionSheet({
       timerRef.current = null;
     }
   };
-  useEffect(() => clearTimer, []);
+  useEffect(() => () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
 
-  // Reset active card pointer when the sheet opens with an explicit initialKey.
-  const prevOpen = useRef(false);
-  if (open && !prevOpen.current) {
-    const startKey = initialKey && queueKeys.includes(initialKey) ? initialKey : queueKeys[0];
-    if (startKey !== selectedKey) setSelectedKey(startKey);
-    const startIdx = startKey ? Math.max(0, queueKeys.indexOf(startKey)) : 0;
-    if (startIdx !== lastIndex) setLastIndex(startIdx);
-    if (receipt !== null) setReceipt(null);
-    if (replyError !== null) setReplyError(null);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      const startKey = initialKey && queueKeys.includes(initialKey) ? initialKey : queueKeys[0];
+      const startIdx = startKey ? Math.max(0, queueKeys.indexOf(startKey)) : 0;
+      setSelectedKey(startKey);
+      setLastIndex(startIdx);
+      setReceipt(null);
+      setReplyError(null);
+    }
   }
-  prevOpen.current = open;
 
   const currentIndex = useMemo(() => {
     if (queue.length === 0) return -1;
@@ -194,21 +198,22 @@ export function DecisionSheet({
     const resolvedIndex = currentIndex;
     const resolvedTotal = queue.length;
     await transport.respond(ownerSessionId, interaction.id, resolution);
-    cardDraftStoreRef.current?.clear(interaction.id);
+    cardDraftStore.clear(interaction.id);
     showReceiptThenNext(resolutionLine(interaction, resolution), resolvedIndex, resolvedTotal);
   };
 
   const questionKey = currentRow ? `${currentKey}|${currentRow.subtitle ?? ""}` : "";
-  const textEntry = currentKey ? textDraftsRef.current.get(currentKey) : undefined;
+  const textEntry = currentKey ? textDrafts.get(currentKey) : undefined;
   const activeTextDraft = textEntry && textEntry.questionKey === questionKey ? textEntry.text : "";
 
   const setTextDraft = (next: string) => {
     if (!currentKey) return;
-    const prev = textDraftsRef.current.get(currentKey);
-    const entry: TextDraftEntry =
-      prev && prev.questionKey === questionKey ? { ...prev, text: next } : { questionKey, text: next, ids: new DraftId() };
-    textDraftsRef.current.set(currentKey, entry);
-    setDraftVersion((v) => v + 1);
+    setTextDrafts((prev) => {
+      const existing = prev.get(currentKey);
+      const entry: TextDraftEntry =
+        existing && existing.questionKey === questionKey ? { ...existing, text: next } : { questionKey, text: next, ids: new DraftId() };
+      return new Map(prev).set(currentKey, entry);
+    });
   };
 
   const sendWordsAnswer = async (text: string) => {
@@ -220,7 +225,7 @@ export function DecisionSheet({
       setReplyError(CARD_NOW);
       return;
     }
-    const existing = textDraftsRef.current.get(currentKey);
+    const existing = textDrafts.get(currentKey);
     const ids = existing && existing.questionKey === questionKey ? existing.ids : new DraftId();
     const resolvedIndex = currentIndex;
     const resolvedTotal = queue.length;
@@ -229,8 +234,11 @@ export function DecisionSheet({
     try {
       await transport.send(session.id, trimmed, undefined, ids.for(trimmed));
       ids.sent();
-      textDraftsRef.current.delete(currentKey);
-      setDraftVersion((v) => v + 1);
+      setTextDrafts((prev) => {
+        const next = new Map(prev);
+        next.delete(currentKey);
+        return next;
+      });
       showReceiptThenNext(`已回答：${trimmed}`, resolvedIndex, resolvedTotal);
     } catch (cause: unknown) {
       setReplyError(failureText("没发出去", cause));
@@ -257,7 +265,9 @@ export function DecisionSheet({
       layout="scroll"
       header={
         <div className="flex h-12 shrink-0 items-center gap-2 border-b-hairline border-border px-4">
-          <OverlaySheetTitle className="shrink-0 text-lg font-medium text-text">决定</OverlaySheetTitle>
+          <span className="shrink-0 text-lg font-medium text-text">
+            <OverlaySheetTitle>决定</OverlaySheetTitle>
+          </span>
           {displayTotal > 0 ? (
             <span data-decision-counter="" className="text-xs text-secondary tabular-nums">
               {`${displayIndex + 1}/${displayTotal}`}
@@ -292,13 +302,15 @@ export function DecisionSheet({
       }
     >
       {open ? (
-        <InteractionDraftProvider store={cardDraftStoreRef.current}>
+        <InteractionDraftProvider store={cardDraftStore}>
           {receipt ? (
             <div
               data-decision-receipt=""
               className="motion-appear flex min-h-ctl-lg items-center gap-2 rounded-lg bg-surface-sunken px-4 py-3 text-sm text-text"
             >
-              <DoneIcon aria-hidden className="motion-pop size-4 shrink-0 text-ink" />
+              <span className="motion-pop inline-flex shrink-0">
+                <DoneIcon aria-hidden className="size-4 text-ink" />
+              </span>
               <span className="min-w-0 flex-1 truncate">{receipt.text}</span>
             </div>
           ) : currentRow && session ? (
@@ -392,7 +404,9 @@ export function DecisionSheet({
             </div>
           ) : (
             <div data-decision-empty="" className="flex flex-col items-center justify-center gap-2 py-8 text-sm text-secondary">
-              <DoneIcon aria-hidden className="motion-pop size-5 text-ink" />
+              <span className="motion-pop inline-flex">
+                <DoneIcon aria-hidden className="size-5 text-ink" />
+              </span>
               <span>全部处理完毕</span>
             </div>
           )}

@@ -115,14 +115,13 @@ export function DispatchSheet({
   const canLaunch = canOpenNewSession(hub);
   const effectiveInitialMode: DispatchMode = initialMode === "manual" && canLaunch ? "manual" : "keeper";
   const [mode, setMode] = useState<DispatchMode>(effectiveInitialMode);
+  const [wasOpen, setWasOpen] = useState(open);
   const [busy, setBusy] = useState(false);
 
-  // Sync mode when sheet opens with a specific initialMode (e.g. from ProjectScreen / MachinePage).
-  const prevOpen = useRef(false);
-  if (open && !prevOpen.current) {
-    if (mode !== effectiveInitialMode) setMode(effectiveInitialMode);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open && mode !== effectiveInitialMode) setMode(effectiveInitialMode);
   }
-  prevOpen.current = open;
 
   return (
     <OverlaySheet
@@ -135,7 +134,9 @@ export function DispatchSheet({
       layout="scroll"
       header={
         <div className="flex h-12 shrink-0 items-center gap-2 border-b-hairline border-border px-4">
-          <OverlaySheetTitle className="shrink-0 text-lg font-medium text-text">派活</OverlaySheetTitle>
+          <span className="shrink-0 text-lg font-medium text-text">
+            <OverlaySheetTitle>派活</OverlaySheetTitle>
+          </span>
           <div className="flex min-w-0 flex-1 justify-end">
             {canLaunch ? (
               <Tabs

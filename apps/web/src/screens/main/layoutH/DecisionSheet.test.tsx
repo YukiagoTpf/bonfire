@@ -17,6 +17,10 @@ function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: str
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+const counterText = () => document.body.querySelector("[data-decision-counter]")?.textContent;
+const nextBtn = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="下一张"]')!;
+const prevBtn = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="上一张"]')!;
+
 describe("DecisionSheet", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -56,17 +60,13 @@ describe("DecisionSheet", () => {
       );
     });
 
-    const counter = () => document.body.querySelector("[data-decision-counter]")?.textContent;
-    expect(counter()).toMatch(/^1\/\d+$/u);
+    expect(counterText()).toMatch(/^1\/\d+$/u);
 
     // Move to the question card (grok:l-ci, card 3/N) and type a custom draft in 「自己写…」.
-    const nextBtn = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="下一张"]')!;
-    const prevBtn = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="上一张"]')!;
-
     act(() => nextBtn().click());
-    expect(counter()).toMatch(/^2\/\d+$/u);
+    expect(counterText()).toMatch(/^2\/\d+$/u);
     act(() => nextBtn().click());
-    expect(counter()).toMatch(/^3\/\d+$/u);
+    expect(counterText()).toMatch(/^3\/\d+$/u);
 
     // Type into the free-text field on card 3, page back to card 2, then return to card 3: draft survives.
     const ownBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -80,9 +80,9 @@ describe("DecisionSheet", () => {
     act(() => setInputValue(ownInput!, "先用 Actions cache 试试"));
 
     act(() => prevBtn().click());
-    expect(counter()).toMatch(/^2\/\d+$/u);
+    expect(counterText()).toMatch(/^2\/\d+$/u);
     act(() => nextBtn().click());
-    expect(counter()).toMatch(/^3\/\d+$/u);
+    expect(counterText()).toMatch(/^3\/\d+$/u);
 
     const restored = document.body.querySelector<HTMLInputElement>("input[type='text']");
     expect(restored?.value).toBe("先用 Actions cache 试试");

@@ -257,8 +257,6 @@ export function RootList({
   onOpenBoard?: (boardId: string) => void;
   onOpenMachine?: (machineName: string) => void;
   onDispatch: () => void;
-  /** @deprecated Phone unified dispatch/start into DispatchSheet; kept optional for legacy callers. */
-  onNewSession?: () => void;
   onStartProject?: (projectId: string, role: StartRole) => void;
   onAddProject?: () => void;
   onManage: () => void;

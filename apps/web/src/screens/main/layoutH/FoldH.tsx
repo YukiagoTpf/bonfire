@@ -20,6 +20,7 @@ import { useReportPlace } from "../place";
 import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
+import { DecisionSheet } from "./DecisionSheet";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
@@ -114,6 +115,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
+  const [decisionOpen, setDecisionOpen] = useState(false);
+  const [decisionKey, setDecisionKey] = useState<string | undefined>();
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
 
@@ -143,16 +146,6 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   const canLaunch = canOpenNewSession(hub);
 
-  const activeProjectId = useMemo(() => {
-    if (detail.kind === "project") return detail.id;
-    const topLeft = leftStack[leftStack.length - 1];
-    if (topLeft?.kind === "project") {
-      const repo = repos.find((r) => r.key === topLeft.repoKey);
-      return repo?.projectId ?? repo?.project;
-    }
-    return undefined;
-  }, [detail, leftStack, repos]);
-
   const openStart = (seed?: StartPageSeed) => {
     setRightOverlay(null);
     setDetail({ kind: "start", seed });
@@ -161,6 +154,11 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const openDispatch = (projectId?: string) => {
     setDispatchProject(projectId);
     setDispatching(true);
+  };
+
+  const openDecision = (key?: string) => {
+    setDecisionKey(key);
+    setDecisionOpen(true);
   };
 
   const openSession = (id: string, opts?: { jump?: boolean }) => {
@@ -277,6 +275,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             setDetail({ kind: "fire-keeper" });
           }}
           onJumpAsk={handleJumpAsk}
+          onOpenDecision={openDecision}
           onOpenProject={openProjectFromRoot}
           onProjectRemoved={handleProjectRemoved}
           onOpenSession={(id) => openSession(id)}
@@ -285,8 +284,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             setRightOverlay(null);
             setDetail({ kind: "board", id });
           }}
+          onOpenMachine={(name) => setRightOverlay({ kind: "machine", name })}
           onDispatch={() => openDispatch()}
-          onNewSession={canLaunch ? () => openStart({ projectId: activeProjectId }) : undefined}
           onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
           onAddProject={canAdd ? () => setAddingProject(true) : undefined}
           onManage={() => {
@@ -563,6 +562,13 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
         onOpenChange={setDispatching}
         onOpen={(id) => openSession(id)}
         project={dispatchProject}
+        onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
+      />
+      <DecisionSheet
+        open={decisionOpen}
+        initialKey={decisionKey}
+        onOpenChange={setDecisionOpen}
+        onOpenSession={(id) => openSession(id, { jump: true })}
       />
       {canAdd ? (
         <AddProjectSheet

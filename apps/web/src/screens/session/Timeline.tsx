@@ -168,6 +168,7 @@ function TurnBody({
               blocks={piece.blocks}
               durationMs={turnDuration}
               autoOpen={piece.autoOpen}
+              showFiles={changes.files.length === 0}
               renderBlock={(b) => <BlockView block={b} onRespond={onRespond} onOpenSession={onOpenSession} onOpenTerminal={onOpenTerminal} />}
             />
           ) : (

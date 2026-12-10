@@ -104,12 +104,16 @@ private struct MotionAnimationModifier<V: Equatable>: ViewModifier {
     }
 }
 
-private struct MotionTransitionModifier: ViewModifier {
-    let normal: AnyTransition
+private struct MotionTransitionModifier<T: Transition>: ViewModifier {
+    let normal: T
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content.transition(Motion.transition(normal, reduced: reduceMotion))
+        if reduceMotion {
+            content.transition(.opacity)
+        } else {
+            content.transition(normal)
+        }
     }
 }
 
@@ -120,8 +124,22 @@ extension View {
     }
 
     /// Applies a transition that degrades to opacity-only under Reduce Motion (design-system 5.2).
-    func motionTransition(_ transition: AnyTransition) -> some View {
+    func motionTransition<T: Transition>(_ transition: T) -> some View {
         modifier(MotionTransitionModifier(normal: transition))
+    }
+
+    /// Applies an `AnyTransition` that degrades to opacity-only under Reduce Motion (design-system 5.2).
+    func motionTransition(_ transition: AnyTransition) -> some View {
+        modifier(MotionAnyTransitionModifier(normal: transition))
+    }
+}
+
+private struct MotionAnyTransitionModifier: ViewModifier {
+    let normal: AnyTransition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.transition(Motion.transition(normal, reduced: reduceMotion))
     }
 }
 

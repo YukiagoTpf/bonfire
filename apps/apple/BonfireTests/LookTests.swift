@@ -158,4 +158,20 @@ struct LookTests {
         #expect(Motion.optional(Motion.sheet, reduced: true) == nil)
         #expect(Motion.optional(Motion.snappy, reduced: false) == Motion.snappy)
     }
+
+    /// Design-system 3.5/4.2 row anatomy geometry and 16x16 status mark slot.
+    @Test func rowAnatomySlotWidthsAndChildIndents() {
+        #expect(HStateMark.slotSize == 16)
+        #expect(RowLeadingSlot.mark.width == 16)
+        #expect(RowLeadingSlot.avatarCompact.width == 28)
+        #expect(RowLeadingSlot.avatar.width == 32)
+        #expect(RowDensity.phone.spacing == 12)
+        #expect(RowDensity.compact.spacing == 10)
+        #expect(RowDensity.phone.childIndent(for: .mark) == 28)
+        #expect(RowDensity.phone.childIndent(for: .avatar) == 44)
+        #expect(RowDensity.compact.childIndent(for: .avatarCompact) == 38)
+        #expect(HStateMarkKind.offline.label == "离线")
+        #expect(HStateMarkKind.mostPressing([.offline, .idle]) == .idle)
+        #expect(HStateMarkKind.mostPressing([.offline, .working]) == .working)
+    }
 }

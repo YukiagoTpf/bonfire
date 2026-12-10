@@ -67,6 +67,7 @@ struct HHomePage: View {
                 } header: {
                     header("登录请求")
                 }
+                .listRowBackground(Color.surface)
             }
             if let hub = hubs.hub(activeSpaceId ?? ""),
                HubPluginApprovalStore.noticeText(hub.pluginApprovals.items) != nil {
@@ -75,6 +76,7 @@ struct HHomePage: View {
                         nav.open(.plugins(hubId: hub.id))
                     }
                 }
+                .listRowBackground(Color.surface)
             }
             if !needYou.isEmpty {
                 Section {
@@ -96,6 +98,7 @@ struct HHomePage: View {
                 } header: {
                     needYouHeader(count: home.asking > 0 ? home.asking : needYou.count)
                 }
+                .listRowBackground(Color.surface)
             }
             if !visibleMachineGroups.isEmpty {
                 ForEach(visibleMachineGroups) { g in
@@ -133,18 +136,21 @@ struct HHomePage: View {
                             }
                         }
                     }
+                    .listRowBackground(Color.surface)
                 }
                 if canAdd {
                     Section {
                         Button("添加项目", systemImage: "plus") { actions.addProject(activeSpaceId) }
                             .buttonStyle(.bordered)
                     }
+                    .listRowBackground(Color.surface)
                 }
             } else if canAdd && !home.isEmpty {
                 Section {
                     Button("添加项目", systemImage: "plus") { actions.addProject(activeSpaceId) }
                         .buttonStyle(.bordered)
                 }
+                .listRowBackground(Color.surface)
             }
             // Solo sessions now live under their machine groups; keep the full
             // global solo page reachable (Route.solo -> HSoloAllPage).
@@ -152,11 +158,12 @@ struct HHomePage: View {
                 Section {
                     NavigationLink(value: Route.solo) {
                         Text("全部 \(home.soloCount) 个独行会话")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(minHeight: 32)
+                            .font(.dsBase)
+                            .foregroundStyle(Color.textSecondary)
+                            .frame(minHeight: Space.huge)
                     }
                 }
+                .listRowBackground(Color.surface)
             }
             if home.isEmpty && projects.isEmpty {
                 Section {
@@ -179,8 +186,9 @@ struct HHomePage: View {
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(16)
-        .contentMargins(.top, 4, for: .scrollContent)
+        .bonfireTrayBackground()
+        .listSectionSpacing(Space.xl)
+        .contentMargins(.top, Space.xs, for: .scrollContent)
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
             if let sid = activeSpaceId { memory?.setAgentsScrollOffset(y, for: sid) }
@@ -289,15 +297,15 @@ struct HHomePage: View {
     }
 
     private func needYouHeader(count: Int) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.sm) {
             Text("需要你")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.sectionLabel)
+                .foregroundStyle(Color.textSecondary)
             Text("\(count)")
-                .font(.caption2.weight(.semibold).monospacedDigit())
+                .font(.badgeCount)
                 .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, Space.sm)
+                .padding(.vertical, Space.xxs)
                 .background(StateTone.needsYouBadge, in: .capsule)
         }
         .textCase(nil)
@@ -306,15 +314,15 @@ struct HHomePage: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    /// A group's title, 13 points and quiet (layout.md §11.2).
+    /// A group's title, quiet section label (design-system 3.1, 3.2).
     private func header(_ title: String, trailing: String? = nil) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.sm) {
             Text(title)
             Spacer(minLength: 0)
             if let trailing { Text(trailing) }
         }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+        .font(.sectionLabel)
+        .foregroundStyle(Color.textSecondary)
         .textCase(nil)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)

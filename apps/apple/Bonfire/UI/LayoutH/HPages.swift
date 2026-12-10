@@ -314,10 +314,13 @@ struct FireKeeperGlow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        LinearGradient(colors: [Color.ember.opacity(scheme == .dark ? 0.16 : 0.10), .clear],
-                       startPoint: .top, endPoint: .init(x: 0.5, y: 0.45))
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
+        ZStack {
+            Color.bg
+            LinearGradient(colors: [Color.ember.opacity(scheme == .dark ? 0.14 : 0.08), .clear],
+                           startPoint: .top, endPoint: .init(x: 0.5, y: 0.45))
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 

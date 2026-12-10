@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// A machine group's header in the machine-first lists (spec R4): the
-/// computer name, the waiting count as a badge, the project count and a fold
-/// chevron. The whole row is one VoiceOver element and a 44-point-ish tap
-/// target (ui-guidelines 2.2, 10.2). Used by the Projects tab and Layout H's
-/// Agents page.
+/// A machine group's header in the machine-first lists (docs/design-system.md 3.5, 4.2):
+/// fixed 16x16 online/offline mark slot (ink dot online, muted ring offline),
+/// computer name (500), quiet "N 等你" with ring (never a second red pill badge),
+/// project count (tabular-nums), and trailing fold chevron.
 struct MachineGroupHeader: View {
     let group: MachineGroup
     let expanded: Bool
@@ -12,33 +11,33 @@ struct MachineGroupHeader: View {
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 8) {
-                Image(systemName: "desktopcomputer")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(group.online ? HierarchicalShapeStyle.secondary : HierarchicalShapeStyle.tertiary)
+            HStack(spacing: Space.md) {
+                HStateMark(kind: group.online ? .unseen : .offline, size: 8, slot: true)
                     .accessibilityHidden(true)
                 Text(group.name)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(group.online ? Color.primary : Color.secondary)
+                    .font(.sectionLabel)
+                    .foregroundStyle(group.online ? Color.textPrimary : Color.textTertiary)
                     .lineLimit(1)
                 if group.hasWaiting {
-                    Text("等你 \(group.waitingCount)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(StateTone.needsYouBadge, in: .capsule)
-                        .accessibilityHidden(true)
+                    HStack(spacing: Space.xs) {
+                        HStateMark(kind: .asks, size: 9, slot: false)
+                        Text("\(group.waitingCount) 等你")
+                            .font(.rowMeta)
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                    .fixedSize()
+                    .accessibilityHidden(true)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: Space.xs)
                 Text("\(group.projectCount) 个项目")
-                    .font(.caption)
-                    .foregroundStyle(Color.secondary)
+                    .font(.rowMeta)
+                    .foregroundStyle(group.online ? Color.textSecondary : Color.textTertiary)
                     .lineLimit(1)
+                    .fixedSize()
                     .accessibilityHidden(true)
                 Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(.dsSmMedium)
+                    .foregroundStyle(Color.textTertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .accessibilityHidden(true)
             }
@@ -46,6 +45,7 @@ struct MachineGroupHeader: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .textCase(nil)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spokenLabel)
         .accessibilityValue(expanded ? "已展开" : "已收起")

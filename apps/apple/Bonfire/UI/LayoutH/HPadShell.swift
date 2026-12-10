@@ -240,30 +240,17 @@ struct HPadShell: View {
                 if !home.needYou.isEmpty {
                     Section {
                         ForEach(home.needYou) { item in
-                            let target = item.worker ?? item.session
-                            HStack(spacing: 10) {
-                                HStateMark(kind: .asks, size: 10)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(item.title).lineLimit(1)
-                                    Text(item.subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel("\(item.title)，\(item.whereLabel)，\(item.question)，\(HStateMarkKind.asks.label)")
-                            .modifier(sidebarRow(.ask(hubId: target.hubId, key: target.session.ref.key)))
+                            needYouSidebarRow(item)
                         }
                     } header: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Space.sm) {
                             Text("需要你")
+                                .font(.sectionLabel)
                             Text("\(home.needYou.count)")
                                 .font(.badgeCount)
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
+                                .padding(.horizontal, Space.sm)
+                                .padding(.vertical, Space.xxs)
                                 .background(StateTone.needsYouBadge, in: .capsule)
                         }
                         .textCase(nil)
@@ -280,43 +267,7 @@ struct HPadShell: View {
                     Section {
                         if expanded {
                             ForEach(g.projects) { p in
-                                let state = projectTreeState(for: p, children: home.sections.children)
-                                let parts = HProjectParts(project: p, children: home.sections.children)
-                                let disambig = duplicateNames.contains(p.name)
-                                    ? AddProjectDisplay.disambiguator(for: p, fleet: activeHub?.fleet)
-                                    : (p.machines.count > 1 ? p.machines.joined(separator: " · ") : "")
-                                let sub = disambig.isEmpty ? parts.subtitle : "\(parts.subtitle) · \(disambig)"
-                                HStack(spacing: 10) {
-                                    ProjectFace(project: p, size: 28)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(projectTitle(p.name))
-                                            .font(.rowTitle)
-                                            .lineLimit(1)
-                                        Text(sub)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: 4)
-                                    if state != .idle {
-                                        HStateMark(kind: state, size: 9)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityLabel("\(projectTitle(p.name))，\(sub)" + (state == .idle ? "" : "，\(state.label)"))
-                                .contextMenu {
-                                    ProjectMenu(
-                                        project: p,
-                                        fleet: activeHub?.fleet,
-                                        canStartLeader: activeHub?.hasUserLeaders == true,
-                                        canRemove: hubs.canRemoveProject(p),
-                                        isRemoving: removingProjectId == p.projectId
-                                    ) {
-                                        removingProject = p
-                                    }
-                                }
-                                .modifier(sidebarRow(.project(name: p.name, hubId: p.hubId, projectId: p.projectId)))
+                                projectSidebarRow(p, home: home, duplicateNames: duplicateNames, activeHub: activeHub)
                             }
                             if !g.solo.isEmpty {
                                 let soloId = HSoloGroup.expansionId(for: g.id)
@@ -330,32 +281,7 @@ struct HPadShell: View {
                                 }
                                 if soloExpanded {
                                     ForEach(g.solo) { s in
-                                        let state = hStateMark(for: s, children: home.sections.children[s.id] ?? [])
-                                        HStack(spacing: 10) {
-                                            SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: 24)
-                                                .accessibilityHidden(true)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(s.goal)
-                                                    .font(.rowTitle)
-                                                    .lineLimit(1)
-                                                let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
-                                                if !detail.isEmpty {
-                                                    Text(detail)
-                                                        .font(.caption)
-                                                        .foregroundStyle(.secondary)
-                                                        .lineLimit(1)
-                                                }
-                                            }
-                                            Spacer(minLength: 4)
-                                            if state != .idle {
-                                                HStateMark(kind: state, size: 9)
-                                                    .accessibilityHidden(true)
-                                            }
-                                        }
-                                        .padding(.leading, HSoloGroupRow.Style.padSidebar.childIndent)
-                                        .accessibilityElement(children: .combine)
-                                        .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
-                                        .modifier(sidebarRow(.session(hubId: s.hubId, key: s.session.ref.key)))
+                                        soloSidebarRow(s, home: home)
                                     }
                                 }
                             }
@@ -388,11 +314,13 @@ struct HPadShell: View {
                     Section("电脑") {
                         ForEach(machines, id: \.machineID) { m in
                             let online = m.online && !(activeHub.demo ? activeHub.debugOffline : activeHub.isStale)
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(online ? StateTone.online.dot : Color(uiColor: .tertiaryLabel))
-                                    .frame(width: 7, height: 7)
-                                Text(m.name).lineLimit(1)
+                            HStack(spacing: Space.md) {
+                                HStateMark(kind: online ? .unseen : .offline, size: 8, slot: true)
+                                    .accessibilityHidden(true)
+                                Text(m.name)
+                                    .font(.rowTitle)
+                                    .foregroundStyle(online ? Color.textPrimary : Color.textTertiary)
+                                    .lineLimit(1)
                             }
                             .modifier(sidebarRow(.machine(hubId: activeHub.id, machineId: m.machineID)))
                         }
@@ -463,6 +391,96 @@ struct HPadShell: View {
 
     private func sidebarRow(_ destination: HPadDestination) -> HPadSidebarRow {
         HPadSidebarRow(destination: destination, selection: $selection)
+    }
+
+    private func needYouSidebarRow(_ item: HNeedYouItem) -> some View {
+        let target = item.worker ?? item.session
+        return BonfireRow(
+            leadingSlot: .mark,
+            density: .compact,
+            title: item.title,
+            titleLineLimit: 1
+        ) {
+            HStateMark(kind: .asks, slot: true)
+                .accessibilityHidden(true)
+        } subtitle: {
+            Text(item.subtitle).lineLimit(1)
+        } trailing: {
+            EmptyView()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.title)，\(item.whereLabel)，\(item.question)，\(HStateMarkKind.asks.label)")
+        .modifier(sidebarRow(.ask(hubId: target.hubId, key: target.session.ref.key)))
+    }
+
+    private func projectSidebarRow(
+        _ p: Project,
+        home: HHome,
+        duplicateNames: Set<String>,
+        activeHub: Hub?
+    ) -> some View {
+        let state = projectTreeState(for: p, children: home.sections.children)
+        let parts = HProjectParts(project: p, children: home.sections.children)
+        let disambig = duplicateNames.contains(p.name)
+            ? AddProjectDisplay.disambiguator(for: p, fleet: activeHub?.fleet)
+            : (p.machines.count > 1 ? p.machines.joined(separator: " · ") : "")
+        let sub = disambig.isEmpty ? parts.subtitle : "\(parts.subtitle) · \(disambig)"
+        return BonfireRow(
+            leadingSlot: .avatarCompact,
+            density: .compact,
+            title: projectTitle(p.name),
+            titleLineLimit: 1
+        ) {
+            ProjectFace(project: p, size: RowLeadingSlot.avatarCompact.width)
+        } subtitle: {
+            Text(sub).lineLimit(1)
+        } trailing: {
+            if state != .idle {
+                HStateMark(kind: state, size: 9, slot: true)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(projectTitle(p.name))，\(sub)" + (state == .idle ? "" : "，\(state.label)"))
+        .contextMenu {
+            ProjectMenu(
+                project: p,
+                fleet: activeHub?.fleet,
+                canStartLeader: activeHub?.hasUserLeaders == true,
+                canRemove: hubs.canRemoveProject(p),
+                isRemoving: removingProjectId == p.projectId
+            ) {
+                removingProject = p
+            }
+        }
+        .modifier(sidebarRow(.project(name: p.name, hubId: p.hubId, projectId: p.projectId)))
+    }
+
+    private func soloSidebarRow(_ s: HubSession, home: HHome) -> some View {
+        let state = hStateMark(for: s, children: home.sections.children[s.id] ?? [])
+        let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
+        return BonfireRow(
+            leadingSlot: .avatarCompact,
+            density: .compact,
+            title: s.goal,
+            titleLineLimit: 1
+        ) {
+            SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: 24)
+                .accessibilityHidden(true)
+        } subtitle: {
+            if !detail.isEmpty {
+                Text(detail).lineLimit(1)
+            }
+        } trailing: {
+            if state != .idle {
+                HStateMark(kind: state, size: 9, slot: true)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.leading, HSoloGroupRow.Style.padSidebar.childIndent)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
+        .modifier(sidebarRow(.session(hubId: s.hubId, key: s.session.ref.key)))
     }
 
     @ViewBuilder

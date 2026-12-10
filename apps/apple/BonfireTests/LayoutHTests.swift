@@ -942,8 +942,8 @@ struct LayoutHTests {
         // Parent machine group key was untouched.
         #expect(reopened.isExpanded(groupId, defaultExpanded: true) == true)
 
-        // Indentation matches project avatar size + spacing on both platforms.
-        #expect(HSoloGroupRow.Style.phoneList.childIndent == 48)
+        // Indentation matches leading avatar slot + spacing on both platforms (design-system 3.5: 32+12, 28+10).
+        #expect(HSoloGroupRow.Style.phoneList.childIndent == 44)
         #expect(HSoloGroupRow.Style.padSidebar.childIndent == 38)
     }
 }

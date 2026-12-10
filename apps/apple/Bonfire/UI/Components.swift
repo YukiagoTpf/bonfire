@@ -45,12 +45,13 @@ enum HStateMarkKind: Int, Equatable, Comparable {
     case unseen = 3
     case idle = 4
     case ended = 5
+    case offline = 6
 
     static func < (lhs: HStateMarkKind, rhs: HStateMarkKind) -> Bool {
         lhs.rawValue < rhs.rawValue
     }
 
-    /// Spoken label for VoiceOver (ui-guidelines 4.3, layout.md 12.1).
+    /// Spoken label for VoiceOver (ui-guidelines 4.3, layout.md 12.1, design-system 4.2).
     var label: String {
         switch self {
         case .asks: "要你回答"
@@ -59,27 +60,33 @@ enum HStateMarkKind: Int, Equatable, Comparable {
         case .unseen: "做完了，还没看"
         case .idle: "空闲"
         case .ended: "已结束"
+        case .offline: "离线"
         }
     }
 
-    /// Strongest non-ended state among items; `.idle` when none is active.
+    /// Strongest non-ended, online state among items; `.idle` when none is active.
     static func mostPressing<S: Sequence>(_ states: S) -> HStateMarkKind where S.Element == HStateMarkKind {
         var best: HStateMarkKind = .idle
-        for s in states where s != .ended && s < best {
+        for s in states where s != .ended && s != .offline && s < best {
             best = s
         }
         return best
     }
 }
 
-/// Shape-coded status mark aligned with web IA-1 (docs/layout.md 12.1, ui-guidelines 4.3):
-/// - asks: red ring (hollow, optional one-time appear bounce; never breathes)
+/// Shape-coded status mark aligned across platforms (docs/design-system.md 3.5, 4.2):
+/// Every mark draws centred inside one fixed 16x16 slot so text never shifts on state changes.
+/// - asks: red hollow ring (one-time `Motion.bouncy` appear; never breathes)
 /// - error: danger triangle
-/// - working: static amber dot
-/// - unseen: ink (primary) dot (not green)
-/// - ended: checkmark
-/// - idle: nothing (or empty slot when `slot == true`)
+/// - working: static ember dot
+/// - unseen: ink solid dot
+/// - ended: ink checkmark
+/// - offline: muted grey hollow ring
+/// - idle: nothing (or empty 16x16 slot when `slot == true`)
 struct HStateMark: View {
+    /// Fixed slot box width and height (design-system 3.5).
+    static let slotSize: CGFloat = 16
+
     let kind: HStateMarkKind
     var size: CGFloat = 10
     var slot: Bool = false
@@ -88,12 +95,12 @@ struct HStateMark: View {
     @State private var appeared = false
 
     var body: some View {
-        let box = max(size, 12)
+        let box = max(size, Self.slotSize)
         Group {
             switch kind {
             case .asks:
                 Circle()
-                    .strokeBorder(StateTone.needsYou.dot, lineWidth: max(2.4, size * 0.28))
+                    .strokeBorder(StateTone.needsYou.dot, lineWidth: max(2.2, size * 0.25))
                     .frame(width: size, height: size)
                     .scaleEffect(appeared || still ? 1 : 0.72)
                     .onAppear { bounceOnce() }
@@ -104,7 +111,7 @@ struct HStateMark: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: size, height: size)
+                    .frame(width: max(size, 11), height: max(size, 11))
                     .foregroundStyle(Color.danger)
             case .working:
                 Circle()
@@ -118,8 +125,12 @@ struct HStateMark: View {
                 Image(systemName: "checkmark")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: size * 0.85, height: size * 0.85)
-                    .foregroundStyle(Color.textSecondary)
+                    .frame(width: size * 0.9, height: size * 0.9)
+                    .foregroundStyle(Color.ink)
+            case .offline:
+                Circle()
+                    .strokeBorder(StateTone.offline.dot, lineWidth: 1.75)
+                    .frame(width: size * 0.9, height: size * 0.9)
             case .idle:
                 if slot {
                     Color.clear.frame(width: size, height: size)
@@ -237,25 +248,25 @@ struct NoticeLine: View {
     var goes = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            icon.frame(minWidth: 18)
+        HStack(spacing: Space.md) {
+            icon.frame(width: HStateMark.slotSize, height: HStateMark.slotSize)
             Text(text)
-                .foregroundStyle(kind == .error || kind == .warning ? .primary : .secondary)
+                .foregroundStyle(kind == .error || kind == .warning ? Color.textPrimary : Color.textSecondary)
                 .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let action {
                 Button(action.label, systemImage: action.symbol, action: action.run)
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.textSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
                     .buttonStyle(.plain)
             } else if goes {
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(.dsSmMedium).foregroundStyle(Color.textTertiary)
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 32)
+        .frame(minHeight: Space.huge)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spoken)
     }
@@ -285,8 +296,8 @@ extension View {
     /// A notice line floating over a page: plain glass, as the bars around
     /// it (docs/ui-guidelines.md 4.6: no red or amber fill).
     func noticeSurface() -> some View {
-        padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        padding(.leading, Space.lg).padding(.trailing, Space.sm).padding(.vertical, Space.sm)
+            .glassEffect(.regular, in: .rect(cornerRadius: Radius.bubble))
     }
 }
 
@@ -411,9 +422,8 @@ extension View {
     func answerStyle(primary: Bool) -> some View {
         Group {
             if primary {
-                // Ink is white in the dark: the words take the page's colour,
-                // or they vanish on it.
-                buttonStyle(.borderedProminent).tint(.ink).foregroundStyle(Color(uiColor: .systemBackground))
+                // Ink is near-white in dark mode: foreground uses onInk (design-system 4.1).
+                buttonStyle(.borderedProminent).tint(.ink).foregroundStyle(Color.onInk)
             } else {
                 buttonStyle(.bordered).tint(.primary)
             }

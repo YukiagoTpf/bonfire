@@ -198,7 +198,7 @@ struct ChatBubbleRow: View {
                 }
                 if !bubble.text.isEmpty {
                     Text(bubble.text).textSelection(.enabled)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                         .background(Color.bubbleOut, in: shape)
                         .contentShape(.contextMenuPreview, shape)
                         .contextMenu { bubbleMenu }
@@ -206,8 +206,9 @@ struct ChatBubbleRow: View {
             }
         } else {
             content
-                .padding(.horizontal, 14).padding(.vertical, 10)
+                .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                 .background(Color.bubbleIn, in: shape)
+                .overlay { shape.strokeBorder(Color.line, lineWidth: 0.5) }
                 .contentShape(.contextMenuPreview, shape)
                 .contextMenu { bubbleMenu }
         }
@@ -268,9 +269,10 @@ struct StreamingBubble: View {
                 if !text.isEmpty {
                     Markdown(text: text, messageID: messageID, isStreaming: true)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.bubbleIn, in: bubbleShape)
+                        .overlay { bubbleShape.strokeBorder(Color.line, lineWidth: 0.5) }
                 }
                 ProcessActivityLine(activity: shownActivity)
                     .padding(.top, text.isEmpty ? 4 : 0)
@@ -383,9 +385,8 @@ struct HandoffCard: View {
                     .font(.footnote)
             }
         }
-        .padding(14)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+        .padding(Space.lg)
+        .bonfireCard(cornerRadius: Radius.card)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("交给 \(name)")
     }
@@ -596,9 +597,8 @@ struct ProtocolHandoffCard: View {
                     .font(.footnote)
             }
         }
-        .padding(14)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+        .padding(Space.lg)
+        .bonfireCard(cornerRadius: Radius.card)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("交给 \(smithTitle)")
     }

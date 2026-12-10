@@ -98,6 +98,20 @@
   }
 }
 
+/* Base UI Drawer live finger-tracking transforms & scrim fade progress (coss-ui MIT pattern). */
+@utility sheet-drag-y {
+  transform: translateY(var(--drawer-swipe-movement-y, 0px));
+}
+@utility sheet-drag-end {
+  transform: translateX(var(--drawer-swipe-movement-x, 0px));
+}
+@utility sheet-drag-start {
+  transform: translateX(var(--drawer-swipe-movement-x, 0px));
+}
+@utility sheet-scrim-progress {
+  opacity: calc(1 - var(--drawer-swipe-progress, 0));
+}
+
 /* Sheets & drawers: 340 ms ease-sheet enter, 240 ms (0.71x) exit, 1:1 finger tracking while swiping. */
 @utility motion-sheet-bottom {
   transition-property: translate, transform, opacity;

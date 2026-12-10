@@ -9,7 +9,8 @@ test("opens a herdr terminal in mirror mode and gives it back", async ({ page })
   const policy = page.locator('meta[http-equiv="Content-Security-Policy"]');
   await expect(policy).toHaveAttribute("content", /(?:^|; )script-src 'self';/u);
   await expect(policy).toHaveAttribute("content", /(?:^|; )connect-src 'self' https: wss:;/u);
-  await page.getByRole("button", { name: "打开终端", exact: true }).click({ timeout: 8_000 });
+  await page.getByRole("button", { name: /的更多操作$/u }).click({ timeout: 8_000 });
+  await page.getByRole("menuitem", { name: "终端", exact: true }).click();
   await expect(page.getByText("镜像", { exact: true })).toBeVisible();
   const grid = page.locator(".xterm-rows");
   await expect(grid).toContainText("go test ./...");
@@ -28,7 +29,7 @@ test("opens a herdr terminal in mirror mode and gives it back", async ({ page })
   await page.getByRole("button", { name: "交还终端", exact: true }).click();
   await expect(page.getByText("镜像", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "回到会话" }).click();
-  await expect(page.getByRole("button", { name: "打开终端", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /的更多操作$/u })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -49,6 +50,7 @@ test("runtime sessions have no terminal or computer handoff entry", async ({ pag
   await page.goto("/dev/frame/session/codex");
   await page.getByRole("button", { name: /的更多操作$/u }).click();
   await expect(page.getByRole("button", { name: "打开终端" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "终端", exact: true })).toHaveCount(0);
   await expect(page.getByRole("menuitem", { name: "回到电脑" })).toHaveCount(0);
 });
 
@@ -134,7 +136,8 @@ test("terminal chunk load failure shows retry and back actions without blanking 
   });
   await page.setViewportSize({ width: 402, height: 874 });
   await page.goto("/dev/frame/session/claude");
-  await page.getByRole("button", { name: "打开终端", exact: true }).click({ timeout: 8_000 });
+  await page.getByRole("button", { name: /的更多操作$/u }).click({ timeout: 8_000 });
+  await page.getByRole("menuitem", { name: "终端", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "终端", exact: true });
   await expect(dialog.getByRole("alert")).toContainText("终端没打开");
   await expect(dialog.getByRole("button", { name: "重试", exact: true })).toBeVisible();
@@ -146,6 +149,6 @@ test("terminal chunk load failure shows retry and back actions without blanking 
   await expect(page.locator(".xterm-rows")).toContainText("go test ./...");
   expect(retryRequests).toBeGreaterThan(0);
   await page.getByRole("button", { name: "回到会话" }).click();
-  await expect(page.getByRole("button", { name: "打开终端", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /的更多操作$/u })).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

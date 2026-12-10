@@ -117,6 +117,8 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
       { screen: "fire-keeper", state: "avatar-custom", label: "主界面：Fire Keeper 自定义头像" },
       { screen: "spaces", state: "red-dot", label: "主界面：多空间切换与红点" },
       { screen: "session", state: "claude", label: "会话页：Claude Leader" },
+      { screen: "session", state: "card-zone-pager", label: "会话页：卡片区 1/N 翻页（权限 + 提问）" },
+      { screen: "session", state: "worker-readonly", label: "会话页：Worker 只读与接管副栏" },
       { screen: "session", state: "context-warning", label: "会话页：上下文环（警戒 84%）" },
       { screen: "session", state: "context-danger", label: "会话页：上下文环（危险 97%）" },
       { screen: "session", state: "context-popover", label: "会话页：上下文详情浮层" },

@@ -93,3 +93,109 @@ test("phone opens an idle board from 管理 and from 管理 -> 电脑", async ({
   await page.locator('[data-nav-layer="top"]').getByRole("button", { name: /^Plaza：看板/ }).click();
   await expect(page.locator('[data-board-layout="phone"]')).toBeVisible();
 });
+
+test("card zone pages 1/N across pending cards and settles answered cards into receipts", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await page.goto(`${app}?scenario=conversation`);
+
+  await page.evaluate(() => {
+    window.flow.receivePermission();
+    window.flow.receiveQuestion();
+  });
+
+  const pagerCount = page.locator("[data-card-pager-count]");
+  await expect(pagerCount).toHaveText("1 / 2");
+
+  // Page to 2 / 2 (question card), then back to 1 / 2 (permission card).
+  await page.getByRole("button", { name: "下一件" }).click();
+  await expect(pagerCount).toHaveText("2 / 2");
+  await expect(page.getByRole("radiogroup", { name: "接下来先看哪里？" })).toBeVisible();
+
+  await page.getByRole("button", { name: "上一件" }).click();
+  await expect(pagerCount).toHaveText("1 / 2");
+
+  // Button order: 拒绝 left, 允许这一次 right.
+  const denyBox = await page.getByRole("button", { name: "拒绝" }).boundingBox();
+  const allowBox = await page.getByRole("button", { name: "允许这一次" }).boundingBox();
+  expect(denyBox).not.toBeNull();
+  expect(allowBox).not.toBeNull();
+  expect(denyBox!.x).toBeLessThan(allowBox!.x);
+
+  // Answer card 1 -> receipt appears -> advances to remaining question card -> answer -> receipt settles in card zone.
+  await page.getByRole("button", { name: "允许这一次" }).click();
+  await expect(page.locator('[data-pinned-ask="receipt"] [data-approval-receipt]')).toContainText("已允许这一次：npm run lint");
+
+  await expect(page.getByRole("radiogroup", { name: "接下来先看哪里？" })).toBeVisible();
+  await page.getByRole("radio", { name: "先看日志" }).click();
+  await expect(page.locator('[data-pinned-ask="receipt"] [data-approval-receipt]')).toContainText("已回答：先看日志");
+});
+
+test("composer swaps send and stop while working based on field content", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await page.goto(`${app}?scenario=conversation`);
+
+  const field = page.getByRole("textbox", { name: "等这轮结束再发" });
+  const stopBtn = page.getByRole("button", { name: "中断这一轮" });
+  await expect(stopBtn).toBeVisible();
+
+  // Typing swaps primary slot to Send and adds a secondary Stop button.
+  await field.fill("先跑一遍单测");
+  await expect(page.getByRole("button", { name: "等这轮结束再发" })).toBeVisible();
+  await expect(stopBtn).toBeVisible();
+
+  // Clearing returns primary slot to Stop alone.
+  await field.fill("");
+  await expect(page.getByRole("button", { name: "等这轮结束再发" })).toHaveCount(0);
+  await expect(stopBtn).toBeVisible();
+
+  // Clicking Stop interrupts the working turn and restores idle Send.
+  await stopBtn.click();
+  await expect(page.getByRole("textbox", { name: "发消息" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "发送消息" })).toBeVisible();
+  await expect(stopBtn).toHaveCount(0);
+});
+
+test("phone session ⋯ menu exposes 检视, 改动, 终端, 切到无头 and 结束", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await page.goto(`${app}?scenario=phone-session`);
+
+  const topLayer = page.locator('[data-nav-layer="top"]');
+  await expect(topLayer.locator("[data-phone-session-header]")).toBeVisible();
+  await expect(topLayer.locator("[data-phone-session-header]")).toContainText("acme-api · Leader");
+
+  const moreBtn = topLayer.getByRole("button", { name: "修登录超时的更多操作" });
+  await moreBtn.click();
+  await expect(page.getByRole("menuitem", { name: "检视" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "改动" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "终端" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "切到无头" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "结束" })).toBeVisible();
+
+  // Click 「检视」 -> opens Inspector sheet.
+  await page.getByRole("menuitem", { name: "检视" }).click();
+  const inspector = page.getByRole("dialog", { name: "修登录超时" });
+  await expect(inspector).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(inspector).toHaveCount(0);
+
+  // Click 「改动」 -> opens Inspector sheet on the 改动 tab.
+  await moreBtn.click();
+  await page.getByRole("menuitem", { name: "改动" }).click();
+  await expect(page.getByRole("dialog", { name: "修登录超时" }).getByRole("tab", { name: /改动/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+
+  // Click 「切到无头」 -> opens headless move confirmation sheet.
+  await moreBtn.click();
+  await page.getByRole("menuitem", { name: "切到无头" }).click();
+  await expect(page.getByRole("dialog", { name: "切到无头" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Click 「结束」 -> opens disband/end confirm dialog.
+  await moreBtn.click();
+  await page.getByRole("menuitem", { name: "结束" }).click();
+  await expect(page.getByRole("alertdialog", { name: /解散「修登录超时」的队伍？/ })).toBeVisible();
+  await page.getByRole("button", { name: "取消" }).click();
+});

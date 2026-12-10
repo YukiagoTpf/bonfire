@@ -41,18 +41,22 @@ test.describe("phone IA-1 navigation", () => {
     await expect(topLayer.locator("header").getByRole("heading", { name: "修登录超时" })).toBeVisible();
     await expect(topLayer.locator("[data-pending-card]").first()).toBeInViewport();
 
-    // Leader Workers bar opens bottom sheet -> tapping a Worker pushes read-only WorkerScreen -> back pops to Leader.
-    await topLayer.getByRole("button", { name: /2 个 Worker/ }).click();
-    const workersSheet = page.getByRole("dialog", { name: "Worker" });
+    // Leader Workers bar opens bottom sheet (TeamTree + Activity) -> tapping a Worker pushes read-only WorkerScreen -> back pops to Leader.
+    await topLayer.locator("[data-workers-subbar] button").click();
+    const workersSheet = page.getByRole("dialog", { name: "团队与动态" });
     await expect(workersSheet).toBeVisible();
-    await workersSheet.getByRole("list", { name: "Worker" }).getByRole("button").first().click();
+    await expect(workersSheet.locator("[data-team-tree]")).toBeVisible();
+    await expect(workersSheet.locator("[data-activity-timeline]")).toBeVisible();
+    await workersSheet.locator('[data-tree-node="worker"] button').first().click();
 
     const workerLayer = page.locator('[data-nav-layer="top"]');
     await expect(workerLayer.getByRole("region", { name: /^Worker .*，只读$/ })).toBeVisible();
+    await expect(workerLayer.locator("[data-worker-subbar]")).toContainText("修登录超时 的 Worker · 只读");
     await workerLayer.getByRole("button", { name: /回到列表（修登录超时）/ }).click();
 
-    // Checklist & Diff inspector opens as a bottom sheet on Leader.
-    await page.locator('[data-nav-layer="top"]').getByRole("button", { name: "清单与改动" }).click();
+    // Checklist & Diff inspector opens as a bottom sheet from single 「⋯」 menu on Leader.
+    await page.locator('[data-nav-layer="top"]').getByRole("button", { name: "修登录超时的更多操作" }).click();
+    await page.getByRole("menuitem", { name: "检视" }).click();
     const inspectorSheet = page.getByRole("dialog", { name: "修登录超时" });
     await expect(inspectorSheet).toBeVisible();
     await expect(inspectorSheet.getByRole("tab", { name: /清单/ })).toBeVisible();
@@ -75,9 +79,10 @@ test.describe("phone IA-1 navigation", () => {
     await expect(projectScreen.getByRole("region", { name: "Keeper" })).toBeVisible();
     await expect(projectScreen.getByRole("region", { name: "账本与任务" })).toBeVisible();
 
-    // Tap Keeper -> open bottom-sheet ProjectPage inspector -> close -> back to ProjectScreen.
+    // Tap Keeper -> open bottom-sheet ProjectPage inspector from 「⋯」 menu -> close -> back to ProjectScreen.
     await projectScreen.getByRole("region", { name: "Keeper" }).locator('[data-row="claude:k-acme"] button').first().click();
-    await page.locator('[data-nav-layer="top"]').getByRole("button", { name: "账本与任务" }).click();
+    await page.locator('[data-nav-layer="top"]').getByRole("button", { name: /的更多操作$/ }).click();
+    await page.getByRole("menuitem", { name: "检视" }).click();
     const smithSheet = page.getByRole("dialog", { name: "acme-api" });
     await expect(smithSheet).toBeVisible();
     await smithSheet.getByRole("tab", { name: "流水" }).waitFor();

@@ -22,7 +22,10 @@ async function queueOne(page: Page, text: string) {
 test("an agent that cannot steer: no pill; a queued message can only be withdrawn", async ({ page }) => {
   await page.goto("/dev/frame/session/agy?theme=light");
   await expect(page.getByRole("textbox", { name: "等这轮结束再发" })).toBeVisible();
+  await page.getByRole("button", { name: "输入选项" }).click();
+  await expect(page.getByRole("dialog", { name: "输入选项" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^换忙时发话/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   const queued = await queueOne(page, "顺便看一下 360 的截图");
   await expect(queued.getByRole("button", { name: /^撤回「/ })).toBeVisible();
   await expect(queued.getByRole("button", { name: /立即发送|的操作/ })).toHaveCount(0);
@@ -30,7 +33,9 @@ test("an agent that cannot steer: no pill; a queued message can only be withdraw
 
 test("an agent that steers: the pill, and a queued message can be sent now or withdrawn", async ({ page }) => {
   await page.goto("/dev/frame/session/busy?theme=light");
+  await page.getByRole("button", { name: "输入选项" }).click();
   await expect(page.getByRole("button", { name: "换忙时发话，现在是 忙时：等这轮结束" })).toBeVisible();
+  await page.keyboard.press("Escape");
   const queued = await queueOne(page, "基线量完先别改索引");
   await queued.getByRole("button", { name: /^排队的消息「.*」的操作$/ }).click();
   await expect(page.getByRole("menuitem", { name: "立即发送" })).toBeVisible();
@@ -39,18 +44,21 @@ test("an agent that steers: the pill, and a queued message can be sent now or wi
 
 test("permission modes travel as ids and read as the agent's names", async ({ page }) => {
   await page.goto("/dev/frame/session/claude?theme=light");
+  await page.getByRole("button", { name: "输入选项" }).click();
   await page.getByRole("button", { name: "换权限模式，现在是 default" }).click();
   await expect(page.getByRole("menuitemradio")).toHaveText(["default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"]);
 });
 
 test("model menu loads models on demand and shows retryable error on failure", async ({ page }) => {
   await page.goto("/dev/frame/session/fresh?theme=light");
+  await page.getByRole("button", { name: "输入选项" }).click();
   await page.getByRole("button", { name: "换模型，现在是 Sonnet 5.5" }).click();
   await expect(page.getByRole("menuitemradio", { name: "Opus 5.5" })).toBeVisible();
   await page.getByRole("menuitemradio", { name: "Opus 5.5" }).click();
   await expect(page.getByRole("button", { name: "换模型，现在是 Opus 5.5" })).toBeVisible();
 
   await page.goto("/dev/frame/session/actions-fail?theme=light");
+  await page.getByRole("button", { name: "输入选项" }).click();
   await page.getByRole("button", { name: "换模型，现在是 gpt-5.5" }).click();
   await expect(page.getByRole("alert")).toContainText("没读到模型列表");
   await expect(page.getByRole("button", { name: "重试读模型列表" })).toBeVisible();

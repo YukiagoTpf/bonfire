@@ -19,6 +19,7 @@ declare global {
     flow: {
       starts: StartSessionInput[];
       receiveQuestion: () => void;
+      receivePermission: () => void;
       turnState: () => string | undefined;
     };
   }
@@ -33,6 +34,7 @@ class FlowTransport extends FakeTransport {
   }
 }
 
+const PHONE_LEADER = "claude:l-login";
 const mode = new URLSearchParams(location.search).get("scenario");
 const transport = new FlowTransport(mode === "conversation" ? {
   ...SCENARIOS.busy,
@@ -44,6 +46,9 @@ const transport = new FlowTransport(mode === "conversation" ? {
     delete session.parentId;
     return snapshot;
   },
+} : mode === "phone-session" ? {
+  ...SCENARIOS["headless-offer"],
+  fake: { terminalSessionIds: [PHONE_LEADER] },
 } : mode === "idle-board" ? {
   ...SCENARIOS["android-parity"],
   snapshot() {
@@ -90,8 +95,23 @@ window.flow = {
       options: [{ label: "先看日志" }, { label: "先看测试" }],
     }],
   }),
+  receivePermission: () => transport.receiveInteraction(SESSION, {
+    kind: "permission",
+    id: "ix-flow-perm",
+    tool: "shell",
+    summary: "npm run lint",
+    scopes: ["once", "session"],
+    state: "pending",
+  }),
   turnState: () => transport.getSnapshot().details[SESSION]?.turns.at(-1)?.state,
 };
+
+const initialPlace =
+  mode === "conversation"
+    ? { page: "agents" as const, session: SESSION }
+    : mode === "phone-session"
+      ? { page: "agents" as const, session: PHONE_LEADER }
+      : undefined;
 
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
@@ -99,7 +119,7 @@ createRoot(document.getElementById("root")!).render(
       <ToastProvider>
         <LocalMachine value={{ spaceId: "flow", machineId: "m-1" }}>
           <TransportProvider transport={transport}>
-            <MainScreen initial={mode === "conversation" ? { page: "agents", session: SESSION } : undefined} />
+            <MainScreen initial={initialPlace} />
           </TransportProvider>
         </LocalMachine>
       </ToastProvider>

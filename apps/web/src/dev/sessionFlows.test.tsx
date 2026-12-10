@@ -235,15 +235,15 @@ it("omits unadvertised scopes and sends a denial with a visible receipt", async 
 it("requires a separate confirmation for a destructive permission", async () => {
   const sessionId = "codex:w-index";
   const { respond, user } = open(sessionId);
-  const dialog = { name: "允许这一步？" };
   expect(screen.queryByRole("button", { name: /^换范围/u })).toBeNull();
-  await user.click(button(ONCE));
+  expect(screen.queryByRole("button", { name: ONCE })).toBeNull();
+  await user.click(button("核对并允许…"));
   expect(respond).not.toHaveBeenCalled();
-  await user.click(within(screen.getByRole("alertdialog", dialog)).getByRole("button", { name: "取消" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog", dialog)).toBeNull());
+  await user.click(button("取消"));
+  expect(screen.queryByRole("button", { name: "确认允许这一次" })).toBeNull();
   expect(respond).not.toHaveBeenCalled();
-  await user.click(button(ONCE));
-  await user.click(within(screen.getByRole("alertdialog", dialog)).getByRole("button", { name: ONCE }));
+  await user.click(button("核对并允许…"));
+  await user.click(button("确认允许这一次"));
   expect(respond).toHaveBeenCalledExactlyOnceWith(sessionId, "ix-index-staging", { kind: "permission", allow: true, scope: "once" });
   await receipt(/^已允许这一次：psql/u);
 });

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -200,6 +201,12 @@ func TestTerminalControlAndRelease(t *testing.T) {
 	if st := <-done; st.Mode != pb.TerminalMode_TERMINAL_MODE_CONTROL || st.Cols != 80 {
 		t.Fatalf("control %v", st)
 	}
+	r.t.mu.Lock()
+	initialCapacity := cap(r.t.streams[s1.SessionId].input.pending)
+	r.t.mu.Unlock()
+	if initialCapacity != 0 {
+		t.Fatalf("idle controller allocated %d command slots", initialCapacity)
+	}
 	if _, _, closed := obs.state(); !closed {
 		t.Fatal("observer kept running next to the controller")
 	}
@@ -240,6 +247,17 @@ func TestTerminalControlBusy(t *testing.T) {
 	}
 	if p := r.proc(t); p.opts.Control {
 		t.Fatal("expected to keep watching")
+	}
+}
+
+func TestTerminalTakeRefusesChangedPane(t *testing.T) {
+	r := newTermRig(t)
+	r.t.check = func(context.Context, string) (string, error) { return "w1:p2", nil }
+	if _, err := r.t.Open(t.Context(), control(80, 24)); refusalOf(err) != pb.Refusal_REFUSAL_PANE_CHANGED {
+		t.Fatalf("control while pane changed: %v", err)
+	}
+	if len(r.procs) != 0 {
+		t.Fatal("controller started after the pane changed")
 	}
 }
 
@@ -408,23 +426,94 @@ func TestCodexTerminalQueuesInputAndEndsOnPaneChange(t *testing.T) {
 	}
 }
 
+type terminalPipeErrorProc struct {
+	*fakeProc
+	writeFailed chan struct{}
+}
+
+func (p *terminalPipeErrorProc) Input([]byte) error {
+	close(p.writeFailed)
+	return io.ErrClosedPipe
+}
+
+func TestTerminalTakenDuringInputRestartsObserver(t *testing.T) {
+	r := newTermRig(t)
+	p := &terminalPipeErrorProc{
+		fakeProc:    &fakeProc{msgs: make(chan herdr.TerminalMessage, 8), done: make(chan struct{})},
+		writeFailed: make(chan struct{}),
+	}
+	start := r.t.start
+	r.t.start = func(ctx context.Context, o herdr.TerminalOptions) (termProc, error) {
+		if o.Control {
+			return p, nil
+		}
+		return start(ctx, o)
+	}
+	p.frame(true, "controller")
+	if st, err := r.t.Open(t.Context(), control(80, 24)); err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_CONTROL {
+		t.Fatalf("control = %v, %v", st, err)
+	}
+	t.Cleanup(func() { r.t.Close(s1.SessionId) })
+	go r.t.Run(t.Context())
+	r.t.Input(&pb.TerminalInput{Session: s1, Data: []byte("x")})
+	select {
+	case <-p.writeFailed:
+	case <-time.After(time.Second):
+		t.Fatal("input did not reach the terminal")
+	}
+	// Wait until the writer has processed the failed input before delivering
+	// herdr's exit message. A resize on the same FIFO provides that ordering.
+	r.t.Resize(&pb.TerminalResize{Session: s1, Size: &pb.TerminalSize{Cols: 90, Rows: 30}})
+	waitFor(t, "resize or unexpected terminal failure", func() bool {
+		p.mu.Lock()
+		resized := len(p.resizes) != 0
+		p.mu.Unlock()
+		return resized || len(r.states()) != 0
+	})
+	if states := r.states(); len(states) != 0 {
+		t.Fatalf("pipe write ended the stream before herdr exited: %v", states)
+	}
+	p.closedWith("terminal attach taken over")
+	observer := r.proc(t)
+	if observer.opts.Control || observer.opts.Target != "w1:p1" {
+		t.Fatalf("replacement observer options = %+v", observer.opts)
+	}
+	observer.frame(true, "observer")
+	waitFor(t, "observer frame", func() bool {
+		for _, frame := range r.frames() {
+			if string(frame.Data) == "observer" {
+				return true
+			}
+		}
+		return false
+	})
+	if states := r.states(); len(states) != 1 || states[0].GetMode() != pb.TerminalMode_TERMINAL_MODE_TAKEN || states[0].GetReason() != "program" {
+		t.Fatalf("terminal states = %v", states)
+	}
+}
+
 func TestTerminalCloseCanReopenImmediately(t *testing.T) {
 	r := newTermRig(t)
-	open := func() {
-		t.Helper()
-		st, err := r.t.Open(t.Context(), &pb.TerminalOpen{Session: s1})
-		if err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_MIRROR {
-			t.Fatalf("open = %v, %v", st, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if st, err := r.t.Open(t.Context(), control(80, 24)); err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_CONTROL {
+			t.Errorf("control = %v, %v", st, err)
 		}
-	}
-	open()
+	}()
 	first := r.proc(t)
-	r.t.requestClose(s1.GetSessionId())
-	open()
-	second := r.proc(t)
-	if _, _, closed := first.state(); !closed {
-		t.Fatal("old terminal still runs")
+	first.frame(true, "controller")
+	<-done
+
+	s := &stack{env: r.t.env, terms: r.t}
+	s.HandleEvent(t.Context(), &pb.Envelope{Body: &pb.Envelope_TerminalClose{TerminalClose: &pb.TerminalClose{Session: s1}}})
+	if _, released, closed := first.state(); !released || closed {
+		t.Fatalf("client close: released=%t, closed=%t", released, closed)
 	}
+	if st, err := r.t.Open(t.Context(), &pb.TerminalOpen{Session: s1}); err != nil || st.GetMode() != pb.TerminalMode_TERMINAL_MODE_MIRROR {
+		t.Fatalf("reopen = %v, %v", st, err)
+	}
+	second := r.proc(t)
 	if _, _, closed := second.state(); closed {
 		t.Fatal("closing the old generation closed its replacement")
 	}
@@ -486,6 +575,31 @@ func TestTerminalPasteSurvivesLockedReconcile(t *testing.T) {
 		got, _, _ := p.state()
 		return strings.Join(got, "") == paste+largePaste+largePaste[:1_000_000]
 	})
+}
+
+func TestTerminalQueueGrowsAfterWrap(t *testing.T) {
+	var q terminalQueue
+	for i := 1; i <= termInputQueue; i++ {
+		q.push(queuedTerminalCommand{bytes: i})
+	}
+	const drained = 17
+	for i := 1; i <= drained; i++ {
+		if cmd := q.pop(); cmd.bytes != i {
+			t.Fatalf("initial pop = %d, want %d", cmd.bytes, i)
+		}
+	}
+	const last = termInputQueue + drained + 1
+	for i := termInputQueue + 1; i <= last; i++ {
+		q.push(queuedTerminalCommand{bytes: i})
+	}
+	for i := drained + 1; i <= last; i++ {
+		if cmd := q.pop(); cmd.bytes != i {
+			t.Fatalf("pop after growth = %d, want %d", cmd.bytes, i)
+		}
+	}
+	if q.count != 0 || q.bytes != 0 {
+		t.Fatalf("drained queue has %d commands and %d bytes", q.count, q.bytes)
+	}
 }
 
 func TestTerminalDefaultRetakeSkipsCheck(t *testing.T) {

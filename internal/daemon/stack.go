@@ -443,7 +443,7 @@ func (s *stack) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	case *pb.Envelope_TerminalScroll:
 		s.terms.Scroll(b.TerminalScroll)
 	case *pb.Envelope_TerminalClose:
-		s.terms.requestClose(b.TerminalClose.GetSession().GetSessionId())
+		s.terms.Close(b.TerminalClose.GetSession().GetSessionId())
 	case *pb.Envelope_TerminalKeepalive:
 		s.terms.Keepalive(b.TerminalKeepalive.GetSessions())
 	}

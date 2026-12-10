@@ -411,6 +411,7 @@ export function SessionView({
                 compact={compact}
                 compactRing={compaction.ring}
                 defaultContextOpen={defaultContextOpen}
+                needs={showPinnedAsk || session.attention === "waiting"}
                 stopping={composerStopping}
                 pointer={
                   pendingOut ? (
@@ -635,6 +636,7 @@ function SessionComposer({
   compact,
   compactRing,
   defaultContextOpen = false,
+  needs = false,
   stopping,
   chat,
   suggestions,
@@ -657,6 +659,7 @@ function SessionComposer({
   compact: boolean;
   compactRing?: ReturnType<typeof useSessionCompact>["ring"];
   defaultContextOpen?: boolean;
+  needs?: boolean;
   stopping?: boolean;
   /** 「有一个提问要你回答 ›」 when that card is out of view. */
   pointer?: ReactNode;
@@ -889,6 +892,7 @@ function SessionComposer({
       sendHint={files.queueOnly ? ATTACHMENT_QUEUE_HINT : undefined}
       otherLabel={both ? SEND_WHILE_WORKING[otherWay] : undefined}
       working={working}
+      needs={needs}
       attachments={files.attachments}
       sending={files.sending}
       showPicker={files.showPicker}

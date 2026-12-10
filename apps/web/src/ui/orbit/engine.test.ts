@@ -92,6 +92,10 @@ describe("orbit engine geometry and frame evaluation", () => {
     expect(repeatCount).toBe(countCut);
     expect(buf.sorted.slice(0, repeatCount)).toEqual(snapshot);
     expect(buf.dots).toEqual(firstRefs);
+    const coreDot = buf.sorted.slice(0, countCut).find((d) => d.core);
+    expect(coreDot).toBeDefined();
+    expect(coreDot?.x).toBeCloseTo(9, 4);
+    expect(coreDot?.y).toBeCloseTo(9, 4);
   });
 
   it("draws a centered disc at bloom=0 and clears visibility at fade=0", () => {

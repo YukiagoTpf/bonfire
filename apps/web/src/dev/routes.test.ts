@@ -84,13 +84,20 @@ describe("dev/preview/review routing", () => {
       widths: ["402", "816", "1440"],
     });
 
-    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "start", "pages", "render", "desktop", "android", "motion"]);
+    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "agent", "cards", "start", "pages", "render", "desktop", "android", "motion"]);
     for (const section of REVIEW_SECTIONS) {
       expect(section.items.length).toBeGreaterThan(0);
       for (const item of section.items) {
         expect(GALLERY[item.screen]?.states[item.state], `${item.screen}/${item.state}`).toBeDefined();
       }
     }
+  });
+
+  it("registers all Agent Components states in the gallery and review index", () => {
+    const states = ["work", "team", "activity", "decisions", "live"];
+    expect(Object.keys(GALLERY.agent?.states ?? {})).toEqual(states);
+    expect(REVIEW_SECTIONS.find((s) => s.id === "agent")?.items.map((item) => item.state)).toEqual(states);
+    for (const state of states) expect(readReviewQuery(`?screen=agent&state=${state}`)).toMatchObject({ screen: "agent", state });
   });
 
   it("registers all render fixtures in the gallery and in the review index", () => {

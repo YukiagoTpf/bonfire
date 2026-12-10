@@ -12,6 +12,7 @@ import {
   useComposerField,
   type ComposerAttachment,
 } from "./ComposerAttachments";
+import { HearthFilament } from "./agent/HearthFilament";
 import { ComposerSendSlot, useComposerInterrupt } from "./ComposerSendSlot";
 import { enterAction, escapeAction } from "./enterToSend";
 import { cn } from "./cn";
@@ -47,6 +48,7 @@ export function Composer({
   sendBlocked: sendBlockedProp,
   sending = false,
   working = false,
+  needs = false,
   stopping,
   sessionKey,
   onInterrupt,
@@ -76,6 +78,8 @@ export function Composer({
   sendBlocked?: string;
   sending?: boolean;
   working?: boolean;
+  /** Session needs user attention: switches the top hearth filament to steady red (design-system 5.3). */
+  needs?: boolean;
   stopping?: boolean;
   sessionKey?: string;
   onInterrupt?: () => void | Promise<unknown>;
@@ -125,6 +129,7 @@ export function Composer({
       {notice}
       {above}
       <div className={cn(composerShell, "border-border")}>
+        <HearthFilament state={needs ? "needs" : working ? "working" : "idle"} />
         <AttachmentStrip attachments={attachments} onRemove={remove} onRetry={onRetryAttachment} />
         <textarea
             ref={field}

@@ -15,7 +15,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | 目录 | 放什么 |
 | --- | --- |
 | `src/styles/` | `tokens.css`（颜色、圆角、动效、字重，浅深两套）；`index.css` 只引入 |
-| `src/ui/` | 原语。页面只用它们拼 |
+| `src/ui/` | 原语。页面只用它们拼；`src/ui/agent/` 放 Agent 专用组件（`ToolTrail`、`Changes`、`TaskRing`、`TaskList`、`TeamTree`、`Activity`、`Rhythm`、`ApprovalCard`、`ThinkingLine`、`HearthFilament`、`StatusMark`、`MachineChip`，`design-system.md` 第 6 节） |
 | `src/model/` | 视图类型（含按 proto 映射的项目、任务、账本、Fire Keeper 转交与环境视图）、`Transport` 接口、排序分组、格式化 |
 | `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`，支持同源与跨域票据解析）、fleet、会话、账本（`ledgerData.ts`）和机器插件（`pluginData.ts`）的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
 | `src/spaces/` | 多空间模型与可复用 UI（`SpaceManager`、持久化 `storage.ts`、`SpacesProvider`、`SpaceSwitcher`、`SpaceSettingsCard`）。Android 由桥提供空间清单和切换 |
@@ -241,6 +241,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 ### 5.1 控件目录、审阅总览与动效
 
 - **原语目录**（`/dev/gallery/primitives/<状态>`）：`agent`、`buttons`、`notices`、`rows`、`truncated`、`avatars`、`controls`、`fields`、`composer`、`markdown`、`loading`、`surfaces`。按钮、表单和表面等页面并列展示可用的款式和状态，包括部分静态悬停、聚焦、按下、禁用及执行结果预览。
+- **Agent 组件目录**（`/dev/gallery/agent/<状态>`，`src/dev/gallery/agent.tsx`）：`work`（`ToolTrail`、`Changes`）、`team`（`TaskRing`、`TaskList`、`TeamTree` 完整与 `compact` 侧栏态）、`activity`（`Activity`、`Rhythm`）、`decisions`（`ApprovalCard` 权限/破坏性/提问/出错与回执）、`live`（`ThinkingLine`、`Composer` 炉丝、`StatusMark`、`MachineChip`），支持浅深色与手机/桌面宽度预览。
 - **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：分为「控件」「卡片」「开始页」「页面（按布局）」「桌面端」「动效」。顶部可切换浅色、深色与宽度预设。默认并排展示 402、816、1440 三种宽度，可直接跳进完整 gallery。
 - **开始页与 worktree**（`start/*`、`session/worktree-*`）：`start/leader-worktree`（Leader + 新开 worktree，英文首条消息生成 ASCII slug）、`start/session`（普通会话，worktree 关闭为「主目录」）、`start/pick-project`（电脑·项目选择器展开，中文首条消息展示回退分支名）、`start/leader-running`（主目录已有 Leader 在跑提醒行与「开 worktree」）、`start/starting`（发送后正在建 worktree / 启动中）、`session/worktree-ask`（会话结束后的 worktree 留删卡与需要你行）、`session/worktree-delete-confirm`（含未提交文件与未合并提交计数的强删确认弹窗）。组件位于 `src/screens/main/start/`（`StartPage`、`ProjectPicker`、`WorktreeControl`、`worktreeSlug`、`startModel`、`startPrefs`）与 `src/screens/session/WorktreeCard.tsx`（`WorktreeAskCard`、`WorktreeDeleteConfirmDialog`）。
 - **桌面端**（`desktop/*`）：登录各状态、「添加 Firelink」和已配对、未配对的「本机」面板，标题栏的「重启更新」提示（`desktop/update`、`desktop/update-windows`）。macOS 和 Windows 标题栏的系统按钮由审阅页模拟，其余复用桌面组件。登录与本机操作走审阅专用假 bridge。动效页另有登录状态切换、批准后打开空间和桌面面板开合。

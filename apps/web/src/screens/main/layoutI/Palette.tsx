@@ -5,6 +5,7 @@ import { NAMES } from "@/model/names";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { boardEntryTitle } from "@/screens/board/boardState";
+import { StatusMark } from "@/ui/agent";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { CloseIcon, SearchIcon } from "@/ui/icons";
@@ -258,7 +259,7 @@ function PaletteContent({
                             highlighted ? "bg-hover" : "hover:bg-hover",
                           )}
                         >
-                          {e.state ? <StateMark state={e.state} /> : <span aria-hidden className="size-2.5 shrink-0" />}
+                          {e.state ? <StateMark state={e.state} /> : <StatusMark state="idle" />}
                           <span data-row-title="" className="min-w-0 flex-1 truncate">{e.label}</span>
                           {e.where ? <span className="shrink-0 text-xs text-tertiary">{e.where}</span> : null}
                         </button>

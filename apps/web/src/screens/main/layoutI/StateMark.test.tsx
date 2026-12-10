@@ -21,14 +21,14 @@ describe("StateMark", () => {
 
   it("keeps red for 要你回答 only, as a ring: a shape of its own, not one more filled dot (4.3)", () => {
     const html = mark("asks");
-    expect(html).toContain("border-waiting");
-    expect(html).not.toMatch(/bg-waiting|bg-working|bg-ink/u);
-    for (const state of ["error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).not.toMatch(/(bg|border)-waiting/u);
+    expect(html).toContain("border-needs");
+    expect(html).not.toMatch(/bg-needs|bg-waiting|bg-ember|bg-working|bg-ink/u);
+    for (const state of ["error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).not.toMatch(/(bg|border)-(needs|waiting)/u);
   });
 
   it("draws work as a still amber dot", () => {
     const html = mark("working");
-    expect(html).toContain("bg-working");
+    expect(html).toContain("bg-ember");
     expect(html).not.toMatch(/animate-|bg-new/u);
   });
 
@@ -37,7 +37,7 @@ describe("StateMark", () => {
   });
 
   it("gives every mark the same slot, so names line up", () => {
-    for (const state of ["asks", "error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).toContain("size-2.5");
+    for (const state of ["asks", "error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).toContain("size-4");
   });
 });
 

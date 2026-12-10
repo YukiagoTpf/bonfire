@@ -8,7 +8,7 @@ import { StatusDot, type StateTone } from "./StatusDot";
 
 installFocusModalityTracker();
 
-// Rows that can reorder skip transition-colors so they do not ghost (web-ui 3.3).
+// Rows that can reorder skip transition-colors so they do not ghost (design-system 5.2, web-ui 3.3).
 // Sidebar / standalone rows sit inset with rounded corners; rows inside divided
 // lists or cards stay full-bleed so dividers touch the container edges.
 const rowShell = cva("group relative flex min-h-ctl-row gap-3", {
@@ -33,21 +33,26 @@ const rowShell = cva("group relative flex min-h-ctl-row gap-3", {
   defaultVariants: { selected: false, look: "auto", size: "md", previewState: "rest" },
 });
 
+const leadingSlotClass = cva("pointer-events-none flex shrink-0 items-center justify-center", {
+  variants: {
+    slot: {
+      mark: "size-4",
+      avatar: "w-7 pointer-coarse:w-8",
+    },
+  },
+});
+
 /**
- * A session, project or Keeper row (ui-guidelines 7.1): avatar, a one-line
- * title, a subtitle of up to two lines, time and state dot on the right.
- * The whole row opens it, the blank space too (2.3); at most one trailing
- * control (1.4). Screen readers get one element with one name (10.2).
- *
- * `size="lg"` (a Keeper): a larger title and a third line, `detail`, of up
- * to two lines. `qualifier` follows the title and is never cut; it goes to
- * the next line when there is no room (7.7). `aside` is read-only content
- * on the right, at the top (faces). `chevron`: a row that goes somewhere
- * else; with `expanded` it folds open in place and turns down. `look`: `"auto"` renders rounded-inset rows
- * in standalone/sidebar lists and full-bleed inside divided lists or cards.
+ * Standard list row (design-system 3.5):
+ * - Fixed leading slot (`leadingSlot`: `"mark"` 16px or `"avatar"` 28px/32px touch;
+ *   reserves the slot width even when empty so every row title starts on the same vertical line).
+ * - Text column: one-line title (`data-row-title`, weight 500) + at most one secondary subtitle line.
+ * - Right-aligned meta (time, counts, tabular-nums) + at most one trailing control (chevron or trailing).
  */
 export function ListRow({
   avatar,
+  leading,
+  leadingSlot,
   title,
   qualifier,
   subtitle,
@@ -60,6 +65,7 @@ export function ListRow({
   chevron = false,
   size = "md",
   selected = false,
+  muted = false,
   inset = false,
   look = "auto",
   previewState,
@@ -69,6 +75,10 @@ export function ListRow({
   expanded,
 }: {
   avatar?: ReactNode;
+  /** Leading status mark or disclosure chevron placed in the fixed leading slot (design-system 3.5). */
+  leading?: ReactNode;
+  /** Reserves a fixed leading slot width even when `leading` / `avatar` is absent so row titles align. */
+  leadingSlot?: "mark" | "avatar";
   title: ReactNode;
   qualifier?: string;
   subtitle?: ReactNode;
@@ -83,7 +93,9 @@ export function ListRow({
   chevron?: boolean;
   size?: "md" | "lg";
   selected?: boolean;
-  /** The second level of a fold, one step in (7.6). */
+  /** Steps title/subtitle down one text tier (design-system 3.3) for offline or quiet rows instead of opacity. */
+  muted?: boolean;
+  /** The second level of a fold, one step in (design-system 3.5, ui-guidelines 7.6). */
   inset?: boolean;
   /** Row edge style: `"auto"` keeps full-bleed inside divided lists/cards and rounded-inset elsewhere. */
   look?: "auto" | "inset" | "bleed";
@@ -103,6 +115,11 @@ export function ListRow({
       : look === "inset"
         ? "rounded-md"
         : "rounded-md in-[.divide-y]:rounded-none in-[[data-card]]:rounded-none";
+
+  const leadingContent = leading ?? avatar;
+  const resolvedSlot: "mark" | "avatar" | undefined =
+    leadingSlot ?? (avatar ? "avatar" : leading ? "mark" : undefined);
+
   return (
     <div
       data-list-row=""
@@ -123,39 +140,50 @@ export function ListRow({
           bleedClass,
         )}
       />
-      {avatar ? <span data-row-leading="" className="pointer-events-none">{avatar}</span> : null}
+      {resolvedSlot ? (
+        <span
+          aria-hidden={!leadingContent ? true : undefined}
+          data-row-leading={resolvedSlot}
+          className={leadingSlotClass({ slot: resolvedSlot })}
+        >
+          {leadingContent}
+        </span>
+      ) : null}
       {/* Large text in a narrow row (under 16 rem of it): the time and dot go
           below the title, which may take two lines (ui-guidelines 3.5). */}
       <span className={cn("pointer-events-none @container flex min-w-0 flex-1 flex-col", lg ? "gap-1" : "gap-0.5")}>
         <span className="flex min-w-0 items-center gap-2 @max-3xs:flex-col @max-3xs:items-start @max-3xs:gap-0.5">
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
-            <span data-row-title="" className={cn("min-w-0 truncate text-base text-text @max-3xs:line-clamp-2 @max-3xs:whitespace-normal", lg && "font-medium")}>
+            <span
+              data-row-title=""
+              className={cn(
+                "min-w-0 truncate text-base font-medium @max-3xs:line-clamp-2 @max-3xs:whitespace-normal",
+                muted ? "text-secondary" : "text-text",
+              )}
+            >
               {title}
             </span>
-            {qualifier ? <span className={cn("shrink-0 text-secondary", lg ? "text-sm" : "text-xs")}>· {qualifier}</span> : null}
+            {qualifier ? (
+              <span className={cn("shrink-0", muted ? "text-tertiary" : "text-secondary", lg ? "text-sm" : "text-xs")}>· {qualifier}</span>
+            ) : null}
           </span>
           {meta || time || tone ? (
             <span className="flex shrink-0 items-center gap-2">
               {meta}
-              {time ? <span className="text-xs text-tertiary tabular-nums">{time}</span> : null}
+              {time ? <span className={cn("text-xs tabular-nums", muted ? "text-tertiary" : "text-secondary")}>{time}</span> : null}
               {tone ? <StatusDot tone={tone} /> : null}
             </span>
           ) : null}
         </span>
-        {subtitle ? <span className="line-clamp-2 text-sm text-secondary">{subtitle}</span> : null}
-        {detail ? <span className={cn("line-clamp-2 text-secondary", lg ? "text-sm" : "text-xs")}>{detail}</span> : null}
+        {subtitle ? (
+          <span className={cn("text-sm", muted ? "text-tertiary" : "text-secondary", lg ? "line-clamp-2" : "truncate")}>{subtitle}</span>
+        ) : null}
+        {detail ? (
+          <span className={cn("line-clamp-2", muted ? "text-tertiary" : "text-secondary", lg ? "text-sm" : "text-xs")}>{detail}</span>
+        ) : null}
         {below ? <span className="pt-1">{below}</span> : null}
       </span>
       {aside ? <span className="pointer-events-none flex shrink-0 items-start">{aside}</span> : null}
-      {chevron ? (
-        <ForwardIcon
-          aria-hidden
-          className={cn(
-            "pointer-events-none size-3.5 shrink-0 self-center text-tertiary transition-transform duration-fast ease-standard",
-            expanded && "rotate-90",
-          )}
-        />
-      ) : null}
       {trailing ? (
         <span
           className={cn(
@@ -165,6 +193,14 @@ export function ListRow({
         >
           {trailing}
         </span>
+      ) : chevron ? (
+        <ForwardIcon
+          aria-hidden
+          className={cn(
+            "pointer-events-none size-3.5 shrink-0 self-center text-tertiary transition-transform duration-fast ease-out",
+            expanded && "rotate-90",
+          )}
+        />
       ) : null}
     </div>
   );

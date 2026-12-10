@@ -130,18 +130,22 @@ function MotionCard({
 // --- 0. Motion tokens & primitive system (styles/motion.css, web-ui 3.3) ----
 
 const DURATION_TOKENS = [
-  { token: "--duration-instant", ms: 80, use: "按下缩放、离开的浮层" },
-  { token: "--duration-fast", ms: 140, use: "悬停变色、弹出浮层、内容淡入" },
-  { token: "--duration-base", ms: 200, use: "居中对话框、折叠展开、新行入场" },
-  { token: "--duration-slow", ms: 280, use: "面板滑入、胶囊与标签滑块" },
-  { token: "--duration-slower", ms: 400, use: "预留大换位（曲线对比轨迹）" },
+  { token: "--duration-instant", ms: 80, use: "按下缩放、弹层和提示退出、菜单高亮" },
+  { token: "--duration-fast", ms: 140, use: "悬停变色、弹层进入、箭头转、图标换" },
+  { token: "--duration-base", ms: 220, use: "对话框进入、标签滑块、行和工具展开、提示进入" },
+  { token: "--duration-slow", ms: 340, use: "面板滑入、翻页、批准卡收起" },
+  { token: "--duration-expressive", ms: 420, use: "「需要你」环出现、完成对勾、计数变化" },
+  { token: "--duration-exit-fast", ms: 100, use: "短离场（0.71× fast）" },
+  { token: "--duration-exit-base", ms: 150, use: "标准离场（0.68× base）" },
+  { token: "--duration-exit-slow", ms: 240, use: "面板离场（0.71× slow）" },
 ] as const;
 
 const EASING_TOKENS = [
-  { name: "ease-out", curve: "cubic-bezier(0.16, 1, 0.3, 1)", use: "进入、展开", cls: "ease-out" },
+  { name: "ease-out", curve: "cubic-bezier(0.22, 1, 0.36, 1)", use: "默认进入、展开", cls: "ease-out" },
   { name: "ease-in", curve: "cubic-bezier(0.4, 0, 1, 1)", use: "退出、收起", cls: "ease-in" },
-  { name: "ease-standard", curve: "cubic-bezier(0.2, 0, 0, 1)", use: "位移、改尺寸", cls: "ease-standard" },
-  { name: "ease-spring", curve: "linear(...) · 约 3% 过冲", use: "滑块、红点落位", cls: "ease-spring" },
+  { name: "ease-sheet", curve: "cubic-bezier(0.32, 0.72, 0, 1)", use: "面板、翻页（无过冲）", cls: "ease-sheet" },
+  { name: "ease-snappy", curve: "linear(0, 0.118, …, 1.017, …, 1) · 约 1.5% 过冲", use: "滑块、开关、对勾", cls: "ease-snappy" },
+  { name: "ease-bouncy", curve: "linear(0, 0.063, …, 1.094, …, 1) · 约 9% 过冲", use: "需要你环、完成对勾、计数变化", cls: "ease-bouncy" },
 ] as const;
 
 function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boolean }) {
@@ -152,6 +156,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
   const [appearRows, setAppearRows] = useState<readonly number[]>([1, 2]);
   const [nextRow, setNextRow] = useState(3);
   const [dotsAtEnd, setDotsAtEnd] = useState(false);
+  const [btnPhase, setBtnPhase] = useState<"idle" | "busy" | "done">("idle");
   const { clear, after } = useReplayRunner();
 
   const appendRow = () => {
@@ -178,7 +183,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
     <MotionCard
       id="tokens"
       title="动效令牌"
-      spec="styles/motion.css + tokens.css：press / press-icon、motion-popup、motion-dialog、motion-sheet-bottom/end、motion-appear、motion-fade、motion-collapse 与 5 时长 + 4 曲线"
+      spec="styles/motion.css + tokens.css：press / press-icon、方向感知 motion-popup、motion-dialog、可拖拽 motion-sheet-*、motion-appear/leaving、motion-toast、motion-pop、motion-btn-slot、motion-fade、motion-collapse、5 进场 + 3 离场时长与 5 曲线（含 linear() 弹簧）"
       status={dotsAtEnd ? "轨迹终点" : "轨迹起点"}
       onReplay={replay}
       replayLabel="动效令牌"
@@ -199,8 +204,18 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
               <Button variant="primary" size="sm">
                 主要按钮
               </Button>
-              <Button variant="secondary" size="sm">
-                次要按钮
+              <Button
+                variant="outline"
+                size="sm"
+                busy={btnPhase === "busy"}
+                done={btnPhase === "done" ? "已完成" : undefined}
+                onClick={() => {
+                  setBtnPhase("busy");
+                  after(Math.round(700 * factor), () => setBtnPhase("done"));
+                  after(Math.round(1800 * factor), () => setBtnPhase("idle"));
+                }}
+              >
+                状态切换
               </Button>
               <IconButton icon={AddIcon} size="sm" variant="secondary" label="图标按钮回弹" />
             </div>
@@ -322,7 +337,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
                   <tr key={item.token} className="border-b border-border last:border-b-0">
                     <td className="py-1.5 pr-2 font-mono text-text">{item.token}</td>
                     <td className="py-1.5 pr-2 text-secondary tabular-nums whitespace-nowrap">
-                      {reduced ? "1 ms" : `${item.ms * factor} ms`}
+                      {reduced ? "120 ms" : `${item.ms * factor} ms`}
                     </td>
                     <td className="py-1.5 text-secondary">{item.use}</td>
                   </tr>
@@ -343,7 +358,7 @@ function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boole
                   <div className="relative flex h-6 w-36 shrink-0 items-center rounded-full bg-surface-sunken px-2">
                     <span
                       aria-hidden
-                      className={`size-2.5 rounded-full bg-ink transition-transform duration-slower ${item.cls} ${dotsAtEnd ? "translate-x-28" : "translate-x-0"}`}
+                      className={`size-2.5 rounded-full bg-ink transition-transform duration-expressive ${item.cls} ${dotsAtEnd ? "translate-x-28" : "translate-x-0"}`}
                     />
                   </div>
                 </li>
@@ -964,7 +979,7 @@ function MotionSoloList({ asks }: { asks: AskControls }) {
           </li>
         ))}
         <li>
-          <ListRow look="inset" title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={() => undefined} />
+          <ListRow look="inset" leadingSlot="avatar" title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={() => undefined} />
         </li>
       </ul>
     </section>
@@ -1290,39 +1305,38 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
 
   useEffect(() => {
     const root = document.documentElement;
-    if (effectiveReduced) {
-      root.setAttribute("data-motion-reduce", "true");
+    const clearDurations = () => {
       root.style.removeProperty("--duration-instant");
       root.style.removeProperty("--duration-fast");
       root.style.removeProperty("--duration-base");
       root.style.removeProperty("--duration-slow");
-      root.style.removeProperty("--duration-slower");
+      root.style.removeProperty("--duration-expressive");
+      root.style.removeProperty("--duration-exit-fast");
+      root.style.removeProperty("--duration-exit-base");
+      root.style.removeProperty("--duration-exit-slow");
       root.style.removeProperty("--animate-spin");
+    };
+    if (effectiveReduced) {
+      root.setAttribute("data-motion-reduce", "true");
+      clearDurations();
     } else if (speed === "0.25x") {
       root.removeAttribute("data-motion-reduce");
       root.style.setProperty("--duration-instant", "320ms");
       root.style.setProperty("--duration-fast", "560ms");
-      root.style.setProperty("--duration-base", "800ms");
-      root.style.setProperty("--duration-slow", "1120ms");
-      root.style.setProperty("--duration-slower", "1600ms");
+      root.style.setProperty("--duration-base", "880ms");
+      root.style.setProperty("--duration-slow", "1360ms");
+      root.style.setProperty("--duration-expressive", "1680ms");
+      root.style.setProperty("--duration-exit-fast", "400ms");
+      root.style.setProperty("--duration-exit-base", "600ms");
+      root.style.setProperty("--duration-exit-slow", "960ms");
       root.style.setProperty("--animate-spin", "spin 3.2s linear infinite");
     } else {
       root.removeAttribute("data-motion-reduce");
-      root.style.removeProperty("--duration-instant");
-      root.style.removeProperty("--duration-fast");
-      root.style.removeProperty("--duration-base");
-      root.style.removeProperty("--duration-slow");
-      root.style.removeProperty("--duration-slower");
-      root.style.removeProperty("--animate-spin");
+      clearDurations();
     }
     return () => {
       root.removeAttribute("data-motion-reduce");
-      root.style.removeProperty("--duration-instant");
-      root.style.removeProperty("--duration-fast");
-      root.style.removeProperty("--duration-base");
-      root.style.removeProperty("--duration-slow");
-      root.style.removeProperty("--duration-slower");
-      root.style.removeProperty("--animate-spin");
+      clearDurations();
     };
   }, [speed, effectiveReduced]);
 

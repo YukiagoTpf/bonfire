@@ -9,7 +9,7 @@ import { Tooltip } from "./Tooltip";
 installFocusModalityTracker();
 
 export const popoverPanelClass =
-  "max-w-popover rounded-lg border border-border bg-surface-raised p-4 text-sm text-text shadow-popover outline-none";
+  "relative max-w-popover rounded-lg border-hairline border-border bg-surface-raised p-4 text-sm text-text shadow-popover bevel-card outline-none";
 
 export interface PopoverProps {
   /** Trigger element rendered via Base UI `render` prop (docs/web-ui.md section 4). */

@@ -191,7 +191,7 @@ export function RootList({
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
   const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
 
-  const renderRepoRow = (repo: Repo) => {
+  const renderRepoRow = (repo: Repo, muted = false) => {
     const runningCount = runningLeaders(repo);
     const liveKeeper = repo.smith ?? repo.smiths?.[0];
     const hasDraft = Boolean(liveKeeper && hasSessionDraft(liveKeeper));
@@ -227,6 +227,7 @@ export function RootList({
         <ListRow
           look="inset"
           size="md"
+          muted={muted}
           avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
           title={repo.project}
           subtitle={subtitle}
@@ -252,6 +253,7 @@ export function RootList({
         <ListRow
           look="inset"
           size="md"
+          muted={muted}
           avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
           title={repo.project}
           subtitle={subtitle}
@@ -287,6 +289,7 @@ export function RootList({
         <ListRow
           look="inset"
           size="md"
+          muted={!group.online}
           avatar={<SoloAvatar size="md" />}
           title="独行"
           subtitle={asking > 0 ? <span className="text-waiting-text">{status}</span> : status}
@@ -305,7 +308,7 @@ export function RootList({
           <ul aria-label={`${group.label} 的独行会话`} className="flex flex-col gap-0.5 pt-0.5">
             {shownSolo.map((s) => (
               <li key={s.id}>
-                <SoloRow session={s} asks={asks} look="inset" inset selected={selectedSessionId === s.id} onOpen={onOpenSession} />
+                <SoloRow session={s} asks={asks} look="inset" inset muted={!group.online} selected={selectedSessionId === s.id} onOpen={onOpenSession} />
               </li>
             ))}
             {group.solo.length > SHOW_SOLO_LIMIT ? (
@@ -313,6 +316,7 @@ export function RootList({
                 <ListRow
                   look="inset"
                   inset
+                  muted={!group.online}
                   title={`全部 ${group.solo.length} 个独行会话`}
                   chevron
                   label={`查看全部 ${group.solo.length} 个独行会话`}
@@ -339,12 +343,7 @@ export function RootList({
         aria-label={label}
         data-machine-group={group.key}
         data-machine-offline={group.online ? undefined : ""}
-        className={cn(
-          "flex flex-col gap-1.5",
-          // lint-allow:no-opacity-text design-system slice S1
-          // oxlint-disable-next-line bonfire/no-opacity-text
-          !group.online && "opacity-60",
-        )}
+        className="flex flex-col gap-1.5"
       >
         <button
           type="button"
@@ -353,7 +352,10 @@ export function RootList({
           aria-expanded={expanded}
           aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${expanded ? "收起" : "展开"}`}
           onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
-          className="flex min-h-ctl-row items-center gap-2 px-1 text-left text-xs font-medium text-secondary outline-none select-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className={cn(
+            "flex min-h-ctl-row items-center gap-2 px-1 text-left text-xs font-medium outline-none select-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+            group.online ? "text-secondary" : "text-tertiary",
+          )}
         >
           <span data-row-leading="" aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", expanded && "rotate-90")}>
             <ForwardIcon className="size-3" />
@@ -369,7 +371,7 @@ export function RootList({
         {expanded && (group.repos.length > 0 || group.solo.length > 0) ? (
           <div className="rounded-lg bg-surface-sunken py-1">
             <ul className="flex flex-col gap-0.5">
-              {group.repos.map(renderRepoRow)}
+              {group.repos.map((repo) => renderRepoRow(repo, !group.online))}
               {renderSoloBranch(group)}
             </ul>
           </div>

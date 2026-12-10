@@ -40,14 +40,37 @@ export function AttachmentStrip({
   onRetry?: (id: string) => void;
 }) {
   const [previewId, setPreviewId] = useState<string>();
+  const [leavingIds, setLeavingIds] = useState<Set<string>>(() => new Set());
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const focusTimer = useRef<number | undefined>(undefined);
+  const exitTimers = useRef(new Map<string, number>());
   useEffect(
     () => () => {
       window.clearTimeout(focusTimer.current);
+      for (const timer of exitTimers.current.values()) window.clearTimeout(timer);
+      exitTimers.current.clear();
     },
     [],
   );
+  const removeWithExit = (id: string) => {
+    if (!onRemove || exitTimers.current.has(id)) return;
+    setLeavingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      exitTimers.current.delete(id);
+      setLeavingIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      onRemove(id);
+    }, 150);
+    exitTimers.current.set(id, timer);
+  };
   const preview = attachments.find((file) => file.id === previewId);
   if (!attachments.length) return null;
   return (
@@ -55,9 +78,10 @@ export function AttachmentStrip({
       {attachments.map((file) => {
         const failed = file.state === "failed";
         const uploading = file.state === "uploading";
+        const leaving = leavingIds.has(file.id);
         const border = failed ? "border-danger" : "border-border";
         return (
-          <div key={file.id} className="group/chip relative min-w-0 max-w-full motion-appear">
+          <div key={file.id} data-leaving={leaving ? "" : undefined} className="group/chip relative min-w-0 max-w-full motion-appear">
             {file.previewUrl ? (
               <button
                 type="button"
@@ -100,7 +124,7 @@ export function AttachmentStrip({
             ) : null}
             {onRemove ? (
               <div className="absolute -top-1.5 -right-1.5 opacity-0 transition-opacity duration-fast group-hover/chip:opacity-100 group-focus-within/chip:opacity-100 pointer-coarse:opacity-100">
-                <IconButton icon={CloseIcon} variant="secondary" size="compact" shape="round" label={`移除 ${file.name}`} onClick={() => onRemove(file.id)} />
+                <IconButton icon={CloseIcon} variant="secondary" size="compact" shape="round" label={`移除 ${file.name}`} onClick={() => removeWithExit(file.id)} />
               </div>
             ) : null}
           </div>

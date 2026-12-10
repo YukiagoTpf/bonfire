@@ -71,14 +71,20 @@ describe("Button", () => {
     expect(danger).toContain("text-on-danger-solid");
     expect(danger).toContain("hover:bg-danger-solid-hover");
 
+    const outline = renderToStaticMarkup(<Button variant="outline">更多操作</Button>);
+    expect(outline).toContain("bevel-control");
+    expect(outline).toContain("border-border-input");
+
     const busy = renderToStaticMarkup(<Button busy>压缩上下文</Button>);
     expect(busy).toContain('aria-busy="true"');
     expect(busy).toContain('aria-disabled="true"');
     expect(busy).toContain("data-essential-motion");
+    expect(busy).toContain("motion-btn-slot");
     expect(busy).toContain("压缩上下文");
 
     const done = renderToStaticMarkup(<Button done="已允许">允许这一次</Button>);
     expect(done).toContain('aria-disabled="true"');
+    expect(done).toContain('data-slot-state="done"');
     expect(done).toContain("已允许");
     expect(done).toContain("允许这一次");
   });
@@ -210,8 +216,10 @@ describe("Tabs", () => {
     expect(html).toContain("tabular-nums");
     expect(html).toContain("bg-surface-raised");
     expect(html).toContain("shadow-thumb");
+    expect(html).toContain("transition-transform");
     expect(html).toContain("duration-base");
-    expect(html).toContain("ease-standard");
+    expect(html).toContain("ease-snappy");
+    expect(html).not.toContain("transition-[left,width]");
     expect(html).not.toContain("pointer-coarse:h-");
 
     const pills = renderToStaticMarkup(

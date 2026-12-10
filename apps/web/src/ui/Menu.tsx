@@ -12,7 +12,7 @@ import { MenuHighlightPlane, useMenuHighlight } from "./MenuHighlight";
 installFocusModalityTracker();
 
 export const menuPanelClass =
-  "group/menu relative min-w-48 max-w-80 rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none";
+  "group/menu relative min-w-48 max-w-80 rounded-lg border-hairline border-border bg-surface-raised p-1 text-sm text-text shadow-popover bevel-card outline-none";
 
 function MenuSurface({ children }: { children: ReactNode }) {
   const popupRef = useRef<HTMLDivElement>(null);
@@ -82,12 +82,12 @@ export function ContextMenu({
 }
 
 const item = cva(
-  "relative z-10 flex min-h-ctl-md cursor-default items-center gap-2 rounded-md px-2 py-1 text-sm transition-colors duration-instant outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-tertiary data-[highlighted]:bg-hover group-data-[glide]/menu:data-[highlighted]:bg-transparent [&_svg]:size-4 [&_svg]:shrink-0",
+  "relative z-10 flex min-h-ctl-md cursor-default items-center gap-2 rounded-md px-2 py-1 text-sm transition-colors duration-instant outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-disabled data-[highlighted]:bg-hover group-data-[glide]/menu:data-[highlighted]:bg-transparent [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       tone: {
-        default: "text-text [&_svg]:text-secondary data-[highlighted]:[&_svg]:text-text data-[disabled]:[&_svg]:text-tertiary",
-        danger: "text-danger [&_svg]:text-danger data-[disabled]:[&_svg]:text-tertiary",
+        default: "text-text [&_svg]:text-secondary data-[highlighted]:[&_svg]:text-text data-[disabled]:[&_svg]:text-disabled",
+        danger: "text-danger [&_svg]:text-danger data-[disabled]:[&_svg]:text-disabled",
       },
     },
     defaultVariants: { tone: "default" },

@@ -17,14 +17,16 @@ const iconButton = cva(
       variant: {
         ghost:
           "text-secondary hover:bg-hover hover:text-text active:bg-selected disabled:hover:bg-transparent disabled:hover:text-secondary disabled:active:bg-transparent aria-disabled:hover:bg-transparent aria-disabled:hover:text-secondary aria-disabled:active:bg-transparent",
+        outline:
+          "border-hairline border-border-input bg-surface-raised text-secondary bevel-control hover:bg-hover hover:text-text active:bg-selected disabled:hover:bg-surface-raised disabled:hover:text-secondary disabled:active:bg-surface-raised aria-disabled:hover:bg-surface-raised aria-disabled:hover:text-secondary aria-disabled:active:bg-surface-raised",
         secondary:
           "bg-control text-text hover:bg-control-hover active:bg-control-pressed disabled:hover:bg-control disabled:active:bg-control aria-disabled:hover:bg-control aria-disabled:active:bg-control",
-        // Send: the session page's one solid button (1.6).
+        // Send: the session page's one solid button (design-system 2.3).
         primary:
-          "bg-ink text-on-ink hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
-        // Stop while the agent works (1.6); a solid deep red in both themes (danger-solid).
+          "bg-ink text-on-ink bevel-primary hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
+        // Stop while the agent works; a solid deep red in both themes (danger-solid).
         danger:
-          "bg-danger-solid text-on-danger-solid hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
+          "bg-danger-solid text-on-danger-solid bevel-primary hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
       },
       size: {
         // 20 px, for removing an attachment chip; a finger still gets 44x44 (2.2).

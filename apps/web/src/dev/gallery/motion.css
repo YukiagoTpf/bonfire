@@ -1,14 +1,5 @@
 /*
  * Dev/preview/review-only stylesheet (never imported by the production build).
- * Mirrors the `@media (prefers-reduced-motion: reduce)` rule in src/styles/tokens.css
- * so reviewers can inspect reduced-motion behaviour on demand via the Motion
- * gallery toggle even when their OS does not have reduced motion enabled.
+ * Reduced-motion toggle rules live in src/styles/tokens.css and src/styles/motion.css
+ * under `:root[data-motion-reduce="true"]` so gallery inspection matches the real CSS.
  */
-:root[data-motion-reduce="true"] *:not([data-essential-motion]),
-:root[data-motion-reduce="true"] *::before,
-:root[data-motion-reduce="true"] *::after {
-  transition-duration: 1ms !important;
-  animation-duration: 1ms !important;
-  animation-iteration-count: 1 !important;
-  scroll-behavior: auto !important;
-}

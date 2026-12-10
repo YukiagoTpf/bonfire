@@ -128,7 +128,7 @@ export function ProjectPicker({
     onOpenChange(next);
   };
 
-  const renderRow = (item: StartProjectTarget, keyPrefix: string, showMachine: boolean) => {
+  const renderRow = (item: StartProjectTarget, keyPrefix: string, showMachine: boolean, muted = false) => {
     const active = selected?.key === item.key;
     const shortPath = formatHomePath(item.dir, "/home/me");
     return (
@@ -140,21 +140,23 @@ export function ProjectPicker({
           onClick={() => choose(item)}
           className={cn(
             "flex min-h-ctl-row w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none select-none transition-colors duration-fast",
-            active ? "bg-selected text-text" : "text-text hover:bg-hover active:bg-selected",
+            active ? "bg-selected text-text" : muted ? "text-secondary hover:bg-hover active:bg-selected" : "text-text hover:bg-hover active:bg-selected",
             "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
           )}
         >
           <ProjectAvatar project={item.projectName} projectId={item.projectId} repoAvatar={item.repoAvatar} size="xs" />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className={cn("min-w-0 truncate text-sm text-text", active && "font-medium")}>{item.projectName}</span>
+              <span className={cn("min-w-0 truncate text-sm", active ? "font-medium text-text" : muted ? "text-secondary" : "text-text")}>
+                {item.projectName}
+              </span>
               {item.isGit ? (
                 item.branch ? <Badge tone="neutral">{item.branch}</Badge> : null
               ) : (
                 <span className="shrink-0 text-2xs text-tertiary">非 git</span>
               )}
             </span>
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-secondary">
+            <span className={cn("flex min-w-0 items-center gap-1.5 text-xs", muted ? "text-tertiary" : "text-secondary")}>
               {showMachine ? <span className="shrink-0">{item.machineLabel}</span> : null}
               {showMachine ? <span aria-hidden className="shrink-0 text-tertiary">·</span> : null}
               <span className="min-w-0 truncate font-mono text-tertiary">{shortPath}</span>
@@ -195,23 +197,14 @@ export function ProjectPicker({
 
           {groups.length > 0 ? (
             groups.map((group) => (
-              <section
-                key={group.key}
-                aria-label={group.label}
-                className={cn(
-                  "flex flex-col gap-0.5",
-                  // lint-allow:no-opacity-text design-system slice S1
-                  // oxlint-disable-next-line bonfire/no-opacity-text
-                  !group.online && "opacity-60",
-                )}
-              >
-                <h3 className="flex items-center gap-1.5 px-2 text-xs font-medium text-secondary">
+              <section key={group.key} aria-label={group.label} className="flex flex-col gap-0.5">
+                <h3 className={cn("flex items-center gap-1.5 px-2 text-xs font-medium", group.online ? "text-secondary" : "text-tertiary")}>
                   <ComputerIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                   <span className="min-w-0 truncate">{group.label}</span>
                   {!group.online ? <span className="shrink-0 text-tertiary">离线</span> : null}
                 </h3>
                 <ul className="flex flex-col gap-0.5">
-                  {group.items.map((item) => renderRow(item, `m:${group.key}`, false))}
+                  {group.items.map((item) => renderRow(item, `m:${group.key}`, false, !group.online))}
                 </ul>
               </section>
             ))

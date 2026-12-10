@@ -30,15 +30,9 @@ const NOW = new Date(2026, 10, 24, 14, 30);
 
 // Existing alignment defects from the design-system 3.5 rollout. Only
 // these route/width pairs are report-only; remove entries as rows align.
-const ALL_BASELINE_WIDTHS = [402, 416, 816, 1440, 1920];
 const ALIGNMENT_REPORT_ONLY: Record<string, readonly number[]> = {
   "board/main": [816, 1440, 1920],
   "main/android-parity": [402, 416, 1440, 1920],
-  "motion/all": ALL_BASELINE_WIDTHS,
-  "motion/reduced": ALL_BASELINE_WIDTHS,
-  "primitives/agent": ALL_BASELINE_WIDTHS,
-  "primitives/rows": ALL_BASELINE_WIDTHS,
-  "primitives/surfaces": ALL_BASELINE_WIDTHS,
   "session/headless-failed-ended": [1440, 1920],
   "session/headless-moved-from": [1440, 1920],
   "session/port-chips": [816, 1440, 1920],

@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
+import { boardEntryTitle } from "@/screens/board/boardState";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { boardEntryTitle } from "@/screens/board/boardState";
 import { CloseIcon, SearchIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd, KbdGroup } from "@/ui/Kbd";
+import { OverlayDialog } from "@/ui/Overlay";
 import { ScrollArea } from "@/ui/ScrollArea";
 
 import type { StartRole } from "../start/startPrefs";
@@ -41,31 +41,41 @@ interface PaletteProps {
 }
 
 /**
- * ⌘K: centred command palette to jump to a project, project inspector, Leader,
- * or solo session by name. Arrow keys move highlight; Enter opens the match.
+ * ⌘K: centred command palette built on the unified Overlay system to jump to a
+ * project, project inspector, Leader, or solo session by name. Arrow keys move
+ * highlight; Enter opens the match.
  */
 export function Palette(props: PaletteProps) {
-  if (!props.open || typeof document === "undefined") return null;
-  return <PaletteDialog {...props} />;
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <OverlayDialog
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      variant="palette"
+      ariaLabel="跳到"
+      initialFocus={inputRef}
+    >
+      {props.open ? <PaletteContent {...props} inputRef={inputRef} /> : null}
+    </OverlayDialog>
+  );
 }
 
-function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPage, onStart, onBoard, onSession, onFireKeeper }: PaletteProps) {
+function PaletteContent({
+  onOpenChange,
+  repos,
+  soloSessions,
+  onRepo,
+  onProjectPage,
+  onStart,
+  onBoard,
+  onSession,
+  onFireKeeper,
+  inputRef,
+}: PaletteProps & { inputRef: React.RefObject<HTMLInputElement | null> }) {
   const hub = useHub();
   const hasLedger = hub.hub.caps.ledger;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [starting, setStarting] = useState(true);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    inputRef.current?.focus();
-    const frame = requestAnimationFrame(() => setStarting(false));
-    return () => {
-      cancelAnimationFrame(frame);
-      requestAnimationFrame(() => prev?.focus());
-    };
-  }, []);
 
   const close = () => onOpenChange(false);
 
@@ -169,11 +179,6 @@ function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPag
 
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onOpenChange(false);
-        return;
-      }
       if (event.key === "ArrowDown") {
         if (found.length === 0) return;
         event.preventDefault();
@@ -196,112 +201,95 @@ function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPag
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [clampedIndex, found, onOpenChange]);
+  }, [clampedIndex, found, inputRef, onOpenChange]);
 
-  return createPortal(
+  return (
     <>
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label="关闭命令面板"
-        onClick={close}
-        data-starting-style={starting ? "" : undefined}
-        className="fixed inset-0 z-50 bg-scrim motion-scrim"
-      />
-      <dialog
-        open
-        aria-modal="true"
-        aria-label="跳到"
-        data-starting-style={starting ? "" : undefined}
-        className="fixed inset-x-0 top-24 z-50 mx-auto my-0 flex max-h-128 w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-surface-raised p-0 text-text shadow-dialog outline-none motion-dialog"
-      >
-        <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-          <SearchIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b-hairline border-border px-4">
+        <SearchIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActiveIndex(0);
+          }}
+          placeholder="项目、项目页、Leader 或独行会话的名字"
+          aria-label="搜索项目、Leader 或会话"
+          className="h-full min-w-0 flex-1 bg-transparent text-md text-text outline-none placeholder:text-placeholder"
+        />
+        {query ? (
+          <IconButton
+            icon={CloseIcon}
+            size="compact"
+            variant="ghost"
+            label="清空搜索"
+            noTooltip
+            onClick={() => {
+              setQuery("");
               setActiveIndex(0);
+              inputRef.current?.focus();
             }}
-            placeholder="项目、项目页、Leader 或独行会话的名字"
-            aria-label="搜索项目、Leader 或会话"
-            className="h-full min-w-0 flex-1 bg-transparent text-md text-text outline-none placeholder:text-tertiary"
           />
-          {query ? (
-            <IconButton
-              icon={CloseIcon}
-              size="compact"
-              variant="ghost"
-              label="清空搜索"
-              noTooltip
-              onClick={() => {
-                setQuery("");
-                setActiveIndex(0);
-                inputRef.current?.focus();
-              }}
-            />
-          ) : null}
+        ) : null}
+      </div>
+      <ScrollArea aria-label="跳到哪里" className="min-h-0 flex-1" edgeFade fadeFrom="surface">
+        <div className="py-2">
+          {groups.length > 0 ? (
+            groups.map((group) => (
+              <section key={group.id} aria-label={group.title} className="pb-1 last:pb-0">
+                <h2 className="px-4 pt-2 pb-1 text-xs font-medium text-secondary">{group.title}</h2>
+                <ul className="flex flex-col gap-0.5">
+                  {group.items.map((e) => {
+                    const idx = indexByKey.get(e.key) ?? -1;
+                    const highlighted = idx === clampedIndex;
+                    return (
+                      <li key={e.key} className="flex">
+                        <button
+                          type="button"
+                          onMouseEnter={() => {
+                            if (idx >= 0) setActiveIndex(idx);
+                          }}
+                          onClick={() => run(e)}
+                          aria-label={[e.label, e.where, e.state && e.state !== "idle" ? STATE_WORDS[e.state] : ""].filter(Boolean).join("，")}
+                          className={cn(
+                            "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45 active:bg-selected",
+                            highlighted ? "bg-hover" : "hover:bg-hover",
+                          )}
+                        >
+                          {e.state ? <StateMark state={e.state} /> : <span aria-hidden className="size-2.5 shrink-0" />}
+                          <span data-row-title="" className="min-w-0 flex-1 truncate">{e.label}</span>
+                          {e.where ? <span className="shrink-0 text-xs text-tertiary">{e.where}</span> : null}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))
+          ) : (
+            <EmptyState title="没有匹配的项目或会话" />
+          )}
         </div>
-        <ScrollArea aria-label="跳到哪里" className="min-h-0 flex-1" edgeFade fadeFrom="surface">
-          <div className="py-2">
-            {groups.length > 0 ? (
-              groups.map((group) => (
-                <section key={group.id} aria-label={group.title} className="pb-1 last:pb-0">
-                  <h2 className="px-4 pt-2 pb-1 text-xs font-medium text-secondary">{group.title}</h2>
-                  <ul className="flex flex-col gap-0.5">
-                    {group.items.map((e) => {
-                      const idx = indexByKey.get(e.key) ?? -1;
-                      const highlighted = idx === clampedIndex;
-                      return (
-                        <li key={e.key} className="flex">
-                          <button
-                            type="button"
-                            onMouseEnter={() => {
-                              if (idx >= 0) setActiveIndex(idx);
-                            }}
-                            onClick={() => run(e)}
-                            aria-label={[e.label, e.where, e.state && e.state !== "idle" ? STATE_WORDS[e.state] : ""].filter(Boolean).join("，")}
-                            className={cn(
-                              "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45 active:bg-selected",
-                              highlighted ? "bg-hover" : "hover:bg-hover",
-                            )}
-                          >
-                            {e.state ? <StateMark state={e.state} /> : <span aria-hidden className="size-2.5 shrink-0" />}
-                            <span className="min-w-0 flex-1 truncate">{e.label}</span>
-                            {e.where ? <span className="shrink-0 text-xs text-tertiary">{e.where}</span> : null}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ))
-            ) : (
-              <EmptyState title="没有匹配的项目或会话" />
-            )}
-          </div>
-        </ScrollArea>
-        <div className="flex shrink-0 items-center gap-4 border-t border-border bg-surface-sunken px-4 py-2 text-xs text-tertiary">
-          <span className="inline-flex items-center gap-1.5">
-            <KbdGroup>
-              <Kbd>↑</Kbd>
-              <Kbd>↓</Kbd>
-            </KbdGroup>
-            <span>选择</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Kbd>Enter</Kbd>
-            <span>打开</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Kbd>Esc</Kbd>
-            <span>关闭</span>
-          </span>
-        </div>
-      </dialog>
-    </>,
-    document.body,
+      </ScrollArea>
+      <div className="flex shrink-0 items-center gap-4 border-t-hairline border-border bg-surface-sunken px-4 py-2 text-xs text-tertiary">
+        <span className="inline-flex items-center gap-1.5">
+          <KbdGroup>
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd>
+          </KbdGroup>
+          <span>选择</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Kbd>Enter</Kbd>
+          <span>打开</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Kbd>Esc</Kbd>
+          <span>关闭</span>
+        </span>
+      </div>
+    </>
   );
 }

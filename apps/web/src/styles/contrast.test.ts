@@ -61,6 +61,7 @@ export function contrast(a: string, b: string): number {
 }
 
 const SURFACES = [
+  "tray",
   "bg",
   "surface",
   "surface-raised",
@@ -100,9 +101,8 @@ const PAIRS: Array<[string, string[], number]> = [
   ["hl-meta", ["surface-sunken", "surface"], 4.5],
   ["hl-addition", ["surface-sunken", "surface"], 4.5],
   ["hl-deletion", ["surface-sunken", "surface"], 4.5],
-  ["text", ["diff-added-bg", "diff-removed-bg", "waiting-tint", "working-tint", "new-tint"], 4.5],
+  ["text", ["diff-added-bg", "diff-removed-bg", "danger-tint", "new-tint"], 4.5],
   ["on-ink", ["ink"], 4.5],
-  ["on-danger", ["danger"], 4.5],
   ["on-danger-solid", ["danger-solid", "danger-solid-hover"], 4.5],
   ["on-badge", ["badge"], 4.5],
   // A white folder on the project colour is a graphic: 3:1 (WCAG 1.4.11).

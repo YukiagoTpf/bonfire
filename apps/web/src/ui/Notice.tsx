@@ -1,5 +1,5 @@
 import { cva } from "class-variance-authority";
-import { useEffect, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "./Button";
 import { installFocusModalityTracker } from "./focusModality";
@@ -21,6 +21,8 @@ const row = cva("flex w-full items-start gap-2 rounded-lg border border-border b
 });
 
 const AUTO_DISMISS_MS: Partial<Record<NoticeTone, number>> = { done: 2000, info: 4000 };
+/** Exit fade duration matching --duration-exit-base (design-system 5.1, 5.2). */
+const EXIT_MS = 150;
 
 function ToneIcon({ tone }: { tone: NoticeTone }) {
   switch (tone) {
@@ -45,7 +47,7 @@ function ToneIcon({ tone }: { tone: NoticeTone }) {
  * The one way to say an error, a warning or a note (ui-guidelines 5.10):
  * the card's own background, a small icon, one sentence of at most three
  * lines. Errors stay until dismissed or retried; a done note leaves after
- * about 2 s, an info note after about 4 s. Screen readers read it out.
+ * about 2 s, an info note after about 4 s with a 150 ms exit fade.
  */
 export function Notice({
   tone,
@@ -74,19 +76,50 @@ export function Notice({
   /** Off for a line that comes and goes as the page scrolls: it is not news (5.9). */
   live?: boolean;
 }) {
+  const [leaving, setLeaving] = useState(false);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onDismissRef = useRef(onDismiss);
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  const dismissWithExit = useCallback(() => {
+    if (exitTimer.current !== undefined) return;
+    setLeaving(true);
+    exitTimer.current = setTimeout(() => {
+      exitTimer.current = undefined;
+      onDismissRef.current?.();
+    }, EXIT_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (exitTimer.current !== undefined) {
+        clearTimeout(exitTimer.current);
+        exitTimer.current = undefined;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const after = AUTO_DISMISS_MS[tone];
     if (!after || !onDismiss) return;
-    const timer = setTimeout(onDismiss, after);
+    const timer = setTimeout(dismissWithExit, Math.max(0, after - EXIT_MS));
     return () => clearTimeout(timer);
-  }, [tone, onDismiss]);
+  }, [tone, onDismiss, dismissWithExit]);
 
   const text = <span className="line-clamp-3 min-w-0 flex-1">{children}</span>;
   const live = !speaks ? undefined : tone === "error" ? "assertive" : "polite";
 
   if (onOpen) {
     return (
-      <button type="button" className={row({ openable: true })} onClick={onOpen} aria-live={live}>
+      <button
+        type="button"
+        data-leaving={leaving ? "" : undefined}
+        className={row({ openable: true })}
+        onClick={onOpen}
+        aria-live={live}
+      >
         <ToneIcon tone={tone} />
         {text}
         <ForwardIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-tertiary" />
@@ -95,10 +128,15 @@ export function Notice({
   }
   const dismissButton =
     onDismiss && tone === "error" ? (
-      <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" shape="round" variant="ghost" onClick={onDismiss} />
+      <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" shape="round" variant="ghost" onClick={dismissWithExit} />
     ) : null;
   return (
-    <div role={speaks ? (tone === "error" ? "alert" : "status") : undefined} aria-live={live} className={row({ openable: false })}>
+    <div
+      role={speaks ? (tone === "error" ? "alert" : "status") : undefined}
+      aria-live={live}
+      data-leaving={leaving ? "" : undefined}
+      className={row({ openable: false })}
+    >
       <ToneIcon tone={tone} />
       {text}
       {action ? (

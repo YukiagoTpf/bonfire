@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { Card } from "./Card";
+import { Card, Tray } from "./Card";
 import { CodeBlock } from "./CodeBlock";
 import { Disclosure } from "./Disclosure";
 import { EmptyState } from "./EmptyState";
@@ -14,14 +14,24 @@ import { Reveal } from "./Reveal";
 import { SectionHeader } from "./SectionHeader";
 
 describe("Surface primitives", () => {
-  it("Card uses flat rounded-lg hairline by default, waiting rim, selected ring, and opaque openable overlay without press", () => {
-    const base = renderToStaticMarkup(<Card>内容</Card>);
+  it("Tray and Card pair with rounded-tray, machined bevel-card, shadow-card, waiting rim, and selected ring", () => {
+    const base = renderToStaticMarkup(
+      <Tray title="本机">
+        <Card>内容</Card>
+      </Tray>,
+    );
+    expect(base).toContain('data-tray=""');
+    expect(base).toContain("rounded-tray");
+    expect(base).toContain("bg-tray");
     expect(base).toContain("rounded-lg");
-    expect(base).not.toContain("shadow-card");
+    expect(base).toContain("shadow-card");
+    expect(base).toContain("bevel-card");
+    expect(base).toContain("border-hairline");
     expect(base).toContain("bg-surface");
     expect(base).toContain("p-4");
 
     const lifted = renderToStaticMarkup(<Card elevated>抬升</Card>);
+    expect(lifted).toContain("bg-surface-raised");
     expect(lifted).toContain("shadow-card");
 
     const waiting = renderToStaticMarkup(
@@ -42,14 +52,16 @@ describe("Surface primitives", () => {
     expect(onlyWaiting).not.toContain("ring-waiting");
   });
 
-  it("ListRow omits transition-colors, uses ctl-row height, text-base titles, and inset/bleed styling", () => {
+  it("ListRow follows design-system 3.5 anatomy: fixed leading slot, data-row-title, ctl-row height, and one trailing control", () => {
     const md = renderToStaticMarkup(
-      <ListRow title="acme-api" subtitle="my-mac" chevron label="项目 acme-api" onOpen={() => {}} />,
+      <ListRow leadingSlot="mark" title="acme-api" subtitle="my-mac" chevron label="项目 acme-api" onOpen={() => {}} />,
     );
     expect(md).not.toContain("transition-colors");
     expect(md).toContain("min-h-ctl-row");
     expect(md).toContain("py-1.5");
     expect(md).toContain("text-base");
+    expect(md).toContain('data-row-title=""');
+    expect(md).toContain('data-row-leading="mark"');
     expect(md).toContain("mx-1");
     expect(md).toContain("rounded-md");
     expect(md).toContain("px-2");
@@ -57,12 +69,20 @@ describe("Surface primitives", () => {
     expect(md).toContain("size-3.5");
 
     const lg = renderToStaticMarkup(
-      <ListRow size="lg" title="acme-api Keeper" detail="正在跑" selected look="bleed" label="Keeper" onOpen={() => {}} />,
+      <ListRow size="lg" leadingSlot="avatar" title="acme-api Keeper" detail="正在跑" selected look="bleed" label="Keeper" onOpen={() => {}} />,
     );
     expect(lg).toContain("py-3");
     expect(lg).toContain("font-medium");
+    expect(lg).toContain('data-row-leading="avatar"');
     expect(lg).toContain("bg-selected");
     expect(lg).toContain("px-4");
+
+    const muted = renderToStaticMarkup(
+      <ListRow muted title="离线电脑" subtitle="离线" time="昨天" label="离线电脑" onOpen={() => {}} />,
+    );
+    expect(muted).toContain("text-secondary");
+    expect(muted).toContain("text-tertiary");
+    expect(muted).not.toContain("opacity-");
   });
 
   it("Notice uses motion-appear, neutral error surface, and Button/IconButton controls", () => {

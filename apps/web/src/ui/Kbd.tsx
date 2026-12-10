@@ -14,7 +14,7 @@ export function Kbd({ render, ...props }: KbdProps) {
     props: mergeProps<"kbd">(
       {
         className:
-          "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-xs border border-border bg-surface-sunken px-1 font-mono text-2xs text-secondary select-none",
+          "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-xs border-hairline border-border-input bg-surface-sunken px-1 font-mono text-2xs font-medium text-secondary shadow-xs select-none",
       },
       props,
     ),

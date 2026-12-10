@@ -1,3 +1,9 @@
+/**
+ * Tray & Card surface pairing (design-system 2.7, 3.6, 4.1).
+ *
+ * Tray + Card nesting and 1px specular top bevel craft adapted from coss-ui
+ * (packages/ui/src/components/card.tsx, MIT License).
+ */
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ReactNode } from "react";
 
@@ -6,21 +12,52 @@ import { installFocusModalityTracker } from "./focusModality";
 
 installFocusModalityTracker();
 
-// Cards: radius 12, padding 16/12, border (docs/web-ui.md 3.2).
-// Never a card in a card (ui-guidelines 2.5).
+/**
+ * Soft neutral tray framing one or more surface <Card>s (design-system 2.7, 3.6).
+ * Outer radius = card radius (12 px) + tray padding (6 px) = 18 px (`rounded-tray`).
+ */
+export function Tray({
+  title,
+  trailing,
+  children,
+  className,
+}: {
+  title?: ReactNode;
+  trailing?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div data-tray="" className={cn("flex flex-col gap-1.5 rounded-tray bg-tray p-1.5", className)}>
+      {title !== undefined || trailing !== undefined ? (
+        <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1 text-xs font-medium text-secondary">
+          <div className="min-w-0 truncate">{title}</div>
+          {trailing !== undefined ? <div className="shrink-0">{trailing}</div> : null}
+        </div>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+// Cards: radius 12, padding 16/12, 0.5px/1px hairline, 1px top highlight and soft
+// ambient shadow (design-system 2.7, 3.6, 4.1). Never a card in a card (ui-guidelines 2.5).
 // The content is a size container: under 16 rem of the reader's text it
 // may wrap what it truncates otherwise (@max-3xs:, ui-guidelines 3.5).
-const card = cva("relative overflow-hidden rounded-lg border border-border bg-surface in-[[data-sunken]]:bg-bg", {
-  variants: {
-    padding: { none: "", md: "p-4", sm: "p-3" },
-    // 要你回答: subtle red rim only, not a heavy red box (header dot + text carry the cue).
-    accent: { none: "", waiting: "border-waiting/35" },
-    selected: { true: "border-focus/55 ring-2 ring-focus/15", false: "" },
-    // Flat by default; opt-in shadow only where elevated above a sunken backdrop (e.g. standalone sign-in).
-    elevated: { true: "bg-surface-raised shadow-card", false: "" },
+const card = cva(
+  "relative overflow-hidden rounded-lg border-hairline border-border bg-surface shadow-card bevel-card in-[[data-sunken]]:bg-bg",
+  {
+    variants: {
+      padding: { none: "", md: "p-4", sm: "p-3" },
+      // 要你回答: subtle red rim only, not a heavy red box (header dot + text carry the cue).
+      accent: { none: "", waiting: "border-waiting/35" },
+      selected: { true: "border-focus/55 ring-2 ring-focus/15", false: "" },
+      // Elevated raises the card to the popover/floating step (e.g. standalone sign-in).
+      elevated: { true: "bg-surface-raised shadow-card", false: "" },
+    },
+    defaultVariants: { padding: "md", accent: "none", selected: false, elevated: false },
   },
-  defaultVariants: { padding: "md", accent: "none", selected: false, elevated: false },
-});
+);
 
 /**
  * A card. With `onOpen` the whole card opens something (2.3) and screen
@@ -53,7 +90,7 @@ export function Card({
           aria-label={label}
           aria-current={selected ? "true" : undefined}
           onClick={onOpen}
-          className="absolute inset-0 cursor-pointer transition-colors duration-fast outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+          className="absolute inset-0 cursor-pointer transition-colors duration-fast ease-out outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         />
       ) : null}
       {trailing ? (

@@ -22,49 +22,54 @@
 :root {
   color-scheme: light;
 
-  /* Surfaces: pure neutral white canvas, subtle #fafafa cards, #f5f5f5 sidebar/wells. */
-  --bg: #ffffff;
-  --surface: #fafafa;
+  /* Surfaces (design-system 4.1): warm stone tray, quiet bg, machined white cards. */
+  --tray: #f1f0ec;
+  --bg: #f6f5f2;
+  --surface: #ffffff;
   --surface-raised: #ffffff;
-  --surface-sunken: #f5f5f5;
-  /* Hover, selected, control fills and hairlines are pure ink overlays, so they
-     adapt cleanly on the page, the sidebar and cards without muddy seams. */
-  --hover: rgb(13 13 13 / 0.045);
-  --selected: rgb(13 13 13 / 0.085);
-  --control: rgb(13 13 13 / 0.055);
-  --control-hover: rgb(13 13 13 / 0.095);
-  --control-pressed: rgb(13 13 13 / 0.14);
-  --border: rgb(13 13 13 / 0.08);
-  --border-strong: rgb(13 13 13 / 0.16);
+  --surface-sunken: #efece6;
+  /* Hover, selected, control fills and hairlines are warm ink overlays so they
+     adapt cleanly across tray, bg, cards and sunken wells. */
+  --hover: rgb(23 22 21 / 0.045);
+  --selected: rgb(23 22 21 / 0.08);
+  --control: rgb(23 22 21 / 0.05);
+  --control-hover: rgb(23 22 21 / 0.085);
+  --control-pressed: rgb(23 22 21 / 0.13);
+  --border: rgb(23 22 21 / 0.085);
+  --border-input: rgb(23 22 21 / 0.12);
+  --border-strong: rgb(23 22 21 / 0.18);
   --overlay: #000000;
-  --scrim: rgb(0 0 0 / 0.32);
+  --scrim: rgb(17 16 14 / 0.30);
 
-  /* Text: near-black primary, neutral secondary grey, quiet tertiary hints. */
-  --text: #0d0d0d;
-  --text-secondary: #5c5c5c;
-  --text-tertiary: #8a8a8a;
+  /* Text tiers (design-system 3.3, 4.1): primary, secondary, tertiary, placeholder, disabled. */
+  --text: #171615;
+  --text-secondary: #5c5a55;
+  --text-tertiary: #78756e;
+  --text-placeholder: #9a968e;
+  --text-disabled: #aba79f;
 
-  /* What you tap: the one solid button per screen (ui-guidelines 1.6) */
-  --ink: #0d0d0d;
-  --ink-hover: #292929;
-  --ink-pressed: #404040;
+  /* What you tap: the one solid button per screen (design-system 2.3, 4.1). */
+  --ink: #171615;
+  --ink-hover: #2c2a28;
+  --ink-pressed: #3f3d3a;
   --on-ink: #ffffff;
   --focus: #2563eb;
   --link: #1d4ed8;
 
-  /* The app's mark only, never a warning (ui-guidelines 4.1) */
-  --ember: #e8833a;
+  /* Ember = working state & app mark (design-system 2.2, 4.1). */
+  --ember: #d97028;
+  --ember-soft: rgb(217 112 40 / 0.11);
 
-  /* Not a state (ui-guidelines 4.1) */
+  /* Error & danger controls (design-system 4.1). */
   --danger: #d1242f;
-  --on-danger: #ffffff;
+  --danger-tint: #fce8e8;
   /* A solid red control (end, stop): white on deep red in both themes; the
      dark theme's danger is a light red made for text, too pale to fill. */
   --danger-solid: #c4282e;
   --danger-solid-hover: #ad2228;
   --on-danger-solid: #ffffff;
-  --warning: #9a6700;
-  --diff-added: #1a7f37;
+  --warning: #8f5f00;
+  --diff-added: #167432;
   --diff-removed: #cf222e;
   --diff-added-bg: #e6f6ea;
   --diff-removed-bg: #fdecec;
@@ -72,33 +77,29 @@
   --hl-keyword: #7c3f8c;
   --hl-string: #236b45;
   --hl-number: #995414;
-  --hl-comment: #666666;
+  --hl-comment: #615f5a;
   --hl-function: #255799;
   --hl-type: #1f6870;
   --hl-variable: #7d4b2d;
   --hl-meta: #64594a;
-  --hl-addition: #1a7f37;
+  --hl-addition: #167432;
   --hl-deletion: #cf222e;
   --badge: #c4282e;
   --on-badge: #ffffff;
 
-  /* States (ui-guidelines 4.3): a dot, small text that reads on the page,
-     a light fill. Dots do not follow the theme. */
+  /* States (design-system 4.1, 4.2): needs-you ring, ember working dot, ink new dot. */
+  --needs: #e5484d;
   --waiting-dot: #e5484d;
   --waiting-text: #c4282e;
-  --waiting-tint: #fdecec;
-  --working-dot: #f5a524;
-  --working-text: #9a5b00;
-  --working-tint: #fef3dc;
-  --new-dot: #30a46c;
+  --working-dot: #d97028;
+  --working-text: #944b10;
+  --new-dot: #171615;
   --new-text: #1c7547;
   --new-tint: #e5f5ec;
-  --idle-dot: #8a8a8a;
-  --idle-text: #5c5c5c;
-  --idle-tint: #f2f2f2;
-  --offline-dot: #bdbdbd;
-  --offline-text: #767676;
-  --offline-tint: #f4f4f4;
+  --idle-dot: #8a8780;
+  --idle-text: #5c5a55;
+  --offline-dot: #c4c2bc;
+  --offline-text: #78756e;
 
   /* Project colours: softer low-chroma muted washes with white folder glyphs (>= 3:1). */
   --project-0: #4b6b94;
@@ -129,25 +130,37 @@
   --family-doubao: #00c2cc;
   --family-other: #8c8279;
 
-  /* Chat bubbles: pure neutral grey for your messages, no blue tint. */
-  --bubble-out: #f2f2f2;
-  --bubble-in: #fafafa;
+  /* Chat bubbles: warm stone for outgoing user messages, card white for incoming. */
+  --bubble-out: #efece6;
+  --bubble-in: #ffffff;
 
-  /* Elevation: flat-first cards, soft wide float shadow on composer/menus/dialogs. */
-  --shadow-card-v: 0 1px 2px rgb(0 0 0 / 0.03), 0 2px 6px -1px rgb(0 0 0 / 0.04);
-  --shadow-composer-v: 0 2px 8px -2px rgb(0 0 0 / 0.04), 0 10px 30px -6px rgb(0 0 0 / 0.08), 0 24px 48px -12px rgb(0 0 0 / 0.04);
-  --shadow-popover-v: 0 2px 6px -1px rgb(0 0 0 / 0.05), 0 10px 28px -4px rgb(0 0 0 / 0.12);
-  --shadow-dialog-v: 0 4px 12px -2px rgb(0 0 0 / 0.06), 0 20px 48px -8px rgb(0 0 0 / 0.18);
-  --thumb-shadow: 0 1px 2px rgb(0 0 0 / 0.09), 0 1px 4px -1px rgb(0 0 0 / 0.06);
-  /* The bonfire's warmth around the app's mark (ui-guidelines 4.1: the mark only). */
+  /* Hairlines & machined bevels (design-system 4.1, coss-ui craft). */
+  --hairline: 1px;
+  --bevel-card: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 1px 0 rgb(23 22 21 / 0.04);
+  --bevel-btn: 0 1px 0 rgb(23 22 21 / 0.04);
+  --bevel-primary: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  --bevel-press: inset 0 1px 2px rgb(17 16 14 / 0.12);
+
+  /* Elevation (design-system 4.1): cards lift with 1px top highlight + soft ambient shadow. */
+  --shadow-xs-v: 0 1px 2px rgb(17 16 14 / 0.05);
+  --shadow-card-v: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 1px 2px rgb(17 16 14 / 0.04), 0 3px 8px -2px rgb(17 16 14 / 0.05);
+  --shadow-composer-v: 0 4px 14px -4px rgb(17 16 14 / 0.06), 0 14px 28px -10px rgb(17 16 14 / 0.05);
+  --shadow-popover-v: 0 4px 12px -2px rgb(17 16 14 / 0.07), 0 14px 30px -6px rgb(17 16 14 / 0.11);
+  --shadow-dialog-v: 0 8px 20px -4px rgb(17 16 14 / 0.08), 0 24px 48px -10px rgb(17 16 14 / 0.16);
+  --thumb-shadow: 0 1px 2px rgb(17 16 14 / 0.08), 0 0 0 var(--hairline) var(--border);
+  /* The bonfire's warmth around the app's mark. */
   --halo-strength: 22%;
 
-  /* Motion: calm 140-200 ms fades, ease-out enter, faster exit, no bounce. */
+  /* Motion (design-system 5.1): 80/140/220/340/420 ms, exits 0.65-0.75x, reduced 120 ms. */
   --duration-instant: 80ms;
   --duration-fast: 140ms;
-  --duration-base: 200ms;
-  --duration-slow: 280ms;
-  --duration-slower: 400ms;
+  --duration-base: 220ms;
+  --duration-slow: 340ms;
+  --duration-expressive: 420ms;
+  --duration-exit-fast: 100ms;
+  --duration-exit-base: 150ms;
+  --duration-exit-slow: 240ms;
+  --duration-reduced: 120ms;
 
   /* Text, fine pointer (web-ui 3.1): calm scale, 14-15 px body with ~1.57-1.6 line height. */
   --fs-sm: 0.8125rem;
@@ -163,6 +176,13 @@
   --ctl-md: 2rem;
   --ctl-lg: 2.25rem;
   --ctl-row: 2.125rem;
+}
+
+/* 0.5 px hairlines on high-DPI / 2x screens (design-system 4.1). */
+@media (resolution >= 1.5x), (-webkit-min-device-pixel-ratio: 1.5) {
+  :root {
+    --hairline: 0.5px;
+  }
 }
 
 /* A finger: 44 px targets, one step larger text (ui-guidelines 2.1). */
@@ -185,35 +205,40 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg: #212121;
-  --surface: #282828;
-  --surface-raised: #2f2f2f;
-  --surface-sunken: #171717;
-  --hover: rgb(255 255 255 / 0.055);
-  --selected: rgb(255 255 255 / 0.095);
-  --control: rgb(255 255 255 / 0.08);
-  --control-hover: rgb(255 255 255 / 0.13);
-  --control-pressed: rgb(255 255 255 / 0.18);
-  --border: rgb(255 255 255 / 0.09);
-  --border-strong: rgb(255 255 255 / 0.17);
+  --tray: #0d0d0c;
+  --bg: #121211;
+  --surface: #1a1918;
+  --surface-raised: #22211f;
+  --surface-sunken: #100f0e;
+  --hover: rgb(255 253 248 / 0.055);
+  --selected: rgb(255 253 248 / 0.095);
+  --control: rgb(255 253 248 / 0.07);
+  --control-hover: rgb(255 253 248 / 0.115);
+  --control-pressed: rgb(255 253 248 / 0.165);
+  --border: rgb(255 253 248 / 0.08);
+  --border-input: rgb(255 253 248 / 0.12);
+  --border-strong: rgb(255 253 248 / 0.18);
   --overlay: #000000;
-  --scrim: rgb(0 0 0 / 0.56);
+  --scrim: rgb(0 0 0 / 0.60);
 
-  --text: #ececec;
-  --text-secondary: #b4b4b4;
-  --text-tertiary: #7d7d7d;
+  --text: #f3f2ee;
+  --text-secondary: #a6a39b;
+  --text-tertiary: #7a7770;
+  --text-placeholder: #5e5c56;
+  --text-disabled: #4f4d48;
 
-  --ink: #ececec;
-  --ink-hover: #d4d4d4;
-  --ink-pressed: #bdbdbd;
-  --on-ink: #212121;
+  --ink: #f3f2ee;
+  --ink-hover: #dfddd7;
+  --ink-pressed: #c9c7c0;
+  --on-ink: #171615;
   --focus: #60a5fa;
   --link: #8ab4ff;
 
-  --ember: #f0954f;
+  --ember: #f0924b;
+  --ember-soft: rgb(240 146 75 / 0.15);
 
-  --danger: #ff7b72;
-  --on-danger: #212121;
+  --danger: #ff6b63;
+  --danger-tint: #341a19;
   --danger-solid: #c4282e;
   --danger-solid-hover: #d63a40;
   --on-danger-solid: #ffffff;
@@ -235,21 +260,18 @@
   --badge: #c4282e;
   --on-badge: #ffffff;
 
+  --needs: #e5484d;
   --waiting-dot: #e5484d;
   --waiting-text: #ff8f92;
-  --waiting-tint: #3a1b1c;
-  --working-dot: #f5a524;
-  --working-text: #f7c46a;
-  --working-tint: #3a2c12;
-  --new-dot: #30a46c;
+  --working-dot: #f0924b;
+  --working-text: #f0924b;
+  --new-dot: #f3f2ee;
   --new-text: #71d69f;
   --new-tint: #16301f;
-  --idle-dot: #8a8a8a;
-  --idle-text: #b4b4b4;
-  --idle-tint: #2b2b2b;
-  --offline-dot: #9e9e9e;
-  --offline-text: #949494;
-  --offline-tint: #262626;
+  --idle-dot: #7a7770;
+  --idle-text: #a6a39b;
+  --offline-dot: #52514d;
+  --offline-text: #8c8982;
 
   --project-0: #3d587a;
   --project-1: #30656a;
@@ -263,14 +285,20 @@
   --project-9: #505666;
   --on-project: #ffffff;
 
-  --bubble-out: #2f2f2f;
-  --bubble-in: #282828;
+  --bubble-out: #272623;
+  --bubble-in: #1a1918;
 
-  --shadow-card-v: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 2px 8px -2px rgb(0 0 0 / 0.4);
-  --shadow-composer-v: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 8px 32px -4px rgb(0 0 0 / 0.48), 0 2px 8px -2px rgb(0 0 0 / 0.3);
-  --shadow-popover-v: inset 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 12px 32px -6px rgb(0 0 0 / 0.58);
-  --shadow-dialog-v: inset 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 24px 56px -10px rgb(0 0 0 / 0.72);
-  --thumb-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.48);
+  --bevel-card: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --bevel-btn: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --bevel-primary: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  --bevel-press: inset 0 1px 2px rgb(0 0 0 / 0.36);
+
+  --shadow-xs-v: 0 1px 2px rgb(0 0 0 / 0.36);
+  --shadow-card-v: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 2px 8px -2px rgb(0 0 0 / 0.48);
+  --shadow-composer-v: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 12px 32px -6px rgb(0 0 0 / 0.56);
+  --shadow-popover-v: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 12px 32px -6px rgb(0 0 0 / 0.68);
+  --shadow-dialog-v: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 24px 64px -12px rgb(0 0 0 / 0.80);
+  --thumb-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 2px rgb(0 0 0 / 0.48);
   --halo-strength: 30%;
 }
 
@@ -284,6 +312,7 @@
   --color-transparent: transparent;
   --color-current: currentColor;
 
+  --color-tray: var(--tray);
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-raised: var(--surface-raised);
@@ -294,6 +323,7 @@
   --color-control-hover: var(--control-hover);
   --color-control-pressed: var(--control-pressed);
   --color-border: var(--border);
+  --color-border-input: var(--border-input);
   --color-border-strong: var(--border-strong);
   --color-overlay: var(--overlay);
   --color-scrim: var(--scrim);
@@ -301,6 +331,8 @@
   --color-text: var(--text);
   --color-secondary: var(--text-secondary);
   --color-tertiary: var(--text-tertiary);
+  --color-placeholder: var(--text-placeholder);
+  --color-disabled: var(--text-disabled);
 
   --color-ink: var(--ink);
   --color-ink-hover: var(--ink-hover);
@@ -309,11 +341,13 @@
   --color-focus: var(--focus);
   --color-link: var(--link);
   --color-ember: var(--ember);
+  --color-ember-soft: var(--ember-soft);
+  --color-needs: var(--needs);
   --color-bubble-out: var(--bubble-out);
   --color-bubble-in: var(--bubble-in);
 
   --color-danger: var(--danger);
-  --color-on-danger: var(--on-danger);
+  --color-danger-tint: var(--danger-tint);
   --color-danger-solid: var(--danger-solid);
   --color-danger-solid-hover: var(--danger-solid-hover);
   --color-on-danger-solid: var(--on-danger-solid);
@@ -327,19 +361,15 @@
 
   --color-waiting: var(--waiting-dot);
   --color-waiting-text: var(--waiting-text);
-  --color-waiting-tint: var(--waiting-tint);
   --color-working: var(--working-dot);
   --color-working-text: var(--working-text);
-  --color-working-tint: var(--working-tint);
   --color-new: var(--new-dot);
   --color-new-text: var(--new-text);
   --color-new-tint: var(--new-tint);
   --color-idle: var(--idle-dot);
   --color-idle-text: var(--idle-text);
-  --color-idle-tint: var(--idle-tint);
   --color-offline: var(--offline-dot);
   --color-offline-text: var(--offline-text);
-  --color-offline-tint: var(--offline-tint);
 
   --color-project-0: var(--project-0);
   --color-project-1: var(--project-1);
@@ -375,11 +405,11 @@
     ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --font-serif: initial;
 
-  /* Type scale (web-ui 3.1). sm, base and md follow the pointer. Roles:
+  /* Type scale (design-system 3.1, web-ui 3.1). sm, base and md follow the pointer. Roles:
      2xs badges and key caps; xs meta, timestamps, section labels; sm
      controls, rows' second line, secondary text; base body and row titles;
      md the agent's prose and the composer; lg page and sheet titles; xl
-     dialog titles; 2xl and 3xl the sign-in screen only. */
+     dialog titles; 2xl and 3xl root and sign-in headlines. */
   --text-*: initial;
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
@@ -407,50 +437,52 @@
   --spacing-ctl-lg: var(--ctl-lg);
   --spacing-ctl-row: var(--ctl-row);
 
-  /* Reading column and panel widths (web-ui 3.1). */
-  --container-chat: 44rem;
+  /* Reading column and panel widths (design-system 7.4, web-ui 3.1). */
+  --container-chat: 46rem;
   --container-dialog: 26rem;
   --container-popover: 20rem;
 
-  /* UI controls stay 400/500; 600 (semibold) is available for prose headings and table headers. */
+  /* UI controls stay 400/500; 600 (semibold) is available for >=17px headings and prose. */
   --font-weight-*: initial;
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
 
-  /* 4 px steps; 2 and 6 are p-0.5 and p-1.5 (ui-guidelines 2.4). */
+  /* 4 px steps; 2 and 6 are p-0.5 and p-1.5 (design-system 3.6). */
   --spacing: 0.25rem;
 
-  /* Radii (web-ui 3.2): an inner corner is the outer corner minus the gap
-     between them (a 12 menu with 4 padding has 8 items). xs key caps and
-     inline code; sm checkboxes, small chips; md buttons, inputs, rows, menu
-     items; lg cards, menus, popovers, code blocks; xl dialogs, sheets; 2xl/3xl
-     the composer. */
+  /* Radii (design-system 3.6): xs 4px keycaps; sm 6px chips; md 8px buttons/inputs/rows;
+     lg 12px cards/popovers; xl 16px dialogs/sheets; tray 18px (card 12 + tray padding 6);
+     bubble 18px; 2xl/3xl 22px composer. */
   --radius-*: initial;
   --radius-xs: 0.25rem;
   --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
-  --radius-2xl: 1.5rem;
-  --radius-3xl: 1.75rem;
-  /* A chat bubble: 18 (docs/layout.md 12.4). */
+  --radius-tray: 1.125rem;
   --radius-bubble: 1.125rem;
+  --radius-2xl: 1.375rem;
+  --radius-3xl: 1.375rem;
 
   --shadow-*: initial;
-  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-xs: var(--shadow-xs-v);
   --shadow-card: var(--shadow-card-v);
   --shadow-composer: var(--shadow-composer-v);
   --shadow-popover: var(--shadow-popover-v);
   --shadow-dialog: var(--shadow-dialog-v);
   --shadow-thumb: var(--thumb-shadow);
 
-  /* Easings (web-ui 3.3): calm deceleration, no bounce. */
+  /* Easings (design-system 5.1): real linear() physics springs for snappy (~1.5% overshoot)
+     and bouncy (~9% overshoot, strict allow-list). --ease-spring aliases --ease-snappy. */
   --ease-*: initial;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.2, 0, 0, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-snappy: linear(0, 0.118, 0.351, 0.594, 0.785, 0.912, 0.982, 1.012, 1.017, 1.012, 1.005, 1.001, 1);
+  --ease-bouncy: linear(0, 0.063, 0.212, 0.398, 0.585, 0.752, 0.886, 0.984, 1.048, 1.082, 1.094, 1.091, 1.078, 1.061, 1.043, 1.027, 1.013, 1.003, 1);
+  --ease-spring: linear(0, 0.118, 0.351, 0.594, 0.785, 0.912, 0.982, 1.012, 1.017, 1.012, 1.005, 1.001, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
   /* Only the spinner loops: it shows real work in progress (9.1). */
   --animate-*: initial;
@@ -460,6 +492,64 @@
     to {
       transform: rotate(360deg);
     }
+  }
+}
+
+/* Resolution-aware hairlines (design-system 4.1): 1 px at 1x, 0.5 px on 2x screens. */
+@utility border-hairline {
+  border-width: var(--hairline);
+}
+@utility border-t-hairline {
+  border-top-width: var(--hairline);
+}
+@utility border-b-hairline {
+  border-bottom-width: var(--hairline);
+}
+@utility border-l-hairline {
+  border-left-width: var(--hairline);
+}
+@utility border-r-hairline {
+  border-right-width: var(--hairline);
+}
+
+/* Machined coss-ui specular top bevel & tactile press shadows (design-system 4.1). */
+@utility bevel-card {
+  background-clip: padding-box;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: calc(var(--radius-lg) - 1px);
+    box-shadow: var(--bevel-card);
+    pointer-events: none;
+    z-index: 1;
+  }
+}
+
+@utility bevel-control {
+  background-clip: padding-box;
+  box-shadow: var(--shadow-xs-v);
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: calc(var(--radius-md) - 1px);
+    box-shadow: var(--bevel-btn);
+    pointer-events: none;
+  }
+  &:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    box-shadow: var(--bevel-press);
+    &::before {
+      box-shadow: none;
+    }
+  }
+}
+
+@utility bevel-primary {
+  background-clip: padding-box;
+  box-shadow: var(--bevel-primary), var(--shadow-xs-v);
+  &:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    box-shadow: var(--bevel-press);
   }
 }
 
@@ -475,8 +565,17 @@
 @utility duration-slow {
   transition-duration: var(--duration-slow);
 }
-@utility duration-slower {
-  transition-duration: var(--duration-slower);
+@utility duration-expressive {
+  transition-duration: var(--duration-expressive);
+}
+@utility duration-exit-fast {
+  transition-duration: var(--duration-exit-fast);
+}
+@utility duration-exit-base {
+  transition-duration: var(--duration-exit-base);
+}
+@utility duration-exit-slow {
+  transition-duration: var(--duration-exit-slow);
 }
 
 /* Tailwind v4 outline-none sets --tw-outline-style: none, and Tailwind's built-in
@@ -524,10 +623,50 @@
     stroke-width: 1.75;
   }
 
-  /* Thin, quiet scrollbars that only show their colour on the thumb. */
+  /* Desktop: thin 6 px overlay scrollbars in secondary tone, visible on hover.
+     Touch & phone widths (< 1100 px): hide scrollbars completely (design-system 3.7). */
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
+    scrollbar-color: transparent transparent;
+  }
+
+  *:hover,
+  *:focus-within {
+    scrollbar-color: color-mix(in srgb, var(--text-secondary) 42%, transparent) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: transparent;
+  }
+
+  *:hover::-webkit-scrollbar-thumb,
+  *:focus-within::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--text-secondary) 42%, transparent);
+  }
+
+  @media (pointer: coarse), (hover: none), (max-width: 1099px) {
+    *,
+    *:hover,
+    *:focus-within {
+      scrollbar-width: none;
+      scrollbar-color: transparent transparent;
+    }
+
+    *::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
   }
 
   @media (pointer: coarse) {
@@ -614,17 +753,64 @@
     background-color: color-mix(in srgb, var(--focus) 28%, transparent);
   }
 
-  /* Follow the system's reduced motion (ui-guidelines 9.2). The spinner
-     keeps turning: it is the only sign that work goes on. */
+  /* Pause looping animations while the page is hidden (design-system 5.2). */
+  :root[data-app-hidden="true"] *,
+  :root[data-app-hidden="true"] *::before,
+  :root[data-app-hidden="true"] *::after {
+    animation-play-state: paused !important;
+  }
+
+  /* Reduced motion (design-system 5.2): strip translate/scale/blur and use 120 ms opacity
+     crossfades across both OS preference and the in-app/gallery toggle. Essential spinner keeps rotating. */
   @media (prefers-reduced-motion: reduce) {
+    :root {
+      --duration-instant: var(--duration-reduced);
+      --duration-fast: var(--duration-reduced);
+      --duration-base: var(--duration-reduced);
+      --duration-slow: var(--duration-reduced);
+      --duration-expressive: var(--duration-reduced);
+      --duration-exit-fast: var(--duration-reduced);
+      --duration-exit-base: var(--duration-reduced);
+      --duration-exit-slow: var(--duration-reduced);
+    }
+
     *:not([data-essential-motion]),
     *::before,
     *::after {
-      transition-duration: 1ms !important;
+      transition-duration: var(--duration-reduced) !important;
+      transition-timing-function: ease-out !important;
       animation-duration: 1ms !important;
       animation-iteration-count: 1 !important;
       scroll-behavior: auto !important;
     }
+  }
+
+  :root[data-motion-reduce="true"] {
+    --duration-instant: var(--duration-reduced);
+    --duration-fast: var(--duration-reduced);
+    --duration-base: var(--duration-reduced);
+    --duration-slow: var(--duration-reduced);
+    --duration-expressive: var(--duration-reduced);
+    --duration-exit-fast: var(--duration-reduced);
+    --duration-exit-base: var(--duration-reduced);
+    --duration-exit-slow: var(--duration-reduced);
+  }
+
+  :root[data-motion-reduce="true"] *:not([data-essential-motion]),
+  :root[data-motion-reduce="true"] *::before,
+  :root[data-motion-reduce="true"] *::after {
+    transition-duration: var(--duration-reduced) !important;
+    transition-timing-function: ease-out !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Desktop-only custom overlay scrollbar helper (design-system 3.7). */
+@utility scrollbar-desktop-only {
+  @media (pointer: coarse), (hover: none), (max-width: 1099px) {
+    display: none;
   }
 }
 

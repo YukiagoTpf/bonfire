@@ -12,7 +12,7 @@ import { MenuHighlightPlane, useMenuHighlight } from "./MenuHighlight";
 installFocusModalityTracker();
 
 const triggerStyles = cva(
-  "inline-flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 text-left text-text transition-[border-color,box-shadow,background-color] duration-fast ease-out outline-none hover:border-border-strong focus-visible:border-focus/55 focus-visible:ring-2 focus-visible:ring-focus/25 focus-visible:outline-none data-[popup-open]:border-border-strong data-[popup-open]:ring-2 data-[popup-open]:ring-focus/20 aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45",
+  "inline-flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border-hairline border-border-input bg-surface px-3 text-left text-text transition-[border-color,box-shadow,background-color] duration-fast ease-out outline-none hover:border-border-strong focus-visible:border-focus/55 focus-visible:ring-2 focus-visible:ring-focus/25 focus-visible:outline-none data-[popup-open]:border-border-strong data-[popup-open]:ring-2 data-[popup-open]:ring-focus/20 aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 data-[disabled]:cursor-not-allowed data-[disabled]:text-disabled",
   {
     variants: {
       size: {
@@ -20,7 +20,7 @@ const triggerStyles = cva(
         md: "h-ctl-lg text-base",
       },
       variant: {
-        outline: "border-border bg-surface hover:border-border-strong",
+        outline: "border-border-input bg-surface shadow-xs hover:border-border-strong",
         filled: "border-transparent bg-surface-sunken hover:bg-hover focus-visible:bg-surface data-[popup-open]:bg-surface",
       },
       previewState: {
@@ -141,14 +141,14 @@ export function Select<T extends string = string>({
         aria-describedby={resolvedDescribedBy}
         className={cn(triggerStyles({ size, variant, previewState }), className)}
       >
-        <BaseSelect.Value placeholder={placeholder} className="min-w-0 flex-1 truncate data-[placeholder]:text-tertiary" />
+        <BaseSelect.Value placeholder={placeholder} className="min-w-0 flex-1 truncate data-[placeholder]:text-placeholder" />
         <BaseSelect.Icon className="flex shrink-0 items-center text-tertiary">
           <ExpandIcon aria-hidden className="size-4" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner side="bottom" align="start" sideOffset={6} alignItemWithTrigger={false} className="z-50 outline-none">
-          <BaseSelect.Popup className="motion-popup max-h-80 min-w-48 max-w-popover overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-text shadow-popover outline-none">
+          <BaseSelect.Popup className="motion-popup relative max-h-80 min-w-48 max-w-popover overflow-y-auto rounded-lg border-hairline border-border bg-surface-raised p-1 text-text shadow-popover bevel-card outline-none">
             <SelectPopupList>
               {options
                 ? options.map((opt) => (
@@ -180,7 +180,7 @@ export function SelectItem({
     <BaseSelect.Item
       value={value}
       disabled={disabled}
-      className="relative z-10 flex min-h-ctl-md cursor-default items-center gap-2 rounded-md px-2 py-1 text-sm text-text transition-colors duration-instant outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-tertiary data-[highlighted]:bg-hover group-data-[glide]/menu:data-[highlighted]:bg-transparent"
+      className="relative z-10 flex min-h-ctl-md cursor-default items-center gap-2 rounded-md px-2 py-1 text-sm text-text transition-colors duration-instant outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-disabled data-[highlighted]:bg-hover group-data-[glide]/menu:data-[highlighted]:bg-transparent"
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <BaseSelect.ItemText className="truncate">{children}</BaseSelect.ItemText>

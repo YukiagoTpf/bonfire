@@ -280,7 +280,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 每条规则在 `lint/rules.test.ts` 里有一个故意违规的例子，确认会报红；加规则时一起加。
 - `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、轮次不折叠（只折「已处理」）、项目色。
 - `make web-check`：类型检查、lint、单测、网页 / Android / 预览 / 审阅构建和包检查。改了 `apps/web` 合并前要过。
-- `npm run scan`（`make web-scan`，`e2e/`）：无头 Chromium 走一遍 gallery。改了界面合并前要过。
+- `npm run scan`（`make web-scan`，`e2e/`）：无头 Chromium 走一遍 gallery。改了界面合并前要过。预览服务默认端口 4319，两个工作树同时扫描时用 `SCAN_PORT` 换一个。
   - 范围：gallery 列出的每个状态 × 设备预览的五种尺寸（402×874 手机、416×657 折叠屏外屏、816×616 折叠屏展开，这三种是布局 H；1440×900、1920×1080 电脑，是布局 I）× 浅色、深色。
   - 先构建预览包，在 4319 端口起服务，跑完自己停；不碰开发用的端口。时间定在 fixtures 的「现在」，时钟不走。
   - 报错的情况：控制台报错；页面比窗口宽；同级元素互相压住（图标里的形状、文字里的行内元素不算）；字被裁掉又没有省略号；能聚焦的元素没有读屏名字；用户看得到的英文不在 `e2e/english.ts` 的名单里（agent、模型名这类，加上 fixtures 里 agent 和用户写的字）。
@@ -293,7 +293,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 ### 交互流程
 
 - `src/dev/sessionFlows.test.tsx` 随 `make web-check` 运行。用 Testing Library 操作真实会话组件，核对 `FakeTransport` 收到的消息、投递方式、消息 ID 和卡片决定，也查按钮显隐及回答回执。
-- `cd apps/web && npm run test:flows` 用 Chromium 跑 `e2e/flows/`。覆盖手机 402×874、折叠屏 816×616、桌面 1440×900 的启动入口，以及跨宽度切换时的草稿和最终回复。独立服务固定在本机 4321，测试结束后自动停止。
+- `cd apps/web && npm run test:flows` 用 Chromium 跑 `e2e/flows/`。覆盖手机 402×874、折叠屏 816×616、桌面 1440×900 的启动入口，以及跨宽度切换时的草稿和最终回复。独立服务默认在本机 4321（`FLOWS_PORT` 可换），测试结束后自动停止。
 - 浏览器流程走 `e2e/flows/app.html`，以相同的 `MainScreen` 和假数据运行。`window.flow` 用来读启动请求和回合状态，以及让假 agent 在指定时刻发出提问。通过角色、读屏名和显示的消息定位；流程不进 `npm run scan`，也不需要截图基线。
 
 ### 截图基线

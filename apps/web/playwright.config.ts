@@ -11,7 +11,8 @@ import { BASELINE_DIR, UPDATING } from "./e2e/baselines";
 // compared only where they exist, for the platform they were made on, and
 // written only with UPDATE_BASELINES=1, when the coordinator agrees.
 
-const PORT = 4319;
+// SCAN_PORT lets two worktrees scan at the same time without sharing a server.
+const PORT = Number(process.env.SCAN_PORT ?? 4319);
 
 export default defineConfig({
   testDir: "e2e",

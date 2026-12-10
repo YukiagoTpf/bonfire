@@ -397,7 +397,8 @@ describe("layoutH components", () => {
     snap.details = {
       ...snap.details,
       "grok:l-ci": {
-        sessionId: "grok:l-ci",
+        queued: [],
+        background: [],
         turns: [
           {
             id: "t-destr",

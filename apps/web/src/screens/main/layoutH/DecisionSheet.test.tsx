@@ -206,7 +206,8 @@ describe("DecisionSheet", () => {
     );
     snap.details = {
       "grok:l-ci": {
-        sessionId: "grok:l-ci",
+        queued: [],
+        background: [],
         turns: [
           {
             id: "t-danger",

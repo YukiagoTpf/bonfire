@@ -100,8 +100,8 @@ func TestWriteGetsItsAnswerBehindAFloodOfUnreadOutput(t *testing.T) {
 	const flood = 40 << 20
 	metadata := startFloodHolder(t, flood)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	c, err := Connect(ctx, metadata, Options{})
+	cancel()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,6 @@ func TestWriteGetsItsAnswerBehindAFloodOfUnreadOutput(t *testing.T) {
 	// Let the reader fill its queue to the usual bound, where the next
 	// record (at most 32 KiB) does not fit: nobody takes frames.
 	waitQueued(t, c, maxQueuedFrameBytes-(32<<10+queuedFrameOverhead))
-	time.Sleep(100 * time.Millisecond)
 	wctx, wcancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer wcancel()
 	started := time.Now()
@@ -122,8 +121,10 @@ func TestWriteGetsItsAnswerBehindAFloodOfUnreadOutput(t *testing.T) {
 	if queued := c.queuedBytes(); queued > maxQueuedFrameBytesForAnswer {
 		t.Fatalf("read %d bytes ahead for the answer", queued)
 	}
-	if err := c.Terminate(ctx, true); err != nil {
-		t.Fatal(err)
+	stopCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if err := c.Terminate(stopCtx, true); err != nil {
+		t.Fatalf("terminate holder after receiving the write answer: %v", err)
 	}
 }
 
@@ -171,6 +172,9 @@ func TestWriteGivesUpOnAnAnswerBeyondTheBound(t *testing.T) {
 	written := make(chan error, 1)
 	go func() { written <- c.Write(context.Background(), []byte("a\n")) }()
 	readInput() // and never answer it
+	// Replaying this much data can be slow under -race. Check the result
+	// once the reader has reached the answer limit.
+	waitQueued(t, c, maxQueuedFrameBytesForAnswer-(32<<10+queuedFrameOverhead))
 	select {
 	case err := <-written:
 		if !errors.Is(err, ErrAnswerBehindOutput) {
@@ -217,9 +221,18 @@ func TestWriteGivesUpOnAnAnswerBeyondTheBound(t *testing.T) {
 func waitQueued(t *testing.T, c *Client, size int) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
-	for c.queuedBytes() < size {
+	last := 0
+	for {
+		queued := c.queuedBytes()
+		if queued >= size {
+			return
+		}
+		if queued > last {
+			last = queued
+			deadline = time.Now().Add(30 * time.Second)
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("queued %d bytes, want %d", c.queuedBytes(), size)
+			t.Fatalf("no replay progress for 30s: queued %d bytes, want at least %d (reader error: %v)", queued, size, c.Err())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

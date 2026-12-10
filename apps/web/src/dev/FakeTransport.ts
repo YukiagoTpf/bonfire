@@ -55,6 +55,7 @@ import type {
   FolderListView,
   HandoffView,
   HubSnapshot,
+  InteractionView,
   InviteTarget,
   InviteView,
   LedgerEntry,
@@ -487,6 +488,16 @@ export class FakeTransport implements Transport {
       }
       s.attention = "quiet";
       delete s.activity;
+    });
+  }
+
+  /** Delivers a card from the agent while a user is already in the conversation. */
+  receiveInteraction(sessionId: string, interaction: InteractionView): void {
+    this.update(sessionId, (session, detail) => {
+      const turn = this.running(detail);
+      if (!turn) throw new Error("An arriving interaction needs a running turn");
+      turn.blocks.push({ kind: "interaction", id: this.id("ix"), interaction: structuredClone(interaction) });
+      session.attention = "waiting";
     });
   }
 

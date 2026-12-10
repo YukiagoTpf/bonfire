@@ -1,0 +1,87 @@
+import { createRoot } from "react-dom/client";
+
+import { FakeTransport } from "@/dev/FakeTransport";
+import { SCENARIOS } from "@/dev/fixtures/scenarios";
+import { START_SCENARIO } from "@/dev/fixtures/start";
+import { TransportProvider } from "@/model/hub";
+import { LocalMachine } from "@/model/localMachine";
+import type { StartSessionInput } from "@/model/transport";
+import { MainScreen } from "@/screens/main/MainScreen";
+import { LiveRegionProvider } from "@/ui/LiveRegion";
+import { ToastProvider } from "@/ui/Toast";
+import { TooltipProvider } from "@/ui/Tooltip";
+import "@/styles/index.css";
+
+const SESSION = "codex:w-login-1";
+
+declare global {
+  interface Window {
+    flow: {
+      starts: StartSessionInput[];
+      receiveQuestion: () => void;
+      turnState: () => string | undefined;
+    };
+  }
+}
+
+class FlowTransport extends FakeTransport {
+  readonly starts: StartSessionInput[] = [];
+
+  override startSession(input: StartSessionInput) {
+    this.starts.push(structuredClone(input));
+    return super.startSession(input);
+  }
+}
+
+const mode = new URLSearchParams(location.search).get("scenario");
+const transport = new FlowTransport(mode === "conversation" ? {
+  ...SCENARIOS.busy,
+  snapshot() {
+    const snapshot = SCENARIOS.busy.snapshot();
+    // Start with the same writable conversation at every viewport.
+    const session = snapshot.sessions.find((entry) => entry.id === SESSION)!;
+    session.role = "solo";
+    delete session.parentId;
+    return snapshot;
+  },
+} : {
+  ...START_SCENARIO,
+  snapshot() {
+    const snapshot = START_SCENARIO.snapshot();
+    if (mode === "without-worktrees") {
+      const remote = snapshot.envs.find((env) => env.machineId === "m-2" && env.envId === "runtime")!;
+      remote.caps = remote.caps.filter((cap) => cap !== "worktrees");
+    }
+    return snapshot;
+  },
+});
+
+window.flow = {
+  starts: transport.starts,
+  receiveQuestion: () => transport.receiveInteraction(SESSION, {
+    kind: "question",
+    id: "ix-flow-question",
+    state: "pending",
+    questions: [{
+      header: "下一步",
+      question: "接下来先看哪里？",
+      multiSelect: false,
+      options: [{ label: "先看日志" }, { label: "先看测试" }],
+    }],
+  }),
+  turnState: () => transport.getSnapshot().details[SESSION]?.turns.at(-1)?.state,
+};
+
+createRoot(document.getElementById("root")!).render(
+  <TooltipProvider>
+    <LiveRegionProvider>
+      <ToastProvider>
+        <LocalMachine value={{ spaceId: "flow", machineId: "m-1" }}>
+          <TransportProvider transport={transport}>
+            <MainScreen initial={mode === "conversation" ? { page: "agents", session: SESSION } : undefined} />
+          </TransportProvider>
+        </LocalMachine>
+      </ToastProvider>
+    </LiveRegionProvider>
+  </TooltipProvider>,
+);

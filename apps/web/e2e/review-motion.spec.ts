@@ -93,7 +93,7 @@ test.describe("Motion showcase and UI review page", () => {
           fast: style.getPropertyValue("--duration-fast"),
           base: style.getPropertyValue("--duration-base"),
           slow: style.getPropertyValue("--duration-slow"),
-          slower: style.getPropertyValue("--duration-slower"),
+          expressive: style.getPropertyValue("--duration-expressive"),
         };
       });
       return {
@@ -101,16 +101,16 @@ test.describe("Motion showcase and UI review page", () => {
         fast: cssTimeToMs(raw.fast),
         base: cssTimeToMs(raw.base),
         slow: cssTimeToMs(raw.slow),
-        slower: cssTimeToMs(raw.slower),
+        expressive: cssTimeToMs(raw.expressive),
       };
     };
 
-    // Default 1x CSS token values match tokens.css.
-    expect(await readDurationsMs()).toEqual({ instant: 80, fast: 140, base: 200, slow: 280, slower: 400 });
+    // Default 1x CSS token values match design-system 5.1.
+    expect(await readDurationsMs()).toEqual({ instant: 80, fast: 140, base: 220, slow: 340, expressive: 420 });
 
     // Switching to 0.25x scales real CSS duration tokens by 4x.
     await page.getByRole("tab", { name: "慢放 0.25×" }).click();
-    expect(await readDurationsMs()).toEqual({ instant: 320, fast: 560, base: 800, slow: 1120, slower: 1600 });
+    expect(await readDurationsMs()).toEqual({ instant: 320, fast: 560, base: 880, slow: 1360, expressive: 1680 });
     await page.getByRole("tab", { name: "正常 1×" }).click();
 
     // Token section demonstrates list appear, fade swap, popup primitives, dialog, and curves.
@@ -175,7 +175,7 @@ test.describe("Motion showcase and UI review page", () => {
     await expect(page.getByRole("dialog", { name: "本机" })).toBeHidden();
   });
 
-  test("prefers-reduced-motion reduces transitions to 1ms while keeping essential Spinner rotating", async ({ page }) => {
+  test("prefers-reduced-motion degrades transitions to 120ms opacity while keeping essential Spinner rotating", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/dev/frame/motion/all");
@@ -211,7 +211,7 @@ test.describe("Motion showcase and UI review page", () => {
       };
     });
     expect(timings).toEqual({
-      dotTransition: "0.001s",
+      dotTransition: "0.12s",
       spinnerAnim: "0.8s",
       spinnerIter: "infinite",
       orbitAnimated: "false",

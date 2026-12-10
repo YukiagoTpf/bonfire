@@ -21,7 +21,7 @@ export const TOAST_TIMEOUT_MS: Record<ToastTone, number> = {
 export const TOAST_LIMIT = 3;
 
 export const toastCardClass =
-  "pointer-events-auto flex w-full max-w-popover items-start gap-2 rounded-lg border border-border bg-surface-raised px-4 py-2 text-sm text-text shadow-popover outline-none select-none";
+  "pointer-events-auto relative flex w-full max-w-popover items-start gap-2 rounded-lg border-hairline border-border bg-surface-raised px-4 py-2 text-sm text-text shadow-popover bevel-card outline-none select-none";
 
 export interface ToastOptions {
   /** Short message (one sentence, ui-guidelines 5.10). */
@@ -98,7 +98,7 @@ function ToastViewportList() {
               swipeDirection={["down", "right"]}
               className={cn(
                 toastCardClass,
-                "transition-[opacity,transform] duration-fast ease-out data-[ending-style]:opacity-0 data-[ending-style]:duration-instant data-[ending-style]:ease-in data-[limited]:hidden data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0",
+                "motion-toast data-[limited]:hidden data-[behind]:scale-95 data-[behind]:opacity-85 data-[expanded]:scale-100 data-[expanded]:opacity-100",
               )}
             >
               <ToastToneIcon tone={tone} />

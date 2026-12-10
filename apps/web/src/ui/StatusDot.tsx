@@ -7,7 +7,7 @@ export type StateTone = "waiting" | "working" | "new" | "idle" | "offline";
 const dot = cva("inline-block size-2 shrink-0 rounded-full", {
   variants: {
     tone: {
-      waiting: "bg-waiting",
+      waiting: "bg-waiting motion-pop",
       working: "bg-working",
       new: "bg-new",
       idle: "bg-idle",

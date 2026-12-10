@@ -3,7 +3,6 @@ import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import type { MouseEvent } from "react";
 
-import { cn } from "./cn";
 import { installFocusModalityTracker } from "./focusModality";
 import { DoneIcon } from "./icons";
 import { Spinner } from "./Spinner";
@@ -12,14 +11,18 @@ installFocusModalityTracker();
 
 // Control sizes and type follow the pointer via tokens (web-ui 3.1); sm expands
 // its invisible touch hit area on coarse pointers to keep >= 44 px (2.1, 2.2).
+// Tactile bevel & press discipline adapted from coss-ui (MIT, button.tsx).
 const button = cva(
   "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap font-medium outline-none select-none press focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-default [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        // The one solid button on a screen (1.6).
+        // The one solid button on a screen (design-system 2.3).
         primary:
-          "bg-ink text-on-ink hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
+          "bg-ink text-on-ink bevel-primary hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
+        // Machined surface button with hairline rim and top specular highlight (coss-ui craft).
+        outline:
+          "border-hairline border-border-input bg-surface-raised text-text bevel-control hover:bg-hover active:bg-selected disabled:hover:bg-surface-raised disabled:active:bg-surface-raised aria-disabled:hover:bg-surface-raised aria-disabled:active:bg-surface-raised",
         // Secondary: subtle ink-alpha fill without borders.
         secondary:
           "bg-control text-text hover:bg-control-hover active:bg-control-pressed disabled:hover:bg-control disabled:active:bg-control aria-disabled:hover:bg-control aria-disabled:active:bg-control",
@@ -27,7 +30,7 @@ const button = cva(
           "text-text hover:bg-hover active:bg-selected disabled:hover:bg-transparent disabled:active:bg-transparent aria-disabled:hover:bg-transparent aria-disabled:active:bg-transparent",
         // Confirming something that cannot be undone (6.1); a solid deep red in both themes (danger-solid).
         danger:
-          "bg-danger-solid text-on-danger-solid hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
+          "bg-danger-solid text-on-danger-solid bevel-primary hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
       },
       size: {
         sm: "h-ctl-sm px-3 text-sm [&_svg]:size-3.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
@@ -42,13 +45,15 @@ const button = cva(
       previewState: {
         rest: "",
         hover: "",
-        active: "scale-98",
+        active: "scale-97",
         focus: "ring-2 ring-focus/45 ring-offset-2 ring-offset-bg",
       },
     },
     compoundVariants: [
       { variant: "primary", previewState: "hover", className: "bg-ink-hover" },
       { variant: "primary", previewState: "active", className: "bg-ink-pressed" },
+      { variant: "outline", previewState: "hover", className: "bg-hover" },
+      { variant: "outline", previewState: "active", className: "bg-selected" },
       { variant: "secondary", previewState: "hover", className: "bg-control-hover" },
       { variant: "secondary", previewState: "active", className: "bg-control-pressed" },
       { variant: "ghost", previewState: "hover", className: "bg-hover" },
@@ -102,25 +107,37 @@ export function Button({
       }
       onClick?.(event);
     },
-    // The label and the done words share one cell, so the width fits the longer and never changes.
-    // Busy, the label is see-through rather than invisible: it stays the
-    // button's name for screen readers (visibility: hidden would drop it).
+    // Label, busy spinner and done receipt share one 1x1 grid cell so width stays locked
+    // while motion-btn-slot crossfades and scales cleanly between states (design-system 5.1).
+    // While busy, the label stays opacity-0 (not visibility:hidden) so screen readers keep its name.
     children: (
       <span className="relative grid min-w-0 max-w-full items-center justify-items-center">
-        <span className={cn("col-start-1 row-start-1 inline-flex min-w-0 max-w-full items-center gap-1.5", done ? "invisible" : busy && "opacity-0")}>
+        <span
+          data-slot-state={done !== undefined || busy ? "hidden" : "visible"}
+          aria-hidden={done !== undefined ? true : undefined}
+          className="col-start-1 row-start-1 inline-flex min-w-0 max-w-full items-center gap-1.5 motion-btn-slot"
+        >
           {children}
         </span>
-        {done !== undefined ? (
-          <span className="col-start-1 row-start-1 inline-flex items-center gap-1.5">
-            <DoneIcon aria-hidden />
-            {done}
-          </span>
-        ) : null}
-        {busy ? (
-          <span className="col-start-1 row-start-1 flex items-center justify-center">
-            <Spinner size={size === "sm" ? "sm" : "md"} tone="current" />
-          </span>
-        ) : null}
+        <span
+          data-slot-state={done !== undefined ? "done" : "hidden"}
+          aria-hidden={done === undefined ? true : undefined}
+          className="col-start-1 row-start-1 inline-flex items-center gap-1.5 motion-btn-slot"
+        >
+          {done !== undefined ? (
+            <>
+              <DoneIcon aria-hidden />
+              {done}
+            </>
+          ) : null}
+        </span>
+        <span
+          data-slot-state={busy && done === undefined ? "visible" : "hidden"}
+          aria-hidden={!busy || done !== undefined ? true : undefined}
+          className="col-start-1 row-start-1 flex items-center justify-center motion-btn-slot"
+        >
+          {busy ? <Spinner size={size === "sm" ? "sm" : "md"} tone="current" /> : null}
+        </span>
       </span>
     ),
   };

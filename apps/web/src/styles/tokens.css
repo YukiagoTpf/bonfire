@@ -151,12 +151,16 @@
   /* The bonfire's warmth around the app's mark. */
   --halo-strength: 22%;
 
-  /* Motion: calm 140-200 ms fades, ease-out enter, faster exit, no bounce. */
+  /* Motion (design-system 5.1): 80/140/220/340/420 ms, exits 0.65-0.75x, reduced 120 ms. */
   --duration-instant: 80ms;
   --duration-fast: 140ms;
-  --duration-base: 200ms;
-  --duration-slow: 280ms;
-  --duration-slower: 400ms;
+  --duration-base: 220ms;
+  --duration-slow: 340ms;
+  --duration-expressive: 420ms;
+  --duration-exit-fast: 100ms;
+  --duration-exit-base: 150ms;
+  --duration-exit-slow: 240ms;
+  --duration-reduced: 120ms;
 
   /* Text, fine pointer (web-ui 3.1): calm scale, 14-15 px body with ~1.57-1.6 line height. */
   --fs-sm: 0.8125rem;
@@ -469,12 +473,16 @@
   --shadow-dialog: var(--shadow-dialog-v);
   --shadow-thumb: var(--thumb-shadow);
 
-  /* Easings (web-ui 3.3): calm deceleration, no bounce. */
+  /* Easings (design-system 5.1): real linear() physics springs for snappy (~1.5% overshoot)
+     and bouncy (~9% overshoot, strict allow-list). --ease-spring aliases --ease-snappy. */
   --ease-*: initial;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.2, 0, 0, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-snappy: linear(0, 0.118, 0.351, 0.594, 0.785, 0.912, 0.982, 1.012, 1.017, 1.012, 1.005, 1.001, 1);
+  --ease-bouncy: linear(0, 0.063, 0.212, 0.398, 0.585, 0.752, 0.886, 0.984, 1.048, 1.082, 1.094, 1.091, 1.078, 1.061, 1.043, 1.027, 1.013, 1.003, 1);
+  --ease-spring: linear(0, 0.118, 0.351, 0.594, 0.785, 0.912, 0.982, 1.012, 1.017, 1.012, 1.005, 1.001, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
   /* Only the spinner loops: it shows real work in progress (9.1). */
   --animate-*: initial;
@@ -557,8 +565,17 @@
 @utility duration-slow {
   transition-duration: var(--duration-slow);
 }
-@utility duration-slower {
-  transition-duration: var(--duration-slower);
+@utility duration-expressive {
+  transition-duration: var(--duration-expressive);
+}
+@utility duration-exit-fast {
+  transition-duration: var(--duration-exit-fast);
+}
+@utility duration-exit-base {
+  transition-duration: var(--duration-exit-base);
+}
+@utility duration-exit-slow {
+  transition-duration: var(--duration-exit-slow);
 }
 
 /* Tailwind v4 outline-none sets --tw-outline-style: none, and Tailwind's built-in
@@ -736,17 +753,57 @@
     background-color: color-mix(in srgb, var(--focus) 28%, transparent);
   }
 
-  /* Follow the system's reduced motion (ui-guidelines 9.2). The spinner
-     keeps turning: it is the only sign that work goes on. */
+  /* Pause looping animations while the page is hidden (design-system 5.2). */
+  :root[data-app-hidden="true"] *,
+  :root[data-app-hidden="true"] *::before,
+  :root[data-app-hidden="true"] *::after {
+    animation-play-state: paused !important;
+  }
+
+  /* Reduced motion (design-system 5.2): strip translate/scale/blur and use 120 ms opacity
+     crossfades across both OS preference and the in-app/gallery toggle. Essential spinner keeps rotating. */
   @media (prefers-reduced-motion: reduce) {
+    :root {
+      --duration-instant: var(--duration-reduced);
+      --duration-fast: var(--duration-reduced);
+      --duration-base: var(--duration-reduced);
+      --duration-slow: var(--duration-reduced);
+      --duration-expressive: var(--duration-reduced);
+      --duration-exit-fast: var(--duration-reduced);
+      --duration-exit-base: var(--duration-reduced);
+      --duration-exit-slow: var(--duration-reduced);
+    }
+
     *:not([data-essential-motion]),
     *::before,
     *::after {
-      transition-duration: 1ms !important;
+      transition-duration: var(--duration-reduced) !important;
+      transition-timing-function: ease-out !important;
       animation-duration: 1ms !important;
       animation-iteration-count: 1 !important;
       scroll-behavior: auto !important;
     }
+  }
+
+  :root[data-motion-reduce="true"] {
+    --duration-instant: var(--duration-reduced);
+    --duration-fast: var(--duration-reduced);
+    --duration-base: var(--duration-reduced);
+    --duration-slow: var(--duration-reduced);
+    --duration-expressive: var(--duration-reduced);
+    --duration-exit-fast: var(--duration-reduced);
+    --duration-exit-base: var(--duration-reduced);
+    --duration-exit-slow: var(--duration-reduced);
+  }
+
+  :root[data-motion-reduce="true"] *:not([data-essential-motion]),
+  :root[data-motion-reduce="true"] *::before,
+  :root[data-motion-reduce="true"] *::after {
+    transition-duration: var(--duration-reduced) !important;
+    transition-timing-function: ease-out !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }
 

@@ -1,6 +1,8 @@
 import { Tabs as Base } from "@base-ui/react/tabs";
 import { cva } from "class-variance-authority";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
+import { cn } from "./cn";
 import { installFocusModalityTracker } from "./focusModality";
 
 installFocusModalityTracker();
@@ -35,8 +37,10 @@ const list = cva("relative inline-flex items-center gap-0.5 p-0.5", {
   defaultVariants: { stretch: false, variant: "segmented" },
 });
 
+// GPU-composited indicator (design-system 5.2): animates transform (translateX + scaleX) only,
+// never left or width. Base width is 100 px (w-25), scaled cleanly to the active tab's width.
 const indicator = cva(
-  "absolute top-0.5 left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] transition-[left,width] duration-base ease-standard",
+  "pointer-events-none absolute top-0.5 left-0 h-ctl-xs w-25 origin-left data-[ready]:transition-transform duration-base ease-snappy",
   {
     variants: {
       variant: {
@@ -48,10 +52,15 @@ const indicator = cva(
   },
 );
 
+interface TabRect {
+  left: number;
+  width: number;
+}
+
 /**
  * A segmented switch between views of one thing (「对话 / 队伍 3」). Default
  * `segmented` places an elevated thumb inside a subtle neutral track; `pills`
- * offers quiet borderless pill tabs.
+ * offers quiet borderless pill tabs. Indicator glides via GPU transform only.
  */
 export function Tabs<T extends string>({
   value,
@@ -69,10 +78,44 @@ export function Tabs<T extends string>({
   stretch?: boolean;
   variant?: "segmented" | "pills";
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const readyRef = useRef(false);
+  const [rect, setRect] = useState<TabRect | null>(null);
+  const [animate, setAnimate] = useState(false);
+
+  const measure = useCallback(() => {
+    const container = listRef.current;
+    if (!container) return;
+    const active = container.querySelector<HTMLElement>('[aria-selected="true"], [data-selected]');
+    if (!active || active.offsetWidth <= 0) {
+      setRect(null);
+      return;
+    }
+    const next: TabRect = { left: active.offsetLeft, width: active.offsetWidth };
+    setRect((cur) => (cur && cur.left === next.left && cur.width === next.width ? cur : next));
+    if (!readyRef.current) {
+      readyRef.current = true;
+      requestAnimationFrame(() => setAnimate(true));
+    }
+  }, []);
+
+  const layoutKey = `${value}:${items.length}:${stretch ? 1 : 0}`;
+  useLayoutEffect(() => {
+    if (layoutKey) measure();
+  }, [layoutKey, measure]);
+
+  useLayoutEffect(() => {
+    const container = listRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [measure]);
+
   return (
     <Base.Root value={value} onValueChange={(next) => onChange(next as T)} className={stretch ? "flex w-full" : "inline-flex max-w-full"}>
       <div className={scroller({ stretch })}>
-        <Base.List aria-label={label} className={list({ stretch, variant })}>
+        <Base.List ref={listRef} aria-label={label} className={list({ stretch, variant })}>
           {items.map((item) => (
             <Base.Tab key={item.value} value={item.value} className={tab({ stretch, variant })}>
               <span className="truncate">{item.label}</span>
@@ -83,7 +126,13 @@ export function Tabs<T extends string>({
               ) : null}
             </Base.Tab>
           ))}
-          <Base.Indicator className={indicator({ variant })} />
+          <span
+            aria-hidden
+            data-tab-indicator=""
+            data-ready={animate ? "" : undefined}
+            className={cn(indicator({ variant }), !rect && "opacity-0")}
+            style={rect ? { transform: `translateX(${rect.left}px) scaleX(${rect.width / 100})` } : undefined}
+          />
         </Base.List>
       </div>
     </Base.Root>

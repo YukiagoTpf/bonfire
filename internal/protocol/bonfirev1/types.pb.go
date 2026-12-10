@@ -1410,7 +1410,8 @@ const (
 	// CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
 	Refusal_REFUSAL_PINNED Refusal = 80
 	// A resumed session is open already, in more than one pane.
-	Refusal_REFUSAL_OPEN_ELSEWHERE  Refusal = 81
+	Refusal_REFUSAL_OPEN_ELSEWHERE Refusal = 81
+	// The daemon could not confirm which terminal pane runs this session.
 	Refusal_REFUSAL_PANE_UNVERIFIED Refusal = 82
 )
 

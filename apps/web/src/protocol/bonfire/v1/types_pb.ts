@@ -5059,6 +5059,8 @@ export enum Refusal {
   OPEN_ELSEWHERE = 81,
 
   /**
+   * The daemon could not confirm which terminal pane runs this session.
+   *
    * @generated from enum value: REFUSAL_PANE_UNVERIFIED = 82;
    */
   PANE_UNVERIFIED = 82,

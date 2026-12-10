@@ -1267,6 +1267,8 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
 
   /// A resumed session is open already, in more than one pane.
   case openElsewhere // = 81
+
+  /// The daemon could not confirm which terminal pane runs this session.
   case paneUnverified // = 82
   case UNRECOGNIZED(Int)
 

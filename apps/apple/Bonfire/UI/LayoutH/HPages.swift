@@ -323,7 +323,7 @@ extension Hubs {
     func fireKeeper(in hubId: String? = nil) -> (Hub, String)? {
         let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
         for h in targetHubs {
-            if let s = h.fleet.sessions.values.first(where: { $0.isFireKeeper && $0.hostStatus != .notRunning }) { return (h, s.ref.key) }
+            if let s = h.fleet.runningFireKeeper { return (h, s.ref.key) }
         }
         return nil
     }

@@ -121,7 +121,10 @@ targets:
   BonfireTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [BonfireTests]
+    sources:
+      - BonfireTests
+      - path: ../../testdata/home-model/vectors.json
+        buildPhase: resources
     dependencies:
       - target: Bonfire
     settings:

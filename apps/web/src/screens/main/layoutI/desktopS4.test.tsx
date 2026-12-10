@@ -622,4 +622,131 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     expect(keyAction({ ...base, key: "Escape", code: "Escape" }, true)).toBeNull();
     expect(keyAction({ ...base, key: "Enter", code: "Enter", metaKey: true }, true)).toBeNull();
   });
+
+  it("keeps 本机 offline/empty without mislabelling another computer when local machineId is missing from fleet (rev2 #1)", () => {
+    const snap = SCENARIOS.default.snapshot();
+    const transport = new FakeTransport({ title: "missing-local", snapshot: () => snap });
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <LocalMachine value={{ spaceId: "s4-missing", machineId: "m-missing", inDesktop: true }}>
+            <TransportProvider transport={transport}>
+              <RepoSidebar view={{ kind: "local" }} onView={() => {}} />
+            </TransportProvider>
+          </LocalMachine>
+        </TooltipProvider>,
+      );
+    });
+
+    const localNav = host.querySelector<HTMLButtonElement>("[data-local-nav]");
+    expect(localNav?.textContent?.trim()).toBe("本机");
+    expect(localNav?.textContent).not.toContain("my-mac");
+    expect(localNav?.textContent).not.toContain("dev-box");
+    const localSection = host.querySelector('[data-machine-group="local"]');
+    expect(localSection?.hasAttribute("data-machine-offline")).toBe(true);
+    expect(localSection?.textContent).toContain("本机服务离线");
+
+    // Both fleet machines stay under 其他电脑.
+    const otherSection = host.querySelector('[data-list="其他电脑"]');
+    expect(otherSection?.textContent).toContain("my-mac");
+    expect(otherSection?.textContent).toContain("dev-box");
+  });
+
+  it("never falls back to another computer in buildFolderTarget and preserves projectId for worktree folders (rev2 #2, #3)", () => {
+    const snap = SCENARIOS.default.snapshot();
+    // Rev2 #2: explicit unknown machineId must return undefined, never silently targeting m-1 or another computer.
+    expect(buildFolderTarget(snap, { machineId: "m-nonexistent", dir: "/home/me/tmp" }, "m-1")).toBeUndefined();
+
+    // Rev2 #3: recent folder inside a project worktree carries projectId onto the synthetic target.
+    const wtTarget = buildFolderTarget(
+      snap,
+      {
+        projectId: "acme-api",
+        machineId: "m-1",
+        dir: "/home/me/acme-api/.bonfire/worktrees/fix-1",
+        name: "acme-api",
+        branch: "fix-1",
+      },
+      "m-1",
+    );
+    expect(wtTarget).toBeDefined();
+    expect(wtTarget?.projectId).toBe("acme-api");
+    expect(wtTarget?.dir).toBe("/home/me/acme-api/.bonfire/worktrees/fix-1");
+    expect(wtTarget?.branch).toBe("fix-1");
+  });
+
+  it("excludes project-less synthetic folder targets when picking a Keeper target in DispatchSheet (rev2 #4)", () => {
+    const transport = new FakeTransport(SCENARIOS.default);
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <DispatchDraftProvider>
+              <LocalMachine value={{ spaceId: "s4-keeper-filter", machineId: "m-1", inDesktop: true }}>
+                <TransportProvider transport={transport}>
+                  <DesktopDispatchSheet
+                    open
+                    initialMode="keeper"
+                    seed={{ machineId: "m-1", dir: "/home/me/unregistered-folder", folderName: "unregistered-folder", role: "session" }}
+                    onOpenChange={() => {}}
+                    onOpen={() => {}}
+                  />
+                </TransportProvider>
+              </LocalMachine>
+            </DispatchDraftProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    const form = document.body.querySelector<HTMLFormElement>('[data-dispatch-sheet="keeper"]');
+    expect(form).not.toBeNull();
+    // Target pill must point to a real project (not the synthetic unregistered folder).
+    expect(form!.textContent).not.toContain("unregistered-folder");
+    // Typing into the Keeper textarea enables Send (does not stall with empty projectId).
+    const textarea = form!.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(textarea, "请帮忙查一下日志");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const sendBtn = form!.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(sendBtn?.disabled).toBe(false);
+  });
+
+  it("normalises Windows edit paths case-insensitively and strips leading .\\ in sessionChangeFiles (rev2 #5)", () => {
+    const snap = SCENARIOS.default.snapshot();
+    const leader = snap.sessions.find((s) => s.id === "claude:l-login")!;
+    const winSession = { ...leader, cwd: "C:\\proj" };
+    snap.details[winSession.id] = {
+      queued: [],
+      background: [],
+      turns: [
+        {
+          id: "t-win",
+          cause: "you",
+          state: "done",
+          startedAt: snap.now - 5_000,
+          prompt: "fix windows paths",
+          blocks: [
+            {
+              kind: "tools",
+              id: "b-win",
+              calls: [
+                { id: "w-1", kind: "edit", summary: "C:\\proj\\SRC\\a.ts", added: 4, removed: 1, diff: "@@ -1 +1 @@\n+one" },
+                { id: "w-2", kind: "edit", summary: ".\\src\\a.ts", added: 2, removed: 0, diff: "@@ -5 +5 @@\n+two" },
+                { id: "w-3", kind: "edit", summary: "src\\a.ts", added: 1, removed: 2, diff: "@@ -9 +9 @@\n+three\n" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const files = sessionChangeFiles(snap, winSession, []);
+    expect(files).toHaveLength(1);
+    expect(files[0]?.added).toBe(7);
+    expect(files[0]?.removed).toBe(3);
+    expect(files[0]?.diff).toBe("@@ -1 +1 @@\n+one\n@@\n@@ -5 +5 @@\n+two\n@@\n@@ -9 +9 @@\n+three");
+  });
 });

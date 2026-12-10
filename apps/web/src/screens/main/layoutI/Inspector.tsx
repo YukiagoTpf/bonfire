@@ -245,13 +245,20 @@ export function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): 
   return [...byPath.values()];
 }
 
+function isWindowsLikePath(path: string | undefined): boolean {
+  if (!path) return false;
+  return /^[A-Za-z]:[/\\]/u.test(path) || path.includes("\\");
+}
+
 function normalizeEditKey(rawPath: string, cwd?: string): { key: string; displayPath: string } {
   const trimmed = rawPath.trim();
+  const win = isWindowsLikePath(cwd) || isWindowsLikePath(trimmed);
   const rel = relativeToCwd(trimmed, cwd);
-  const cleanRel = rel.replace(/^\.\//u, "");
+  const slashRel = rel.replace(/\\/gu, "/").replace(/^(?:\.\/)+/u, "");
+  const baseKey = normalizePathKey(slashRel);
   return {
-    key: normalizePathKey(cleanRel),
-    displayPath: cleanRel || trimmed,
+    key: win ? baseKey.toLowerCase() : baseKey,
+    displayPath: slashRel || trimmed,
   };
 }
 

@@ -324,7 +324,9 @@ struct PairApprovalBody: View {
             Section {
                 VStack(spacing: 12) {
                     Image(systemName: "desktopcomputer")
-                        .font(.system(size: 36))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 36, height: 36)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(name)
@@ -333,7 +335,6 @@ struct PairApprovalBody: View {
                     if !request.matchCode.isEmpty {
                         Text(request.matchCode)
                             .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
-                            .monospacedDigit()
                             .kerning(6)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 10)

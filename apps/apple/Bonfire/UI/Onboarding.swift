@@ -33,7 +33,9 @@ struct WelcomeView: View {
                 Spacer(minLength: 24)
                 VStack(spacing: 12) {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: 56))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 56, height: 56)
                         .foregroundStyle(Color.ember.gradient)
                         .accessibilityHidden(true)
                     Text("Bonfire").font(.largeTitle.bold())
@@ -301,7 +303,10 @@ struct AddMachineView: View {
         List {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 48))
+                    Image(systemName: "checkmark.circle.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 48, height: 48)
                         .foregroundStyle(StateTone.unread.dot)
                         .accessibilityHidden(true)
                     Text("\(m.name) 连上了").font(.title2.bold())

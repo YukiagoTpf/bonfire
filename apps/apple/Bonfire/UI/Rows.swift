@@ -42,15 +42,14 @@ struct SessionRow: View {
     var body: some View {
         let s = item.session
         let state = item.state
-        let loud = state == .unread || state == .needsYou
         let shape = RowShape(size)
         HStack(alignment: .top, spacing: 12) {
             SessionFace(hubId: item.hubId, session: s, project: item.project)
                 .opacity(state == .offline || quiet ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(s.displayTitle).font(.body.weight(loud ? .semibold : .regular))
-                        .foregroundStyle(state == .offline || item.stale || quiet ? .secondary : .primary)
+                    Text(s.displayTitle).font(.rowTitle)
+                        .foregroundStyle(state == .offline || item.stale || quiet ? Color.textSecondary : Color.textPrimary)
                         .lineLimit(shape.titleLines)
                     if shape == .inline {
                         Spacer(minLength: 4)
@@ -94,7 +93,7 @@ struct SessionRow: View {
         var parts: [Text] = []
         if state == .needsYou {
             parts.append(Text("等你" + (s.pendingInteractions > 1 ? " \(s.pendingInteractions)" : ""))
-                .fontWeight(.semibold).foregroundStyle(StateTone.needsYou.text))
+                .foregroundStyle(StateTone.needsYou.text))
         }
         // Being written on some device (docs/architecture.md §8.6).
         if !s.draft.text.isEmpty {

@@ -86,7 +86,7 @@ struct EmojiSheet: View {
                     if s.agentEmoji.isEmpty {
                         Image(systemName: "sparkles").font(.title3).foregroundStyle(.secondary)
                     } else {
-                        Text(s.agentEmoji).font(.system(size: 26))
+                        Text(s.agentEmoji).font(.ds2xl)
                     }
                 }
                 .frame(width: 40, height: 40)
@@ -114,7 +114,7 @@ struct EmojiSheet: View {
             ForEach(options, id: \.self) { e in
                 let on = s.emojiByUser && s.emoji == e
                 Button { choose(e) } label: {
-                    Text(e).font(.system(size: 28))
+                    Text(e).font(.title)
                         .frame(width: 44, height: 44)
                         .background(on ? Color.accentColor.opacity(0.18) : .clear, in: .rect(cornerRadius: 10))
                         .overlay {

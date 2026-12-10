@@ -155,7 +155,9 @@ struct ProjectAvatar: View {
                 shape.fill(projectColor(name))
                     .overlay {
                         Image(systemName: "folder.fill")
-                            .font(.system(size: size * 0.42, weight: .medium))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: size * 0.44, height: size * 0.44)
                             .foregroundStyle(.white)
                     }
             }

@@ -479,7 +479,7 @@ struct ProjectLedgerPage: View {
                                 withAnimation(.snappy) { embeddedSegmentBinding.wrappedValue = seg }
                             } label: {
                                 Text(seg.label)
-                                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                                    .font(.dsBaseMedium)
                                     .fixedSize()
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
@@ -517,7 +517,7 @@ struct ProjectLedgerPage: View {
                             withAnimation(.snappy) { tab = t }
                         } label: {
                             Text(t.label)
-                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                                .font(.dsBaseMedium)
                                 .fixedSize()
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)

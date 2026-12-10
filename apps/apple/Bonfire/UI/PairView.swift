@@ -56,7 +56,9 @@ struct PairView: View {
             Section {
                 VStack(spacing: 10) {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: 52))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 52, height: 52)
                         .foregroundStyle(Color.ember.gradient)
                         .symbolEffect(.bounce, value: link)
                         .accessibilityHidden(true)

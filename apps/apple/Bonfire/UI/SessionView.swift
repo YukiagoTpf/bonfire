@@ -1288,9 +1288,6 @@ struct SessionView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The state's dot in the title bar: small, growing with the text (3.1).
-    @ScaledMetric(relativeTo: .caption) private var dotSize: CGFloat = 7
-
     private var subtitle: Text {
         // Layout H: a question passed up to it (a Smith asked by its Leader)
         // waits on the user though the agent itself is done, as its row
@@ -1299,7 +1296,7 @@ struct SessionView: View {
         let tone = StateTone.of(state)
         let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        let dot = Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: dotSize))
+        let dot = Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.ds2xs)
         let label = Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
         let suffix = Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary)
         return Text("\(dot)\(label)\(suffix)")

@@ -260,7 +260,7 @@ struct HPadShell: View {
                         HStack(spacing: 6) {
                             Text("需要你")
                             Text("\(home.needYou.count)")
-                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .font(.badgeCount)
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
@@ -290,7 +290,7 @@ struct HPadShell: View {
                                     ProjectFace(project: p, size: 28)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(projectTitle(p.name))
-                                            .fontWeight(state == .unseen ? .semibold : .regular)
+                                            .font(.rowTitle)
                                             .lineLimit(1)
                                         Text(sub)
                                             .font(.caption)
@@ -336,7 +336,7 @@ struct HPadShell: View {
                                                 .accessibilityHidden(true)
                                             VStack(alignment: .leading, spacing: 1) {
                                                 Text(s.goal)
-                                                    .fontWeight(state == .unseen ? .semibold : .regular)
+                                                    .font(.rowTitle)
                                                     .lineLimit(1)
                                                 let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
                                                 if !detail.isEmpty {

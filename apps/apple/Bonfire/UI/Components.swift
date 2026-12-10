@@ -102,7 +102,9 @@ struct HStateMark: View {
                     }
             case .error:
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: size, weight: .semibold))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size, height: size)
                     .foregroundStyle(Color.danger)
             case .working:
                 Circle()
@@ -114,8 +116,10 @@ struct HStateMark: View {
                     .frame(width: size * 0.85, height: size * 0.85)
             case .ended:
                 Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.9, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.85, height: size * 0.85)
+                    .foregroundStyle(Color.textSecondary)
             case .idle:
                 if slot {
                     Color.clear.frame(width: size, height: size)

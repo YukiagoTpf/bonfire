@@ -189,7 +189,9 @@ struct CardIconTile: View {
 
     var body: some View {
         Image(systemName: cardIcon(ix))
-            .font(.system(size: size * 0.46, weight: .semibold))
+            .resizable()
+            .scaledToFit()
+            .frame(width: size * 0.46, height: size * 0.46)
             .foregroundStyle(StateTone.needsYou.dot)
             .frame(width: size, height: size)
             .background(StateTone.needsYou.tint, in: .rect(cornerRadius: size * 0.28))

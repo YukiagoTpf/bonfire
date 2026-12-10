@@ -20,7 +20,9 @@ struct BonfireMark: View {
                     .clipShape(.rect(cornerRadius: size * 0.225, style: .continuous))
             } else {
                 Image(systemName: "flame.fill")
-                    .font(.system(size: size * 0.6))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.6, height: size * 0.6)
                     .foregroundStyle(Color.ember.gradient)
             }
         }
@@ -50,7 +52,9 @@ struct FireKeeperAvatar: View {
                 ZStack {
                     Circle().fill(Color.ember.opacity(0.18))
                     Image(systemName: "flame.fill")
-                        .font(.system(size: size * 0.52))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size * 0.52, height: size * 0.52)
                         .foregroundStyle(Color.ember.gradient)
                 }
             }

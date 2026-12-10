@@ -12,7 +12,9 @@ struct SpaceBadge: View {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                 .fill(appearance.color.opacity(active ? 1 : 0.16))
             Image(systemName: appearance.symbol)
-                .font(.system(size: size * 0.46, weight: .semibold))
+                .resizable()
+                .scaledToFit()
+                .frame(width: size * 0.46, height: size * 0.46)
                 .foregroundStyle(active ? Color.white : appearance.color)
         }
         .frame(width: size, height: size)

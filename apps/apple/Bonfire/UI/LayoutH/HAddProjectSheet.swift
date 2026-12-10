@@ -270,7 +270,7 @@ struct HAddProjectSheet: View {
                         if stacked {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(entry.name)
-                                    .font(.body.weight(isSelected ? .semibold : .regular))
+                                    .font(.rowTitle)
                                     .foregroundStyle(.primary)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if !entry.branch.isEmpty || (entry.source == "running" && !entry.agent.isEmpty) || isAdded {
@@ -290,7 +290,7 @@ struct HAddProjectSheet: View {
                         } else {
                             HStack(spacing: 6) {
                                 Text(entry.name)
-                                    .font(.body.weight(isSelected ? .semibold : .regular))
+                                    .font(.rowTitle)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 if !entry.branch.isEmpty {

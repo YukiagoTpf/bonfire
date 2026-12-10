@@ -177,7 +177,9 @@ struct HAskDot: View {
 
     var body: some View {
         Image(systemName: "circle.fill")
-            .font(.system(size: size))
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
             .foregroundStyle(StateTone.needsYou.dot)
             .symbolEffect(.bounce.up, options: .nonRepeating, value: came)
             .frame(width: 16, height: 16)
@@ -312,8 +314,8 @@ struct HProjectListRow: View {
             ProjectFace(project: project, size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(projectTitle(project.name))
-                    .font(.body.weight(state == .unseen ? .semibold : .regular))
-                    .foregroundStyle(.primary)
+                    .font(.rowTitle)
+                    .foregroundStyle(Color.textPrimary)
                     .lineLimit(shape == .stacked ? 2 : 1)
                 Text(detail)
                     .font(.subheadline)
@@ -424,7 +426,9 @@ struct HSoloGroupRow: View {
             .fill(Color(uiColor: .secondarySystemFill))
             .overlay {
                 Image(systemName: "circle.dashed")
-                    .font(.system(size: style.avatarSize * 0.48, weight: .medium))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: style.avatarSize * 0.48, height: style.avatarSize * 0.48)
                     .foregroundStyle(.secondary)
             }
             .frame(width: style.avatarSize, height: style.avatarSize)
@@ -433,8 +437,8 @@ struct HSoloGroupRow: View {
 
     private func title(emphasizeUnseen: Bool) -> some View {
         Text("独行")
-            .font(.body.weight(emphasizeUnseen ? .semibold : .regular))
-            .foregroundStyle(.primary)
+            .font(.rowTitle)
+            .foregroundStyle(Color.textPrimary)
             .lineLimit(1)
     }
 
@@ -611,7 +615,7 @@ struct HLeaderRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(item.goal)
-                                .font(.body.weight(mark == .unseen ? .semibold : .regular))
+                                .font(.rowTitle)
                                 .lineLimit(shape == .stacked ? 3 : shape.titleLines)
                             if shape == .inline || ask != nil {
                                 Spacer(minLength: 4)
@@ -775,7 +779,7 @@ struct HSoloRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(item.goal)
-                                .font(.body.weight(mark == .unseen ? .semibold : .regular))
+                                .font(.rowTitle)
                                 .lineLimit(shape == .stacked ? 3 : shape.titleLines)
                             if shape == .inline || ask != nil {
                                 Spacer(minLength: 4)

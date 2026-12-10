@@ -1,0 +1,43 @@
+{
+  "Agent": "agy",
+  "Initial": {
+    "File": "footer/stock-repo-question.ansi",
+    "Status": "blocked"
+  },
+  "InitialKind": "question",
+  "Card": {
+    "Questions": [
+      {
+        "Text": "Pick a color.",
+        "Labels": [
+          "Red",
+          "Green",
+          "Blue"
+        ]
+      }
+    ]
+  },
+  "Answers": [
+    {
+      "question": "Pick a color.",
+      "selected": [
+        "Red"
+      ]
+    }
+  ],
+  "Steps": [
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "ask/skip-after-esc1.ansi"
+      }
+    }
+  ],
+  "After": [
+    {
+      "File": "footer/stock-repo-working.ansi",
+      "Status": "working"
+    }
+  ],
+  "FinalKind": "working"
+}

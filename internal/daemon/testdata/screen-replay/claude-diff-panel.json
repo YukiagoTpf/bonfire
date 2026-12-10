@@ -1,0 +1,24 @@
+{
+  "Agent": "claude",
+  "Initial": {
+    "File": "screens/askcard_panel_picker.ansi.txt",
+    "Status": "working"
+  },
+  "InitialKind": "working",
+  "After": [
+    {
+      "Text": "Changes\n\n ❯ 1. First\n   2. Next\nFinished.\nAnother paragraph.\nOne more.\nEnter to select",
+      "Kind": "editor",
+      "Status": "blocked"
+    },
+    {
+      "File": "screens/askcard_panel_stream.ansi.txt",
+      "Status": "working"
+    },
+    {
+      "File": "screens/askcard_panel_idle.ansi.txt",
+      "Status": "idle"
+    }
+  ],
+  "FinalKind": "idle"
+}

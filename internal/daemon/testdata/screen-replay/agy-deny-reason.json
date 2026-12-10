@@ -1,0 +1,93 @@
+{
+  "Agent": "agy",
+  "Initial": {
+    "File": "ask/perm-cmd.ansi",
+    "Status": "blocked"
+  },
+  "InitialKind": "permission",
+  "Card": {
+    "Tool": "run_command",
+    "Input": "echo hello > out.txt && cat out.txt",
+    "Choices": [
+      "Yes, run command",
+      "Yes, and always allow in this conversation for commands that start with 'echo hello > out.txt && cat out.txt'",
+      "Yes, and always allow for commands that start with 'echo hello > out.txt && cat out.txt' (Persist to settings.json)",
+      "No, cancel"
+    ],
+    "RejectText": true,
+    "Destructive": false
+  },
+  "Permission": {
+    "message": "skip the command, just create note.md"
+  },
+  "Steps": [
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/perm-cmd.ansi",
+        "Rows": [
+          [
+            "> 1. Yes, run command",
+            "  1. Yes, run command"
+          ],
+          [
+            "2. Yes, and always allow in this conversation for commands that start with 'echo hello > out.txt && cat out.txt'",
+            "> 2. Yes, and always allow in this conversation for commands that start with 'echo hello > out.txt && cat out.txt'"
+          ]
+        ]
+      }
+    },
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/perm-cmd.ansi",
+        "Rows": [
+          [
+            "> 1. Yes, run command",
+            "  1. Yes, run command"
+          ],
+          [
+            "3. Yes, and always allow for commands that start with 'echo hello > out.txt && cat out.txt' (Persist to settings.json)",
+            "> 3. Yes, and always allow for commands that start with 'echo hello > out.txt && cat out.txt' (Persist to settings.json)"
+          ]
+        ]
+      }
+    },
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/perm-cmd.ansi",
+        "Rows": [
+          [
+            "> 1. Yes, run command",
+            "  1. Yes, run command"
+          ],
+          [
+            "4. No, cancel",
+            "> 4. No, cancel"
+          ]
+        ]
+      }
+    },
+    {
+      "Write": "keys w1:p1 tab",
+      "Frame": {
+        "File": "ask/perm-cmd-no-amend.ansi"
+      }
+    },
+    {
+      "Write": "input w1:p1 skip the command, just create note.md ",
+      "Frame": {
+        "File": "ask/perm-cmd-no-typed.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "idle.ansi",
+        "Status": "idle"
+      }
+    }
+  ],
+  "FinalKind": "idle"
+}

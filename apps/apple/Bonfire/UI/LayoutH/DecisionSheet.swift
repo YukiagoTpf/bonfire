@@ -106,6 +106,7 @@ struct DecisionSheet: View {
     var answeredStore: AnsweredNeedsStore? = nil
     let onOpenSession: (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void
     let onOpenTerminal: (_ hubId: String, _ key: String) -> Void
+    var onOpenBoard: ((_ route: Route) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var queue: DecisionQueueState
@@ -123,7 +124,8 @@ struct DecisionSheet: View {
         initialId: String? = nil,
         answeredStore: AnsweredNeedsStore? = nil,
         onOpenSession: @escaping (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void,
-        onOpenTerminal: @escaping (_ hubId: String, _ key: String) -> Void
+        onOpenTerminal: @escaping (_ hubId: String, _ key: String) -> Void,
+        onOpenBoard: ((_ route: Route) -> Void)? = nil
     ) {
         self.hubs = hubs
         self.spaceId = spaceId
@@ -131,6 +133,7 @@ struct DecisionSheet: View {
         self.answeredStore = answeredStore
         self.onOpenSession = onOpenSession
         self.onOpenTerminal = onOpenTerminal
+        self.onOpenBoard = onOpenBoard
         _queue = State(initialValue: DecisionQueueState(currentId: initialId))
     }
 
@@ -280,16 +283,34 @@ struct DecisionSheet: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    Button("打开会话") {
-                        dismiss()
-                        onOpenSession(hub.id, targetKey, true)
+                    if row.kind != .board {
+                        Button("打开会话") {
+                            dismiss()
+                            onOpenSession(hub.id, targetKey, true)
+                        }
+                        .font(.dsSmMedium)
+                        .buttonStyle(.borderless)
+                        .tint(Color.textSecondary)
                     }
-                    .font(.dsSmMedium)
-                    .buttonStyle(.borderless)
-                    .tint(Color.textSecondary)
                 }
 
-                if let liveCard, let session = targetSession {
+                if row.kind == .board {
+                    let route = HomeLayoutRules.boardRoute(for: row, hubId: hub.id, boards: hubs.boards(hubId: hub.id))
+                    VStack(alignment: .leading, spacing: Space.lg) {
+                        Text("\(info.title) · \(info.subtitle)")
+                            .font(.dsMd)
+                            .foregroundStyle(Color.textPrimary)
+                        Button("打开看板") {
+                            dismiss()
+                            onOpenBoard?(route)
+                        }
+                        .answerStyle(primary: false)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.xl)
+                    .bonfireCard(cornerRadius: Radius.sheet)
+                    .id(row.decisionId)
+                } else if let liveCard, let session = targetSession {
                     InteractionPanel(
                         ix: liveCard,
                         agent: session.agent,

@@ -10,6 +10,7 @@ enum HPadDestination: Hashable {
     case ask(hubId: String, key: String)
     case solo
     case machine(hubId: String, machineId: String)
+    case board(hubId: String, envKey: String, column: String?)
     case plugins
     case settings
 
@@ -208,19 +209,10 @@ struct HPadShell: View {
             return (key, p)
         })
         let listed = hubs.listed(hubId: spaceId)
+        let listedByKey = Dictionary(uniqueKeysWithValues: listed.map { ($0.session.ref.key, $0) })
+        let boards = hubs.boards(hubId: spaceId)
         let machines = activeHub.map { h in hubs.machines(h, h.fleet) } ?? []
-        let visibleMachines = model.machines.filter { !$0.projects.isEmpty || $0.soloCount > 0 || !$0.online }
-        let soloByMachine = Dictionary(
-            grouping: listed.filter { s in
-                s.session.hostStatus != .notRunning
-                    && s.session.doneAtMs == 0
-                    && !s.session.isFireKeeper
-                    && s.session.role != .worker
-                    && !s.onBoard
-                    && (s.session.role == .unspecified || (ledger ? s.session.projectID.isEmpty : s.project.isEmpty))
-            },
-            by: { $0.session.ref.machineID }
-        )
+        let visibleMachines = model.machines.filter { !$0.projects.isEmpty || !($0.soloSessionIds ?? []).isEmpty || !$0.online }
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return List(selection: $selection) {
@@ -245,7 +237,7 @@ struct HPadShell: View {
                         ForEach(visibleNeedEntries) { entry in
                             switch entry {
                             case .row(let row):
-                                needYouSidebarRow(row, fleet: fleet, ledger: ledger, hubId: spaceId)
+                                needYouSidebarRow(row, fleet: fleet, ledger: ledger, hubId: spaceId, boards: boards)
                             case .batch(let batch, _):
                                 HInterruptedBatchRow(hubs: hubs, batch: batch) { s in
                                     selection = .ask(hubId: s.hubId, key: s.session.ref.key)
@@ -314,7 +306,8 @@ struct HPadShell: View {
                 ForEach(visibleMachines, id: \.id) { m in
                     let expanded = machineExpansion.isExpanded(m.id, defaultExpanded: m.expandedByDefault)
                     let soloId = HSoloGroup.expansionId(for: m.id)
-                    let soloList = soloByMachine[m.id] ?? []
+                    let soloList = HomeLayoutRules.soloSessions(for: m, listedByKey: listedByKey)
+                    let soloCount = m.soloSessionIds?.count ?? 0
                     let soloDefaultExpanded = selection?.matchesSolo(soloList) ?? false
                     let soloExpanded = machineExpansion.isExpanded(soloId, defaultExpanded: soloDefaultExpanded)
 
@@ -331,7 +324,7 @@ struct HPadShell: View {
                                     activeHub: activeHub
                                 )
                             }
-                            if m.soloCount > 0 {
+                            if soloCount > 0 {
                                 Button {
                                     Motion.animate(Motion.snappy) {
                                         machineExpansion.toggle(soloId, defaultExpanded: soloDefaultExpanded)
@@ -340,7 +333,7 @@ struct HPadShell: View {
                                     BonfireRow(
                                         leadingSlot: .avatarCompact,
                                         density: .compact,
-                                        title: "独行 \(m.soloCount)",
+                                        title: "独行 \(soloCount)",
                                         titleLineLimit: 1
                                     ) {
                                         RoundedRectangle(cornerRadius: RowLeadingSlot.avatarCompact.width * 0.28, style: .continuous)
@@ -464,13 +457,21 @@ struct HPadShell: View {
         _ row: HomeModel.NeedRow,
         fleet: Fleet,
         ledger: Bool,
-        hubId: String
+        hubId: String,
+        boards: [BoardEntry]
     ) -> some View {
         let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
-        let escalationOwnerKey = row.kind == .escalation
-            ? HomeLayoutRules.escalationContext(for: row, in: fleet)?.session.ref.key
-            : nil
-        let targetKey = escalationOwnerKey ?? row.interactionSessionId ?? row.targetSessionId
+        let destination: HPadDestination = {
+            if row.kind == .board {
+                let entry = boards.first(where: { $0.envKey == row.targetSessionId })
+                return .board(hubId: hubId, envKey: row.targetSessionId, column: entry?.column)
+            }
+            let escalationOwnerKey = row.kind == .escalation
+                ? HomeLayoutRules.escalationContext(for: row, in: fleet)?.session.ref.key
+                : nil
+            let targetKey = escalationOwnerKey ?? row.interactionSessionId ?? row.targetSessionId
+            return .ask(hubId: hubId, key: targetKey)
+        }()
         return BonfireRow(
             leadingSlot: .mark,
             density: .compact,
@@ -486,7 +487,7 @@ struct HPadShell: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(info.title)，\(info.whereLabel)，\(info.subtitle)")
-        .modifier(sidebarRow(.ask(hubId: hubId, key: targetKey)))
+        .modifier(sidebarRow(destination))
     }
 
     private func projectSidebarRow(
@@ -659,6 +660,9 @@ struct HPadShell: View {
             case .machine(let hubId, let machineId):
                 MachinePage(hubs: hubs, hubId: hubId, machineId: machineId)
                     .id("\(hubId)|\(machineId)")
+            case .board(let hubId, let envKey, let column):
+                BoardPage(hubs: hubs, hubId: hubId, envKey: envKey, column: column, wide: true)
+                    .id("board|\(hubId)|\(envKey)|\(column ?? "")")
             case .plugins:
                 PluginsPage(hubs: hubs, initialHubId: spaceId)
                     .id("plugins|\(spaceId)")

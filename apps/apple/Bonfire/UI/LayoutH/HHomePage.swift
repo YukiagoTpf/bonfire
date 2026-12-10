@@ -63,24 +63,15 @@ struct HHomePage: View {
         let overflowNeedEntries = Array(groupedNeedEntries.dropFirst(3))
         let banner = HomeLayoutRules.primaryBanner(for: hub)
         let listed = hubs.listed(hubId: activeSpaceId, hold.fleet)
+        let listedByKey = Dictionary(uniqueKeysWithValues: listed.map { ($0.session.ref.key, $0) })
+        let boards = hubs.boards(hubId: activeSpaceId, hold.fleet)
         let projects = hubs.projects(hubId: activeSpaceId, hold.fleet)
         let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
         let projectsById = Dictionary(uniqueKeysWithValues: projects.compactMap { p -> (String, Project)? in
             let key = ledger ? (p.projectId?.nonEmpty ?? p.name) : p.name
             return (key, p)
         })
-        let visibleMachines = model.machines.filter { !$0.projects.isEmpty || $0.soloCount > 0 || !$0.online }
-        let soloByMachine = Dictionary(
-            grouping: listed.filter { s in
-                s.session.hostStatus != .notRunning
-                    && s.session.doneAtMs == 0
-                    && !s.session.isFireKeeper
-                    && s.session.role != .worker
-                    && !s.onBoard
-                    && (s.session.role == .unspecified || (ledger ? s.session.projectID.isEmpty : s.project.isEmpty))
-            },
-            by: { $0.session.ref.machineID }
-        )
+        let visibleMachines = model.machines.filter { !$0.projects.isEmpty || !($0.soloSessionIds ?? []).isEmpty || !$0.online }
 
         List {
             if let banner {
@@ -94,7 +85,8 @@ struct HHomePage: View {
                     totalCount: allFilteredRows.count,
                     fleet: fleet,
                     ledger: ledger,
-                    hubId: hub?.id ?? ""
+                    hubId: hub?.id ?? "",
+                    boards: boards
                 )
             }
 
@@ -108,7 +100,7 @@ struct HHomePage: View {
                     ledger: ledger,
                     duplicateNames: duplicateNames,
                     projectsById: projectsById,
-                    soloSessions: soloByMachine[machine.id] ?? []
+                    soloSessions: HomeLayoutRules.soloSessions(for: machine, listedByKey: listedByKey)
                 )
             }
 
@@ -252,7 +244,8 @@ struct HHomePage: View {
         totalCount: Int,
         fleet: Fleet,
         ledger: Bool,
-        hubId: String
+        hubId: String,
+        boards: [BoardEntry]
     ) -> some View {
         let overflowCount = overflowEntries.reduce(0) { sum, entry in
             switch entry {
@@ -266,7 +259,7 @@ struct HHomePage: View {
             ForEach(visibleEntries) { entry in
                 switch entry {
                 case .row(let row):
-                    needYouRow(row, fleet: fleet, ledger: ledger, hubId: hubId)
+                    needYouRow(row, fleet: fleet, ledger: ledger, hubId: hubId, boards: boards)
                 case .batch(let batch, _):
                     HInterruptedBatchRow(hubs: hubs, batch: batch) { s in
                         nav.open(.session(hub: s.hubId, key: s.session.ref.key, openAtAsk: true))
@@ -320,7 +313,8 @@ struct HHomePage: View {
         _ row: HomeModel.NeedRow,
         fleet: Fleet,
         ledger: Bool,
-        hubId: String
+        hubId: String,
+        boards: [BoardEntry]
     ) -> some View {
         let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
         let escalationOwnerKey = row.kind == .escalation
@@ -333,7 +327,11 @@ struct HHomePage: View {
 
         return HStack(spacing: Space.md) {
             Button {
-                nav.open(.session(hub: hubId, key: targetKey, openAtAsk: true))
+                if row.kind == .board {
+                    nav.open(HomeLayoutRules.boardRoute(for: row, hubId: hubId, boards: boards))
+                } else {
+                    nav.open(.session(hub: hubId, key: targetKey, openAtAsk: true))
+                }
             } label: {
                 BonfireRow(leadingSlot: .mark, title: info.title) {
                     HStateMark(kind: row.kind == .error ? .error : .asks, slot: true)
@@ -348,9 +346,17 @@ struct HHomePage: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(info.title)，\(info.whereLabel)，\(info.subtitle)")
             .accessibilityAddTraits(.isButton)
-            .accessibilityHint("打开会话")
+            .accessibilityHint(row.kind == .board ? "打开看板" : "打开会话")
 
-            if isDone {
+            if row.kind == .board {
+                Button(actionLabel) {
+                    nav.open(HomeLayoutRules.boardRoute(for: row, hubId: hubId, boards: boards))
+                }
+                .answerStyle(primary: false)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("查看看板 \(info.title)")
+            } else if isDone {
                 HStack(spacing: Space.xs) {
                     Image(systemName: "checkmark")
                     Text("已允许")
@@ -449,13 +455,14 @@ struct HHomePage: View {
                         project: projectsById[proj.id]
                     )
                 }
-                if machine.soloCount > 0 {
+                let soloCount = machine.soloSessionIds?.count ?? 0
+                if soloCount > 0 {
                     Button {
                         Motion.animate(Motion.snappy) {
                             machineExpansion.toggle(soloId, defaultExpanded: false)
                         }
                     } label: {
-                        BonfireRow(leadingSlot: .avatar, title: "独行 \(machine.soloCount)") {
+                        BonfireRow(leadingSlot: .avatar, title: "独行 \(soloCount)") {
                             RoundedRectangle(cornerRadius: RowLeadingSlot.avatar.width * 0.28, style: .continuous)
                                 .fill(Color.sunken)
                                 .overlay {
@@ -483,7 +490,7 @@ struct HHomePage: View {
                             nav.open(.solo)
                         }
                     }
-                    .accessibilityLabel("独行 \(machine.soloCount) 个会话")
+                    .accessibilityLabel("独行 \(soloCount) 个会话")
                     .accessibilityValue(soloExpanded ? "已展开" : "已收起")
                     .accessibilityAction(named: "查看全部独行会话") {
                         nav.open(.solo)

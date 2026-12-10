@@ -250,12 +250,27 @@ enum HomeLayoutRules {
     }
 
     /// Action label on a Home 需要你 row matching the need kind (design-system 7.1):
-    /// trouble / error / worktree -> 「处理」; question / approval / destructive / escalation -> 「回答」.
+    /// trouble / error / worktree -> 「处理」; board -> 「查看」;
+    /// question / approval / destructive / escalation -> 「回答」.
     static func needActionLabel(for kind: HomeModel.NeedKind) -> String {
         switch kind {
         case .error, .worktree: "处理"
+        case .board: "查看"
         case .destructive, .approval, .question, .escalation: "回答"
         }
+    }
+
+    /// Resolves a `.board` `NeedRow` into its existing `BoardPage` route (opening the first waiting column when known).
+    static func boardRoute(for row: HomeModel.NeedRow, hubId: String, boards: [BoardEntry]) -> Route {
+        if let entry = boards.first(where: { $0.envKey == row.targetSessionId }) {
+            return entry.route
+        }
+        return .board(hub: hubId, env: row.targetSessionId, column: nil)
+    }
+
+    /// Resolves the expanded 独行 session list strictly from the shared `HomeModel.Machine.soloSessionIds`.
+    static func soloSessions(for machine: HomeModel.Machine, listedByKey: [String: HubSession]) -> [HubSession] {
+        (machine.soloSessionIds ?? []).compactMap { listedByKey[$0] }
     }
 
     /// Resolves the session that owns the escalation (Leader/Keeper for worker escalations,
@@ -428,6 +443,12 @@ enum HomeLayoutRules {
 
     /// Display title and "where · subtitle" for a `HomeModel.NeedRow`.
     static func needDisplay(_ row: HomeModel.NeedRow, fleet: Fleet, ledger: Bool) -> (title: String, whereLabel: String, subtitle: String) {
+        if row.kind == .board {
+            let env = fleet.envs[row.targetSessionId]
+            let title = env.flatMap { envName($0).trimmed.nonEmpty ?? $0.envID.trimmed.nonEmpty } ?? row.targetSessionId
+            let sub = row.subtitle?.trimmed.nonEmpty ?? "有待答"
+            return (title, "看板", sub)
+        }
         let session = fleet.sessions[row.targetSessionId]
         let title: String = {
             guard let s = session else { return row.targetSessionId }
@@ -489,6 +510,8 @@ enum AppRouting {
             return .solo
         case .machine(let hubId, let machineId):
             return .machine(hubId: hubId, machineId: machineId)
+        case .board(let hubId, let env, let column):
+            return .board(hubId: hubId, envKey: env, column: column)
         case .plugins:
             return .plugins
         case .settings:

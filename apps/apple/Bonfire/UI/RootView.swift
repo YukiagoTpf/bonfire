@@ -225,6 +225,18 @@ struct RootView: View {
                     onOpenTerminal: { hubId, key in
                         sheet = nil
                         activeNavigator(for: hubId).open(.terminal(hub: hubId, key: key))
+                    },
+                    onOpenBoard: { route in
+                        sheet = nil
+                        if case let .board(hubId, _, _) = route {
+                            hubs.selectSpace(hubId)
+                            let nav = spaceMemory.navigator(for: hubId)
+                            if sizeClass == .regular {
+                                nav.detail = route
+                            } else {
+                                nav.open(route)
+                            }
+                        }
                     }
                 )
             case .addProject(let hubId):

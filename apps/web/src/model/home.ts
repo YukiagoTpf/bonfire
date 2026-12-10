@@ -14,7 +14,7 @@ export function fireKeeperForList(hub: HubSnapshot) {
 }
 
 export type HomeMark = "error" | "needs" | "working" | "unread" | "none";
-export type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree";
+export type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree" | "board";
 
 export interface NeedRow {
   targetSessionId: string;
@@ -97,7 +97,7 @@ interface HomeOptions {
 }
 
 const NEED_PRIORITY: Record<NeedKind, number> = {
-  error: 0, destructive: 0, approval: 1, question: 1, escalation: 2, worktree: 2,
+  error: 0, destructive: 0, approval: 1, question: 1, escalation: 2, worktree: 2, board: 3,
 };
 const MARK_PRIORITY: Record<HomeMark, number> = { error: 0, needs: 1, working: 2, unread: 3, none: 4 };
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -298,7 +298,28 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
   const runningSessions = sessions.filter(running);
   const onBoard = (s: SessionSummary) => Boolean(fleet.envs.get(`${s.ref?.machineId}/${s.ref?.envId}`)?.board?.columns.length);
   const inHome = sessions.filter((s) => !onBoard(s));
-  const { rows, marks } = attention(fleet, inHome, options);
+  const { rows: sessionRows, marks } = attention(fleet, inHome, options);
+  const boardWaiting = new Map<string, { count: number; since: number }>();
+  for (const s of sessions) {
+    if (!onBoard(s) || !isWaiting(s)) continue;
+    const boardId = `${s.ref!.machineId}/${s.ref!.envId}`;
+    const at = updated(s);
+    const cur = boardWaiting.get(boardId);
+    if (cur) {
+      cur.count++;
+      if (at > 0 && (cur.since === 0 || at < cur.since)) cur.since = at;
+    } else {
+      boardWaiting.set(boardId, { count: 1, since: at });
+    }
+  }
+  const boardRows: NeedRow[] = [...boardWaiting.entries()].map(([boardId, info]) => ({
+    targetSessionId: boardId,
+    kind: "board",
+    since: info.since,
+    subtitle: `${info.count} 件等你`,
+    canAllowOnce: false,
+  }));
+  const rows = [...sessionRows, ...boardRows].sort(compareRows);
   const mark = (s: SessionSummary) => marks.get(sessionKey(s.ref)) ?? baseMark(s);
   const projectId = (s: SessionSummary): string | undefined => {
     const key = options.ledger ? s.projectId : projectName(s);
@@ -373,7 +394,9 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
     }
   }
   for (const row of rows) {
-    const machineId = fleet.sessions.get(row.targetSessionId)?.ref?.machineId;
+    const machineId = row.kind === "board"
+      ? fleet.envs.get(row.targetSessionId)?.machineId
+      : fleet.sessions.get(row.targetSessionId)?.ref?.machineId;
     if (machineId) ensureMachine(machineId).waiting++;
   }
   const local = localMachineId && !fleet.machines.get(localMachineId)?.hubId ? localMachineId : undefined;

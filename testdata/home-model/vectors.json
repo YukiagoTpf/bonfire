@@ -523,5 +523,45 @@
         ]
       }
     }
+  },
+  {
+    "name": "Waiting boards appear in needYou after worktree asks and count toward waiting totals",
+    "now": 1000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"main","online":true},
+        {"machineId":"board-box","online":true}
+      ],
+      "envs": [
+        {"machineId":"main","envId":"native","hostKind":"runtime","status":"ENV_STATUS_ONLINE"},
+        {"machineId":"board-box","envId":"plugin:plaza","name":"plaza","hostKind":"plugin","status":"ENV_STATUS_ONLINE","caps":["board"],"board":{"columns":[{"id":"review","name":"待审"},{"id":"done","name":"完成"}]}},
+        {"machineId":"board-box","envId":"plugin:quiet","name":"quiet","hostKind":"plugin","status":"ENV_STATUS_ONLINE","caps":["board"],"board":{"columns":[{"id":"review","name":"待审"}]}}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"main","envId":"native","sessionId":"wt"},"title":"wt","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":50,"worktree":{"state":"WORKTREE_STATE_ASK"}},
+        {"ref":{"machineId":"board-box","envId":"plugin:plaza","sessionId":"card-1"},"title":"card-1","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","boardColumn":"review","updatedAtMs":30},
+        {"ref":{"machineId":"board-box","envId":"plugin:plaza","sessionId":"card-2"},"title":"card-2","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","boardColumn":"review","updatedAtMs":10},
+        {"ref":{"machineId":"board-box","envId":"plugin:plaza","sessionId":"card-3"},"title":"card-3","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","boardColumn":"done","updatedAtMs":40},
+        {"ref":{"machineId":"board-box","envId":"plugin:quiet","sessionId":"quiet-1"},"title":"quiet-1","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","boardColumn":"review","updatedAtMs":20}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [
+          {"targetSessionId":"main/native/wt","kind":"worktree","since":50,"canAllowOnce":false,"subtitle":"worktree 留着还是删？"},
+          {"targetSessionId":"board-box/plugin:plaza","kind":"board","since":10,"canAllowOnce":false,"subtitle":"2 件等你"}
+        ],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 0,
+        "waiting": 2
+      },
+      "machines": [
+        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":0},
+        {"id":"board-box","name":"board-box","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":0}
+      ]
+    }
   }
 ]

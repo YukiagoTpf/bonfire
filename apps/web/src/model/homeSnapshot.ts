@@ -173,6 +173,7 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
       create(EnvSchema, {
         machineId,
         envId: e.envId,
+        name: board?.name || e.name || "",
         hostKind: e.hostKind ?? "runtime",
         status: e.online ? EnvStatus.ONLINE : EnvStatus.OFFLINE,
         ...(board
@@ -184,6 +185,26 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
               }),
             }
           : {}),
+      }),
+    );
+  }
+  for (const board of hub.boards) {
+    const machineId = resolveMachineId(board.machineId, undefined);
+    const key = `${machineId}/${board.envId}`;
+    if (envs.has(key)) continue;
+    envs.set(
+      key,
+      create(EnvSchema, {
+        machineId,
+        envId: board.envId,
+        name: board.name,
+        hostKind: "plugin",
+        status: EnvStatus.ONLINE,
+        board: create(BoardSchema, {
+          columns: (board.columns.length ? board.columns : [{ id: "default", name: "看板", droppable: false, confirm: false }]).map((c) =>
+            create(BoardColumnSchema, { id: c.id, name: c.name, droppable: c.droppable, confirm: c.confirm }),
+          ),
+        }),
       }),
     );
   }

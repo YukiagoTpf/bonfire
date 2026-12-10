@@ -282,6 +282,105 @@
   }
 }
 
+/* Lightweight 0fr -> 1fr grid fold for inline tool/diff/task/tree disclosure (design-system 5.1, 6). */
+@utility motion-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition-property: grid-template-rows, opacity;
+  transition-duration: var(--duration-fast), var(--duration-exit-fast);
+  transition-timing-function: var(--ease-in), var(--ease-in);
+  &[data-open="true"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition-duration: var(--duration-base), var(--duration-base);
+    transition-timing-function: var(--ease-out), var(--ease-out);
+  }
+}
+
+/* Hearth filament along top rim of Composer & Fire Keeper row (design-system 5.3). */
+@keyframes motion-hearth-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.65;
+  }
+}
+
+@utility motion-filament {
+  height: 1.5px;
+  border-radius: 1px;
+  opacity: 0;
+  pointer-events: none;
+  background-image: linear-gradient(90deg, transparent 8%, var(--ember) 50%, transparent 92%);
+  transition-property: opacity;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-out);
+  &[data-filament-state="working"] {
+    opacity: 0.5;
+    animation: motion-hearth-pulse 3.2s ease-in-out infinite;
+  }
+  &[data-filament-state="needs"] {
+    background-image: linear-gradient(90deg, transparent 8%, var(--needs) 50%, transparent 92%);
+    opacity: 0.78;
+    animation: none;
+  }
+}
+
+/* Zero-jitter rolling label for ThinkingLine stage updates (design-system 6). */
+@keyframes motion-roll-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.6em);
+  }
+}
+
+@keyframes motion-roll-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.6em);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility motion-roll {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  overflow: hidden;
+  &[data-leaving]::before {
+    content: attr(data-leaving) / "";
+    grid-column: 1;
+    grid-row: 1;
+    contain: inline-size;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-secondary);
+    opacity: 0;
+    animation: motion-roll-out var(--duration-base) var(--ease-out) backwards;
+  }
+  &[data-leaving] > [data-roll-current] {
+    animation: motion-roll-in var(--duration-base) var(--ease-snappy) backwards;
+  }
+}
+
+/* Smooth task ring progress arc sweep (design-system 5.1, 6). */
+@utility motion-ring-arc {
+  transition-property: stroke-dashoffset;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-out);
+}
+
 /* 10-step eased scroll edge fade mask (design-system 3.7). */
 @utility scroll-edge-fade-y {
   mask-image: linear-gradient(
@@ -415,10 +514,23 @@
   .motion-pop,
   .motion-btn-slot,
   .motion-fade,
-  .motion-collapse {
+  .motion-collapse,
+  .motion-fold,
+  .motion-ring-arc {
     transition-property: opacity !important;
     transition-duration: var(--duration-reduced) !important;
     transition-timing-function: ease-out !important;
+  }
+
+  .motion-filament[data-filament-state="working"] {
+    animation: none !important;
+    opacity: 0.45 !important;
+  }
+
+  .motion-roll[data-leaving]::before,
+  .motion-roll[data-leaving] > [data-roll-current] {
+    animation: none !important;
+    transform: none !important;
   }
 
   .motion-popup[data-starting-style],
@@ -476,11 +588,26 @@
   .motion-pop,
   .motion-btn-slot,
   .motion-fade,
-  .motion-collapse
+  .motion-collapse,
+  .motion-fold,
+  .motion-ring-arc
 ) {
   transition-property: opacity !important;
   transition-duration: var(--duration-reduced) !important;
   transition-timing-function: ease-out !important;
+}
+
+:root[data-motion-reduce="true"] .motion-filament[data-filament-state="working"] {
+  animation: none !important;
+  opacity: 0.45 !important;
+}
+
+:root[data-motion-reduce="true"] :is(
+  .motion-roll[data-leaving]::before,
+  .motion-roll[data-leaving] > [data-roll-current]
+) {
+  animation: none !important;
+  transform: none !important;
 }
 
 :root[data-motion-reduce="true"] :is(

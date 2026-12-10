@@ -22,7 +22,7 @@ export type ComposerAttachment = Omit<DraftFile, "file" | "mime" | "uploaded">;
  * field on top, a borderless row of attach + pills + round send button under it.
  */
 export const composerShell =
-  "flex flex-col rounded-3xl border border-border bg-surface-raised shadow-composer transition-[border-color,box-shadow] duration-fast ease-out focus-within:border-border-strong";
+  "relative flex flex-col rounded-3xl border border-border bg-surface-raised shadow-composer transition-[border-color,box-shadow] duration-fast ease-out focus-within:border-border-strong";
 /** A one-line box inside a row (layout I's 插话): smaller corner, no shadow. */
 export const composerShellLine = "flex flex-col rounded-xl border bg-surface transition-colors duration-fast ease-out focus-within:border-border-strong";
 export const composerField =

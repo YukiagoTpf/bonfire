@@ -85,6 +85,9 @@ export {
   Settings as SettingsIcon,
   // CodeBlock wrap toggle (spec B).
   WrapText as WrapIcon,
+  // TeamTree roles (design-system 6).
+  Compass as LeaderIcon,
+  Box as WorkerIcon,
 } from "lucide-react";
 
 export type { LucideIcon as Icon } from "lucide-react";

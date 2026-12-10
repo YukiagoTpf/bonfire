@@ -52,6 +52,7 @@ export interface OrbitDot {
   z: number;
   r: number;
   a: number;
+  core?: boolean;
 }
 
 export interface OrbitContext {
@@ -308,7 +309,7 @@ export interface OrbitFrameBuffer {
 }
 
 export function createFrameBuffer(): OrbitFrameBuffer {
-  const dots: OrbitDot[] = Array.from({ length: ORBIT_NODES.length + 1 }, () => ({ x: 0, y: 0, z: 0, r: 0, a: 0 }));
+  const dots: OrbitDot[] = Array.from({ length: ORBIT_NODES.length + 1 }, () => ({ x: 0, y: 0, z: 0, r: 0, a: 0, core: false }));
   return {
     dots,
     sorted: dots.slice(),
@@ -348,6 +349,17 @@ export function evaluateOrbitFrame(
 
   for (let i = 0; i < nodeCount; i++) {
     const node = ORBIT_NODES[i]!;
+    const isCore = node.rx === 0 && node.ry === 0 && node.rz === 0;
+    if (isCore) {
+      const dot = buf.dots[i]!;
+      dot.x = ctx.center;
+      dot.y = ctx.center;
+      dot.z = 0.05;
+      dot.r = Math.max(TUNING.nodeMin * zoom, (TUNING.nodeBase + TUNING.nodeDepth * 0.72) * effScale);
+      dot.a = 0.96;
+      dot.core = true;
+      continue;
+    }
     const coord = axis === 0 ? node.rx : axis === 1 ? node.ry : node.rz;
     const inSlice = coord === layer;
 
@@ -401,6 +413,7 @@ export function evaluateOrbitFrame(
     dot.z = pz;
     dot.r = Math.max(TUNING.nodeMin * zoom, baseR + boostR);
     dot.a = clamp01((baseInk + emphInk) * backMask);
+    dot.core = false;
   }
 
   let writeIdx = nodeCount;
@@ -457,6 +470,7 @@ export function evaluateOrbitFrame(
       out.z = curZ;
       out.r = d.r * (0.3 + 0.7 * clamp01(u));
       out.a = d.a * smoothstep(u / 0.35);
+      out.core = d.core;
     }
 
     if (discP > 0) {
@@ -466,6 +480,7 @@ export function evaluateOrbitFrame(
       disc.z = -2;
       disc.r = Math.max(0.5, discR * discP);
       disc.a = 1 - smoothstep((r - 0.3) / 0.2);
+      disc.core = true;
     }
   }
 
@@ -489,7 +504,14 @@ export function evaluateOrbitFrame(
   return visible;
 }
 
-function drawFrameBuffer(canvas: HTMLCanvasElement, size: number, color: string, fade: number, buf: OrbitFrameBuffer): void {
+function drawFrameBuffer(
+  canvas: HTMLCanvasElement,
+  size: number,
+  color: string,
+  emberColor: string,
+  fade: number,
+  buf: OrbitFrameBuffer,
+): void {
   const g = canvas.getContext("2d");
   if (!g) return;
   const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -500,9 +522,9 @@ function drawFrameBuffer(canvas: HTMLCanvasElement, size: number, color: string,
   }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, size, size);
-  g.fillStyle = color;
   for (let i = 0; i < buf.count; i++) {
     const d = buf.sorted[i]!;
+    g.fillStyle = d.core ? emberColor : color;
     g.globalAlpha = clamp01(d.a * fade);
     g.beginPath();
     g.arc(d.x, d.y, d.r, 0, TAU);
@@ -526,6 +548,7 @@ interface OrbitController extends OrbitHandle {
   bloom: boolean;
   inView: boolean;
   color: string;
+  emberColor: string;
   colorEpoch: number;
   animTimeSec: number;
   lastRafMs: number | null;
@@ -585,16 +608,22 @@ function readCanvasColor(canvas: HTMLCanvasElement): string {
   return getComputedStyle(canvas).color || "#8a8a8a";
 }
 
+function readCanvasEmberColor(canvas: HTMLCanvasElement): string {
+  if (typeof getComputedStyle !== "function") return "#d97028";
+  return getComputedStyle(canvas).getPropertyValue("--ember").trim() || "#d97028";
+}
+
 function syncColorIfNeeded(inst: OrbitController): void {
   if (inst.colorEpoch === globalColorEpoch) return;
   inst.colorEpoch = globalColorEpoch;
   inst.color = readCanvasColor(inst.canvas);
+  inst.emberColor = readCanvasEmberColor(inst.canvas);
 }
 
 function renderStatic(inst: OrbitController): void {
   syncColorIfNeeded(inst);
   evaluateOrbitFrame(inst.ctx, STATIC_ORBIT_TIME_SEC, 1, inst.active ? 1 : 0, inst.buf);
-  drawFrameBuffer(inst.canvas, inst.size, inst.color, inst.active ? 1 : 0, inst.buf);
+  drawFrameBuffer(inst.canvas, inst.size, inst.color, inst.emberColor, inst.active ? 1 : 0, inst.buf);
 }
 
 function stepController(inst: OrbitController, nowMs: number): void {
@@ -634,7 +663,7 @@ function stepController(inst: OrbitController, nowMs: number): void {
   }
 
   evaluateOrbitFrame(inst.ctx, inst.animTimeSec, inst.bloomVal, inst.fadeVal, inst.buf);
-  drawFrameBuffer(inst.canvas, inst.size, inst.color, inst.fadeVal, inst.buf);
+  drawFrameBuffer(inst.canvas, inst.size, inst.color, inst.emberColor, inst.fadeVal, inst.buf);
 }
 
 function needsAnimation(inst: OrbitController): boolean {
@@ -795,6 +824,7 @@ export function attachOrbitCanvas(
     bloom: opts.bloom,
     inView: true,
     color: readCanvasColor(canvas),
+    emberColor: readCanvasEmberColor(canvas),
     colorEpoch: globalColorEpoch,
     animTimeSec: STATIC_ORBIT_TIME_SEC,
     lastRafMs: null,
@@ -813,9 +843,11 @@ export function attachOrbitCanvas(
     update(next) {
       const sizeChanged = next.size !== inst.size;
       const nextColor = readCanvasColor(inst.canvas);
-      const colorChanged = nextColor !== inst.color;
+      const nextEmber = readCanvasEmberColor(inst.canvas);
+      const colorChanged = nextColor !== inst.color || nextEmber !== inst.emberColor;
       if (colorChanged) {
         inst.color = nextColor;
+        inst.emberColor = nextEmber;
         inst.colorEpoch = globalColorEpoch;
       }
       if (sizeChanged) {

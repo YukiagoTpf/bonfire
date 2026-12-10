@@ -162,6 +162,20 @@ func (r *runner) openedEventLocked(p *pendingIx, at time.Time) runtime.Interacti
 // reopenPendingLocked shows every card still waiting after Attach again, with the same
 // ids, in the order they first opened.
 func (r *runner) reopenPendingLocked(at time.Time) []runtime.Event {
+	// Older checkpoints can contain both a permission request and the task
+	// that ran past it. Close it for consumers that already recorded the card.
+	var evs []runtime.Event
+	if r.s.PermissionMode == "bypassPermissions" {
+		executing := make(map[string]bool, len(r.s.Tasks))
+		for _, t := range r.s.Tasks {
+			if t.TaskType == "local_bash" && t.Running && t.Task.ToolUseID != "" {
+				executing[t.Task.ToolUseID] = true
+			}
+		}
+		evs = r.closeCardsLocked(at, runtime.IxAnsweredLocally, func(p *pendingIx) bool {
+			return p.Kind == runtime.InteractionPermission && p.AgentID == "" && executing[p.ToolUseID]
+		})
+	}
 	ps := make([]*pendingIx, 0, len(r.s.Pending))
 	for _, p := range r.s.Pending {
 		ps = append(ps, p)
@@ -169,7 +183,6 @@ func (r *runner) reopenPendingLocked(at time.Time) []runtime.Event {
 	slices.SortFunc(ps, func(a, b *pendingIx) int {
 		return cmp.Or(cmp.Compare(a.Opened, b.Opened), strings.Compare(a.ID, b.ID))
 	})
-	evs := make([]runtime.Event, 0, len(ps))
 	for _, p := range ps {
 		evs = append(evs, r.openedEventLocked(p, at))
 	}

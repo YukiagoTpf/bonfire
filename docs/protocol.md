@@ -1905,6 +1905,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
 3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，或者把回答作为一条消息发给 agent，然后应答 hub。
 4. 交互结束时，daemon 推 `InteractionClosed{id, reason}`。回答生效用 `resolved`，在电脑上答了用 `answered_locally`，交回电脑用 `handed_back`。hook 进程退出用 `hook_exited`，会话结束用 `session_gone`。hook 等待超时或读屏卡被 hook 接管都用 `expired`。
+   - Claude 无界面会话在 `bypassPermissions` 模式下，主会话的 Bash 任务开始执行时，按相同的 `tool_use_id` 关闭还开着的权限卡，原因用 `answered_locally`。从检查点恢复时，已经在执行的 Bash 任务也会关闭同一个调用的旧权限卡。
 5. 重连以后：
    - daemon 把还开着的交互重新推一遍。同一个 id 不会产生新卡片，也不会重复推送。
    - hub 把已经有回答、但还没收到 daemon 应答的交互重新发一遍。

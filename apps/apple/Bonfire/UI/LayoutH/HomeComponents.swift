@@ -38,29 +38,57 @@ struct TaskRing: View {
     }
 }
 
-/// Hearth filament (炉丝): a 2 pt ember line along the top edge of the Fire Keeper card
-/// while any agent is working; breathes calmly every 3.2 s, or stays static under Reduce Motion
+/// Hearth filament (炉丝): a thin (~1.5 pt) inset hairline along the top edge of the
+/// Fire Keeper card with transparent ends and ember/red glow in the middle:
+/// breathing 3.2 s while working, steady red when needing you, gone when idle
 /// (docs/design-system.md 5.2, 5.3, 7.1).
 struct HearthFilament: View {
-    let working: Bool
+    enum State: Equatable {
+        case idle
+        case working
+        case needs
+    }
+
+    let state: State
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
+    @SwiftUI.State private var pulse = false
 
     var body: some View {
-        if working {
-            Rectangle()
-                .fill(Color.ember)
-                .frame(height: 2)
-                .opacity(reduceMotion ? 0.55 : (pulse ? 0.88 : 0.32))
-                .onAppear {
-                    guard !reduceMotion else { return }
-                    Motion.animate(Motion.hearthBreath, reduced: reduceMotion) {
-                        pulse = true
-                    }
-                }
-                .onDisappear { pulse = false }
-                .accessibilityHidden(true)
+        let color: Color = state == .needs ? StateTone.needsYou.dot : Color.ember
+        let opacity: Double = {
+            switch state {
+            case .idle: 0
+            case .needs: 0.84
+            case .working: reduceMotion ? 0.52 : (pulse ? 0.68 : 0.28)
+            }
+        }()
+
+        Capsule()
+            .fill(
+                LinearGradient(
+                    colors: [.clear, color, .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .frame(height: 1.5)
+            .padding(.horizontal, Space.xl)
+            .opacity(opacity)
+            .onAppear { syncPulse() }
+            .onChange(of: state) { _, _ in syncPulse() }
+            .onDisappear { pulse = false }
+            .accessibilityHidden(true)
+    }
+
+    private func syncPulse() {
+        guard state == .working, !reduceMotion else {
+            pulse = false
+            return
+        }
+        pulse = false
+        Motion.animate(Motion.hearthBreath, reduced: reduceMotion) {
+            pulse = true
         }
     }
 }

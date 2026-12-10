@@ -86,6 +86,7 @@ struct HPadShell: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var searchQuery = ""
     @State private var board = NoticeBoard()
+    @State private var ending: HubSession?
     @State private var removingProject: Project?
     @State private var removingProjectId: String?
     @State private var machineExpansion = MachineGroupExpansion()
@@ -99,6 +100,7 @@ struct HPadShell: View {
     private var spaceId: String { hubs.activeHub?.id ?? "" }
     private var nav: Navigator { memory.navigator(for: spaceId) }
     private var asks: HAsks { memory.asks(for: spaceId) }
+    private var answeredStore: AnsweredNeedsStore { memory.answeredNeeds(for: spaceId) }
 
     var body: some View {
         @Bindable var boundNav = nav
@@ -129,42 +131,28 @@ struct HPadShell: View {
         .navigationSplitViewStyle(.balanced)
         .environment(nav)
         .environment(asks)
+        .environment(board)
         .onDisappear { memory.cancelAllClears() }
         .onAppear {
-            selection = memory.padDestination(for: spaceId)
+            selection = AppRouting.resolvePadInitialSelection(spaceId: spaceId, nav: nav, memory: memory)
         }
         .onChange(of: spaceId) { oldId, newId in
             if !oldId.isEmpty, let sel = selection {
                 memory.setPadDestination(sel.remembered, for: oldId)
             }
             searchQuery = ""
-            selection = memory.padDestination(for: newId)
+            let nextNav = memory.navigator(for: newId)
+            selection = AppRouting.resolvePadInitialSelection(spaceId: newId, nav: nextNav, memory: memory)
         }
         .onChange(of: nav.detail, initial: true) { _, route in
             guard let route else { return }
-            switch route {
-            case .project(let name, _, let hubId, let projectId, let tab):
-                selection = .project(name: name, hubId: hubId, projectId: projectId, tab: tab)
+            if let dest = AppRouting.padDestination(for: route) {
+                selection = dest
+                if !spaceId.isEmpty {
+                    memory.setPadDestination(dest.remembered, for: spaceId)
+                }
                 nav.path = []
-            case .session(let hubId, let key, let openAtAsk):
-                selection = openAtAsk ? .ask(hubId: hubId, key: key) : .session(hubId: hubId, key: key)
-                nav.path = []
-            case .fireKeeper:
-                selection = .fireKeeper
-                nav.path = []
-            case .solo:
-                selection = .solo
-                nav.path = []
-            case .machine(let hubId, let machineId):
-                selection = .machine(hubId: hubId, machineId: machineId)
-                nav.path = []
-            case .plugins:
-                selection = .plugins
-                nav.path = []
-            case .settings:
-                selection = .settings
-                nav.path = []
-            default:
+            } else {
                 nav.path = [route]
             }
             nav.detail = nil
@@ -179,7 +167,8 @@ struct HPadShell: View {
                 }
             }
         }
-        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board, nav: nav) { removed in
+        .endConfirmation($ending, hubs: hubs, board: board)
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board) { removed in
             let targetHub = removed.hubId ?? spaceId
             memory.didRemoveProject(hubId: targetHub, projectId: removed.projectId, name: removed.name)
         }
@@ -189,10 +178,31 @@ struct HPadShell: View {
         let activeHub = hubs.activeHub
         let fleet = activeHub?.fleet ?? Fleet()
         let ledger = activeHub.map { $0.hasLedger || !fleet.projects.isEmpty } ?? false
+        let stale = activeHub.map { $0.demo ? $0.debugOffline : $0.isStale } ?? false
         let pinnedSet = Set(pins?.names ?? [])
         let model = hubs.homeModel(for: spaceId, pinned: pinnedSet)
+        let rawNeedRows = model.needYou.visible + model.needYou.overflow
+        let rawNeedKeys = rawNeedRows.map(\.answeredKey)
+        let filteredNeedYou = HomeLayoutRules.filterNeedYou(model.needYou, answered: answeredStore.keys)
+        let allFilteredRows = filteredNeedYou.visible + filteredNeedYou.overflow
+        let groupedNeedEntries = HomeLayoutRules.groupNeedRows(
+            allFilteredRows,
+            fleet: fleet,
+            hubId: spaceId,
+            stale: stale
+        )
+        let visibleNeedEntries = Array(groupedNeedEntries.prefix(3))
+        let overflowNeedEntries = Array(groupedNeedEntries.dropFirst(3))
+        let overflowCount = overflowNeedEntries.reduce(0) { sum, entry in
+            switch entry {
+            case .row: sum + 1
+            case .batch(let b, _): sum + b.totalCount
+            }
+        }
+        let firstOverflowId = overflowNeedEntries.compactMap(\.firstDecisionId).first
         let banner = HomeLayoutRules.primaryBanner(for: activeHub)
         let allProjects = hubs.projects(hubId: spaceId)
+        let duplicateNames = AddProjectDisplay.duplicateNames(in: allProjects)
         let projectsById = Dictionary(uniqueKeysWithValues: allProjects.compactMap { p -> (String, Project)? in
             let key = ledger ? (p.projectId?.nonEmpty ?? p.name) : p.name
             return (key, p)
@@ -229,20 +239,27 @@ struct HPadShell: View {
                     sidebarBannerSection(banner)
                 }
 
-                if !model.needYou.visible.isEmpty {
-                    let total = model.needYou.visible.count + model.needYou.overflow.count
+                if !visibleNeedEntries.isEmpty {
+                    let total = allFilteredRows.count
                     Section {
-                        ForEach(model.needYou.visible, id: \.decisionId) { row in
-                            needYouSidebarRow(row, fleet: fleet, ledger: ledger, hubId: spaceId)
+                        ForEach(visibleNeedEntries) { entry in
+                            switch entry {
+                            case .row(let row):
+                                needYouSidebarRow(row, fleet: fleet, ledger: ledger, hubId: spaceId)
+                            case .batch(let batch, _):
+                                HInterruptedBatchRow(hubs: hubs, batch: batch) { s in
+                                    selection = .ask(hubId: s.hubId, key: s.session.ref.key)
+                                }
+                            }
                         }
-                        if !model.needYou.overflow.isEmpty {
+                        if overflowCount > 0 {
                             Button {
-                                actions.openDecision(spaceId, nil)
+                                actions.openDecision(spaceId, firstOverflowId)
                             } label: {
                                 HStack(spacing: Space.md) {
                                     HStateMark(kind: .idle, slot: true)
                                         .accessibilityHidden(true)
-                                    Text("还有 \(model.needYou.overflow.count) 项")
+                                    Text("还有 \(overflowCount) 项")
                                         .font(.dsSmMedium.monospacedDigit())
                                         .foregroundStyle(Color.textSecondary)
                                     Spacer(minLength: 0)
@@ -304,7 +321,15 @@ struct HPadShell: View {
                     Section {
                         if expanded {
                             ForEach(m.projects, id: \.id) { proj in
-                                projectSidebarRow(proj, machine: m, fleet: fleet, project: projectsById[proj.id], activeHub: activeHub)
+                                projectSidebarRow(
+                                    proj,
+                                    machine: m,
+                                    fleet: fleet,
+                                    ledger: ledger,
+                                    duplicateNames: duplicateNames,
+                                    project: projectsById[proj.id],
+                                    activeHub: activeHub
+                                )
                             }
                             if m.soloCount > 0 {
                                 Button {
@@ -340,11 +365,21 @@ struct HPadShell: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("查看全部独行会话", systemImage: "circle.dashed") {
+                                        selection = .solo
+                                    }
+                                }
 
                                 if soloExpanded {
                                     ForEach(soloList) { s in
                                         soloSidebarRow(s)
                                     }
+                                    Text("查看全部独行会话")
+                                        .font(.dsXsMedium)
+                                        .foregroundStyle(Color.textSecondary)
+                                        .padding(.leading, RowDensity.compact.childIndent(for: .avatarCompact))
+                                        .modifier(sidebarRow(.solo))
                                 }
                             }
                         }
@@ -378,6 +413,9 @@ struct HPadShell: View {
             }
         }
         .tint(Color.ink)
+        .onChange(of: rawNeedKeys) { _, _ in
+            answeredStore.prune(against: rawNeedRows)
+        }
         .onChange(of: selection) { _, next in
             if let next, !spaceId.isEmpty {
                 memory.setPadDestination(next.remembered, for: spaceId)
@@ -429,7 +467,10 @@ struct HPadShell: View {
         hubId: String
     ) -> some View {
         let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
-        let targetKey = row.interactionSessionId ?? row.targetSessionId
+        let escalationOwnerKey = row.kind == .escalation
+            ? HomeLayoutRules.escalationContext(for: row, in: fleet)?.session.ref.key
+            : nil
+        let targetKey = escalationOwnerKey ?? row.interactionSessionId ?? row.targetSessionId
         return BonfireRow(
             leadingSlot: .mark,
             density: .compact,
@@ -452,11 +493,19 @@ struct HPadShell: View {
         _ proj: HomeModel.Project,
         machine: HomeModel.Machine,
         fleet: Fleet,
+        ledger: Bool,
+        duplicateNames: Set<String>,
         project: Project?,
         activeHub: Hub?
     ) -> some View {
-        let sub = HomeLayoutRules.projectSubtitle(proj, fleet: fleet, machineId: machine.id)
+        let baseSub = HomeLayoutRules.projectSubtitle(proj, fleet: fleet, machineId: machine.id)
+        let disambig = duplicateNames.contains(proj.name)
+            ? (project.map { AddProjectDisplay.disambiguator(for: $0, fleet: fleet) } ?? "")
+            : ""
+        let sub = disambig.isEmpty ? baseSub : "\(baseSub) · \(disambig)"
         let mark = proj.mark.stateMarkKind
+        let isWorking = HomeLayoutRules.projectIsWorking(proj, fleet: fleet, machineId: machine.id)
+        let routeProjectId = HomeLayoutRules.projectRouteId(for: proj, ledger: ledger)
         return BonfireRow(
             leadingSlot: .avatarCompact,
             density: .compact,
@@ -472,13 +521,14 @@ struct HPadShell: View {
         } subtitle: {
             Text(sub).lineLimit(1)
         } trailing: {
+            // design-system 7.1: name -> rolled-up mark -> ember task ring.
             HStack(spacing: Space.xs) {
-                if let progress = proj.progress, progress.total > 0 {
-                    TaskRing(done: progress.done, total: progress.total, working: proj.mark == .working)
-                }
                 if mark != .idle {
                     HStateMark(kind: mark, size: 9, slot: true)
                         .accessibilityHidden(true)
+                }
+                if let progress = proj.progress, progress.total > 0 {
+                    TaskRing(done: progress.done, total: progress.total, working: isWorking)
                 }
             }
         }
@@ -497,7 +547,7 @@ struct HPadShell: View {
                 }
             }
         }
-        .modifier(sidebarRow(.project(name: proj.name, hubId: activeHub?.id ?? spaceId, projectId: proj.id)))
+        .modifier(sidebarRow(.project(name: proj.name, hubId: activeHub?.id ?? spaceId, projectId: routeProjectId)))
     }
 
     private func soloSidebarRow(_ s: HubSession) -> some View {
@@ -525,6 +575,7 @@ struct HPadShell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
         .modifier(sidebarRow(.session(hubId: s.hubId, key: s.session.ref.key)))
+        .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
     }
 
     @ViewBuilder
@@ -581,44 +632,39 @@ struct HPadShell: View {
 
     @ViewBuilder
     private var detailRoot: some View {
-        let unreachable = hubs.activeHub.flatMap(SpaceRules.unreachableBanner(for:))
-        VStack(spacing: 0) {
-            if let unreachable {
-                HSpaceStatusBar(banner: unreachable) { hubs.reconnect(unreachable.hubId) }
-            }
-            Group {
-                switch selection ?? .fireKeeper {
-                case .fireKeeper:
-                    HFireKeeperPage(hubs: hubs, spaceId: spaceId)
-                        .id("fk|\(spaceId)")
-                case .project(let name, let hubId, let projectId, let tab):
-                    if tab == .sessions {
-                        HProjectPage(hubs: hubs, name: name, hubId: hubId ?? spaceId, projectId: projectId)
-                            .id("hproj|\(hubId ?? spaceId)|\(projectId ?? name)")
-                    } else {
-                        ProjectPage(hubs: hubs, name: name, hubId: hubId, projectId: projectId, initialTab: tab)
-                            .id("\(hubId ?? spaceId)|\(projectId ?? name)|\(tab.rawValue)")
-                    }
-                case .session(let hubId, let key), .ask(let hubId, let key):
-                    if let hub = hubs.hub(hubId) {
-                        SessionPage(hubs: hubs, hub: hub, key: key, wide: true)
-                            .id("session|\(hubId)|\(key)")
-                    } else {
-                        ContentUnavailableView("这个 Firelink 已经移除了", systemImage: "circle.dashed")
-                    }
-                case .solo:
-                    HSoloAllPage(hubs: hubs, spaceId: spaceId)
-                        .id("solo|\(spaceId)")
-                case .machine(let hubId, let machineId):
-                    MachinePage(hubs: hubs, hubId: hubId, machineId: machineId)
-                        .id("\(hubId)|\(machineId)")
-                case .plugins:
-                    PluginsPage(hubs: hubs, initialHubId: spaceId)
-                        .id("plugins|\(spaceId)")
-                case .settings:
-                    HomeSettingsPage(hubs: hubs, updates: updates, spaceId: spaceId)
-                        .id("settings|\(spaceId)")
+        // Single unreachable banner lives in sidebarBannerSection (design-system 2.3).
+        Group {
+            switch selection ?? .fireKeeper {
+            case .fireKeeper:
+                HFireKeeperPage(hubs: hubs, spaceId: spaceId)
+                    .id("fk|\(spaceId)")
+            case .project(let name, let hubId, let projectId, let tab):
+                if tab == .sessions {
+                    HProjectPage(hubs: hubs, name: name, hubId: hubId ?? spaceId, projectId: projectId)
+                        .id("hproj|\(hubId ?? spaceId)|\(projectId ?? name)")
+                } else {
+                    ProjectPage(hubs: hubs, name: name, hubId: hubId, projectId: projectId, initialTab: tab)
+                        .id("\(hubId ?? spaceId)|\(projectId ?? name)|\(tab.rawValue)")
                 }
+            case .session(let hubId, let key), .ask(let hubId, let key):
+                if let hub = hubs.hub(hubId) {
+                    SessionPage(hubs: hubs, hub: hub, key: key, wide: true)
+                        .id("session|\(hubId)|\(key)")
+                } else {
+                    ContentUnavailableView("这个 Firelink 已经移除了", systemImage: "circle.dashed")
+                }
+            case .solo:
+                HSoloAllPage(hubs: hubs, spaceId: spaceId)
+                    .id("solo|\(spaceId)")
+            case .machine(let hubId, let machineId):
+                MachinePage(hubs: hubs, hubId: hubId, machineId: machineId)
+                    .id("\(hubId)|\(machineId)")
+            case .plugins:
+                PluginsPage(hubs: hubs, initialHubId: spaceId)
+                    .id("plugins|\(spaceId)")
+            case .settings:
+                HomeSettingsPage(hubs: hubs, updates: updates, spaceId: spaceId)
+                    .id("settings|\(spaceId)")
             }
         }
     }

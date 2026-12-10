@@ -125,7 +125,6 @@ struct TroubleActionsPanel: View {
     @ViewBuilder
     private func actionButton(_ action: TroubleActionKind) -> some View {
         let busy = inFlight == action
-        let isPrimary = action == .nudge || action == .resume
         let btn = Button {
             perform(action)
         } label: {
@@ -148,7 +147,8 @@ struct TroubleActionsPanel: View {
                 .buttonBorderShape(.capsule)
                 .accessibilityLabel("放弃这个任务")
         } else {
-            btn.answerStyle(primary: isPrimary)
+            // design-system 6: card-area buttons stay light; prominent is reserved for 派活 / 发送.
+            btn.answerStyle(primary: false)
         }
     }
 
@@ -294,7 +294,7 @@ struct HInterruptedBatchRow: View {
                     }
                     .font(.subheadline.weight(.medium))
                 }
-                .answerStyle(primary: true)
+                .answerStyle(primary: false)
                 .disabled(resuming)
                 .padding(.leading, RowDensity.phone.childIndent(for: .mark))
             }

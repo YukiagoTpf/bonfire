@@ -3,13 +3,15 @@ import SwiftUI
 /// Single iPhone Home screen (docs/design-system.md 7.1), driven by `buildHomeModel`:
 /// 1. Toolbar: space switcher (name; one word only when Firelink is unhealthy) + settings icon.
 /// 2. At most one banner (offline/cache, pending login request, plugin write approval).
-/// 3. 需要你: hidden when empty; single red count badge; up to 3 visible rows with one-tap
-///    「允许这一次」 (only when `canAllowOnce`) or 「回答」 (Decision sheet); 「还有 N 项」 overflow.
-/// 4. Fire Keeper row: avatar, live summary 「3 个在跑 · 1 个等你」, hearth filament when working.
+/// 3. 需要你: hidden when empty; single red count badge; up to 3 visible entries (with
+///    `HInterruptedBatchRow` for restart batches) using light buttons only (`允许这一次` when
+///    `canAllowOnce`, `回答` for questions/approvals/escalations, `处理` for trouble/worktree);
+///    `还有 N 项` opens the Decision sheet on the first overflow card.
+/// 4. Fire Keeper row: avatar, live summary 「3 个在跑 · 1 个等你」, inset hearth filament.
 /// 5. Machine sections in model order with `expandedByDefault`: header (disclosure, online mark,
-///    name, 「3 项目 · 2 在跑」, trailing ⋯), project rows (avatar, name, activity, mark, task ring),
-///    last row 「独行 N」.
-/// 6. One prominent button 「派活」 bottom trailing (the only `.borderedProminent` on Home).
+///    name, 「3 项目 · 2 在跑」, trailing ⋯), project rows (avatar, name + disambiguator, activity,
+///    rolled-up mark, ember task ring, chevron), last row 「独行 N」 (expandable + Route.solo).
+/// 6. One prominent button 「派活」 bottom trailing (the only prominent control on Home).
 struct HHomePage: View {
     let hubs: Hubs
     var spaceId: String? = nil
@@ -28,20 +30,41 @@ struct HHomePage: View {
     @State private var removingProjectId: String?
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var quickAllowBusy: Set<String> = []
-    @State private var quickAllowDone: Set<String> = []
+    @State private var quickAllowReceipt: Set<String> = []
+    @State private var localAnswered = AnsweredNeedsStore()
 
     private var activeSpaceId: String? { spaceId ?? hubs.activeHub?.id }
     private var activeHub: Hub? { activeSpaceId.flatMap { hubs.hub($0) } }
+    private var answeredStore: AnsweredNeedsStore {
+        if let sid = activeSpaceId, let memory {
+            return memory.answeredNeeds(for: sid)
+        }
+        return localAnswered
+    }
 
     var body: some View {
         let hub = activeHub
         let fleet = hub.map { hold.fleet($0) } ?? Fleet()
         let ledger = hub.map { $0.hasLedger || !fleet.projects.isEmpty } ?? false
+        let stale = hub.map { $0.demo ? $0.debugOffline : $0.isStale } ?? false
         let pinnedSet = Set(pins?.names ?? [])
-        let model = hubs.homeModel(for: activeSpaceId, fleet: hold.fleet, pinned: pinnedSet)
+        let model = hubs.homeModel(for: activeSpaceId, hold: hold, pinned: pinnedSet)
+        let rawNeedRows = model.needYou.visible + model.needYou.overflow
+        let rawNeedKeys = rawNeedRows.map(\.answeredKey)
+        let filteredNeedYou = HomeLayoutRules.filterNeedYou(model.needYou, answered: answeredStore.keys)
+        let allFilteredRows = filteredNeedYou.visible + filteredNeedYou.overflow
+        let groupedNeedEntries = HomeLayoutRules.groupNeedRows(
+            allFilteredRows,
+            fleet: fleet,
+            hubId: hub?.id ?? "",
+            stale: stale
+        )
+        let visibleNeedEntries = Array(groupedNeedEntries.prefix(3))
+        let overflowNeedEntries = Array(groupedNeedEntries.dropFirst(3))
         let banner = HomeLayoutRules.primaryBanner(for: hub)
         let listed = hubs.listed(hubId: activeSpaceId, hold.fleet)
         let projects = hubs.projects(hubId: activeSpaceId, hold.fleet)
+        let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
         let projectsById = Dictionary(uniqueKeysWithValues: projects.compactMap { p -> (String, Project)? in
             let key = ledger ? (p.projectId?.nonEmpty ?? p.name) : p.name
             return (key, p)
@@ -64,28 +87,32 @@ struct HHomePage: View {
                 bannerSection(banner)
             }
 
-            if !model.needYou.visible.isEmpty {
+            if !visibleNeedEntries.isEmpty {
                 needYouSection(
-                    model.needYou,
+                    visibleEntries: visibleNeedEntries,
+                    overflowEntries: overflowNeedEntries,
+                    totalCount: allFilteredRows.count,
                     fleet: fleet,
                     ledger: ledger,
                     hubId: hub?.id ?? ""
                 )
             }
 
-            fireKeeperSection(model.fireKeeper, hubId: hub?.id ?? "")
+            fireKeeperSection(model.fireKeeper, fleet: fleet, hubId: hub?.id ?? "")
 
             ForEach(visibleMachines, id: \.id) { machine in
                 machineSection(
                     machine,
                     hub: hub,
                     fleet: fleet,
+                    ledger: ledger,
+                    duplicateNames: duplicateNames,
                     projectsById: projectsById,
                     soloSessions: soloByMachine[machine.id] ?? []
                 )
             }
 
-            if visibleMachines.isEmpty && model.needYou.visible.isEmpty {
+            if visibleMachines.isEmpty && visibleNeedEntries.isEmpty {
                 Section {
                     ContentUnavailableView {
                         Label("还没有会话", systemImage: "flame")
@@ -100,7 +127,6 @@ struct HHomePage: View {
         .bonfireTrayBackground()
         .listSectionSpacing(Space.xl)
         .contentMargins(.top, Space.xs, for: .scrollContent)
-        .contentMargins(.bottom, 84, for: .scrollContent)
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
             if let sid = activeSpaceId { memory?.setAgentsScrollOffset(y, for: sid) }
@@ -110,7 +136,10 @@ struct HHomePage: View {
                 scrollPosition.scrollTo(y: saved)
             }
         }
-        .motion(Motion.bouncy, value: model.needYou.visible.count + model.needYou.overflow.count)
+        .onChange(of: rawNeedKeys) { _, _ in
+            answeredStore.prune(against: rawNeedRows)
+        }
+        .motion(Motion.bouncy, value: allFilteredRows.count)
         .holdsFleets(hold, hubs)
         .refreshable { await hubs.refresh() }
         .navigationTitle(hub?.name ?? "Bonfire")
@@ -152,20 +181,26 @@ struct HHomePage: View {
                 }
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            dispatchButton
-        }
-        .safeAreaInset(edge: .bottom) {
-            if let n = board.current {
-                NoticeLine(kind: n.kind, text: n.text, action: n.action)
-                    .font(.dsSm)
-                    .noticeSurface()
-                    .contentShape(.rect)
-                    .onTapGesture { if n.kind != .progress { board.clear() } }
-                    .padding(.horizontal, Space.xl)
-                    .padding(.bottom, 64)
-                    .motionTransition(.blurReplace)
-                    .id(n.id)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .trailing, spacing: Space.sm) {
+                if let n = board.current {
+                    NoticeLine(kind: n.kind, text: n.text, action: n.action)
+                        .font(.dsSm)
+                        .noticeSurface()
+                        .contentShape(.rect)
+                        .onTapGesture { if n.kind != .progress { board.clear() } }
+                        .padding(.horizontal, Space.xl)
+                        .frame(maxWidth: .infinity)
+                        .motionTransition(.blurReplace)
+                        .id(n.id)
+                }
+                HStack {
+                    Spacer(minLength: 0)
+                    dispatchButton
+                }
+                .padding(.trailing, Space.xl)
+                .padding(.top, Space.sm)
+                .padding(.bottom, Space.md)
             }
         }
         .motion(Motion.snappy, value: board.shape)
@@ -212,24 +247,40 @@ struct HHomePage: View {
 
     @ViewBuilder
     private func needYouSection(
-        _ needYou: HomeModel.NeedYou,
+        visibleEntries: [HomeNeedEntry],
+        overflowEntries: [HomeNeedEntry],
+        totalCount: Int,
         fleet: Fleet,
         ledger: Bool,
         hubId: String
     ) -> some View {
-        let total = needYou.visible.count + needYou.overflow.count
-        Section {
-            ForEach(needYou.visible, id: \.decisionId) { row in
-                needYouRow(row, fleet: fleet, ledger: ledger, hubId: hubId)
+        let overflowCount = overflowEntries.reduce(0) { sum, entry in
+            switch entry {
+            case .row: sum + 1
+            case .batch(let b, _): sum + b.totalCount
             }
-            if !needYou.overflow.isEmpty {
+        }
+        let firstOverflowId = overflowEntries.compactMap(\.firstDecisionId).first
+
+        Section {
+            ForEach(visibleEntries) { entry in
+                switch entry {
+                case .row(let row):
+                    needYouRow(row, fleet: fleet, ledger: ledger, hubId: hubId)
+                case .batch(let batch, _):
+                    HInterruptedBatchRow(hubs: hubs, batch: batch) { s in
+                        nav.open(.session(hub: s.hubId, key: s.session.ref.key, openAtAsk: true))
+                    }
+                }
+            }
+            if overflowCount > 0 {
                 Button {
-                    actions.openDecision(activeSpaceId, nil)
+                    actions.openDecision(activeSpaceId, firstOverflowId)
                 } label: {
                     HStack(spacing: Space.lg) {
                         HStateMark(kind: .idle, slot: true)
                             .accessibilityHidden(true)
-                        Text("还有 \(needYou.overflow.count) 项")
+                        Text("还有 \(overflowCount) 项")
                             .font(.dsBaseMedium.monospacedDigit())
                             .foregroundStyle(Color.textSecondary)
                         Spacer(minLength: 0)
@@ -242,24 +293,24 @@ struct HHomePage: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("还有 \(needYou.overflow.count) 项需要你处理")
+                .accessibilityLabel("还有 \(overflowCount) 项需要你处理")
             }
         } header: {
             HStack(spacing: Space.sm) {
                 Text("需要你")
                     .font(.sectionLabel)
                     .foregroundStyle(Color.textSecondary)
-                Text("\(total)")
+                Text("\(totalCount)")
                     .font(.badgeCount)
                     .foregroundStyle(.white)
                     .padding(.horizontal, Space.sm)
                     .padding(.vertical, Space.xxs)
                     .background(StateTone.needsYouBadge, in: .capsule)
-                    .contentTransition(.numericText(value: Double(total)))
+                    .contentTransition(.numericText(value: Double(totalCount)))
             }
             .textCase(nil)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("需要你 \(total)")
+            .accessibilityLabel("需要你 \(totalCount)")
             .accessibilityAddTraits(.isHeader)
         }
         .listRowBackground(Color.surface)
@@ -272,9 +323,13 @@ struct HHomePage: View {
         hubId: String
     ) -> some View {
         let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
-        let targetKey = row.interactionSessionId ?? row.targetSessionId
-        let isBusy = quickAllowBusy.contains(row.decisionId)
-        let isDone = quickAllowDone.contains(row.decisionId)
+        let escalationOwnerKey = row.kind == .escalation
+            ? HomeLayoutRules.escalationContext(for: row, in: fleet)?.session.ref.key
+            : nil
+        let targetKey = escalationOwnerKey ?? row.interactionSessionId ?? row.targetSessionId
+        let actionLabel = HomeLayoutRules.needActionLabel(for: row.kind)
+        let isBusy = quickAllowBusy.contains(row.answeredKey)
+        let isDone = quickAllowReceipt.contains(row.answeredKey)
 
         return HStack(spacing: Space.md) {
             Button {
@@ -306,7 +361,7 @@ struct HHomePage: View {
                 .motionTransition(.scale(scale: 0.9).combined(with: .opacity))
             } else if row.canAllowOnce, let cardId = row.interactionId {
                 Button {
-                    allowOnce(hubId: hubId, cardId: cardId, decisionId: row.decisionId)
+                    allowOnce(hubId: hubId, cardId: cardId, row: row)
                 } label: {
                     Text("允许这一次")
                         .lineLimit(1)
@@ -319,19 +374,21 @@ struct HHomePage: View {
                 .fixedSize()
                 .accessibilityLabel("允许这一次：\(info.subtitle)")
             } else {
-                Button("回答") {
+                Button(actionLabel) {
                     actions.openDecision(activeSpaceId, row.decisionId)
                 }
                 .answerStyle(primary: false)
                 .controlSize(.small)
                 .fixedSize()
-                .accessibilityLabel("回答 \(info.title)")
+                .accessibilityLabel("\(actionLabel) \(info.title)")
             }
         }
     }
 
-    private func fireKeeperSection(_ fk: HomeModel.FireKeeper, hubId: String) -> some View {
-        Section {
+    private func fireKeeperSection(_ fk: HomeModel.FireKeeper, fleet: Fleet, hubId: String) -> some View {
+        let filamentState = HomeLayoutRules.fireKeeperFilamentState(fk, fleet: fleet)
+
+        return Section {
             Button {
                 nav.open(.fireKeeper(hubId: hubId))
             } label: {
@@ -359,7 +416,7 @@ struct HHomePage: View {
         .listRowBackground(
             ZStack(alignment: .top) {
                 Color.surface
-                HearthFilament(working: fk.working > 0)
+                HearthFilament(state: filamentState)
             }
         )
     }
@@ -369,6 +426,8 @@ struct HHomePage: View {
         _ machine: HomeModel.Machine,
         hub: Hub?,
         fleet: Fleet,
+        ledger: Bool,
+        duplicateNames: Set<String>,
         projectsById: [String: Project],
         soloSessions: [HubSession]
     ) -> some View {
@@ -380,7 +439,15 @@ struct HHomePage: View {
         Section {
             if expanded {
                 ForEach(machine.projects, id: \.id) { proj in
-                    projectRow(proj, machine: machine, hub: hub, fleet: fleet, project: projectsById[proj.id])
+                    projectRow(
+                        proj,
+                        machine: machine,
+                        hub: hub,
+                        fleet: fleet,
+                        ledger: ledger,
+                        duplicateNames: duplicateNames,
+                        project: projectsById[proj.id]
+                    )
                 }
                 if machine.soloCount > 0 {
                     Button {
@@ -411,8 +478,16 @@ struct HHomePage: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("查看全部独行会话", systemImage: "circle.dashed") {
+                            nav.open(.solo)
+                        }
+                    }
                     .accessibilityLabel("独行 \(machine.soloCount) 个会话")
                     .accessibilityValue(soloExpanded ? "已展开" : "已收起")
+                    .accessibilityAction(named: "查看全部独行会话") {
+                        nav.open(.solo)
+                    }
 
                     if soloExpanded {
                         ForEach(soloSessions) { s in
@@ -424,6 +499,12 @@ struct HHomePage: View {
                             )
                             .padding(.leading, RowDensity.phone.childIndent(for: .avatar))
                             .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
+                        }
+                        NavigationLink(value: Route.solo) {
+                            Text("查看全部独行会话")
+                                .font(.dsSmMedium)
+                                .foregroundStyle(Color.textSecondary)
+                                .padding(.leading, RowDensity.phone.childIndent(for: .avatar))
                         }
                     }
                 }
@@ -453,14 +534,23 @@ struct HHomePage: View {
         machine: HomeModel.Machine,
         hub: Hub?,
         fleet: Fleet,
+        ledger: Bool,
+        duplicateNames: Set<String>,
         project: Project?
     ) -> some View {
-        let subtitle = HomeLayoutRules.projectSubtitle(proj, fleet: fleet, machineId: machine.id)
+        let baseSub = HomeLayoutRules.projectSubtitle(proj, fleet: fleet, machineId: machine.id)
+        let disambig = duplicateNames.contains(proj.name)
+            ? (project.map { AddProjectDisplay.disambiguator(for: $0, fleet: fleet) } ?? "")
+            : ""
+        let subtitle = disambig.isEmpty ? baseSub : "\(baseSub) · \(disambig)"
         let mark = proj.mark.stateMarkKind
-        let pinned = pins?.names.contains(proj.name) ?? false
+        let isWorking = HomeLayoutRules.projectIsWorking(proj, fleet: fleet, machineId: machine.id)
+        let pinKey = HomeLayoutRules.projectPinKey(for: proj, ledger: ledger)
+        let pinned = (pins?.contains(pinKey) ?? false) || (ledger && (pins?.contains(proj.name) ?? false))
         let hubId = hub?.id ?? activeSpaceId
+        let routeProjectId = HomeLayoutRules.projectRouteId(for: proj, ledger: ledger)
 
-        NavigationLink(value: Route.project(proj.name, hubId: hubId, projectId: proj.id)) {
+        NavigationLink(value: Route.project(proj.name, hubId: hubId, projectId: routeProjectId)) {
             BonfireRow(
                 leadingSlot: .avatar,
                 title: projectTitle(proj.name),
@@ -474,13 +564,14 @@ struct HHomePage: View {
             } subtitle: {
                 Text(subtitle)
             } trailing: {
+                // design-system 7.1: name -> rolled-up mark -> task ring -> chevron.
                 HStack(spacing: Space.sm) {
-                    if let progress = proj.progress, progress.total > 0 {
-                        TaskRing(done: progress.done, total: progress.total, working: proj.mark == .working)
-                    }
                     if mark != .idle {
                         HStateMark(kind: mark, slot: true)
                             .accessibilityHidden(true)
+                    }
+                    if let progress = proj.progress, progress.total > 0 {
+                        TaskRing(done: progress.done, total: progress.total, working: isWorking)
                     }
                 }
             }
@@ -499,7 +590,17 @@ struct HHomePage: View {
             }
         }
         .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
-            Motion.animate(Motion.snappy) { pins?.toggle(proj.name) }
+            Motion.animate(Motion.snappy) {
+                if let pins {
+                    if pins.contains(pinKey) {
+                        pins.toggle(pinKey)
+                    } else if ledger && pins.contains(proj.name) {
+                        pins.toggle(proj.name)
+                    } else {
+                        pins.toggle(pinKey)
+                    }
+                }
+            }
         }
     }
 
@@ -519,16 +620,15 @@ struct HHomePage: View {
         .foregroundStyle(Color.onInk)
         .buttonBorderShape(.capsule)
         .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
-        .padding(.trailing, Space.xl)
-        .padding(.bottom, Space.lg)
         .accessibilityLabel("派活")
     }
 
     // MARK: - Quick Allow (design-system 7.1)
 
-    private func allowOnce(hubId: String, cardId: String, decisionId: String) {
-        guard !quickAllowBusy.contains(decisionId) else { return }
-        quickAllowBusy.insert(decisionId)
+    private func allowOnce(hubId: String, cardId: String, row: HomeModel.NeedRow) {
+        let key = row.answeredKey
+        guard !quickAllowBusy.contains(key) else { return }
+        quickAllowBusy.insert(key)
         let resolution = Resolution.with {
             $0.permission = .with {
                 $0.allow = true
@@ -537,16 +637,19 @@ struct HHomePage: View {
         }
         Task {
             let err = await answerCard(hubs, hub: hubId, interaction: cardId, resolution)
-            quickAllowBusy.remove(decisionId)
+            quickAllowBusy.remove(key)
             if let err {
                 board.fail("没允许成：\(err)")
             } else {
                 Motion.animate(Motion.bouncy) {
-                    quickAllowDone.insert(decisionId)
+                    quickAllowReceipt.insert(key)
                 }
                 AccessibilityNotification.Announcement("已允许这一次").post()
                 try? await Task.sleep(for: .milliseconds(900))
-                quickAllowDone.remove(decisionId)
+                Motion.animate(Motion.sheet) {
+                    answeredStore.markAnswered(row)
+                    quickAllowReceipt.remove(key)
+                }
             }
         }
     }

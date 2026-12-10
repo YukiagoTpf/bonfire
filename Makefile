@@ -3,7 +3,7 @@
 
 .PHONY: all build build-linux build-windows dist test e2e lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
 .PHONY: desktop desktop-deps desktop-check desktop-daemon-mac desktop-daemon-win desktop-package-mac desktop-package-win desktop-smoke-mac
-.PHONY: android-smoke
+.PHONY: android-smoke desktop-update-smoke-mac
 
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
@@ -118,6 +118,7 @@ web-scan: web-deps
 # The desktop packages use the same renderer and independent package locks.
 DESKTOP := apps/desktop
 DESKTOP_VERSION = $(shell node -p "require('./$(DESKTOP)/package.json').version")
+DESKTOP_DAEMON_MAC_DIR ?= $(DESKTOP)/resources/daemon-mac
 
 desktop: web-deps
 	cd $(WEB) && BONFIRE_VERSION=$(DESKTOP_VERSION) npm run build:desktop
@@ -132,9 +133,9 @@ desktop-check: desktop desktop-deps
 	cd $(DESKTOP) && npm test
 
 desktop-daemon-mac:
-	mkdir -p $(DESKTOP)/resources/daemon-mac
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DESKTOP)/resources/daemon-mac/bonfire ./cmd/bonfire
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DESKTOP)/resources/daemon-mac/bonfire-holder ./cmd/bonfire-holder
+	mkdir -p "$(DESKTOP_DAEMON_MAC_DIR)"
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o "$(DESKTOP_DAEMON_MAC_DIR)/bonfire" ./cmd/bonfire
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o "$(DESKTOP_DAEMON_MAC_DIR)/bonfire-holder" ./cmd/bonfire-holder
 
 desktop-daemon-win:
 	mkdir -p $(DESKTOP)/resources/daemon-win
@@ -161,6 +162,9 @@ desktop-package-win: desktop desktop-deps desktop-daemon-win
 desktop-smoke-mac: web-deps
 	go build -o $(DESKTOP)/.cache/test/firelink ./cmd/firelink
 	cd $(DESKTOP) && node scripts/smoke-mac.cjs
+
+desktop-update-smoke-mac: desktop desktop-deps
+	cd $(DESKTOP) && node scripts/smoke-update-mac.cjs
 
 proto:
 	buf generate

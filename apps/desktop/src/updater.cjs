@@ -9,6 +9,9 @@ const { promisify } = require('node:util');
 const { request, verifiedAgent } = require('./network.cjs');
 const { bonfireBuild, bonfireReleaseKeys } = require('../package.json');
 
+// An extracted macOS bundle contains real .asar files. Electron's virtual
+// filesystem treats those as directories during recursive removal.
+const disk = process.versions.electron ? require('original-fs').promises : fs;
 const runFile = promisify(execFile);
 const firstCheck = 5_000;
 const checkInterval = 6 * 60 * 60_000;
@@ -215,7 +218,7 @@ function report(error) {
 }
 
 async function remove(dir) {
-  if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(report);
+  if (dir) await disk.rm(dir, { recursive: true, force: true }).catch(report);
 }
 
 function downloadDir(root, dir) {

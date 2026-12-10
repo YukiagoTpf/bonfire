@@ -1,0 +1,48 @@
+{
+  "Agent": "claude",
+  "Initial": {
+    "File": "screens/askcard_hook_wait.ansi.txt",
+    "Status": "blocked"
+  },
+  "InitialKind": "editor",
+  "Transcript": "askcard_cleanup:0",
+  "Hook": true,
+  "Before": [
+    {
+      "File": "screens/askcard_cleanup.ansi.txt"
+    }
+  ],
+  "Card": {
+    "Questions": [
+      {
+        "Text": "要怎样清理这次生成的临时文件？",
+        "Labels": [
+          "预览清单",
+          "移到归档目录",
+          "保留到下次"
+        ]
+      }
+    ]
+  },
+  "Answers": [
+    {
+      "question": "要怎样清理这次生成的临时文件？",
+      "selected": [
+        "预览清单"
+      ]
+    }
+  ],
+  "After": [
+    {
+      "File": "screens/askcard_hook_wait.ansi.txt"
+    },
+    {
+      "File": "screens/askcard_cleanup.ansi.txt"
+    },
+    {
+      "File": "screens/idle_done.ansi.txt",
+      "Status": "idle"
+    }
+  ],
+  "FinalKind": "idle"
+}

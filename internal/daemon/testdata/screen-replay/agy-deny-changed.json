@@ -1,0 +1,33 @@
+{
+  "Agent": "agy",
+  "Initial": {
+    "File": "ask/perm-cmd.ansi",
+    "Status": "blocked"
+  },
+  "InitialKind": "permission",
+  "Card": {
+    "Tool": "run_command",
+    "Input": "echo hello > out.txt && cat out.txt",
+    "Choices": [
+      "Yes, run command",
+      "Yes, and always allow in this conversation for commands that start with 'echo hello > out.txt && cat out.txt'",
+      "Yes, and always allow for commands that start with 'echo hello > out.txt && cat out.txt' (Persist to settings.json)",
+      "No, cancel"
+    ],
+    "RejectText": true,
+    "Destructive": false
+  },
+  "Permission": {
+    "message": "skip the command, just create note.md"
+  },
+  "Steps": [
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/perm-cmd.ansi"
+      }
+    }
+  ],
+  "Refusal": "NOT_CONFIRMED",
+  "FinalKind": "permission"
+}

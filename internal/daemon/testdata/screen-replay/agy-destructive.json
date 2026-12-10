@@ -1,0 +1,36 @@
+{
+  "Agent": "agy",
+  "Initial": {
+    "File": "ask/perm-edit.ansi",
+    "Status": "blocked",
+    "Rows": [
+      [
+        "/home/me/project/note.md  +1",
+        "/etc/example.conf  +1"
+      ]
+    ]
+  },
+  "InitialKind": "permission",
+  "Card": {
+    "Tool": "write_to_file",
+    "Input": "/etc/example.conf  +1\n1  +  hi",
+    "Choices": [
+      "Yes, allow creation",
+      "No, deny creation"
+    ],
+    "Destructive": true
+  },
+  "Permission": {
+    "allow": false
+  },
+  "Steps": [
+    {
+      "Write": "keys w1:p1 down,enter",
+      "Frame": {
+        "File": "idle.ansi",
+        "Status": "idle"
+      }
+    }
+  ],
+  "FinalKind": "idle"
+}

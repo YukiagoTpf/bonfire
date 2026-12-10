@@ -482,17 +482,9 @@ func idleAndWatchdog(t *testing.T) runtimetest.IdleWatchdogScenario {
 			} {
 				tr.PushStdoutLine(f)
 			}
-			// Frames are consumed asynchronously; wait until the runner has
-			// actually settled before asking about idle release.
-			deadline := time.Now().Add(2 * time.Second)
-			for time.Now().Before(deadline) {
-				if ok, _ := r.CanIdleRelease(); ok {
-					return nil
-				}
-				time.Sleep(time.Millisecond)
-			}
-			return fmt.Errorf("runner did not become idle")
+			return nil
 		},
+		WaitIdleCheckpoint: true,
 		WaitIdle: func(ev runtime.Event) bool {
 			_, ok := ev.(runtime.TurnEndedEvent)
 			return ok

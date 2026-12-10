@@ -1,0 +1,161 @@
+{
+  "Agent": "agy",
+  "Initial": {
+    "File": "ask/q1-single.ansi",
+    "Status": "blocked"
+  },
+  "InitialKind": "question",
+  "Transcript": "ask/transcript-waiting.jsonl",
+  "Card": {
+    "Questions": [
+      {
+        "Text": "Pick a color",
+        "Labels": [
+          "Red",
+          "Green",
+          "Blue"
+        ]
+      },
+      {
+        "Text": "Pick fruits",
+        "Labels": [
+          "Apple",
+          "Banana",
+          "Cherry"
+        ],
+        "Multi": true
+      },
+      {
+        "Text": "Pick a size",
+        "Labels": [
+          "Small",
+          "Large"
+        ]
+      }
+    ]
+  },
+  "Answers": [
+    {
+      "question": "Pick a color",
+      "selected": [
+        "Green"
+      ]
+    },
+    {
+      "question": "Pick fruits",
+      "selected": [
+        "Apple",
+        "Cherry"
+      ],
+      "text": "also mango"
+    },
+    {
+      "question": "Pick a size",
+      "selected": [
+        "Large"
+      ]
+    }
+  ],
+  "Steps": [
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/q1-down.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "ask/q2-multi.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 space",
+      "Frame": {
+        "File": "ask/q2-multi.ansi",
+        "Rows": [
+          [
+            "> 1. [ ] Apple",
+            "> 1. [x] Apple"
+          ]
+        ]
+      }
+    },
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/q2-multi.ansi",
+        "Rows": [
+          [
+            "> 1. [ ] Apple",
+            "  1. [x] Apple"
+          ],
+          [
+            "2. [ ] Banana",
+            "> 2. [ ] Banana"
+          ]
+        ]
+      }
+    },
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/q2-multi.ansi",
+        "Rows": [
+          [
+            "> 1. [ ] Apple",
+            "  1. [x] Apple"
+          ],
+          [
+            "3. [ ] Cherry",
+            "> 3. [ ] Cherry"
+          ]
+        ]
+      }
+    },
+    {
+      "Write": "keys w1:p1 space",
+      "Frame": {
+        "File": "ask/q2-toggled.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/q2-writein-cursor.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "ask/q2-writein-enter.ansi"
+      }
+    },
+    {
+      "Write": "input w1:p1 also mango ",
+      "Frame": {
+        "File": "ask/q2-writein-typed.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "ask/q3-after-writein.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "ask/q3-large.ansi"
+      }
+    },
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "ask/after-submit.ansi",
+        "Status": "working"
+      }
+    }
+  ],
+  "FinalKind": "working"
+}

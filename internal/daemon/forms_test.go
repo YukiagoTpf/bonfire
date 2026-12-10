@@ -309,8 +309,19 @@ func TestQuestionFormWithoutCall(t *testing.T) {
 	if opened, _ := r.events(); len(opened) != 0 {
 		t.Fatalf("a card before the transcript had its moment: %v", opened)
 	}
-	time.Sleep(60 * time.Millisecond)
-	r.dlg.scan(r.ctx)
+	scans := time.NewTicker(5 * time.Millisecond)
+	defer scans.Stop()
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	for openedIx(r.up) == nil {
+		select {
+		case <-scans.C:
+			r.dlg.scan(r.ctx)
+		case <-deadline.C:
+			opened, closed := r.events()
+			t.Fatalf("screen fallback timed out: opened %v, closed %v", opened, closed)
+		}
+	}
 	ix := openedIx(r.up)
 	q := ix.GetQuestion().GetQuestions()
 	if ix == nil || !strings.HasPrefix(ix.Id, "ix_s") || len(q) != 1 || q[0].GetHeader() != "骨架" || len(q[0].GetOptions()) != 3 {

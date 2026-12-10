@@ -1,0 +1,10 @@
+{
+  "Agent": "agy",
+  "Initial": {
+    "File": "footer/real-idle-branch-2row.ansi",
+    "Status": "idle"
+  },
+  "InitialKind": "idle",
+  "FinalKind": "idle",
+  "Mode": "auto"
+}

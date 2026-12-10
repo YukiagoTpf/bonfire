@@ -1,0 +1,26 @@
+{
+  "Agent": "claude",
+  "Initial": {
+    "File": "screens/deliver_working_empty.ansi.txt",
+    "Status": "idle"
+  },
+  "InitialKind": "idle",
+  "Send": "reply with the word done",
+  "Refusal": "NOT_SUBMITTED",
+  "Steps": [
+    {
+      "Write": "prompt w1:p1 reply with the word done",
+      "Frame": {
+        "File": "screens/deliver_oneline.ansi.txt"
+      }
+    },
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "screens/deliver_oneline.ansi.txt"
+      }
+    }
+  ],
+  "FinalKind": "draft",
+  "FinalDraft": "reply with the word done"
+}

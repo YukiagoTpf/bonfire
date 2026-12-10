@@ -39,7 +39,7 @@ type InteractionScenario struct {
 	Resolution  func(opened runtime.InteractionOpenedEvent) runtime.Resolution
 	VerifyWrite func(t *testing.T, writes []string, opened runtime.InteractionOpenedEvent)
 	// Cancel declares how the adapter answers Resolution{Cancel: true} on this card
-	// (contract: runtime.Resolution.Cancel). Nil: not declared, the case is skipped.
+	// (contract: runtime.Resolution.Cancel). Required for permission cards.
 	Cancel *CancelExpectation
 }
 
@@ -94,6 +94,8 @@ type IdleWatchdogScenario struct {
 	FinishBusy func(ctx context.Context, r runtime.Runner, tr *ReplayTransport) error
 	// WaitIdle reports when the runner has returned to idle.
 	WaitIdle func(ev runtime.Event) bool
+	// WaitIdleCheckpoint waits for the last finish frame after WaitIdle matches.
+	WaitIdleCheckpoint bool
 	// Watchdog optionally exercises Caps.WatchdogTimeout > 0 on a silent turn.
 	Watchdog func(t *testing.T) Scenario
 }
@@ -256,15 +258,20 @@ func (c *SuiteConfig) openScenario(t *testing.T, ctx context.Context, sc Scenari
 func CollectUntil(t *testing.T, ctx context.Context, ch <-chan runtime.Event, pred func(runtime.Event) bool) []runtime.Event {
 	t.Helper()
 	var out []runtime.Event
+	var lastCheckpoint runtime.CheckpointEvent
 	for {
 		select {
 		case <-ctx.Done():
-			t.Fatalf("timed out waiting for event (collected %d events: %v)", len(out), eventTypes(out))
+			t.Fatalf("timed out waiting for event (last checkpoint frame=%d activeTurn=%q; collected %d events: %v)",
+				lastCheckpoint.State.LastSeq, lastCheckpoint.State.ActiveTurnID, len(out), eventTypes(out))
 		case ev, ok := <-ch:
 			if !ok {
 				t.Fatalf("events channel closed before condition matched (collected %d events: %v)", len(out), eventTypes(out))
 			}
 			out = append(out, ev)
+			if cp, ok := ev.(runtime.CheckpointEvent); ok {
+				lastCheckpoint = cp
+			}
 			if pred(ev) {
 				return out
 			}
@@ -417,40 +424,17 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				return ok
 			})
 
-			trFail.FailNextWrite(errors.New("simulated transport write failure"))
-			if _, err := rFail.Send(subCtx, runtime.TurnInput{Text: "hello", When: runtime.WhenNowIfIdle, ClientMsgID: "fail-1"}); err == nil {
-				t.Fatalf("Send succeeded despite injected Transport.Write failure")
-			}
+			input := runtime.TurnInput{Text: "hello", When: runtime.WhenNowIfIdle, ClientMsgID: "msg-1"}
+			checkRejectedSend(t, subCtx, rFail, trFail, input)
 
-			if active := rFail.State().ActiveTurnID; active != "" {
-				t.Errorf("failed Send left Runner.State().ActiveTurnID = %q, want empty", active)
-			}
 			if rFail.Caps().IdleRelease {
 				if ok, reason := rFail.CanIdleRelease(); !ok {
 					t.Errorf("failed Send left CanIdleRelease() = (false, %q); runner is stuck busy", reason)
 				}
 			}
-			// Drain any buffered events without blocking and ensure no checkpoint committed a busy turn.
-		drainBuffered:
-			for {
-				select {
-				case ev, ok := <-rFail.Events():
-					if !ok {
-						break drainBuffered
-					}
-					if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
-						warnOversizedCheckpoint(t, cp)
-						if cp.State.ActiveTurnID != "" {
-							t.Errorf("failed Send emitted CheckpointEvent with ActiveTurnID = %q", cp.State.ActiveTurnID)
-						}
-					}
-				default:
-					break drainBuffered
-				}
-			}
 
 			// A subsequent Send on the same idle runner MUST succeed (not return ErrTurnBusy).
-			retryRes, err := rFail.Send(subCtx, runtime.TurnInput{Text: "hello", When: runtime.WhenNowIfIdle, ClientMsgID: "msg-1"})
+			retryRes, err := rFail.Send(subCtx, input)
 			if err != nil {
 				t.Fatalf("Send after failed write returned error %v (runner stuck busy?)", err)
 			}
@@ -622,6 +606,9 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			})
 			t.Run(string(isc.Kind)+"/"+isc.Name+"/cancel", func(t *testing.T) {
 				if isc.Cancel == nil {
+					if isc.Kind == runtime.InteractionPermission {
+						t.Fatal("approval fixture must declare native Cancel handling")
+					}
 					t.Skip("adapter declares no Cancel handling for this card")
 				}
 				_, _, tr, r := cfg.openScenario(t, ctx, isc.Build(t, "holder-gamma"))
@@ -719,11 +706,13 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			})
 		}
 
+		if covered[runtime.InteractionPermission] != caps.Approval {
+			t.Errorf("permission fixture present=%t, Adapter.Caps().Approval=%t", covered[runtime.InteractionPermission], caps.Approval)
+		}
 		required := []struct {
 			flag bool
 			kind runtime.InteractionKind
 		}{
-			{caps.Approval, runtime.InteractionPermission},
 			{caps.Questions, runtime.InteractionQuestion},
 			{caps.Forms, runtime.InteractionForm},
 			{caps.PlanReview, runtime.InteractionPlan},
@@ -806,6 +795,25 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			t.Errorf("Send(WhenNowIfIdle) while busy wrote %d frames to transport", len(tr.Writes()))
 		}
 
+		t.Run("steer_write_failure", func(t *testing.T) {
+			if !caps.Steer {
+				t.Skip("runner declares Steer=false; unsupported call is checked below")
+			}
+			subCtx, subCancel := context.WithTimeout(context.Background(), cfg.timeout())
+			defer subCancel()
+			_, _, failed, busy := cfg.openScenario(t, subCtx, cfg.BusyDelivery(t))
+			if _, err := busy.Send(subCtx, runtime.TurnInput{Text: "turn 1"}); err != nil {
+				t.Fatalf("initial Send: %v", err)
+			}
+			CollectUntil(t, subCtx, busy.Events(), func(ev runtime.Event) bool {
+				cp, ok := ev.(runtime.CheckpointEvent)
+				return ok && cp.State.ActiveTurnID != "" && cp.State.LastSeq >= failed.LastSeq()
+			})
+			checkRejectedSend(t, subCtx, busy, failed, runtime.TurnInput{
+				Text: "steer msg", When: runtime.WhenSteer, ClientMsgID: "failed-steer",
+			})
+		})
+
 		// WhenSteer (only busy delivery mode handled by adapters in Contract v4).
 		tr.ResetWrites()
 		steerRes, err := r.Send(ctx, runtime.TurnInput{Text: "steer msg", When: runtime.WhenSteer})
@@ -870,6 +878,11 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		checkUnsupported("Send(after_turn)", false, func() error {
 			_, err := r.Send(ctx, runtime.TurnInput{Text: "x", When: runtime.TurnWhen("after_turn")})
 			return err
+		})
+		checkUnsupported("Respond(permission)", caps.Approval, func() error {
+			return r.Respond(ctx, "missing-card", runtime.Resolution{
+				Kind: runtime.InteractionPermission, Permission: &runtime.PermissionDecision{OptionID: "allow"},
+			})
 		})
 		checkUnsupported("Interrupt", caps.Interrupt, func() error {
 			_, err := r.Interrupt(ctx)
@@ -1120,7 +1133,7 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		//   2. Attaching from ANY intermediate CheckpointEvent (even after later
 		//      frames have been pushed into the transport and buffered in Events(),
 		//      and both with exact ResumeFrom(LastSeq) and pre-Ack replay
-		//      ResumeFrom(LastSeq-1)) produces the exact same semantic events as an
+		//      ResumeFrom(0)) produces the exact same semantic events as an
 		//      uninterrupted run.
 		//   3. Mid-line frame splitting + CheckpointEvent Attach loses/duplicates 0 events.
 		//   4. Pending interactions survive Detach -> Attach and accept Respond.
@@ -1243,13 +1256,14 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				t.Fatalf("CheckpointEvent.State.LastSeq is 0 before Detach")
 			}
 
-			// Push remaining frames into tr1 BEFORE Detach without reading them from
-			// r1.Events(), so r1's readLoop can advance ahead into its 256-event buffer.
-			// Attaching from cp.State MUST NOT lose those unread buffered events.
+			// The old runner advances beyond the saved checkpoint before Detach.
+			// Discard those events here: the new runner must replay them from disk.
 			for _, f := range staged[cut:] {
 				pushStagedFrame(tr1, f)
 			}
-			time.Sleep(2 * time.Millisecond)
+			if cut < len(staged) {
+				waitForCheckpoint(t, subCtx, r1, tr1.LastSeq())
+			}
 
 			if err := tr1.Detach(); err != nil {
 				t.Fatalf("Detach: %v", err)
@@ -1262,8 +1276,8 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			}
 
 			resumeSeq := cp.State.LastSeq
-			if replayBeforeLast && resumeSeq > 0 {
-				resumeSeq--
+			if replayBeforeLast {
+				resumeSeq = 0 // The holder may replay the entire unacknowledged prefix.
 			}
 			tr2 := tr1.ResumeFrom(resumeSeq)
 			t.Cleanup(func() {
@@ -1298,9 +1312,14 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		for _, cut := range cuts {
 			t.Run(fmt.Sprintf("checkpoint_cut_%d", cut), func(t *testing.T) {
 				runFromCheckpoint(t, cut, false)
-				runFromCheckpoint(t, cut, true)
+				if cut > 0 {
+					runFromCheckpoint(t, cut, true)
+				}
 			})
 		}
+		t.Run("duplicate_holder_frames", func(t *testing.T) {
+			runFromCheckpoint(t, 0, true)
+		})
 
 		// Find a stdout frame containing a multi-byte UTF-8 rune before '\n' so
 		// both checkpoint_cut_utf8 and mid_line_split cut strictly inside a UTF-8 sequence.
@@ -1369,14 +1388,14 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 				cp := beforeCP[len(beforeCP)-1].(runtime.CheckpointEvent)
 				warnOversizedCheckpoint(t, cp)
 
-				// Push completing half + remaining frames (chunked across small byte boundaries)
-				// BEFORE Detach so r1's readLoop can run ahead into its buffered Events().
+				// Let the old runner consume the remaining chunks. Attach still uses
+				// the saved checkpoint from the middle of the UTF-8 rune.
 				tr1.SetMaxFrameBytes(5)
 				tr1.PushStdout(halfB)
 				for _, f := range staged[utf8SplitIdx+1:] {
 					pushStagedFrame(tr1, f)
 				}
-				time.Sleep(2 * time.Millisecond)
+				waitForCheckpoint(t, subCtx, r1, tr1.LastSeq())
 
 				if err := tr1.Detach(); err != nil {
 					t.Fatalf("Detach at UTF-8 checkpoint cut: %v", err)
@@ -1772,6 +1791,9 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 		}
 		if iw.WaitIdle != nil {
 			CollectUntil(t, ctx, r.Events(), iw.WaitIdle)
+			if iw.WaitIdleCheckpoint {
+				waitForCheckpoint(t, ctx, r, tr.LastSeq())
+			}
 		}
 		if r.Caps().IdleRelease {
 			if ok, reason := r.CanIdleRelease(); !ok {
@@ -2102,6 +2124,71 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			}
 		})
 	})
+}
+
+func waitForCheckpoint(t *testing.T, ctx context.Context, r runtime.Runner, frame uint64) {
+	t.Helper()
+	t.Logf("waiting for checkpoint through holder frame %d", frame)
+	CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		cp, ok := ev.(runtime.CheckpointEvent)
+		return ok && cp.State.LastSeq >= frame
+	})
+}
+
+func checkRejectedSend(t *testing.T, ctx context.Context, r runtime.Runner, tr *ReplayTransport, input runtime.TurnInput) {
+	t.Helper()
+	before := stateAfterWriteRejection(t, r.State())
+	tr.ResetWrites()
+	rejected := errors.New("simulated transport write failure")
+	tr.FailNextWrite(rejected)
+	result, err := r.Send(ctx, input)
+	if result != nil || !errors.Is(err, rejected) {
+		t.Fatalf("Send after rejected input write = %+v, %v; want nil result and %v", result, err, rejected)
+	}
+	if writes := tr.WriteLines(); len(writes) != 0 {
+		t.Errorf("rejected Send delivered writes: %q", writes)
+	}
+	after := stateAfterWriteRejection(t, r.State())
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("rejected Send changed runner state: before=%+v (%s), after=%+v (%s)",
+			before, before.AdapterState, after, after.AdapterState)
+	}
+	for {
+		select {
+		case ev, ok := <-r.Events():
+			if !ok {
+				t.Fatal("rejected Send closed the runner")
+			}
+			switch e := ev.(type) {
+			case runtime.QueueEvent, runtime.TurnStartedEvent, runtime.TurnEndedEvent:
+				t.Errorf("rejected Send advanced delivery or turn: %+v", e)
+			case runtime.CheckpointEvent:
+				if e.State.ActiveTurnID != before.ActiveTurnID {
+					t.Errorf("rejected Send checkpointed active turn %q, want %q", e.State.ActiveTurnID, before.ActiveTurnID)
+				}
+			}
+		default:
+			return
+		}
+	}
+}
+
+// Request counters and diagnostic event cursors may advance on write failure.
+// The rest of the persisted state, including private pending inputs, must stay unchanged.
+func stateAfterWriteRejection(t *testing.T, state runtime.RunnerState) runtime.RunnerState {
+	t.Helper()
+	if len(state.AdapterState) == 0 {
+		return state
+	}
+	var adapter map[string]json.RawMessage
+	if err := json.Unmarshal(state.AdapterState, &adapter); err != nil {
+		t.Fatalf("invalid adapter checkpoint: %v", err)
+	}
+	for _, counter := range []string{"next_rpc", "next_rpc_id", "cmd_id", "event_seq", "next_event_seq"} {
+		delete(adapter, counter)
+	}
+	state.AdapterState, _ = json.Marshal(adapter)
+	return state
 }
 
 func pushStagedFrame(tr *ReplayTransport, f runtime.Frame) uint64 {

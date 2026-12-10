@@ -59,6 +59,7 @@ func TestContractSuite(t *testing.T) {
 		Interactions: []runtimetest.InteractionScenario{
 			{
 				Name: "bash", Kind: runtime.InteractionPermission,
+				Cancel: &runtimetest.CancelExpectation{Unsupported: true},
 				Build: func(t *testing.T, holder string) runtimetest.Scenario {
 					return runtimetest.Scenario{HolderID: holder, Transport: runtimetest.NewReplayTransport(without(load(t, "permission_bash.jsonl"), isUserWrite)...)}
 				},

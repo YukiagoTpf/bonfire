@@ -1,0 +1,63 @@
+{
+  "Agent": "claude",
+  "Initial": {
+    "File": "screens/form_single.ansi.txt",
+    "Status": "blocked"
+  },
+  "InitialKind": "question",
+  "Transcript": "asks:4",
+  "Card": {
+    "Questions": [
+      {
+        "Text": "插件的信息放哪？",
+        "Labels": [
+          "跟在项目旁",
+          "页面底部一栏",
+          "出错时顶部提醒"
+        ],
+        "Previews": [
+          "┌──────────────────────────┐\n│ bonfire       CI 通过    │\n│   修复登录bug  MacBook   │\n└──────────────────────────┘",
+          "┌──────────────────────────┐\n│ bonfire                  │\n│ ──────────────────────── │\n│ CI 通过    web-2 告警    │\n└──────────────────────────┘",
+          "┌──────────────────────────┐\n│ [!] web-2 CPU 告警       │\n│ bonfire                  │\n└──────────────────────────┘"
+        ]
+      }
+    ]
+  },
+  "Answers": [
+    {
+      "question": "插件的信息放哪？",
+      "selected": [
+        "页面底部一栏"
+      ],
+      "text": "放在底部要能收起"
+    }
+  ],
+  "Steps": [
+    {
+      "Write": "keys w1:p1 down",
+      "Frame": {
+        "File": "screens/form_single_down.ansi.txt"
+      }
+    },
+    {
+      "Write": "keys w1:p1 n",
+      "Frame": {
+        "File": "screens/form_single_notes.ansi.txt"
+      }
+    },
+    {
+      "Write": "input w1:p1 放在底部要能收起 ",
+      "Frame": {
+        "File": "screens/form_single_noted.ansi.txt"
+      }
+    },
+    {
+      "Write": "keys w1:p1 enter",
+      "Frame": {
+        "File": "screens/idle_done.ansi.txt",
+        "Status": "idle"
+      }
+    }
+  ],
+  "FinalKind": "idle"
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -608,40 +609,42 @@ func TestScenarioResumeAfterInterrupt(t *testing.T) {
 
 func TestScenarioMassRestart(t *testing.T) {
 	t.Run("one push", func(t *testing.T) {
-		r := newPushRig(t, nil)
-		var rows []*pb.DaemonSession
-		for _, id := range []string{"claude:a", "b", "c"} {
-			row := troubleRow(id, pb.HostStatus_HOST_STATUS_WORKING)
-			row.PaneId = "p-" + id
-			rows = append(rows, row)
-		}
-		troubleReport(r, rows...)
-		troubleReport(r.testHub)
-		var batch string
-		for _, row := range rows {
-			tr := liveSummary(t, r, row.SessionId).GetTrouble()
-			if tr.GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED || tr.GetBatchId() == "" || tr.GetBatchSize() != 3 {
-				t.Fatalf("batch on %s = %+v", row.SessionId, tr)
+		synctest.Test(t, func(t *testing.T) {
+			r := newPushRig(t, nil)
+			var rows []*pb.DaemonSession
+			for _, id := range []string{"claude:a", "b", "c"} {
+				row := troubleRow(id, pb.HostStatus_HOST_STATUS_WORKING)
+				row.PaneId = "p-" + id
+				rows = append(rows, row)
 			}
-			if batch == "" {
-				batch = tr.BatchId
-			} else if tr.BatchId != batch {
-				t.Fatalf("batch ids %s and %s", batch, tr.BatchId)
+			troubleReport(r, rows...)
+			troubleReport(r.testHub)
+			var batch string
+			for _, row := range rows {
+				tr := liveSummary(t, r, row.SessionId).GetTrouble()
+				if tr.GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED || tr.GetBatchId() == "" || tr.GetBatchSize() != 3 {
+					t.Fatalf("batch on %s = %+v", row.SessionId, tr)
+				}
+				if batch == "" {
+					batch = tr.BatchId
+				} else if tr.BatchId != batch {
+					t.Fatalf("batch ids %s and %s", batch, tr.BatchId)
+				}
+				if liveSummary(t, r, row.SessionId).Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
+					t.Fatalf("%s did not wait on the user", row.SessionId)
+				}
 			}
-			if liveSummary(t, r, row.SessionId).Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
-				t.Fatalf("%s did not wait on the user", row.SessionId)
+			got := waitTroublePushes(t, r.fs, 1, 13*time.Second)
+			time.Sleep(200 * time.Millisecond)
+			if later := troubleMessages(r.fs); len(later) != 1 {
+				t.Fatalf("batch pushed %d times", len(later))
 			}
-		}
-		got := waitTroublePushes(t, r.fs, 1, 13*time.Second)
-		time.Sleep(200 * time.Millisecond)
-		if later := troubleMessages(r.fs); len(later) != 1 {
-			t.Fatalf("batch pushed %d times", len(later))
-		}
-		m := got[0]
-		if m.Data["text"] != "3 个会话中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "3" ||
-			m.CollapseKey != "b:"+batch {
-			t.Fatalf("batch push %+v", m)
-		}
+			m := got[0]
+			if m.Data["text"] != "3 个会话中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "3" ||
+				m.CollapseKey != "b:"+batch {
+				t.Fatalf("batch push %+v", m)
+			}
+		})
 	})
 
 	t.Run("window updates the size and counts a session once", func(t *testing.T) {
@@ -685,36 +688,38 @@ func TestScenarioMassRestart(t *testing.T) {
 	})
 
 	t.Run("workers only", func(t *testing.T) {
-		r := newPushRig(t, nil)
-		parent := troubleRow("claude:a", pb.HostStatus_HOST_STATUS_WORKING)
-		parent.PaneId = "p1"
-		parent.Title = "fix login"
-		one := troubleRow("one", pb.HostStatus_HOST_STATUS_WORKING)
-		one.Title = "one"
-		one.TeamRole, one.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
-		two := troubleRow("two", pb.HostStatus_HOST_STATUS_WORKING)
-		two.Title = "two"
-		two.TeamRole, two.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
-		troubleReport(r, parent, one, two)
-		troubleReport(r, parent)
-		var batch string
-		for _, id := range []string{"one", "two"} {
-			s := liveSummary(t, r, id)
-			tr := s.GetTrouble()
-			if tr.GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED || !tr.GetParentTold() ||
-				tr.GetBatchSize() != 2 || s.Attention != pb.Attention_ATTENTION_TEAM {
-				t.Fatalf("worker %s: %+v attention %v", id, tr, s.Attention)
+		synctest.Test(t, func(t *testing.T) {
+			r := newPushRig(t, nil)
+			parent := troubleRow("claude:a", pb.HostStatus_HOST_STATUS_WORKING)
+			parent.PaneId = "p1"
+			parent.Title = "fix login"
+			one := troubleRow("one", pb.HostStatus_HOST_STATUS_WORKING)
+			one.Title = "one"
+			one.TeamRole, one.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
+			two := troubleRow("two", pb.HostStatus_HOST_STATUS_WORKING)
+			two.Title = "two"
+			two.TeamRole, two.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
+			troubleReport(r, parent, one, two)
+			troubleReport(r, parent)
+			var batch string
+			for _, id := range []string{"one", "two"} {
+				s := liveSummary(t, r, id)
+				tr := s.GetTrouble()
+				if tr.GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED || !tr.GetParentTold() ||
+					tr.GetBatchSize() != 2 || s.Attention != pb.Attention_ATTENTION_TEAM {
+					t.Fatalf("worker %s: %+v attention %v", id, tr, s.Attention)
+				}
+				if batch == "" {
+					batch = tr.BatchId
+				} else if tr.BatchId != batch || batch == "" {
+					t.Fatalf("worker batch %q vs %q", batch, tr.GetBatchId())
+				}
 			}
-			if batch == "" {
-				batch = tr.BatchId
-			} else if tr.BatchId != batch || batch == "" {
-				t.Fatalf("worker batch %q vs %q", batch, tr.GetBatchId())
+			if line := teamWaitLine(t, &teamRig{testHub: r.testHub, d: r.d}, parent.SessionId); !strings.Contains(line, "在工作中中断了") {
+				t.Fatalf("parent TeamWait %q", line)
 			}
-		}
-		if line := teamWaitLine(t, &teamRig{testHub: r.testHub, d: r.d}, parent.SessionId); !strings.Contains(line, "在工作中中断了") {
-			t.Fatalf("parent TeamWait %q", line)
-		}
-		expectNoTroublePush(t, r.fs, 11*time.Second)
+			expectNoTroublePush(t, r.fs, 11*time.Second)
+		})
 	})
 }
 
@@ -850,31 +855,33 @@ func TestScenarioResolveAndNudge(t *testing.T) {
 	})
 
 	t.Run("agent never stops", func(t *testing.T) {
-		h := newTestHub(t)
-		d := h.connect(t)
-		var interrupts int
-		d.mu.Lock()
-		d.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
-			if req.GetInterrupt() != nil {
-				interrupts++
-				return okReply(nil)
+		synctest.Test(t, func(t *testing.T) {
+			h := newTestHub(t)
+			d := h.connect(t)
+			var interrupts int
+			d.mu.Lock()
+			d.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+				if req.GetInterrupt() != nil {
+					interrupts++
+					return okReply(nil)
+				}
+				return nil, nil
 			}
-			return nil, nil
-		}
-		d.mu.Unlock()
-		row := troubleRow("claude:a", pb.HostStatus_HOST_STATUS_WORKING)
-		row.PaneId = "p1"
-		troubleReport(h, row)
-		owner := h.client(t, ledgerOwner)
-		ref := sessionRefOf(t, h, row.SessionId)
-		_, err := callSlow(t, owner, nudgeRequest(ref), 20*time.Second)
-		if code(err) != protocol.CodeInternal {
-			t.Fatalf("nudge while the agent keeps working: %v", err)
-		}
-		if interrupts != 1 {
-			t.Fatalf("interrupts = %d, want 1", interrupts)
-		}
-		expectNoSend(t, d, 50*time.Millisecond)
+			d.mu.Unlock()
+			row := troubleRow("claude:a", pb.HostStatus_HOST_STATUS_WORKING)
+			row.PaneId = "p1"
+			troubleReport(h, row)
+			owner := h.client(t, ledgerOwner)
+			ref := sessionRefOf(t, h, row.SessionId)
+			_, err := callSlow(t, owner, nudgeRequest(ref), 20*time.Second)
+			if code(err) != protocol.CodeInternal {
+				t.Fatalf("nudge while the agent keeps working: %v", err)
+			}
+			if interrupts != 1 {
+				t.Fatalf("interrupts = %d, want 1", interrupts)
+			}
+			expectNoSend(t, d, 50*time.Millisecond)
+		})
 	})
 
 	t.Run("card keeps the input box", func(t *testing.T) {

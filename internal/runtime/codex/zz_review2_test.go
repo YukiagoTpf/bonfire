@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -85,35 +86,38 @@ func TestR2CrashLeavesTurnOpen(t *testing.T) {
 
 // R2-2: Interrupt must wait for turn/completed (or report Unconfirmed).
 func TestR2InterruptReturnsBeforeTurnEnds(t *testing.T) {
-	ctx := context.Background()
-	_, r, _, transport := openScript(t, ctx, nil)
-	transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
-		id := itoa(rpcIDOf(p))
-		switch methodOf(p) {
-		case "turn/start":
-			tr.PushStdoutLine(`{"id":` + id + `,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}`)
-			tr.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress"}}}`)
-		case "turn/interrupt":
-			// Real order (testdata/interrupt.jsonl): {} first, turn/completed later.
-			// Here the turn never completes (e.g. a wedged tool).
-			tr.PushStdoutLine(`{"id":` + id + `,"result":{}}`)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		_, r, _, transport := openScript(t, ctx, nil)
+		defer transport.Detach()
+		transport.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
+			id := itoa(rpcIDOf(p))
+			switch methodOf(p) {
+			case "turn/start":
+				tr.PushStdoutLine(`{"id":` + id + `,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}`)
+				tr.PushStdoutLine(`{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","status":"inProgress"}}}`)
+			case "turn/interrupt":
+				// Real order (testdata/interrupt.jsonl): {} first, turn/completed later.
+				// Here the turn never completes (e.g. a wedged tool).
+				tr.PushStdoutLine(`{"id":` + id + `,"result":{}}`)
+			}
+		})
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
+			t.Fatal(err)
+		}
+		waitEvent(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+		start := time.Now()
+		res, err := r.Interrupt(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(start)
+		busy := r.State().ActiveTurnID
+		_, sendErr := r.Send(ctx, runtime.TurnInput{Text: "next"})
+		if !res.Unconfirmed {
+			t.Fatalf("Interrupt returned confirmed after %v with no turn/completed; ActiveTurnID=%q; next Send err=%v", took, busy, sendErr)
 		}
 	})
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: "go"}); err != nil {
-		t.Fatal(err)
-	}
-	waitEvent(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
-	start := time.Now()
-	res, err := r.Interrupt(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	took := time.Since(start)
-	busy := r.State().ActiveTurnID
-	_, sendErr := r.Send(ctx, runtime.TurnInput{Text: "next"})
-	if !res.Unconfirmed {
-		t.Fatalf("Interrupt returned confirmed after %v with no turn/completed; ActiveTurnID=%q; next Send err=%v", took, busy, sendErr)
-	}
 }
 
 // R2-3: the checkpoint emitted for the thread/start response frame is taken

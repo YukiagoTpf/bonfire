@@ -44,9 +44,11 @@ type r11Steer struct {
 }
 
 func TestR11SteerModelSim(t *testing.T) {
-	seeds := 8
-	if s := os.Getenv("R11_SEEDS"); s != "" {
-		seeds, _ = strconv.Atoi(s)
+	seeds := stressRuns(2, 8)
+	if !testing.Short() && os.Getenv("BONFIRE_STRESS") == "1" {
+		if v, err := strconv.Atoi(os.Getenv("R11_SEEDS")); err == nil && v > 0 {
+			seeds = v
+		}
 	}
 	bad := 0
 	if os.Getenv("R11_SNAPHOOK") != "" {

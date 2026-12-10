@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -261,39 +262,41 @@ func TestTroublePushAndAttention(t *testing.T) {
 func TestTroubleRestartBatch(t *testing.T) {
 	for _, split := range []bool{false, true} {
 		t.Run(fmt.Sprint(split), func(t *testing.T) {
-			r := newPushRig(t, nil)
-			rows := []*pb.DaemonSession{}
-			for _, id := range []string{"claude:a", "b", "c", "d"} {
-				rows = append(rows, troubleRow(id, pb.HostStatus_HOST_STATUS_WORKING))
-			}
-			rows[3].TeamRole = pb.SessionRole_SESSION_ROLE_WORKER
-			troubleReport(r, rows...)
-			if split {
-				// The parent handles the batch's first interruption.
-				troubleReport(r, rows[:3]...)
-				r.clock.add(3 * time.Second)
-			}
-			troubleReport(r.testHub)
-			var batch string
-			for _, row := range rows {
-				s := r.fleet.session(r.skey(row.SessionId))
-				tr := s.GetTrouble()
-				if tr.GetBatchId() == "" || tr.GetBatchSize() != 4 || (batch != "" && tr.BatchId != batch) {
-					t.Fatalf("batch on %s = %v", row.SessionId, tr)
+			synctest.Test(t, func(t *testing.T) {
+				r := newPushRig(t, nil)
+				rows := []*pb.DaemonSession{}
+				for _, id := range []string{"claude:a", "b", "c", "d"} {
+					rows = append(rows, troubleRow(id, pb.HostStatus_HOST_STATUS_WORKING))
 				}
-				batch = tr.BatchId
-			}
-			deadline := time.Now().Add(13 * time.Second)
-			for len(r.fs.kinds()) == 0 && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if !slices.Equal(r.fs.kinds(), []string{"trouble"}) {
-				t.Fatal(r.fs.kinds())
-			}
-			if m := r.fs.last(); m.Data["text"] != "4 个会话中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "4" ||
-				m.Data["session"] == r.skey("d") || m.CollapseKey != "b:"+batch {
-				t.Fatal(m)
-			}
+				rows[3].TeamRole = pb.SessionRole_SESSION_ROLE_WORKER
+				troubleReport(r, rows...)
+				if split {
+					// The parent handles the batch's first interruption.
+					troubleReport(r, rows[:3]...)
+					r.clock.add(3 * time.Second)
+				}
+				troubleReport(r.testHub)
+				var batch string
+				for _, row := range rows {
+					s := r.fleet.session(r.skey(row.SessionId))
+					tr := s.GetTrouble()
+					if tr.GetBatchId() == "" || tr.GetBatchSize() != 4 || (batch != "" && tr.BatchId != batch) {
+						t.Fatalf("batch on %s = %v", row.SessionId, tr)
+					}
+					batch = tr.BatchId
+				}
+				deadline := time.Now().Add(13 * time.Second)
+				for len(r.fs.kinds()) == 0 && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+				if !slices.Equal(r.fs.kinds(), []string{"trouble"}) {
+					t.Fatal(r.fs.kinds())
+				}
+				if m := r.fs.last(); m.Data["text"] != "4 个会话中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "4" ||
+					m.Data["session"] == r.skey("d") || m.CollapseKey != "b:"+batch {
+					t.Fatal(m)
+				}
+			})
 		})
 	}
 }
@@ -408,114 +411,116 @@ func watchInterrupts(d *fakeDaemon, ackDelay time.Duration) <-chan *pb.Interrupt
 func TestTroubleNudge(t *testing.T) {
 	for _, mode := range []string{"manual", "keeper", "timeout", "card"} {
 		t.Run(mode, func(t *testing.T) {
-			r := newTeamRig(t)
-			var ackDelay time.Duration
-			if mode == "timeout" {
-				// A slow acknowledgement shares the 15-second stop deadline.
-				ackDelay = 8 * time.Second
-			}
-			interrupts := watchInterrupts(r.d, ackDelay)
-			row := troubleRow("agent", pb.HostStatus_HOST_STATUS_WORKING)
-			troubleReport(r, row)
-			ref := r.sum(row.SessionId).Ref
-			req := &pb.Envelope{Body: &pb.Envelope_NudgeSession{NudgeSession: &pb.NudgeSession{Session: ref}}}
-			result := make(chan error, 1)
-			if mode == "keeper" {
-				row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
-				row.StallStep, row.StalledSinceMs = 1, r.now().Add(-12*time.Minute).UnixMilli()
-				for range 3 {
-					troubleReport(r, row)
+			synctest.Test(t, func(t *testing.T) {
+				r := newTeamRig(t)
+				var ackDelay time.Duration
+				if mode == "timeout" {
+					// A slow acknowledgement shares the 15-second stop deadline.
+					ackDelay = 8 * time.Second
 				}
-				if s := r.sum(row.SessionId); s.GetAttention() != pb.Attention_ATTENTION_RUNNING {
-					t.Fatal(s)
-				}
-			} else {
-				limited := r.client(t, pb.DeviceRole_DEVICE_ROLE_LIMITED)
-				if _, err := limited.call(t, req); code(err) != protocol.CodeForbidden {
-					t.Fatal(err)
-				}
-				owner := r.client(t, ledgerOwner)
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-					defer cancel()
-					rep, err := owner.conn.Call(ctx, req)
-					if err == nil && rep.GetOk() == nil {
-						err = fmt.Errorf("expected Ok, got %v", rep)
+				interrupts := watchInterrupts(r.d, ackDelay)
+				row := troubleRow("agent", pb.HostStatus_HOST_STATUS_WORKING)
+				troubleReport(r, row)
+				ref := r.sum(row.SessionId).Ref
+				req := &pb.Envelope{Body: &pb.Envelope_NudgeSession{NudgeSession: &pb.NudgeSession{Session: ref}}}
+				result := make(chan error, 1)
+				if mode == "keeper" {
+					row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
+					row.StallStep, row.StalledSinceMs = 1, r.now().Add(-12*time.Minute).UnixMilli()
+					for range 3 {
+						troubleReport(r, row)
 					}
-					result <- err
-				}()
-			}
-			select {
-			case got := <-interrupts:
-				if !proto.Equal(got.Session, ref) {
-					t.Fatal(got)
-				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("no Interrupt")
-			}
-			select {
-			case sent := <-r.d.sends:
-				t.Fatalf("typed before idle: %v", sent)
-			default:
-			}
-			if mode == "timeout" {
-				if err := <-result; code(err) != protocol.CodeInternal {
-					t.Fatal(err)
-				}
-			} else if mode == "card" {
-				r.mu.Lock()
-				d := r.daemons[r.dev.ID]
-				r.mu.Unlock()
-				r.interactionOpened(d, &pb.InteractionOpened{EnvId: "native", Interaction: &pb.Interaction{Id: "q", Session: ref}})
-				row.HostStatus = ledgerIdle
-				troubleReport(r, row)
-				select {
-				case m := <-r.d.sends:
-					t.Fatal("typed into a pending card", m)
-				case <-time.After(50 * time.Millisecond):
-				}
-				troubleReport(r.testHub)
-				if err := <-result; err == nil {
-					t.Fatal("typed into a pending card")
-				}
-			} else {
-				row.HostStatus = ledgerIdle
-				troubleReport(r, row)
-				if mode == "manual" {
-					if err := <-result; err != nil {
+					if s := r.sum(row.SessionId); s.GetAttention() != pb.Attention_ATTENTION_RUNNING {
+						t.Fatal(s)
+					}
+				} else {
+					limited := r.client(t, pb.DeviceRole_DEVICE_ROLE_LIMITED)
+					if _, err := limited.call(t, req); code(err) != protocol.CodeForbidden {
 						t.Fatal(err)
 					}
-				}
-				want := "继续"
-				if mode == "keeper" {
-					want = "继续（Bonfire：12 分钟没有进展，已自动打断）"
+					owner := r.client(t, ledgerOwner)
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+						defer cancel()
+						rep, err := owner.conn.Call(ctx, req)
+						if err == nil && rep.GetOk() == nil {
+							err = fmt.Errorf("expected Ok, got %v", rep)
+						}
+						result <- err
+					}()
 				}
 				select {
-				case m := <-r.d.sends:
-					if m.Text != want || m.ClientMsgId == "" || !proto.Equal(m.Session, ref) {
-						t.Fatal(m)
+				case got := <-interrupts:
+					if !proto.Equal(got.Session, ref) {
+						t.Fatal(got)
 					}
 				case <-time.After(2 * time.Second):
-					t.Fatal("no continuation")
+					t.Fatal("no Interrupt")
 				}
-				if mode == "keeper" {
-					row.HostStatus = pb.HostStatus_HOST_STATUS_WORKING
+				select {
+				case sent := <-r.d.sends:
+					t.Fatalf("typed before idle: %v", sent)
+				default:
+				}
+				if mode == "timeout" {
+					if err := <-result; code(err) != protocol.CodeInternal {
+						t.Fatal(err)
+					}
+				} else if mode == "card" {
+					r.mu.Lock()
+					d := r.daemons[r.dev.ID]
+					r.mu.Unlock()
+					r.interactionOpened(d, &pb.InteractionOpened{EnvId: "native", Interaction: &pb.Interaction{Id: "q", Session: ref}})
+					row.HostStatus = ledgerIdle
 					troubleReport(r, row)
-					waitFor(t, "keeper nudge recorded", func() bool { return r.sum(row.SessionId).GetTrouble().GetNudgedAtMs() != 0 })
-					row.StallStep = 2
+					select {
+					case m := <-r.d.sends:
+						t.Fatal("typed into a pending card", m)
+					case <-time.After(50 * time.Millisecond):
+					}
+					troubleReport(r.testHub)
+					if err := <-result; err == nil {
+						t.Fatal("typed into a pending card")
+					}
+				} else {
+					row.HostStatus = ledgerIdle
 					troubleReport(r, row)
-					if r.sum(row.SessionId).Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
-						t.Fatal("keeper's second step did not reach the owner")
+					if mode == "manual" {
+						if err := <-result; err != nil {
+							t.Fatal(err)
+						}
+					}
+					want := "继续"
+					if mode == "keeper" {
+						want = "继续（Bonfire：12 分钟没有进展，已自动打断）"
+					}
+					select {
+					case m := <-r.d.sends:
+						if m.Text != want || m.ClientMsgId == "" || !proto.Equal(m.Session, ref) {
+							t.Fatal(m)
+						}
+					case <-time.After(2 * time.Second):
+						t.Fatal("no continuation")
+					}
+					if mode == "keeper" {
+						row.HostStatus = pb.HostStatus_HOST_STATUS_WORKING
+						troubleReport(r, row)
+						waitFor(t, "keeper nudge recorded", func() bool { return r.sum(row.SessionId).GetTrouble().GetNudgedAtMs() != 0 })
+						row.StallStep = 2
+						troubleReport(r, row)
+						if r.sum(row.SessionId).Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
+							t.Fatal("keeper's second step did not reach the owner")
+						}
 					}
 				}
-			}
-			select {
-			case msg := <-r.d.sends:
-				t.Fatal("unexpected send", msg)
-			case msg := <-interrupts:
-				t.Fatal("repeated interrupt", msg)
-			case <-time.After(50 * time.Millisecond):
-			}
+				select {
+				case msg := <-r.d.sends:
+					t.Fatal("unexpected send", msg)
+				case msg := <-interrupts:
+					t.Fatal("repeated interrupt", msg)
+				case <-time.After(50 * time.Millisecond):
+				}
+			})
 		})
 	}
 }

@@ -6,6 +6,12 @@
 - 重复五次用 `go test -race -run '^TestCoreE2E' -count=5 ./internal/daemon`。
 - 每个场景独立运行 Firelink 和一到两个 daemon。只用本机回环地址和临时目录。daemon 启用无头运行时，真实 Agy ACP 适配器连接脚本化的 Go agent。
 
+## ACP 压力测试
+
+- 默认运行固定种子的 Grok 乱序模拟。每个保留的种子跑完原有迭代，检查回合顺序、原生锚点、插话结果和回放一致性。交接测试保留一轮完整的 3,000 个输出片段。
+- 在 NAS 上用 `BONFIRE_STRESS=1 go test -race -short=false -count=1 -timeout=40m ./internal/runtime/acp` 跑完整的种子和交接负载。在容器内设置该环境变量。仅传 `-short=false` 时使用默认规模，`-short` 始终使用默认规模。
+- 完整模式可用 `ZZ_SEEDS` 和 `R11_SEEDS` 覆盖对应模拟的种子数。
+
 ## 覆盖
 
 - 选中非默认机器后，仅该机器创建会话，首条消息和后续消息的回复都能回到客户端。

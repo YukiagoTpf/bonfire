@@ -59,7 +59,7 @@ func TestR8RandomInterleavingAnchors(t *testing.T) {
 		}
 	}
 	defer func() { rev6SnapHook = nil }()
-	for seed := int64(1); seed <= 12; seed++ {
+	for seed := int64(1); seed <= int64(stressRuns(2, 12)); seed++ {
 		rng := mathrand.New(mathrand.NewSource(seed))
 		for iter := range 300 {
 			runGrokRandomInterleavingIter(t, rng, int(seed)*1000+iter)

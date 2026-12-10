@@ -124,8 +124,29 @@ func TestR11RecordedCancelDuringFallback(t *testing.T) {
 		ts, ok := ev.(runtime.TurnStartedEvent)
 		return ok && ts.ClientMsgID == "c-1"
 	})...)
-	if _, err := rr.r.Interrupt(ctx); err != nil {
-		t.Fatal(err)
+	// The recorded burst after cancel can fill Events before Interrupt
+	// returns. Keep consuming events as RuntimeEnv does during the call.
+	interrupted := make(chan error, 1)
+	go func() {
+		_, err := rr.r.Interrupt(ctx)
+		interrupted <- err
+	}()
+interrupt:
+	for {
+		select {
+		case ev, ok := <-rr.r.Events():
+			if !ok {
+				t.Fatal("events closed during interrupt")
+			}
+			evs = append(evs, ev)
+		case err := <-interrupted:
+			if err != nil {
+				t.Fatal(err)
+			}
+			break interrupt
+		case <-ctx.Done():
+			t.Fatal("interrupt did not return:", ctx.Err())
+		}
 	}
 	evs = append(evs, collectForWindow(rr.r.Events(), 400*time.Millisecond)...)
 	r9WantTaken(t, evs, "c-1", "Also end your answer with the word FIRST_OK.")

@@ -743,7 +743,7 @@ func TestRev4GrokL9CancelFixturesReplay(t *testing.T) {
 //  3. Every QueueEvent{State: QueueQueued} reaches a terminal state.
 //  4. All TurnIDs within a session are unique.
 func TestRev5GrokRandomInterleavingMoreSeeds(t *testing.T) {
-	for seed := int64(1); seed <= 12; seed++ {
+	for seed := int64(1); seed <= int64(stressRuns(2, 12)); seed++ {
 		rng := mathrand.New(mathrand.NewSource(seed))
 		for iter := range 300 {
 			runGrokRandomInterleavingIter(t, rng, int(seed)*1000+iter)

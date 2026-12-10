@@ -257,6 +257,7 @@ func TestConnectFromNewestTerminatesCompactedHolder(t *testing.T) {
 	done := make(chan error, 1)
 	sessionDir := filepath.Join(root, "session")
 	go func() {
+		defer close(done)
 		done <- holder.Run(ctx, holder.Config{
 			HolderID:         id,
 			SessionDir:       sessionDir,

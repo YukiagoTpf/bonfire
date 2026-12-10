@@ -73,3 +73,23 @@ test("keeps the final reply visible when the turn completes and the conversation
   await page.setViewportSize(desktop);
   await expect(page.getByText("好，接着做。", { exact: true })).toBeVisible();
 });
+
+test("phone opens an idle board from 管理 and from 管理 -> 电脑", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await page.goto(`${app}?scenario=idle-board`);
+
+  // Idle board is not in 需要你 on Home, and stays reachable via 管理.
+  await expect(page.locator("[data-need-you-board]")).toHaveCount(0);
+  await page.getByRole("button", { name: "管理" }).click();
+
+  const manageBoardBtn = page.locator('[data-board-row="m-1/plugin:plaza"] button').first();
+  await expect(manageBoardBtn).toBeVisible();
+  await manageBoardBtn.click();
+  await expect(page.locator('[data-board-layout="phone"]')).toBeVisible();
+
+  // Back to 管理 -> open machine -> open the same idle board from MachinePage.
+  await page.locator('[data-nav-layer="top"] header button').first().click();
+  await page.locator('[data-nav-layer="top"]').getByRole("button", { name: /^my-mac/ }).click();
+  await page.locator('[data-nav-layer="top"]').getByRole("button", { name: /^Plaza：看板/ }).click();
+  await expect(page.locator('[data-board-layout="phone"]')).toBeVisible();
+});

@@ -44,6 +44,27 @@ const transport = new FlowTransport(mode === "conversation" ? {
     delete session.parentId;
     return snapshot;
   },
+} : mode === "idle-board" ? {
+  ...SCENARIOS["android-parity"],
+  snapshot() {
+    const snapshot = SCENARIOS["android-parity"].snapshot();
+    const boardEnvs = new Set(snapshot.boards.map((b) => b.id));
+    snapshot.sessions = snapshot.sessions.map((s) => {
+      const parts = s.id.split("/");
+      const envKey = parts.length >= 3 ? `${parts[0]}/${parts[1]}` : "";
+      return boardEnvs.has(envKey) ? { ...s, attention: "quiet" } : s;
+    });
+    snapshot.boards = snapshot.boards.map((b) => ({
+      ...b,
+      waiting: 0,
+      lanes: b.lanes.map((lane) => ({
+        ...lane,
+        waiting: 0,
+        cards: lane.cards.map((c) => ({ ...c, attention: "quiet" })),
+      })),
+    }));
+    return snapshot;
+  },
 } : {
   ...START_SCENARIO,
   snapshot() {

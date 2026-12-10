@@ -125,6 +125,7 @@ export function RoutePage({
           initialPlugins={route.plugins}
           initialAddSpace={route.addSpaceSheet}
           onOpenMachine={onOpenMachine}
+          onOpenBoard={onOpenBoard}
           onStartMachine={onStartMachine}
         />
       );

@@ -1,6 +1,6 @@
 import { useHub } from "@/model/hub";
 import { hasSessionDraft } from "@/model/selectors";
-import { boardEntryTitle, boardsWaitingTotal } from "@/screens/board/boardState";
+import { boardEntryTitle } from "@/screens/board/boardState";
 import { cn } from "@/ui/cn";
 import { BoardIcon, ForwardIcon } from "@/ui/icons";
 
@@ -32,7 +32,7 @@ export function NeedYouList({
   const items = needYouItems(hub);
   const entries = partitionNeedYou(items, hub);
   const waitingBoards = hub.boards.filter((b) => b.waiting > 0);
-  const waitingCount = entries.length + boardsWaitingTotal(waitingBoards);
+  const waitingCount = entries.length + waitingBoards.length;
   if (entries.length === 0 && (!onSelectBoard || waitingBoards.length === 0)) return null;
 
   return (

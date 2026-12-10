@@ -28,12 +28,11 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await page.getByRole("navigation").getByRole("button", { name: "新建会话" }).click();
     const dispatch = page.getByRole("dialog", { name: "派活" });
     await dispatch.getByRole("tab", { name: "自己开", exact: true }).click();
-    const heading = dispatch.getByRole("heading", { name: "在 notes 里做什么？" });
-    await expect(heading).toBeVisible();
+    await expect(dispatch.getByRole("button", { name: /选择电脑和项目.*notes/u })).toBeVisible();
     const composer = dispatch.getByRole("textbox", { name: "输入首条消息" });
     const message = "整理下周的读书计划";
     await composer.fill(message);
-    await dispatch.getByRole("button", { name: "启动会话" }).click();
+    await dispatch.getByRole("button", { name: "发送", exact: true }).click();
     await expect(dispatch).toHaveCount(0);
     await expect(page.locator("[data-session-scroller]").getByText(message).first()).toBeVisible();
   });

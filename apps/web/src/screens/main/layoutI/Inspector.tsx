@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
+import { normalizePathKey } from "@/model/addProject";
 import { useHub } from "@/model/hub";
 import { relativeToCwd } from "@/model/process";
 import { projectById, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
-import type { HubSnapshot, SessionView as Session } from "@/model/types";
+import type { HubSnapshot, SessionView as Session, ToolCall } from "@/model/types";
 import { TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
 import {
   Activity,
@@ -75,10 +76,7 @@ export function IInspector({
   initialProjectSheet?: "rename" | "remove";
 }) {
   const hub = useHub();
-  const defaultTab: InspectorTab = session?.role === "solo" ? "changes" : "tasks";
-  const [tab, setTab] = useState<InspectorTab>(defaultTab);
-  const targetKey = project ? `project:${project.key}` : session?.id ?? "none";
-  const { edge, onScrollCapture } = useScrollEdgeKey(`${targetKey}:${tab}`);
+  const projectScroll = useScrollEdgeKey(project ? `project:${project.key}` : "none");
 
   // 1. Keeper chat / Project view -> ProjectPage (流水 / 沉淀 / 任务 / 改动 + computers).
   if (project && (!session || session.role === "keeper")) {
@@ -92,13 +90,13 @@ export function IInspector({
         <div
           className={cn(
             "flex h-11 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 transition-colors duration-fast ease-out",
-            edge ? "border-border" : "border-transparent",
+            projectScroll.edge ? "border-border" : "border-transparent",
           )}
         >
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">项目</span>
           <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
         </div>
-        <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
+        <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={projectScroll.onScrollCapture}>
           {hasLedger && project.projectId && open ? (
             <LazyProjectPage
               key={project.projectId}
@@ -143,8 +141,35 @@ export function IInspector({
 
   if (!session) return null;
 
-  const edits = editsOf(hub, session);
-  const changeFiles = sessionChangeFiles(hub, session, edits);
+  return (
+    <SessionInspectorBody
+      key={session.id}
+      session={session}
+      onOpen={onOpen}
+      onOpenWorker={onOpenWorker}
+      onClose={onClose}
+    />
+  );
+}
+
+function SessionInspectorBody({
+  session,
+  onOpen,
+  onOpenWorker,
+  onClose,
+}: {
+  session: Session;
+  onOpen: OpenSession;
+  onOpenWorker?: (workerId: string) => void;
+  onClose: () => void;
+}) {
+  const hub = useHub();
+  const defaultTab: InspectorTab = session.role === "solo" ? "changes" : "tasks";
+  const [tab, setTab] = useState<InspectorTab>(defaultTab);
+  const { edge, onScrollCapture } = useScrollEdgeKey(`${session.id}:${tab}`);
+
+  const edits = useMemo(() => editsOf(hub, session), [hub, session]);
+  const changeFiles = useMemo(() => sessionChangeFiles(hub, session, edits), [edits, hub, session]);
   const fileCount = changeFiles.length || session.editedFiles || 0;
 
   return (
@@ -192,7 +217,7 @@ export function IInspector({
             ) : tab === "team" ? (
               <SessionTeamPanel session={session} onOpen={onOpen} onOpenWorker={onOpenWorker} />
             ) : (
-              <Changes session={session} edits={edits} />
+              <Changes session={session} edits={edits} files={changeFiles} />
             )}
           </div>
         </ScrollArea>
@@ -220,47 +245,106 @@ export function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): 
   return [...byPath.values()];
 }
 
-function sessionChangeFiles(hub: HubSnapshot, session: Session, edits: readonly FileEdit[]): ChangeFileItem[] {
-  const byPath = new Map<string, ChangeFileItem>();
-  for (const e of edits) {
-    byPath.set(e.path, {
-      id: e.path,
-      path: relativeToCwd(e.path, session.cwd),
-      fullPath: e.path,
-      added: e.added,
-      removed: e.removed,
-    });
+function normalizeEditKey(rawPath: string, cwd?: string): { key: string; displayPath: string } {
+  const trimmed = rawPath.trim();
+  const rel = relativeToCwd(trimmed, cwd);
+  const cleanRel = rel.replace(/^\.\//u, "");
+  return {
+    key: normalizePathKey(cleanRel),
+    displayPath: cleanRel || trimmed,
+  };
+}
+
+/**
+ * Aggregate per-file edits across task edits and turn/subagent edit calls:
+ * - Normalise paths against `session.cwd` so each file is listed once.
+ * - Sum +/− across multiple edits to the same file and join diffs with `\n@@\n`
+ *   (matching `model/process.ts` `turnFileEdits`).
+ */
+export function sessionChangeFiles(hub: HubSnapshot, session: Session, edits: readonly FileEdit[]): ChangeFileItem[] {
+  interface MutableChange {
+    id: string;
+    path: string;
+    fullPath: string;
+    fromTask: boolean;
+    added: number;
+    removed: number;
+    toolAdded: number;
+    toolRemoved: number;
+    diffs: string[];
   }
+  const byKey = new Map<string, MutableChange>();
+
+  for (const e of edits) {
+    const trimmed = e.path.trim();
+    if (!trimmed) continue;
+    const { key, displayPath } = normalizeEditKey(trimmed, session.cwd);
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.added += e.added;
+      existing.removed += e.removed;
+    } else {
+      byKey.set(key, {
+        id: key,
+        path: displayPath,
+        fullPath: trimmed,
+        fromTask: true,
+        added: e.added,
+        removed: e.removed,
+        toolAdded: 0,
+        toolRemoved: 0,
+        diffs: [],
+      });
+    }
+  }
+
+  const takeCall = (call: ToolCall) => {
+    if (call.kind !== "edit" || call.failed) return;
+    const trimmed = call.summary.trim();
+    if (!trimmed && !call.diff && !call.added && !call.removed) return;
+    const { key, displayPath } = trimmed
+      ? normalizeEditKey(trimmed, session.cwd)
+      : { key: call.id, displayPath: "未命名文件" };
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = {
+        id: key,
+        path: displayPath,
+        fullPath: trimmed || displayPath,
+        fromTask: false,
+        added: 0,
+        removed: 0,
+        toolAdded: 0,
+        toolRemoved: 0,
+        diffs: [],
+      };
+      byKey.set(key, entry);
+    }
+    entry.toolAdded += call.added ?? 0;
+    entry.toolRemoved += call.removed ?? 0;
+    if (call.diff) entry.diffs.push(call.diff.replace(/\n$/u, ""));
+  };
+
   const turns = hub.details[session.id]?.turns ?? [];
   for (const turn of turns) {
     for (const block of turn.blocks) {
-      if (block.kind !== "tools") continue;
-      for (const call of block.calls) {
-        if (call.kind !== "edit" || !call.summary) continue;
-        const fullPath = call.summary.trim();
-        const existing = byPath.get(fullPath);
-        const added = call.added ?? 0;
-        const removed = call.removed ?? 0;
-        if (existing) {
-          if (!existing.diff && call.diff) existing.diff = call.diff;
-          if (existing.added === 0 && existing.removed === 0) {
-            existing.added = added;
-            existing.removed = removed;
-          }
-        } else {
-          byPath.set(fullPath, {
-            id: call.id,
-            path: relativeToCwd(fullPath, session.cwd),
-            fullPath,
-            added,
-            removed,
-            diff: call.diff,
-          });
-        }
+      if (block.kind === "tools" || block.kind === "subagent") {
+        for (const call of block.calls) takeCall(call);
       }
     }
   }
-  return [...byPath.values()];
+
+  return [...byKey.values()].map((e): ChangeFileItem => {
+    const useTaskTotals = e.fromTask && (e.added > 0 || e.removed > 0);
+    return {
+      id: e.id,
+      path: e.path,
+      fullPath: e.fullPath,
+      added: useTaskTotals ? e.added : e.toolAdded,
+      removed: useTaskTotals ? e.removed : e.toolRemoved,
+      ...(e.diffs.length > 0 ? { diff: e.diffs.join("\n@@\n") } : {}),
+    };
+  });
 }
 
 export function LeaderChecklist({ session }: { session: Session }) {
@@ -383,9 +467,21 @@ function SessionTeamPanel({
   );
 }
 
-export function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
+export function Changes({
+  session,
+  edits,
+  files: precomputedFiles,
+}: {
+  session: Session;
+  edits: FileEdit[];
+  /** Precomputed in `SessionInspectorBody` so file edits are aggregated once per render. */
+  files?: ChangeFileItem[];
+}) {
   const hub = useHub();
-  const files = sessionChangeFiles(hub, session, edits);
+  const files = useMemo(
+    () => precomputedFiles ?? sessionChangeFiles(hub, session, edits),
+    [edits, hub, precomputedFiles, session],
+  );
   const added = files.length ? files.reduce((n, e) => n + e.added, 0) : (session.linesAdded ?? 0);
   const removed = files.length ? files.reduce((n, e) => n + e.removed, 0) : (session.linesRemoved ?? 0);
   const count = files.length || session.editedFiles || 0;

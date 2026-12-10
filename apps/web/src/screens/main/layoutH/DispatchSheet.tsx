@@ -67,6 +67,8 @@ function fileLimitMb(mime: string): number {
   return mime.startsWith("image/") ? 20 : mime.startsWith("video/") ? 500 : 100;
 }
 
+const isStandardEnv = (id: string) => id === "native" || id === "runtime" || id.startsWith("wsl:");
+
 /** Find the live Keeper matching the exact picked machine + env (never falling back across envs such as WSL -> native). */
 function keeperForTarget(
   hub: HubSnapshot,
@@ -83,7 +85,6 @@ function keeperForTarget(
     if (k.envId && target.envId && k.envId !== target.envId) {
       const sameScope =
         machineScopeKey(k.machineId || scope.machineId, k.envId) === machineScopeKey(target.machineId, target.envId);
-      const isStandardEnv = (id: string) => id === "native" || id === "runtime" || id.startsWith("wsl:");
       if (!sameScope || !isStandardEnv(k.envId) || !isStandardEnv(target.envId)) return false;
     }
     return true;

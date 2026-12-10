@@ -14,7 +14,7 @@
 ## GitHub CI
 
 - 推送和拉取请求的 CI 用无头 Chromium 运行画廊扫描和 `npm run test:flows`。
-- 夜间工作流每天 03:17 UTC 调度，也可在 Actions 页面手动触发。它运行完整 ACP 压力测试、`make e2e TEST_COUNT=5` 和 `make test TEST_COUNT=2`。各组独立执行，失败日志在该次运行的 artifacts 中保留七天。
+- 夜间工作流每天 19:17 UTC 调度，也可在 Actions 页面手动触发。它运行完整 ACP 压力测试、`make e2e TEST_COUNT=5` 和 `make test TEST_COUNT=2`。各组独立执行，失败日志在该次运行的 artifacts 中保留七天。
 
 ## 覆盖
 

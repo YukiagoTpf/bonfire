@@ -175,6 +175,7 @@ ios:
 	$(IOS_BUILD) -sdk iphonesimulator build
 
 ios-test:
+	python3 apps/apple/scripts/check-typography.py
 	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' -only-testing:BonfireTests test
 
 # App updates (docs/architecture.md §14.3). Both build the last commit in

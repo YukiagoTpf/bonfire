@@ -157,7 +157,6 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
-  const [newChat, setNewChat] = useState(false);
 
   const top = stack[stack.length - 1];
   const reportedPlace = useMemo<Place>(() => {
@@ -515,8 +514,6 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
             key,
             node: (
               <FireKeeperPage
-                newChat={newChat}
-                onDismissNewChat={() => setNewChat(false)}
                 onOpen={(id) => openSession(id, { backLabel: NAMES.superAgent })}
                 onOpenProject={(id) => openProjectDetail(id)}
                 elsewhere={NO_FIRE_KEEPER_H}

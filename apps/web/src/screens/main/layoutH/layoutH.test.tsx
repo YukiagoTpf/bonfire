@@ -199,6 +199,11 @@ describe("layoutH components", () => {
     expect(manageHtml).toContain("电脑");
   });
 
+  it("does not offer the placeholder new-session action in ManagePage", () => {
+    const html = renderWithDemo(<ManagePage onBack={noop} short={false} />);
+    expect(html).not.toContain('aria-label="自己开一个会话"');
+  });
+
   it("applies layout H touch target, fold split, non-overlapping header gaps, and single-scroll ProjectPage sheet ergonomics", () => {
     const scenario = SCENARIOS.default.snapshot();
     const firstRepo = treeReposOf(scenario)[0]!;

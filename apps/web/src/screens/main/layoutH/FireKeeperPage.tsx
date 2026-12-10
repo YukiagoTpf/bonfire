@@ -38,8 +38,6 @@ import { useScrollEdgeKey } from "./useScrollEdge";
  *   an ended previous Fire Keeper is accessible read-only via 「看上次的对话 ›」.
  */
 export function FireKeeperPage({
-  newChat,
-  onDismissNewChat,
   onOpen,
   onOpenProject,
   elsewhere,
@@ -54,8 +52,6 @@ export function FireKeeperPage({
   safeTop = false,
   safeBottom = false,
 }: {
-  newChat: boolean;
-  onDismissNewChat: () => void;
   onOpen?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
   elsewhere?: { detail: string; label: string; go?: () => void };
@@ -214,9 +210,6 @@ export function FireKeeperPage({
                 </div>
               </FireKeeperIntro>
             }
-            composerAccessory={newChat ? (
-              <Notice tone="info" onDismiss={onDismissNewChat}>演示里还不能新建会话</Notice>
-            ) : undefined}
           />
         </div>
         {canSwap && swapOpen ? (

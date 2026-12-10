@@ -26,6 +26,14 @@ enum HPadDestination: Hashable {
         return self
     }
 
+    func activate(selection: inout HPadDestination?, nav: Navigator) {
+        if selection == self {
+            nav.path = []
+        } else {
+            selection = self
+        }
+    }
+
     func matchesProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) -> Bool {
         guard case let .project(destName, destHubId, destProjectId, _) = self else { return false }
         return ProjectRemoval.matchesProjectRoute(
@@ -42,6 +50,25 @@ enum HPadDestination: Hashable {
     func matchesSolo(_ sessions: [HubSession]) -> Bool {
         guard case let .session(hubId, key) = self else { return false }
         return HSoloGroup.containsSession(sessions, hubId: hubId, key: key)
+    }
+}
+
+/// List selection alone does not report a tap on the already selected row.
+private struct HPadSidebarRow: ViewModifier {
+    let destination: HPadDestination
+    @Binding var selection: HPadDestination?
+    @Environment(Navigator.self) private var nav
+
+    func body(content: Content) -> some View {
+        Button {
+            destination.activate(selection: &selection, nav: nav)
+        } label: {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .tag(destination)
     }
 }
 
@@ -192,7 +219,7 @@ struct HPadShell: View {
                         FireKeeperAvatar(size: 24, hubId: spaceId, strict: true)
                         Text(HNames.fireKeeper)
                     }
-                    .tag(HPadDestination.fireKeeper)
+                    .modifier(sidebarRow(.fireKeeper))
                     HStack(spacing: 8) {
                         Image(systemName: "person.2")
                             .foregroundStyle(.secondary)
@@ -207,7 +234,7 @@ struct HPadShell: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(askingCount > 0 ? "\(HNames.agents)，\(askSpoken(askingCount))" : HNames.agents)
-                    .tag(HPadDestination.agents)
+                    .modifier(sidebarRow(.agents))
                 }
 
                 if !home.needYou.isEmpty {
@@ -227,7 +254,7 @@ struct HPadShell: View {
                             }
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel("\(item.title)，\(item.whereLabel)，\(item.question)，\(HStateMarkKind.asks.label)")
-                            .tag(HPadDestination.ask(hubId: target.hubId, key: target.session.ref.key))
+                            .modifier(sidebarRow(.ask(hubId: target.hubId, key: target.session.ref.key)))
                         }
                     } header: {
                         HStack(spacing: 6) {
@@ -289,7 +316,7 @@ struct HPadShell: View {
                                         removingProject = p
                                     }
                                 }
-                                .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
+                                .modifier(sidebarRow(.project(name: p.name, hubId: p.hubId, projectId: p.projectId)))
                             }
                             if !g.solo.isEmpty {
                                 let soloId = HSoloGroup.expansionId(for: g.id)
@@ -328,7 +355,7 @@ struct HPadShell: View {
                                         .padding(.leading, HSoloGroupRow.Style.padSidebar.childIndent)
                                         .accessibilityElement(children: .combine)
                                         .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
-                                        .tag(HPadDestination.session(hubId: s.hubId, key: s.session.ref.key))
+                                        .modifier(sidebarRow(.session(hubId: s.hubId, key: s.session.ref.key)))
                                     }
                                 }
                             }
@@ -353,7 +380,7 @@ struct HPadShell: View {
                     Section {
                         Text("全部 \(home.soloCount) 个独行会话")
                             .foregroundStyle(.secondary)
-                            .tag(HPadDestination.solo)
+                            .modifier(sidebarRow(.solo))
                     }
                 }
 
@@ -367,7 +394,7 @@ struct HPadShell: View {
                                     .frame(width: 7, height: 7)
                                 Text(m.name).lineLimit(1)
                             }
-                            .tag(HPadDestination.machine(hubId: activeHub.id, machineId: m.machineID))
+                            .modifier(sidebarRow(.machine(hubId: activeHub.id, machineId: m.machineID)))
                         }
                     }
                 }
@@ -378,7 +405,7 @@ struct HPadShell: View {
                     }
                     if let activeHub, activeHub.canManagePlugins {
                         Label("插件", systemImage: "puzzlepiece.extension")
-                            .tag(HPadDestination.plugins)
+                            .modifier(sidebarRow(.plugins))
                     }
                     Button { openFromSidebar(.avatars) } label: { Label("头像", systemImage: "face.smiling") }
                     if activeHub?.hasBriefs == true {
@@ -394,10 +421,11 @@ struct HPadShell: View {
                     Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
                     Button(action: actions.addHub) { Label("添加 Firelink", systemImage: "plus") }
                     Button(action: actions.updates) {
-                        HStack {
-                            Label("关于", systemImage: "info.circle")
-                            Spacer()
-                            if updates.offer != nil { HAskDot(size: 7) }
+                        Label {
+                            Text(updates.offer.map { "App 更新 · 有新版本 \($0.build)" } ?? "App 更新")
+                        } icon: {
+                            Image(systemName: "arrow.down.circle")
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -425,6 +453,10 @@ struct HPadShell: View {
         }
     }
 
+    private func sidebarRow(_ destination: HPadDestination) -> HPadSidebarRow {
+        HPadSidebarRow(destination: destination, selection: $selection)
+    }
+
     @ViewBuilder
     private func searchResultsSection(query: String, projects: [Project], listed: [HubSession], machines: [Bonfire_V1_Machine]) -> some View {
         let res = SpaceRules.search(query: query, projects: projects, sessions: listed, machines: machines)
@@ -449,7 +481,7 @@ struct HPadShell: View {
                                 removingProject = p
                             }
                         }
-                        .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
+                        .modifier(sidebarRow(.project(name: p.name, hubId: p.hubId, projectId: p.projectId)))
                     }
                 }
             }
@@ -471,7 +503,7 @@ struct HPadShell: View {
                 Section("电脑") {
                     ForEach(res.machines, id: \.machineID) { m in
                         Label(m.name, systemImage: "desktopcomputer")
-                            .tag(HPadDestination.machine(hubId: spaceId, machineId: m.machineID))
+                            .modifier(sidebarRow(.machine(hubId: spaceId, machineId: m.machineID)))
                     }
                 }
             }

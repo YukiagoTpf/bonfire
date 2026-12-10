@@ -15,7 +15,7 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, ComputerIcon, FaceIcon, HomeRulesIcon, PluginIcon, TerminalIcon, UpdateIcon, type Icon } from "@/ui/icons";
+import { AddIcon, ComputerIcon, FaceIcon, HomeRulesIcon, PluginIcon, UpdateIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { StateLabel } from "@/ui/StatusDot";
@@ -32,9 +32,6 @@ import { Glyph, SubPage } from "./SubPage";
 
 export { Glyph, SubPage } from "./SubPage";
 
-const MANAGE: ReadonlyArray<{ title: string; icon: Icon }> = [
-  { title: "自己开一个会话", icon: TerminalIcon },
-];
 const INVITE_ROWS = [
   { kind: "machine", title: "添加电脑", icon: ComputerIcon },
   { kind: "device", title: "添加设备", icon: AddIcon },
@@ -68,7 +65,6 @@ export function ManagePage({
   const platform = use(PlatformSettings);
   const showPlugins = canManagePlugins(hub.hub);
   const [pluginsOpen, setPluginsOpen] = useState(() => Boolean(initialPlugins) && showPlugins);
-  const [said, setSaid] = useState<string | null>(null);
   const [invite, setInvite] = useState<InviteTarget>();
   const [rulesOpen, setRulesOpen] = useState(false);
   const [personasOpen, setPersonasOpen] = useState(initialPersonas);
@@ -186,11 +182,6 @@ export function ManagePage({
                   />
                 </li>
               ) : null}
-              {MANAGE.map((item) => (
-                <li key={item.title}>
-                  <ListRow avatar={<Glyph icon={item.icon} />} title={item.title} chevron label={item.title} onOpen={() => setSaid(item.title)} />
-                </li>
-              ))}
               <li>
                 <ListRow avatar={<Glyph icon={FaceIcon} />} title="头像" chevron label="头像" onOpen={() => setPersonasOpen(true)} />
               </li>
@@ -206,11 +197,6 @@ export function ManagePage({
               )) : null}
             </ul>
           </Card>
-          {said ? (
-            <Notice key={said} tone="info" onDismiss={() => setSaid(null)}>
-              {`演示里还没有「${said}」这一页`}
-            </Notice>
-          ) : null}
           <RemoveFirelink />
         </div>
       </SubPage>

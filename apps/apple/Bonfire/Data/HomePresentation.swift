@@ -25,13 +25,16 @@ extension HomeModel.NeedRow {
     }
 
     /// Answer-tracking key that stays distinct across interaction IDs and (for rows without
-    /// an interaction ID) row timestamp (`since` / `escalation.atMs`) plus question text,
-    /// so a new question with the same first line surfaces even after backgrounding.
+    /// an interaction ID) question text. Escalations also carry their own `atMs`, so a new
+    /// escalation with the same first line surfaces even after backgrounding. Fallback
+    /// questions and worktree asks use no time: theirs is the session's update time, which
+    /// moves as soon as the answer arrives and would bring the answered row back.
     var answeredKey: String {
         if let ix = interactionId, !ix.isEmpty {
             return "\(targetSessionId)|ix|\(ix)|\(worker?.id ?? "")"
         }
-        return "\(targetSessionId)|\(kind.rawValue)|\(worker?.id ?? "")|\(since)|\(subtitle ?? "")"
+        let stamp = kind == .escalation ? "\(since)" : ""
+        return "\(targetSessionId)|\(kind.rawValue)|\(worker?.id ?? "")|\(stamp)|\(subtitle ?? "")"
     }
 }
 

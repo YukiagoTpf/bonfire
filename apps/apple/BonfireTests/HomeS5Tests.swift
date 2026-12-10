@@ -610,6 +610,26 @@ struct HomeS5Tests {
         #expect(keeperCtx?.attachments.map(\.blobID) == ["blob-k"])
     }
 
+    @Test func answeredFallbackQuestionStaysHiddenWhenTheSessionUpdates() {
+        var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 0)
+        let ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "l1" }
+        f.sessions[ref.key]?.state = .needsYou
+        f.sessions[ref.key]?.attention = .waitingOnYou
+        f.sessions[ref.key]?.updatedAtMs = 1_700_000_001_000
+
+        let m1 = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let r1 = m1.needYou.visible[0]
+        #expect(r1.kind == .question)
+        let store = AnsweredNeedsStore()
+        store.markAnswered(r1)
+
+        // The typed answer reaches the session: its update time moves while it still waits.
+        f.sessions[ref.key]?.updatedAtMs = 1_700_000_020_000
+        let m2 = buildHomeModel(f, now: 1_700_000_021_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        #expect(m2.needYou.visible[0].answeredKey == r1.answeredKey)
+        #expect(HomeLayoutRules.filterNeedYou(m2.needYou, answered: store.keys).visible.isEmpty)
+    }
+
     @Test func answeredKeyWithoutInteractionIdChangesWhenTimestampAdvancesWithSameFirstLine() {
         var f = makeFleet(machineId: "my-mac", projectId: "p1", projectName: "acme-api", sessionId: "l1", waitingCount: 0)
         let ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.sessionID = "l1" }

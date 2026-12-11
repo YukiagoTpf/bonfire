@@ -300,7 +300,7 @@ final class DemoFlowTests: XCTestCase {
         tap(ackAll)
         let receipt = element(app, "decision.receipt")
         XCTAssertTrue(receipt.waitForExistence(timeout: 2), "Batch 都知道了 must show receipt")
-        XCTAssertEqual(receipt.label, "都知道了")
+        XCTAssertEqual(receipt.label, "已全部标为知道了")
         XCTAssertTrue(receipt.waitForNonExistence(timeout: timeout))
         XCTAssertFalse(ackAll.exists, "Queue must advance past all batch members after 都知道了")
     }

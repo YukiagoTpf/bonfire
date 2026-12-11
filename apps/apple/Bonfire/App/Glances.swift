@@ -364,16 +364,6 @@ extension Glance {
         of(hubs.filter { !$0.isStale }.map { ($0.id, $0.fleet) }, top: top)
     }
 
-    /// App icon badge count across all connected hubs (excludes `.paneUnverified` sessions, F19).
-    static func appBadgeCount(_ hubs: [Hub]) -> Int {
-        appBadgeCount(hubs.filter { !$0.isStale }.map { ($0.id, $0.fleet) })
-    }
-
-    /// Pure app icon badge count from non-stale fleets, strictly excluding `.paneUnverified` sessions.
-    static func appBadgeCount(_ fleets: [(hub: String, fleet: Fleet)]) -> Int {
-        of(fleets, top: 0).needsYou
-    }
-
     static func of(_ fleets: [(hub: String, fleet: Fleet)], top: Int) -> Glance {
         var g = Glance()
         var all: [GlanceSession] = []

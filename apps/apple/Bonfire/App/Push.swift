@@ -37,7 +37,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         hubs.onFleet = { [weak self] hub in
             self?.tidy(hub)
             self?.glances.changed()
-            self?.syncBadge()
         }
         hubs.onPairRequests = { [weak self] hub in
             self?.tidyPairRequests(hub)
@@ -81,18 +80,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         pushSettings.denied = await center.notificationSettings().authorizationStatus == .denied
         hubs.refreshPush()
-        syncBadge()
-    }
-
-    /// Keeps the app icon badge aligned with live non-hidden needs (excludes `.paneUnverified`, F19).
-    func syncBadge() {
-        #if DEBUG
-        if hubs.hubs.allSatisfy(\.demo) { return }
-        #endif
-        let count = Glance.appBadgeCount(hubs.hubs)
-        Task {
-            try? await UNUserNotificationCenter.current().setBadgeCount(count)
-        }
     }
 
     /// Tells a hub where this device gets pushes, or that it gets none: then

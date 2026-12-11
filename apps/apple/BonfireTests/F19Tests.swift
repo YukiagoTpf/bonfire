@@ -177,13 +177,11 @@ struct F19Tests {
         let listedKeys = hubs.listed(hubId: "h1").map(\.session.ref.key)
         #expect(listedKeys == [normalRef.key])
 
-        // Glance / Live Activity / Widget / App icon badge counts all exclude pane-unverified sessions.
+        // Glance / Live Activity / Widget counts exclude pane-unverified sessions.
         let glance = Glance.of([(hub: "h1", fleet: f)], top: 10)
         #expect(glance.needsYou == 0)
         #expect(glance.working == 1)
         #expect(glance.sessions.map(\.session) == [normalRef.key])
-        #expect(Glance.appBadgeCount([(hub: "h1", fleet: f)]) == 0)
-        #expect(Glance.appBadgeCount(hubs.hubs) == 0)
     }
 
     @Test func paneUnverifiedFireKeeperIsNotEndedAndHiddenLeaderKeepsVisibleWorkerAsk() throws {
@@ -264,7 +262,79 @@ struct F19Tests {
         #expect(workerRow.targetSessionId == workerRef.key)
         #expect(workerRow.interactionId == "ix-worker-ask")
         #expect(workerRow.worker?.id == workerRef.key)
-        #expect(Glance.appBadgeCount(hubs.hubs) == 1)
+
+        // I4: Archived pane-unverified Fire Keeper is ignored by hiddenFireKeeper.
+        var archivedFKFleet = f
+        archivedFKFleet.sessions[fkRef.key]?.attention = .archived
+        #expect(archivedFKFleet.hiddenFireKeeper == nil)
+        var legacyArchivedFKFleet = f
+        legacyArchivedFKFleet.sessions[fkRef.key]?.attention = .unspecified
+        legacyArchivedFKFleet.sessions[fkRef.key]?.archivedAtMs = now - 1_000
+        #expect(legacyArchivedFKFleet.hiddenFireKeeper == nil)
+    }
+
+    @Test func leaderCardDockExcludesPaneUnverifiedWorkers() {
+        let now: Int64 = 1_700_000_000_000
+        var f = makeBaseFleet(now: now)
+
+        let leaderRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "claude:leader" }
+        f.sessions[leaderRef.key] = .with {
+            $0.ref = leaderRef
+            $0.projectID = "proj-bf"
+            $0.role = .leader
+            $0.hostStatus = .working
+            $0.state = .working
+            $0.attention = .running
+            $0.updatedAtMs = now - 5_000
+        }
+
+        let visibleWorkerRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "claude:w-vis" }
+        f.sessions[visibleWorkerRef.key] = .with {
+            $0.ref = visibleWorkerRef
+            $0.role = .worker
+            $0.parent = leaderRef
+            $0.hostStatus = .working
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.title = "可见 Worker"
+        }
+
+        let hiddenWorkerRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "codex:w-hidden" }
+        f.sessions[hiddenWorkerRef.key] = .with {
+            $0.ref = hiddenWorkerRef
+            $0.role = .worker
+            $0.parent = leaderRef
+            $0.hostStatus = .paneUnverified
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.title = "隐藏 Worker"
+        }
+
+        f.interactions["ix-vis"] = .with {
+            $0.id = "ix-vis"
+            $0.session = visibleWorkerRef
+            $0.state = .pending
+            $0.createdAtMs = now - 3_000
+            $0.question = .with { $0.questions = [.with { $0.question = "可见问题" }] }
+        }
+        f.interactions["ix-hidden"] = .with {
+            $0.id = "ix-hidden"
+            $0.session = hiddenWorkerRef
+            $0.state = .pending
+            $0.createdAtMs = now - 2_000
+            $0.question = .with { $0.questions = [.with { $0.question = "隐藏问题" }] }
+        }
+
+        // I5: Leader's card dock surfaces only the visible Worker's card, never the hidden Worker's.
+        let items = SessionCardDock.items(
+            for: f.sessions[leaderRef.key]!,
+            fleet: f,
+            hubId: "h1",
+            owner: true,
+            worktrees: true,
+            now: now
+        )
+        #expect(items.map(\.key) == ["card:ix-vis"])
     }
 
     @Test func machineHiddenPaneSessionsHelperFiltersByMachineExcludesArchivedAndMatchesCopy() {
@@ -495,8 +565,9 @@ struct F19Tests {
         // 1) Single acknowledge clears trouble & sets attention quiet.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
-            let err = await InterruptedDecisionSpec.perform(.acknowledge, hubs: hubs, hubId: "h1", session: f.sessions[singleRef.key]!, spec: singleSpec)
-            #expect(err == nil)
+            let outcome = await InterruptedDecisionSpec.perform(.acknowledge, hubs: hubs, hubId: "h1", row: singleRow, session: f.sessions[singleRef.key]!, spec: singleSpec)
+            #expect(outcome.firstError == nil)
+            #expect(outcome.resolvedRows.map(\.decisionId) == [singleRow.decisionId])
             let updated = try #require(hubs.hub("h1")?.fleet.sessions[singleRef.key])
             #expect(!updated.hasTrouble)
             #expect(updated.attention == .quiet)
@@ -505,19 +576,21 @@ struct F19Tests {
         // 2) Single resume clears trouble & sets session working.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
-            let err = await InterruptedDecisionSpec.perform(.resume, hubs: hubs, hubId: "h1", session: f.sessions[singleRef.key]!, spec: singleSpec)
-            #expect(err == nil)
+            let outcome = await InterruptedDecisionSpec.perform(.resume, hubs: hubs, hubId: "h1", row: singleRow, session: f.sessions[singleRef.key]!, spec: singleSpec)
+            #expect(outcome.firstError == nil)
+            #expect(outcome.resolvedRows.map(\.decisionId) == [singleRow.decisionId])
             let updated = try #require(hubs.hub("h1")?.fleet.sessions[singleRef.key])
             #expect(!updated.hasTrouble)
             #expect(updated.hostStatus == .working)
             #expect(updated.attention == .running)
         }
 
-        // 3) Batch 全部恢复 resumes every member in the batch.
+        // 3) Batch 全部恢复 resumes every resumable member in the batch.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
-            let err = await InterruptedDecisionSpec.perform(.resumeAll, hubs: hubs, hubId: "h1", session: f.sessions[b1Ref.key]!, spec: batchSpec)
-            #expect(err == nil)
+            let outcome = await InterruptedDecisionSpec.perform(.resumeAll, hubs: hubs, hubId: "h1", row: b1Row, session: f.sessions[b1Ref.key]!, spec: batchSpec)
+            #expect(outcome.firstError == nil)
+            #expect(Set(outcome.resolvedRows.map(\.targetSessionId)) == [b1Ref.key, b2Ref.key])
             for key in [b1Ref.key, b2Ref.key] {
                 let updated = try #require(hubs.hub("h1")?.fleet.sessions[key])
                 #expect(!updated.hasTrouble)
@@ -530,14 +603,23 @@ struct F19Tests {
         // 4) Batch 都知道了 resolves trouble for every member in the batch.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
-            let err = await InterruptedDecisionSpec.perform(.acknowledgeAll, hubs: hubs, hubId: "h1", session: f.sessions[b1Ref.key]!, spec: batchSpec)
-            #expect(err == nil)
+            let outcome = await InterruptedDecisionSpec.perform(.acknowledgeAll, hubs: hubs, hubId: "h1", row: b1Row, session: f.sessions[b1Ref.key]!, spec: batchSpec)
+            #expect(outcome.firstError == nil)
+            #expect(Set(outcome.resolvedRows.map(\.targetSessionId)) == [b1Ref.key, b2Ref.key])
             for key in [b1Ref.key, b2Ref.key] {
                 let updated = try #require(hubs.hub("h1")?.fleet.sessions[key])
                 #expect(!updated.hasTrouble)
                 #expect(updated.attention == .quiet)
             }
         }
+
+        // I6: Verify all receipt strings match web parity.
+        #expect(InterruptedDecisionSpec.receiptText(for: .acknowledge) == "知道了")
+        #expect(InterruptedDecisionSpec.receiptText(for: .markDone) == "已标为完成")
+        #expect(InterruptedDecisionSpec.receiptText(for: .abandon) == "已放弃任务")
+        #expect(InterruptedDecisionSpec.receiptText(for: .resume) == "已恢复会话")
+        #expect(InterruptedDecisionSpec.receiptText(for: .acknowledgeAll) == "已全部标为知道了")
+        #expect(InterruptedDecisionSpec.receiptText(for: .resumeAll) == "已全部恢复")
 
         // 5) DecisionQueueState.advance(after: batchRows) skips the whole batch and lands on the tail card.
         var queue = DecisionQueueState(currentId: b1Row.decisionId)
@@ -664,8 +746,9 @@ struct F19Tests {
         // 1) Batch 都知道了 resolves both solos, leaves interrupted-task Leader untouched.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
-            let err = await InterruptedDecisionSpec.perform(.acknowledgeAll, hubs: hubs, hubId: "h1", session: f.sessions[leaderRef.key]!, spec: leaderSpec)
-            #expect(err == nil)
+            let outcome = await InterruptedDecisionSpec.perform(.acknowledgeAll, hubs: hubs, hubId: "h1", row: leaderRow, session: f.sessions[leaderRef.key]!, spec: leaderSpec)
+            #expect(outcome.firstError == nil)
+            #expect(Set(outcome.resolvedRows.map(\.targetSessionId)) == [soloRef.key, solo2Ref.key])
             #expect(hubs.hub("h1")?.fleet.sessions[soloRef.key]?.hasTrouble == false)
             #expect(hubs.hub("h1")?.fleet.sessions[solo2Ref.key]?.hasTrouble == false)
             #expect(hubs.hub("h1")?.fleet.sessions[leaderRef.key]?.isInterruptedTrouble == true)
@@ -675,8 +758,8 @@ struct F19Tests {
         // 2) 标为完成 marks the Leader's task done and clears trouble.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
-            let err = await InterruptedDecisionSpec.perform(.markDone, hubs: hubs, hubId: "h1", session: f.sessions[leaderRef.key]!, spec: leaderSpec)
-            #expect(err == nil)
+            let outcome = await InterruptedDecisionSpec.perform(.markDone, hubs: hubs, hubId: "h1", row: leaderRow, session: f.sessions[leaderRef.key]!, spec: leaderSpec)
+            #expect(outcome.firstError == nil)
             #expect(hubs.hub("h1")?.fleet.sessions[leaderRef.key]?.hasTrouble == false)
             #expect(hubs.hub("h1")?.fleet.tasks["task-int-1"]?.state == .done)
         }
@@ -684,25 +767,153 @@ struct F19Tests {
         // 3) 放弃 marks the Leader's task failed and clears trouble.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
-            let err = await InterruptedDecisionSpec.perform(.abandon, hubs: hubs, hubId: "h1", session: f.sessions[leaderRef.key]!, spec: leaderSpec)
-            #expect(err == nil)
+            let outcome = await InterruptedDecisionSpec.perform(.abandon, hubs: hubs, hubId: "h1", row: leaderRow, session: f.sessions[leaderRef.key]!, spec: leaderSpec)
+            #expect(outcome.firstError == nil)
             #expect(hubs.hub("h1")?.fleet.sessions[leaderRef.key]?.hasTrouble == false)
             #expect(hubs.hub("h1")?.fleet.tasks["task-int-1"]?.state == .failed)
         }
+
+        // 4) I3 regression: queue or task changes while the 「放弃」 confirm dialog is open.
+        #expect(InterruptedDecisionSpec.canConfirmAbandon(
+            sessionKey: leaderRef.key, liveRows: rows, fleet: f, hasTroubleCap: true, isOwner: true, stale: false
+        ))
+        // If task already finished while dialog was open -> must NOT send .failed.
+        var taskDoneFleet = f
+        taskDoneFleet.tasks["task-int-1"]?.state = .done
+        #expect(!InterruptedDecisionSpec.canConfirmAbandon(
+            sessionKey: leaderRef.key, liveRows: rows, fleet: taskDoneFleet, hasTroubleCap: true, isOwner: true, stale: false
+        ))
+        // If trouble cleared while dialog was open -> must NOT send .failed.
+        var clearedFleet = f
+        clearedFleet.sessions[leaderRef.key]?.clearTrouble()
+        #expect(!InterruptedDecisionSpec.canConfirmAbandon(
+            sessionKey: leaderRef.key, liveRows: rows, fleet: clearedFleet, hasTroubleCap: true, isOwner: true, stale: false
+        ))
+        // If the row left the live queue while dialog was open -> must NOT send .failed.
+        let rowsWithoutLeader = rows.filter { $0.targetSessionId != leaderRef.key }
+        #expect(!InterruptedDecisionSpec.canConfirmAbandon(
+            sessionKey: leaderRef.key, liveRows: rowsWithoutLeader, fleet: f, hasTroubleCap: true, isOwner: true, stale: false
+        ))
+    }
+
+    @Test func resumeAllMarksOnlySucceededResumableMembersAndKeepsNonStartableOrFailedVisible() async throws {
+        let now: Int64 = 1_700_000_000_000
+        var f = makeBaseFleet(now: now)
+        // Add an environment on my-mac that cannot start sessions (`caps.start == false`).
+        f.envs["my-mac/readonly"] = .with {
+            $0.machineID = "my-mac"
+            $0.envID = "readonly"
+            $0.hostKind = "herdr"
+            $0.status = .online
+            $0.caps = ["end"]
+        }
+
+        let r1Ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "claude:r1" }
+        let r2Ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "codex:r2" }
+        let roRef = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "readonly"; $0.sessionID = "claude:ro" }
+
+        for (idx, ref) in [r1Ref, r2Ref, roRef].enumerated() {
+            f.sessions[ref.key] = .with {
+                $0.ref = ref
+                $0.role = .unspecified
+                $0.hostStatus = .notRunning
+                $0.state = .offline
+                $0.attention = .waitingOnYou
+                $0.updatedAtMs = now - Int64(10 - idx) * minMs
+                $0.title = "批成员 \(idx)"
+                $0.trouble = .with {
+                    $0.kind = .interrupted
+                    $0.sinceMs = now - Int64(10 - idx) * minMs
+                    $0.batchID = "restart-partial"
+                    $0.batchSize = 3
+                }
+            }
+        }
+
+        let model = buildHomeModel(f, now: now, ledger: true, owner: true, worktrees: true, trouble: true)
+        let rows = model.needYou.visible + model.needYou.overflow
+        let r1Row = try #require(rows.first(where: { $0.targetSessionId == r1Ref.key }))
+        let r2Row = try #require(rows.first(where: { $0.targetSessionId == r2Ref.key }))
+
+        let spec = InterruptedDecisionSpec.build(
+            row: r1Row,
+            session: f.sessions[r1Ref.key]!,
+            liveRows: rows,
+            fleet: f,
+            hasTroubleCap: true,
+            isOwner: true,
+            stale: false
+        )
+        // Only r1 and r2 have caps.start; ro is excluded from resumableBatchRows.
+        #expect(spec.batchRows.count == 3)
+        #expect(spec.resumableBatchRows.map(\.targetSessionId) == [r1Ref.key, r2Ref.key])
+
+        // Case A: All resumable members succeed -> ONLY r1 & r2 are resolved; non-startable ro stays visible!
+        let allResumableOk = await InterruptedDecisionSpec.perform(
+            .resumeAll,
+            row: r1Row,
+            session: f.sessions[r1Ref.key]!,
+            spec: spec,
+            resolve: { _, _ in nil },
+            resume: { _ in nil }
+        )
+        #expect(allResumableOk.firstError == nil)
+        #expect(allResumableOk.resolvedRows.map(\.targetSessionId) == [r1Ref.key, r2Ref.key])
+
+        var qA = DecisionQueueState(currentId: r1Row.decisionId)
+        qA.advance(after: allResumableOk.resolvedRows, in: rows, previousRows: rows)
+        #expect(qA.liveRows(from: rows).map(\.targetSessionId) == [roRef.key])
+
+        // Case B: Partial failure (r1 succeeds, r2 fails) -> r1 is resolved, r2 and ro stay visible with error + focus on r2.
+        let partial = await InterruptedDecisionSpec.perform(
+            .resumeAll,
+            row: r1Row,
+            session: f.sessions[r1Ref.key]!,
+            spec: spec,
+            resolve: { _, _ in nil },
+            resume: { s in s.ref.key == r2Ref.key ? "启动失败" : nil }
+        )
+        #expect(partial.firstError == "启动失败")
+        #expect(partial.firstFailedDecisionId == r2Row.decisionId)
+        #expect(partial.resolvedRows.map(\.targetSessionId) == [r1Ref.key])
+
+        var qB = DecisionQueueState(currentId: r1Row.decisionId)
+        qB.advance(after: partial.resolvedRows, in: rows, previousRows: rows)
+        #expect(qB.liveRows(from: rows).map(\.targetSessionId) == [r2Ref.key, roRef.key])
+        #expect(qB.currentId == r2Row.decisionId)
     }
 
     @Test func needYouAndDecisionSheetUseLightButtonsOnly() throws {
         let appleRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        for rel in ["Bonfire/UI/LayoutH/DecisionSheet.swift", "Bonfire/UI/TroubleViews.swift"] {
-            let src = try String(contentsOf: appleRoot.appendingPathComponent(rel), encoding: .utf8)
-            let codeOnly = src
-                .split(separator: "\n", omittingEmptySubsequences: false)
+
+        func stripComments(_ src: String) -> String {
+            src.split(separator: "\n", omittingEmptySubsequences: false)
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
                 .joined(separator: "\n")
+        }
+
+        // DecisionSheet, TroubleViews, and HPadShell must have zero borderedProminent and zero primary answerStyle.
+        for rel in [
+            "Bonfire/UI/LayoutH/DecisionSheet.swift",
+            "Bonfire/UI/TroubleViews.swift",
+            "Bonfire/UI/LayoutH/HPadShell.swift",
+        ] {
+            let codeOnly = stripComments(try String(contentsOf: appleRoot.appendingPathComponent(rel), encoding: .utf8))
             #expect(!codeOnly.contains("borderedProminent"), "\(rel) must not use borderedProminent")
             #expect(!codeOnly.contains("answerStyle(primary: true)"), "\(rel) must use light buttons only")
         }
+
+        // I7: HHomePage must have zero primary answerStyle and exactly one borderedProminent (solely on 「派活」).
+        let homeCode = stripComments(
+            try String(contentsOf: appleRoot.appendingPathComponent("Bonfire/UI/LayoutH/HHomePage.swift"), encoding: .utf8)
+        )
+        #expect(!homeCode.contains("answerStyle(primary: true)"), "HHomePage must use light buttons in 需要你")
+        let prominentMatches = homeCode.components(separatedBy: "borderedProminent").count - 1
+        #expect(prominentMatches == 1, "HHomePage may have only one prominent button (派活), got \(prominentMatches)")
+        let dispatchRange = try #require(homeCode.range(of: "private var dispatchButton"))
+        let beforeDispatch = String(homeCode[..<dispatchRange.lowerBound])
+        #expect(!beforeDispatch.contains("borderedProminent"), "HHomePage 需要你 sections must not use borderedProminent")
     }
 }

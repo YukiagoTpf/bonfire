@@ -38,7 +38,6 @@ struct BonfireApp: App {
                 endBackgroundTask()
                 hubs.setForeground(true)
                 app.glances.setForeground(true)
-                app.syncBadge()
                 // Notifications may have been turned on or off in Settings.
                 if !hubs.hubs.isEmpty {
                     Task {

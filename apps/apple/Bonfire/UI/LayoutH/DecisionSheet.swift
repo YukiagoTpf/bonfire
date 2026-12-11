@@ -130,6 +130,12 @@ struct InterruptedDecisionSpec {
         case resumeAll
     }
 
+    struct Outcome {
+        let resolvedRows: [HomeModel.NeedRow]
+        let firstError: String?
+        let firstFailedDecisionId: String?
+    }
+
     let interruptedTaskId: String?
     let canAcknowledge: Bool
     let canMarkDone: Bool
@@ -137,6 +143,7 @@ struct InterruptedDecisionSpec {
     let canResume: Bool
     let batchRows: [HomeModel.NeedRow]
     let batchSessions: [SessionSummary]
+    let resumableBatchRows: [HomeModel.NeedRow]
     let resumableBatchSessions: [SessionSummary]
     let acknowledgeableBatchRows: [HomeModel.NeedRow]
     let acknowledgeableBatchKeys: [String]
@@ -146,6 +153,37 @@ struct InterruptedDecisionSpec {
     var hasInterruptedTask: Bool { interruptedTaskId != nil }
     var hasBatchActions: Bool { batchRows.count >= 2 }
     var batchKeys: [String] { batchSessions.map(\.ref.key) }
+
+    /// Receipt text matching web parity (F19 rev1 I6).
+    static func receiptText(for action: Action) -> String {
+        switch action {
+        case .acknowledge: "知道了"
+        case .markDone: "已标为完成"
+        case .abandon: "已放弃任务"
+        case .resume: "已恢复会话"
+        case .acknowledgeAll: "已全部标为知道了"
+        case .resumeAll: "已全部恢复"
+        }
+    }
+
+    /// Re-checks live fleet and queue state before confirming destructive task abandon (F19 rev1 I3).
+    static func canConfirmAbandon(
+        sessionKey: String,
+        liveRows: [HomeModel.NeedRow],
+        fleet: Fleet,
+        hasTroubleCap: Bool,
+        isOwner: Bool,
+        stale: Bool
+    ) -> Bool {
+        guard !stale, isOwner, hasTroubleCap else { return false }
+        guard let session = fleet.sessions[sessionKey],
+              session.role == .leader,
+              session.isInterruptedTrouble,
+              session.hasUserFacingTrouble,
+              interruptedTask(for: session, in: fleet.tasks) != nil
+        else { return false }
+        return liveRows.contains { $0.kind == .error && $0.targetSessionId == sessionKey }
+    }
 
     static func build(
         row: HomeModel.NeedRow,
@@ -180,7 +218,12 @@ struct InterruptedDecisionSpec {
         let isBatch = matchingRows.count >= 2
         let batchRows = isBatch ? matchingRows : []
         let batchSessions = batchRows.compactMap { fleet.sessions[$0.targetSessionId] }
-        let resumable = batchSessions.filter { fleet.caps($0).start }
+        let resumablePairs = batchRows.compactMap { candidate -> (HomeModel.NeedRow, SessionSummary)? in
+            guard let s = fleet.sessions[candidate.targetSessionId], fleet.caps(s).start else { return nil }
+            return (candidate, s)
+        }
+        let resumableRows = resumablePairs.map(\.0)
+        let resumable = resumablePairs.map(\.1)
         let ackRows = batchRows.filter { candidate in
             guard let s = fleet.sessions[candidate.targetSessionId] else { return false }
             if s.role == .leader && interruptedTask(for: s, in: fleet.tasks) != nil {
@@ -197,6 +240,7 @@ struct InterruptedDecisionSpec {
             canResume: canAct && canStart,
             batchRows: batchRows,
             batchSessions: batchSessions,
+            resumableBatchRows: resumableRows,
             resumableBatchSessions: resumable,
             acknowledgeableBatchRows: ackRows,
             acknowledgeableBatchKeys: ackKeys,
@@ -205,28 +249,88 @@ struct InterruptedDecisionSpec {
         )
     }
 
-    /// Executes the chosen interrupted-card action through `Hubs` using the same calls as the session page.
+    /// Executes the chosen interrupted-card action through `Hubs`, tracking per-member success
+    /// so partial batch failures or non-startable members are never hidden (F19 rev1 I2).
     @MainActor
     static func perform(
         _ action: Action,
         hubs: Hubs,
         hubId: String,
+        row: HomeModel.NeedRow,
         session: SessionSummary,
         spec: InterruptedDecisionSpec
-    ) async -> String? {
+    ) async -> Outcome {
+        await perform(
+            action,
+            row: row,
+            session: session,
+            spec: spec,
+            resolve: { key, state in await hubs.resolveTrouble(hubId, key: key, taskState: state) },
+            resume: { target in await hubs.resumeSession(hubId, session: target) }
+        )
+    }
+
+    /// Injectable executor for unit testing per-member partial failures and non-startable batch members.
+    @MainActor
+    static func perform(
+        _ action: Action,
+        row: HomeModel.NeedRow,
+        session: SessionSummary,
+        spec: InterruptedDecisionSpec,
+        resolve: (_ key: String, _ taskState: Bonfire_V1_TaskState) async -> String?,
+        resume: (_ session: SessionSummary) async -> String?
+    ) async -> Outcome {
         switch action {
         case .acknowledge:
-            return await hubs.resolveTrouble(hubId, key: session.ref.key, taskState: .unspecified)
+            if let err = await resolve(session.ref.key, .unspecified) {
+                return Outcome(resolvedRows: [], firstError: err, firstFailedDecisionId: row.decisionId)
+            }
+            return Outcome(resolvedRows: [row], firstError: nil, firstFailedDecisionId: nil)
         case .markDone:
-            return await hubs.resolveTrouble(hubId, key: session.ref.key, taskState: .done)
+            if let err = await resolve(session.ref.key, .done) {
+                return Outcome(resolvedRows: [], firstError: err, firstFailedDecisionId: row.decisionId)
+            }
+            return Outcome(resolvedRows: [row], firstError: nil, firstFailedDecisionId: nil)
         case .abandon:
-            return await hubs.resolveTrouble(hubId, key: session.ref.key, taskState: .failed)
+            if let err = await resolve(session.ref.key, .failed) {
+                return Outcome(resolvedRows: [], firstError: err, firstFailedDecisionId: row.decisionId)
+            }
+            return Outcome(resolvedRows: [row], firstError: nil, firstFailedDecisionId: nil)
         case .resume:
-            return await hubs.resumeSession(hubId, session: session)
+            if let err = await resume(session) {
+                return Outcome(resolvedRows: [], firstError: err, firstFailedDecisionId: row.decisionId)
+            }
+            return Outcome(resolvedRows: [row], firstError: nil, firstFailedDecisionId: nil)
         case .acknowledgeAll:
-            return await hubs.resolveTroubleBatch(hubId, keys: spec.acknowledgeableBatchKeys)
+            var succeeded: [HomeModel.NeedRow] = []
+            var firstError: String?
+            var firstFailedId: String?
+            for (memberRow, key) in zip(spec.acknowledgeableBatchRows, spec.acknowledgeableBatchKeys) {
+                if let err = await resolve(key, .unspecified) {
+                    if firstError == nil {
+                        firstError = err
+                        firstFailedId = memberRow.decisionId
+                    }
+                } else {
+                    succeeded.append(memberRow)
+                }
+            }
+            return Outcome(resolvedRows: succeeded, firstError: firstError, firstFailedDecisionId: firstFailedId)
         case .resumeAll:
-            return await hubs.resumeBatch(hubId, sessions: spec.resumableBatchSessions)
+            var succeeded: [HomeModel.NeedRow] = []
+            var firstError: String?
+            var firstFailedId: String?
+            for (memberRow, memberSession) in zip(spec.resumableBatchRows, spec.resumableBatchSessions) {
+                if let err = await resume(memberSession) {
+                    if firstError == nil {
+                        firstError = err
+                        firstFailedId = memberRow.decisionId
+                    }
+                } else {
+                    succeeded.append(memberRow)
+                }
+            }
+            return Outcome(resolvedRows: succeeded, firstError: firstError, firstFailedDecisionId: firstFailedId)
         }
     }
 }
@@ -256,6 +360,7 @@ struct DecisionSheet: View {
     @State private var worktreeError: String?
     @State private var troubleBusy: InterruptedDecisionSpec.Action?
     @State private var troubleError: String?
+    @State private var preserveTroubleErrorOnce = false
     @State private var confirmAbandonTask: (hubId: String, session: SessionSummary, spec: InterruptedDecisionSpec, row: HomeModel.NeedRow, previousRows: [HomeModel.NeedRow])?
     @State private var confirmForceDelete: (hubId: String, session: SessionSummary, warning: String, row: HomeModel.NeedRow)?
     @State private var receiptPulse = 0
@@ -344,7 +449,11 @@ struct DecisionSheet: View {
                 answeredStore?.prune(against: raw)
             }
             .onChange(of: current?.decisionId) { _, _ in
-                troubleError = nil
+                if preserveTroubleErrorOnce {
+                    preserveTroubleErrorOnce = false
+                } else {
+                    troubleError = nil
+                }
                 confirmAbandonTask = nil
             }
             .confirmationDialog(
@@ -358,13 +467,25 @@ struct DecisionSheet: View {
                 Button("放弃", role: .destructive) {
                     if let pending = confirmAbandonTask {
                         confirmAbandonTask = nil
+                        guard let currentHub = hubs.hub(pending.hubId) else { return }
+                        let rawNow = rawRows(for: currentHub)
+                        let liveNow = queue.liveRows(from: rawNow, externalAnswered: answeredStore?.keys ?? [])
+                        let staleNow = currentHub.demo ? currentHub.debugOffline : currentHub.isStale
+                        guard InterruptedDecisionSpec.canConfirmAbandon(
+                            sessionKey: pending.session.ref.key,
+                            liveRows: liveNow,
+                            fleet: currentHub.fleet,
+                            hasTroubleCap: currentHub.hasTrouble,
+                            isOwner: currentHub.account.role == "owner",
+                            stale: staleNow
+                        ) else { return }
                         runInterrupted(
                             .abandon,
                             hubId: pending.hubId,
                             session: pending.session,
                             spec: pending.spec,
                             row: pending.row,
-                            previousRows: pending.previousRows
+                            previousRows: liveNow
                         )
                     }
                 }
@@ -725,31 +846,46 @@ struct DecisionSheet: View {
         troubleBusy = action
         troubleError = nil
         Task {
-            let err = await InterruptedDecisionSpec.perform(
+            let outcome = await InterruptedDecisionSpec.perform(
                 action,
                 hubs: hubs,
                 hubId: hubId,
+                row: row,
                 session: session,
                 spec: spec
             )
             troubleBusy = nil
-            if let err {
+            if let err = outcome.firstError {
+                if !outcome.resolvedRows.isEmpty {
+                    for r in outcome.resolvedRows {
+                        answeredStore?.markAnswered(r)
+                    }
+                    let rawNow = rawRows(for: activeHub)
+                    let external = answeredStore?.keys ?? []
+                    let beforeId = queue.currentId
+                    var nextQueue = queue
+                    nextQueue.advance(after: outcome.resolvedRows, in: rawNow, externalAnswered: external, previousRows: previousRows)
+                    if let failedId = outcome.firstFailedDecisionId,
+                       nextQueue.liveRows(from: rawNow, externalAnswered: external).contains(where: { $0.decisionId == failedId }) {
+                        nextQueue.currentId = failedId
+                    }
+                    if nextQueue.currentId != beforeId {
+                        preserveTroubleErrorOnce = true
+                    }
+                    Motion.animate(Motion.sheet) {
+                        queue = nextQueue
+                    }
+                }
                 troubleError = err
                 return
             }
-            switch action {
-            case .acknowledge:
-                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "知道了", previousRows: previousRows)
-            case .markDone:
-                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "已标为完成", previousRows: previousRows)
-            case .abandon:
-                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "已放弃", previousRows: previousRows)
-            case .resume:
-                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "已恢复", previousRows: previousRows)
-            case .acknowledgeAll:
-                showReceiptAndAdvance(rows: spec.acknowledgeableBatchRows, activeId: row.decisionId, text: "都知道了", previousRows: previousRows)
-            case .resumeAll:
-                showReceiptAndAdvance(rows: spec.batchRows, activeId: row.decisionId, text: "已全部恢复", previousRows: previousRows)
+            if !outcome.resolvedRows.isEmpty {
+                showReceiptAndAdvance(
+                    rows: outcome.resolvedRows,
+                    activeId: row.decisionId,
+                    text: InterruptedDecisionSpec.receiptText(for: action),
+                    previousRows: previousRows
+                )
             }
         }
     }

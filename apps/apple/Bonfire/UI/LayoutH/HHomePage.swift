@@ -4,7 +4,7 @@ import SwiftUI
 /// 1. Toolbar: space switcher (name; one word only when Firelink is unhealthy) + settings icon.
 /// 2. At most one banner (offline/cache, pending login request, plugin write approval).
 /// 3. 需要你: hidden when empty; single red count badge; up to 3 visible entries (with
-///    `HInterruptedBatchRow` for restart batches) using light buttons only (`允许这一次` when
+///    one ordinary batch row for restart batches) using light buttons only (`允许这一次` when
 ///    `canAllowOnce`, `回答` for questions/approvals/escalations, `处理` for trouble/worktree);
 ///    `还有 N 项` opens the Decision sheet on the first overflow card.
 /// 4. Fire Keeper row: avatar, live summary 「3 个在跑 · 1 个等你」, inset hearth filament.
@@ -265,10 +265,8 @@ struct HHomePage: View {
                 switch entry {
                 case .row(let row):
                     needYouRow(row, fleet: fleet, ledger: ledger, hubId: hubId, boards: boards)
-                case .batch(let batch, _):
-                    HInterruptedBatchRow(hubs: hubs, batch: batch) { s in
-                        nav.open(.session(hub: s.hubId, key: s.session.ref.key, openAtAsk: true))
-                    }
+                case .batch(let batch, let firstDecisionId):
+                    needYouBatchRow(batch, firstDecisionId: firstDecisionId)
                 }
             }
             if overflowCount > 0 {
@@ -395,7 +393,43 @@ struct HHomePage: View {
                 .controlSize(.small)
                 .fixedSize()
                 .accessibilityLabel("\(actionLabel) \(info.title)")
+                .accessibilityIdentifier("home.need.action.\(row.decisionId)")
             }
+        }
+    }
+
+    private func needYouBatchRow(_ batch: InterruptedBatch, firstDecisionId: String) -> some View {
+        let subtitle = batch.memberNamesSubtitle
+        return HStack(spacing: Space.md) {
+            Button {
+                actions.openDecision(activeSpaceId, firstDecisionId)
+            } label: {
+                BonfireRow(leadingSlot: .mark, title: batch.headline) {
+                    HStateMark(kind: .error, slot: true)
+                        .accessibilityHidden(true)
+                } subtitle: {
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                    }
+                } trailing: {
+                    EmptyView()
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(subtitle.isEmpty ? batch.headline : "\(batch.headline)，\(subtitle)")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("打开决定面板处理")
+            .accessibilityIdentifier("home.need.batch.\(batch.batchId)")
+
+            Button("处理") {
+                actions.openDecision(activeSpaceId, firstDecisionId)
+            }
+            .answerStyle(primary: false)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityLabel("处理 \(batch.headline)")
+            .accessibilityIdentifier("home.need.batch.action.\(batch.batchId)")
         }
     }
 

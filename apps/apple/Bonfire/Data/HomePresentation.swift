@@ -79,8 +79,8 @@ struct HomeEscalationContext {
     let asker: String?
 }
 
-/// Grouped entry in Home's 需要你 section: either one `NeedRow` or a grouped restart batch
-/// (`HInterruptedBatchRow`) when >= 2 interrupted sessions share the same `batchID`.
+/// Grouped entry in Home's 需要你 section: either one `NeedRow` or a grouped restart batch row
+/// when >= 2 interrupted sessions share the same `batchID`.
 enum HomeNeedEntry: Identifiable {
     case row(HomeModel.NeedRow)
     case batch(InterruptedBatch, firstDecisionId: String)
@@ -189,7 +189,7 @@ enum HomeLayoutRules {
     }
 
     /// Groups interrupted sessions sharing the same non-empty `batchID` (>= 2 rows) into one
-    /// `HInterruptedBatchRow` entry while preserving all other rows in priority order.
+    /// batch row entry while preserving all other rows in priority order.
     static func groupNeedRows(
         _ rows: [HomeModel.NeedRow],
         fleet: Fleet,
@@ -457,7 +457,12 @@ enum HomeLayoutRules {
     }
 
     /// Display title and "where · subtitle" for a `HomeModel.NeedRow`.
-    static func needDisplay(_ row: HomeModel.NeedRow, fleet: Fleet, ledger: Bool) -> (title: String, whereLabel: String, subtitle: String) {
+    static func needDisplay(
+        _ row: HomeModel.NeedRow,
+        fleet: Fleet,
+        ledger: Bool,
+        now: Int64 = nowMs()
+    ) -> (title: String, whereLabel: String, subtitle: String) {
         if row.kind == .board {
             let env = fleet.envs[row.targetSessionId]
             let title = env.flatMap { envName($0).trimmed.nonEmpty ?? $0.envID.trimmed.nonEmpty } ?? row.targetSessionId
@@ -478,7 +483,12 @@ enum HomeLayoutRules {
             let pname = canonicalProjectName(for: s, fleet: fleet, ledger: ledger)
             return pname.isEmpty ? "独行" : pname
         }()
-        let sub = row.subtitle?.trimmed.nonEmpty ?? "要你回答"
+        let sub: String = {
+            if row.kind == .error, let t = session?.activeTrouble, t.kind == .interrupted {
+                return troubleInterruptedLine(sinceMs: t.sinceMs, now: now)
+            }
+            return row.subtitle?.trimmed.nonEmpty ?? "要你回答"
+        }()
         return (title, whereLabel, sub)
     }
 

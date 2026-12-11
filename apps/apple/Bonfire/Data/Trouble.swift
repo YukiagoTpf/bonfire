@@ -29,7 +29,7 @@ func troubleInterruptedLine(sinceMs: Int64, now: Int64 = nowMs()) -> String {
 
 /// Grouped notice headline when more than one session in an environment was interrupted together.
 func troubleBatchTitle(count: Int) -> String {
-    "\(max(2, count)) 个会话中断了，可能是 herdr 重启"
+    "herdr 重启，\(max(2, count)) 个会话中断了"
 }
 
 /// Single headline for a trouble record (without parentTold suffix).
@@ -233,6 +233,11 @@ struct InterruptedBatch: Identifiable, Equatable {
     let sessions: [HubSession]
 
     var headline: String { troubleBatchTitle(count: totalCount) }
+
+    /// Joined display names of member sessions for the ordinary batch row subtitle.
+    var memberNamesSubtitle: String {
+        sessions.map { HNames.of($0) }.joined(separator: "、")
+    }
 
     var resumableSessions: [SessionSummary] {
         sessions.filter(\.canStart).map(\.session)

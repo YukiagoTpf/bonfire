@@ -65,6 +65,9 @@ func glanceOf(hubID string, sessions map[string]*pb.SessionSummary, ixs map[stri
 			continue
 		}
 		k := sessionKey(ix.Session)
+		if paneUnverified(sessions[k]) {
+			continue
+		}
 		if c := cards[k]; c == nil || ix.CreatedAtMs < c.CreatedAtMs || (ix.CreatedAtMs == c.CreatedAtMs && ix.Id < c.Id) {
 			cards[k] = ix
 		}
@@ -72,6 +75,9 @@ func glanceOf(hubID string, sessions map[string]*pb.SessionSummary, ixs map[stri
 	g := Glance{Sessions: []GlanceSession{}}
 	var all []GlanceSession
 	for key, s := range sessions {
+		if paneUnverified(s) {
+			continue
+		}
 		e := GlanceSession{Hub: hubID, Session: key, Title: clipTo(redactSecrets(sessionTitle(s)), glanceTitle),
 			Machine: machines[s.GetRef().GetMachineId()], Agent: s.Agent}
 		switch s.State {

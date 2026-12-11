@@ -155,7 +155,7 @@ type liveActivities struct {
 
 	glance Glance
 	body   []byte // the glance's JSON
-	// What needs you, cards and sessions, to tell a new one.
+	// What has needed you in the current episode, including on a hidden pane.
 	urgent map[string]bool
 	// When all went quiet; zero while something works or needs you.
 	idleSince time.Time
@@ -303,12 +303,17 @@ func (a *liveActivities) apply(u *pb.FleetUpdate) change {
 	g := glanceOf(a.h.ID, a.sessions, a.ixs, a.machines)
 	body, _ := json.Marshal(g)
 	urgent := map[string]bool{}
-	for id := range a.ixs {
-		urgent["i:"+id] = true
+	for id, ix := range a.ixs {
+		key := "i:" + id
+		if a.urgent[key] || !paneUnverified(a.sessions[sessionKey(ix.GetSession())]) {
+			urgent[key] = true
+		}
 	}
 	for k, s := range a.sessions {
-		if s.State == pb.SessionState_SESSION_STATE_NEEDS_YOU {
-			urgent["s:"+k] = true
+		key := "s:" + k
+		if paneUnverified(s) && a.urgent[key] ||
+			!paneUnverified(s) && s.State == pb.SessionState_SESSION_STATE_NEEDS_YOU {
+			urgent[key] = true
 		}
 	}
 	isNew := false

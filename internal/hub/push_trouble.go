@@ -17,8 +17,11 @@ type pendingTroublePush struct {
 // since_ms. Keep its delivery mark even if the summary is cleared or
 // the hub restarts. Interruption pushes instead follow the batch window.
 func (p *pusher) scheduleTroubleLocked(s, prev *pb.SessionSummary, snapshot bool) {
+	if paneUnverified(s) || p.h.paneUnverifiedNow(sessionKey(s.Ref)) {
+		return
+	}
 	tr, old := s.Trouble, prev.GetTrouble()
-	same := old.GetKind() == tr.Kind && old.GetSinceMs() == tr.SinceMs
+	same := !paneUnverified(prev) && old.GetKind() == tr.Kind && old.GetSinceMs() == tr.SinceMs
 	if tr.Kind == stalledTrouble {
 		if !userTrouble(s) || (same && userTrouble(prev)) {
 			return
@@ -64,7 +67,8 @@ func (p *pusher) pushInterrupted(key string) {
 	delete(p.troubleBatches, key)
 	for _, member := range b.members {
 		s := p.sessions[member]
-		if s.GetTrouble().GetKind() == interruptedTrouble && interruptPushKey(s) == key && userTrouble(s) {
+		if s.GetTrouble().GetKind() == interruptedTrouble && interruptPushKey(s) == key &&
+			!paneUnverified(s) && !p.h.paneUnverifiedNow(member) && userTrouble(s) {
 			if p.h.claimTroubleNotice("interrupt_push:"+key, s.Trouble.SinceMs) {
 				p.pushTroubleLocked(s)
 			}
@@ -75,10 +79,20 @@ func (p *pusher) pushInterrupted(key string) {
 
 func (p *pusher) pushTroubleLocked(s *pb.SessionSummary) {
 	tr := s.Trouble
+	size := tr.BatchSize
+	if tr.Kind == interruptedTrouble && tr.BatchId != "" {
+		key := interruptPushKey(s)
+		for skey, member := range p.sessions {
+			if size > 1 && member.GetTrouble().GetKind() == interruptedTrouble && interruptPushKey(member) == key &&
+				(paneUnverified(member) || p.h.paneUnverifiedNow(skey)) {
+				size--
+			}
+		}
+	}
 	data := p.base("trouble", s, p.machines[s.Ref.MachineId])
 	data["agent"] = clip(redactSecrets(s.Agent))
 	data["since_ms"] = strconv.FormatInt(tr.SinceMs, 10)
-	data["batch_size"] = strconv.FormatUint(uint64(tr.BatchSize), 10)
+	data["batch_size"] = strconv.FormatUint(uint64(size), 10)
 	collapse := "t:" + sessionKey(s.Ref)
 	if tr.Kind == stalledTrouble {
 		data["trouble_kind"] = "stalled"
@@ -86,8 +100,8 @@ func (p *pusher) pushTroubleLocked(s *pb.SessionSummary) {
 	} else {
 		data["trouble_kind"] = "interrupted"
 		data["text"] = "工作中中断了"
-		if tr.BatchSize > 1 {
-			data["text"] = fmt.Sprintf("%d 个会话中断", tr.BatchSize)
+		if size > 1 {
+			data["text"] = fmt.Sprintf("%d 个会话中断", size)
 			if tr.BatchId != "" {
 				collapse = "b:" + tr.BatchId
 			}

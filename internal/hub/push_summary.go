@@ -146,7 +146,13 @@ func (p *summaryPusher) untilToken() time.Duration {
 func (p *summaryPusher) send(sum FleetSummary, digest string, urgent bool) {
 	p.untilToken()
 	p.tokens = max(0, p.tokens-1)
-	p.last, p.lastNeeds = digest, p.mirror.needing()
+	needs := p.mirror.needing()
+	for key := range p.lastNeeds {
+		if paneUnverified(p.mirror.sessions[key]) {
+			needs[key] = true
+		}
+	}
+	p.last, p.lastNeeds = digest, needs
 	h := p.h
 	data := map[string]string{
 		"v": "1", "kind": "summary", "hub": h.ID, "hub_name": h.Name,

@@ -81,7 +81,7 @@ func BuildFleetSummary(sessions []*pb.SessionSummary, pending []*pb.Interaction,
 	rank := map[string]int{}
 	for _, s := range sessions {
 		r, ok := summaryRank[s.GetState()]
-		if !ok {
+		if !ok || paneUnverified(s) {
 			continue
 		}
 		k := sessionKey(s.GetRef())
@@ -211,7 +211,7 @@ func (m *fleetMirror) apply(u *pb.FleetUpdate) {
 func (m *fleetMirror) needing() map[string]bool {
 	out := map[string]bool{}
 	for k, s := range m.sessions {
-		if s.GetState() == pb.SessionState_SESSION_STATE_NEEDS_YOU {
+		if !paneUnverified(s) && s.GetState() == pb.SessionState_SESSION_STATE_NEEDS_YOU {
 			out[k] = true
 		}
 	}

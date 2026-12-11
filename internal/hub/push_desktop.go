@@ -65,6 +65,9 @@ func (h *Hub) queueDesktopNotice(ref *pb.SessionRef, m PushMessage) bool {
 	}}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.paneUnverifiedLocked(sessionKey(ref)) {
+		return false
+	}
 	// Preferences can require a round trip to the machine. Recheck the
 	// connection now and never wait behind a full queue.
 	c := h.desktopForNoticeLocked()

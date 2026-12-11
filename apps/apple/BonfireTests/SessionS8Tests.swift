@@ -351,6 +351,226 @@ struct SessionS8Tests {
         #expect(SessionComposerRules.canRewind(session: active, actions: ["rewind"], state: .idle, canWrite: true))
     }
 
+    private func makeInteraction(_ id: String, sessionKey: String = "my-mac/native/claude:l1") -> Interaction {
+        makePermission(id: id, sessionKey: sessionKey)
+    }
+
+    // MARK: - Review fixes (V2, R1, R2, R3, R4, R5, R8, R9)
+
+    @Test func staleCheckTimerReadsLatestItemsAndDoesNotPullUserFromNewCard() async {
+        var now = Date(timeIntervalSince1970: 5_000)
+        var announcements: [String] = []
+        let controller = SessionCardDockController(
+            receiptHoldDuration: .milliseconds(20),
+            staleCheckInterval: .milliseconds(25),
+            nowProvider: { now },
+            onAnnounce: { announcements.append($0) }
+        )
+        defer { controller.cancelTasks() }
+
+        let a = SessionDockItem.own(makeInteraction("a"))
+        let b = SessionDockItem.own(makeInteraction("b"))
+
+        // Start with only A, answer A (starts stale-check timer while only [A] exists).
+        controller.updateRawItems([a], agent: "claude")
+        controller.startReceiptHold(for: a, receiptText: "已允许这一次")
+
+        // Wait for receipt hold to clear; A stays hidden in answeredIds.
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(controller.state.receipt == nil)
+        #expect(controller.state.answeredIds["a"] != nil)
+
+        // Card B arrives AFTER the stale-check timer started; user reads B.
+        controller.updateRawItems([a, b], agent: "claude")
+        #expect(controller.state.activeKey == b.key)
+        announcements.removeAll()
+
+        // Let the 25 ms stale-check timer fire multiple times: must see live [a, b], not stale [a].
+        try? await Task.sleep(for: .milliseconds(90))
+        #expect(controller.state.activeKey == b.key)
+        #expect(!announcements.contains(where: { $0.contains("当前卡片已处理") }))
+
+        // Advance clock past 30 s: stale-check timer unhides A with slowConfirm, but keeps user on B.
+        now = now.addingTimeInterval(SessionCardDockState.staleAnswerTimeout + 2)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(controller.state.answeredIds["a"] == nil)
+        #expect(controller.state.isSlowConfirm(a))
+        #expect(controller.state.activeKey == b.key)
+    }
+
+    @Test func receiptHoldTimerReadsLatestItemsForNewArrivalsAndSingleCardDrop() async {
+        var announcements: [String] = []
+        let controller = SessionCardDockController(
+            receiptHoldDuration: .milliseconds(45),
+            staleCheckInterval: .seconds(60),
+            onAnnounce: { announcements.append($0) }
+        )
+        defer { controller.cancelTasks() }
+
+        // Scenario 1: [A, X, B], answer X; C arrives during hold; timer must keep user on C (not jump to B).
+        let a = SessionDockItem.own(makeInteraction("a"))
+        let x = SessionDockItem.own(makeInteraction("x"))
+        let b = SessionDockItem.own(makeInteraction("b"))
+        let c = SessionDockItem.own(makeInteraction("c"))
+        controller.updateRawItems([a, x, b], agent: "claude")
+        controller.state.step(1, in: [a, x, b])
+        #expect(controller.state.activeKey == x.key)
+        controller.startReceiptHold(for: x, receiptText: "已允许这一次")
+
+        controller.updateRawItems([a, x, b, c], agent: "claude")
+        #expect(controller.state.activeKey == c.key)
+        try? await Task.sleep(for: .milliseconds(90))
+        #expect(controller.state.receipt == nil)
+        #expect(controller.state.activeKey == c.key)
+
+        // Scenario 2: single card [X], answer X, hub drops X during hold; timer must clear activeKey
+        // so next arrival Y does not falsely announce "当前卡片已处理".
+        let single = SessionCardDockController(
+            receiptHoldDuration: .milliseconds(40),
+            staleCheckInterval: .seconds(60),
+            onAnnounce: { announcements.append($0) }
+        )
+        defer { single.cancelTasks() }
+        announcements.removeAll()
+
+        single.updateRawItems([x], agent: "claude")
+        single.startReceiptHold(for: x, receiptText: "已允许这一次")
+        single.updateRawItems([], agent: "claude")
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(single.state.activeKey == nil)
+
+        announcements.removeAll()
+        let y = SessionDockItem.own(makeInteraction("y"))
+        single.updateRawItems([y], agent: "claude")
+        #expect(single.state.activeKey == y.key)
+        #expect(!announcements.contains(where: { $0.contains("当前卡片已处理") }))
+    }
+
+    @Test func permissionDisplayModelExpandsLongCommandAndShowsDistinctInput() {
+        let eightLines = (1...8).map { "echo line \($0)" }.joined(separator: "\n")
+        let longReq = Bonfire_V1_PermissionRequest.with {
+            $0.toolName = "Bash"
+            $0.summary = eightLines
+            $0.input = eightLines
+        }
+        let longDisplay = PermissionDisplayModel.build(from: longReq)
+        #expect(longDisplay.isSubjectLong)
+        #expect(longDisplay.subject == eightLines)
+        #expect(longDisplay.extraInput == nil)
+
+        // ACP / headless card where summary is brief prose and input holds the real command/args.
+        let acpReq = Bonfire_V1_PermissionRequest.with {
+            $0.toolName = "Bash"
+            $0.summary = "Run the tests"
+            $0.input = "pytest -q tests/auth"
+        }
+        let acpDisplay = PermissionDisplayModel.build(from: acpReq)
+        #expect(!acpDisplay.isSubjectLong)
+        #expect(acpDisplay.subject == "Run the tests")
+        #expect(acpDisplay.extraInput == "pytest -q tests/auth")
+    }
+
+    @Test func herdrWithoutAgentCapsDoesNotOfferSteerBusyMode() {
+        var fleet = Fleet()
+        let ref = SessionRef.with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = "claude:1" }
+        var herdrEnv = Bonfire_V1_Env.with {
+            $0.machineID = "m1"
+            $0.envID = "native"
+            $0.hostKind = "herdr"
+            $0.agents = [.with {
+                $0.kind = "claude"
+                $0.actions = ["queue.send_now", "queue.withdraw"]
+            }]
+        }
+        fleet.envs["m1/native"] = herdrEnv
+        let session = SessionSummary.with {
+            $0.ref = ref
+            $0.agent = "claude"
+            $0.busyDefault = "steer"
+        }
+        #expect(!ComposerBusyMode.supportsSteer(session: session, fleet: fleet))
+        #expect(!ComposerBusyMode.supportsBoth(session: session, fleet: fleet))
+        #expect(ComposerBusyMode.defaultMode(for: session, fleet: fleet) == .afterTurn)
+
+        // Runtime env explicitly advertising AgentCaps steer + queueAfterTurn enables both.
+        herdrEnv.agents = [.with {
+            $0.kind = "claude"
+            $0.caps = .with {
+                $0.steer = true
+                $0.queueAfterTurn = true
+            }
+        }]
+        fleet.envs["m1/native"] = herdrEnv
+        #expect(ComposerBusyMode.supportsSteer(session: session, fleet: fleet))
+        #expect(ComposerBusyMode.supportsBoth(session: session, fleet: fleet))
+        #expect(ComposerBusyMode.defaultMode(for: session, fleet: fleet) == .steer)
+    }
+
+    @Test func dockFocusTargetSelectsCardOrWorktreeInMultiCardDock() {
+        let controller = SessionCardDockController()
+        let worker = SessionSummary.with {
+            $0.ref = SessionRef.with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = "w1" }
+            $0.role = .worker
+        }
+        let ownItem = SessionDockItem.own(makeInteraction("ix-own"))
+        let workerItem = SessionDockItem.worker(worker: worker, interaction: makeInteraction("ix-worker"))
+        let wtItem = SessionDockItem.worktree(sessionKey: "m1/native/claude:l1", worktree: .with { $0.branch = "feat" })
+        controller.updateRawItems([ownItem, workerItem, wtItem], agent: "claude")
+        #expect(controller.state.activeKey == ownItem.key)
+
+        #expect(controller.focus(target: .card(id: "ix-worker")))
+        #expect(controller.state.activeKey == workerItem.key)
+
+        #expect(controller.focus(target: .worktreeAsk))
+        #expect(controller.state.activeKey == wtItem.key)
+    }
+
+    @Test func secretDialogDraftNeverPersistsAndFailureSurvivesPaging() {
+        var state = SessionCardDockState()
+        let a = SessionDockItem.own(makeInteraction("a"))
+        let b = SessionDockItem.own(makeInteraction("b"))
+        state.reconcile(rawItems: [a, b])
+
+        // R8: secret dialog text must never be persisted into dialogDrafts.
+        state.setDialogDraft("top-secret", for: "a", secret: true)
+        #expect(state.dialogDrafts["a"] == nil)
+        state.setDialogDraft("plain-reply", for: "b", secret: false)
+        #expect(state.dialogDrafts["b"] == "plain-reply")
+
+        // R9: paging locks while sending; failure survives paging away and back.
+        state.sendingIds.insert("a")
+        state.step(1, in: [a, b])
+        #expect(state.activeKey == a.key)
+        state.sendingIds.remove("a")
+
+        let err = CardAnswerFailure(message: "没发出去", offerTerminal: false)
+        state.cardFailures["a"] = err
+        state.step(1, in: [a, b])
+        #expect(state.activeKey == b.key)
+        state.step(-1, in: [a, b])
+        #expect(state.activeKey == a.key)
+        #expect(state.cardFailures["a"] == err)
+
+        // Hub removing card a prunes its failure automatically.
+        state.reconcile(rawItems: [b])
+        #expect(state.cardFailures["a"] == nil)
+    }
+
+    @Test func headerSubtitleSplitsProjectAndRoleSoRoleNeverTruncates() {
+        var fleet = Fleet()
+        fleet.machines["m1"] = .with { $0.machineID = "m1"; $0.name = "my-mac"; $0.online = true }
+        let leader = SessionSummary.with {
+            $0.ref = SessionRef.with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = "l1" }
+            $0.role = .leader
+            $0.state = .working
+        }
+        let sub = SessionHeaderSubtitle.build(session: leader, fleet: fleet, projectName: "quiz-plugin", pendingCards: 0)
+        #expect(sub.projectPart == "quiz-plugin")
+        #expect(sub.rolePart == "Leader")
+        #expect(sub.contextLine == "quiz-plugin · Leader")
+        #expect(sub.stateText == "工作中")
+    }
+
     @Test func cardZoneViewsContainNoProminentSolidButtons() throws {
         let uiDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

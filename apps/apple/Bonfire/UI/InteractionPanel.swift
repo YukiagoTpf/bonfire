@@ -235,16 +235,25 @@ struct InteractionPanel: View {
     var questionDraft: Binding<QuestionFormState>? = nil
     var planDraft: Binding<String>? = nil
     var dialogDraft: Binding<String>? = nil
+    /// Optional external failure binding so failed answers survive 1/N paging (R9).
+    var externalFailure: Binding<CardAnswerFailure?>? = nil
+    /// Reports in-flight sending state to the dock so paging can lock while sending (R9).
+    var onBusyChange: ((Bool) -> Void)? = nil
     /// When true, renders without its own outer card chrome because the dock card supplies it.
     var embeddedInDock: Bool = false
     let onAnswer: (Resolution) async -> CardAnswerFailure?
 
     @State private var busy = false
-    @State private var failure: CardAnswerFailure?
+    @State private var localFailure: CardAnswerFailure?
     @State private var answered = 0
     @State private var failed = 0
 
+    private var activeFailure: CardAnswerFailure? {
+        externalFailure?.wrappedValue ?? localFailure
+    }
+
     var body: some View {
+        let currentFailure = activeFailure
         let content = VStack(alignment: .leading, spacing: Space.lg) {
             HStack(spacing: Space.md) {
                 HStateMark(kind: .asks, size: 10, slot: true)
@@ -257,10 +266,10 @@ struct InteractionPanel: View {
                 NoticeLine(kind: .info, text: "还在等电脑确认")
                     .font(.dsXs)
             }
-            if let failure {
+            if let currentFailure {
                 CardFailureBanner(
-                    failure: failure,
-                    onOpenTerminal: failure.offerTerminal ? onOpenTerminal : nil
+                    failure: currentFailure,
+                    onOpenTerminal: currentFailure.offerTerminal ? onOpenTerminal : nil
                 )
                 .motionTransition(.blurReplace)
             }
@@ -308,7 +317,7 @@ struct InteractionPanel: View {
                     .disabled(busy)
             }
         }
-        .motion(Motion.snappy, value: failure)
+        .motion(Motion.snappy, value: currentFailure)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
 
@@ -323,10 +332,13 @@ struct InteractionPanel: View {
 
     private func answer(_ r: Resolution) {
         busy = true
-        failure = nil
+        onBusyChange?(true)
+        localFailure = nil
+        externalFailure?.wrappedValue = nil
         Task {
             let result = await onAnswer(r)
-            failure = result
+            localFailure = result
+            externalFailure?.wrappedValue = result
             if result == nil {
                 answered += 1
             } else {
@@ -336,6 +348,7 @@ struct InteractionPanel: View {
                 }
             }
             busy = false
+            onBusyChange?(false)
         }
     }
 }
@@ -978,7 +991,7 @@ private struct PermissionForm: View {
         let destructive = isDestructive(p)
         let grants = destructive ? [] : permissionGrants(p)
         let once = offersOnce(p, via: via)
-        let subject = permissionSubject(p)
+        let display = PermissionDisplayModel.build(from: p)
         let note = permissionNote(p)
         let allowedScopes: [Bonfire_V1_PermissionScope] = (once ? [.once] : []) + grants.map(\.scope)
         let selectedScope: Bonfire_V1_PermissionScope = {
@@ -996,14 +1009,84 @@ private struct PermissionForm: View {
                         .font(.dsXsMedium)
                         .foregroundStyle(Color.textSecondary)
                 }
-                Text(subject)
-                    .font(.mono)
-                    .foregroundStyle(Color.textPrimary)
-                    .lineLimit(6)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // Full command visibility (ui-guidelines 6.4, R3): short commands render in full;
+                // commands past 6 lines / 240 chars offer an explicit expand toggle.
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    if display.isSubjectLong && draftBinding.wrappedValue.expandedCommand {
+                        ScrollView(.vertical) {
+                            Text(display.subject)
+                                .font(.mono)
+                                .foregroundStyle(Color.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 220)
+                    } else {
+                        Text(display.subject)
+                            .font(.mono)
+                            .foregroundStyle(Color.textPrimary)
+                            .lineLimit(display.isSubjectLong ? PermissionDisplayModel.collapsedLineCap : nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if display.isSubjectLong {
+                        Button(draftBinding.wrappedValue.expandedCommand ? "收起" : "展开完整命令") {
+                            Motion.animate(Motion.snappy) {
+                                draftBinding.wrappedValue.expandedCommand.toggle()
+                            }
+                        }
+                        .font(.dsXsMedium)
+                        .foregroundStyle(Color.textSecondary)
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 28)
+                    }
+                }
+                .padding(Space.lg)
+                .bonfireSunken(cornerRadius: Radius.control)
+
+                // Full tool input when it differs from the summary (ACP / headless Edit/Write; ui-guidelines 6.4, R3).
+                if let extra = display.extraInput {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("详细输入")
+                            .font(.ds2xsMedium)
+                            .foregroundStyle(Color.textTertiary)
+                        if display.isExtraInputLong && draftBinding.wrappedValue.expandedInput {
+                            ScrollView(.vertical) {
+                                Text(extra)
+                                    .font(.mono)
+                                    .foregroundStyle(Color.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 180)
+                        } else {
+                            Text(extra)
+                                .font(.mono)
+                                .foregroundStyle(Color.textSecondary)
+                                .lineLimit(display.isExtraInputLong ? PermissionDisplayModel.collapsedLineCap : nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if display.isExtraInputLong {
+                            Button(draftBinding.wrappedValue.expandedInput ? "收起" : "展开完整输入") {
+                                Motion.animate(Motion.snappy) {
+                                    draftBinding.wrappedValue.expandedInput.toggle()
+                                }
+                            }
+                            .font(.dsXsMedium)
+                            .foregroundStyle(Color.textSecondary)
+                            .buttonStyle(.plain)
+                            .frame(minHeight: 28)
+                        }
+                    }
                     .padding(Space.lg)
                     .bonfireSunken(cornerRadius: Radius.control)
+                }
+
                 if let note {
                     Text(note)
                         .font(.dsSm)
@@ -1184,7 +1267,8 @@ private struct DialogForm: View {
     @State private var localTyped = ""
 
     private var typedBinding: Binding<String> {
-        externalDraft ?? $localTyped
+        // Secret prompts never persist into shared dock drafts (ui-guidelines 6.5, R8).
+        dialog.secret ? $localTyped : (externalDraft ?? $localTyped)
     }
 
     var body: some View {

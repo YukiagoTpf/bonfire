@@ -47,8 +47,8 @@ struct SessionView: View {
     /// Context inspector presentation (sheet on compact iPhone, `.inspector` on regular iPad).
     @State private var inspectorOpen = false
     @State private var inspectorFocus: InspectorInitialFocus = .normal
-    /// Unified card zone state above the composer (1/N pager, answered set, per-card drafts, receipt).
-    @State private var dockState = SessionCardDockState()
+    /// Unified card zone controller above the composer (1/N pager, live timers, per-card drafts & failures).
+    @State private var dockController = SessionCardDockController()
     /// Measured session viewport height to cap the card zone at half the screen.
     @State private var viewportHeight: CGFloat = 800
     /// Delivery mode when sending while the agent is working (after_turn vs steer).
@@ -210,7 +210,10 @@ struct SessionView: View {
             fleet: hub.fleet,
             hasUserLeaders: hub.hasUserLeaders
         )
-        let waiting = isWaitingOnUser(summary, pendingCards: cards.count) || !dockState.liveItems(from: dockItems).isEmpty
+        let liveOwnCards = cards.filter { dockController.state.answeredIds[$0.id] == nil }
+        // Only this session's own pending interactions count as waiting (R7): a direct Worker's
+        // card or worktree ask must not hide the Leader's running thinking line or turn its filament red.
+        let waiting = isWaitingOnUser(summary, pendingCards: liveOwnCards.count)
         // Until the turn ends: the session's state may change before the
         // words reach the transcript, and the hub clears them once they have.
         let live = !model.liveTail.isEmpty && model.turns.last?.state == .running
@@ -341,21 +344,27 @@ struct SessionView: View {
         }
         .background(Color.bg.ignoresSafeArea())
         .scrollPosition($position)
-        // The brief's "见下方": to the card it asks about.
+        // The brief's "见下方": focus the requested card in the dock (R5).
         .onChange(of: cardShown) { _, id in
             guard let id else { return }
-            Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+            dockController.updateRawItems(dockItems, agent: summary?.agent ?? "")
+            if !dockController.focus(interactionId: id) {
+                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+            }
             cardShown = nil
         }
         .onChange(of: pendingAskScroll, initial: true) { _, shouldScroll in
             guard shouldScroll else { return }
-            tryScrollToPendingAsk(proxy: proxy, cards: cards)
+            tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems)
         }
         .onChange(of: cards.map(\.id)) { _, _ in
-            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards) }
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems) }
+        }
+        .onChange(of: dockItems.map(\.key)) { _, _ in
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems) }
         }
         .onChange(of: model.loaded) { _, _ in
-            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards) }
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems) }
         }
         .defaultScrollAnchor(.bottom)
         // Follows new content at the bottom; holds still while reading above,
@@ -493,7 +502,7 @@ struct SessionView: View {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
             model.setWorking(state == .working)
-            busyMode = ComposerBusyMode.defaultMode(for: summary)
+            busyMode = ComposerBusyMode.defaultMode(for: summary, fleet: hub.fleet)
             checkOpenAtAskOnAppear()
             observedHeadlessMovePhase = summary?.headlessMove.phase
             #if DEBUG
@@ -605,21 +614,28 @@ struct SessionView: View {
         }
     }
 
-    private func tryScrollToPendingAsk(proxy: ScrollViewProxy, cards: [Interaction]) {
+    private func tryScrollToPendingAsk(proxy: ScrollViewProxy, cards: [Interaction], dockItems: [SessionDockItem]) {
         guard let target = SessionInspectorRules.resolveAskScrollTarget(summary: summary, ownCards: cards, fleet: hub.fleet) else {
             return
         }
         pendingAskScroll = false
+        dockController.updateRawItems(dockItems, agent: summary?.agent ?? "")
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(60))
             switch target {
             case .card(let id):
-                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+                if !dockController.focus(target: .card(id: id)) {
+                    Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+                }
             case .briefAsk:
-                nearBottom = false
-                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("brief-ask", anchor: .top) }
+                if !dockController.focus(target: .briefAsk) {
+                    nearBottom = false
+                    Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("brief-ask", anchor: .top) }
+                }
             case .worktreeAsk:
-                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("worktree-ask", anchor: .center) }
+                if !dockController.focus(target: .worktreeAsk) {
+                    Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("worktree-ask", anchor: .center) }
+                }
             }
         }
     }
@@ -832,7 +848,7 @@ struct SessionView: View {
                     canOpenTerminal: canOpenTerminal,
                     worktreeBusy: worktreeBusy,
                     worktreeError: worktreeError,
-                    dockState: $dockState,
+                    controller: dockController,
                     onOpenWorker: { onDown($0) },
                     onOpenTerminal: { terminal = true },
                     onKeepWorktree: { keepWorktree() },
@@ -850,7 +866,7 @@ struct SessionView: View {
                     canOpenTerminal: canOpenTerminal,
                     worktreeBusy: worktreeBusy,
                     worktreeError: worktreeError,
-                    dockState: $dockState,
+                    controller: dockController,
                     onOpenWorker: { onDown($0) },
                     onOpenTerminal: { terminal = true },
                     onKeepWorktree: { keepWorktree() },
@@ -931,7 +947,6 @@ struct SessionView: View {
             .padding(.bottom, 8)
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
-            .background { BarFade() }
         }
     }
 
@@ -945,15 +960,14 @@ struct SessionView: View {
     @ToolbarContentBuilder
     private var sessionToolbar: some ToolbarContent {
         let running = SessionComposerRules.isRunningForToolbar(summary)
+        let isCompact = sizeClass != .regular
         let newSession = caps.start ? onNewSession : nil
         let canChangesShortcut = SessionInspectorRules.canInspectChanges(
             session: summary, turns: model.turns, hasCanonicalProject: canonicalProjectId(for: summary, hub: hub) != nil
         )
         let canOfferHeadlessMove = HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless)
         let canDeleteWorktree = WorktreeRules.canShowDeleteMenuItem(session: summary, hasUserLeaders: hub.hasUserLeaders)
-        let hasMenuActions = inspectable
-            || canChangesShortcut
-            || (running && caps.terminal)
+        let hasSharedMenuActions = canChangesShortcut
             || canOfferHeadlessMove
             || canDeleteWorktree
             || newSession != nil
@@ -964,36 +978,68 @@ struct SessionView: View {
             || (running && caps.focus)
             || resumeCommand != nil
             || (running && caps.end)
+        let hasCompactMenuActions = hasSharedMenuActions || inspectable || (running && caps.terminal)
 
         ToolbarItem(placement: .principal) { titleView }
             .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .topBarTrailing) {
-            // Design-system 7.2: single ⋯ menu hosting 检视, 改动, 终端, 切到无头, 结束 & existing actions (capability-gated).
-            if hasMenuActions {
-                Menu("更多会话操作", systemImage: "ellipsis.circle") {
-                    if inspectable {
-                        Button("检视", systemImage: "sidebar.right") {
-                            if inspectorOpen && inspectorFocus == .normal {
-                                inspectorOpen = false
-                            } else {
-                                openInspector(.normal)
+            if isCompact {
+                // Design-system 7.2 (phone): single ⋯ menu hosting 检视, 改动, 终端, 切到无头, 结束 & capability-gated actions.
+                if hasCompactMenuActions {
+                    Menu("更多会话操作", systemImage: "ellipsis.circle") {
+                        if inspectable {
+                            Button("检视", systemImage: "sidebar.right") {
+                                if inspectorOpen && inspectorFocus == .normal {
+                                    inspectorOpen = false
+                                } else {
+                                    openInspector(.normal)
+                                }
                             }
                         }
+                        if canChangesShortcut {
+                            Button("改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
+                        }
+                        if running && caps.terminal {
+                            Button("终端", systemImage: "terminal") { terminal = true }
+                        }
+                        if let pk = parentKeeper {
+                            let pname = projectName(pk.session)
+                            let label = pname.isEmpty ? "Keeper" : HNames.projectKeeper(pname)
+                            Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
+                                onUp(pk.session.ref.key)
+                            }
+                        }
+                        commonMenuSections(running: running, newSession: newSession)
                     }
-                    if canChangesShortcut {
-                        Button("改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
-                    }
-                    if running && caps.terminal {
-                        Button("终端", systemImage: "terminal") { terminal = true }
-                    }
-                    if let pk = parentKeeper {
-                        let pname = projectName(pk.session)
-                        let label = pname.isEmpty ? "Keeper" : HNames.projectKeeper(pname)
-                        Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
-                            onUp(pk.session.ref.key)
+                }
+            } else {
+                // Regular width (iPad, V4): keep inspector toggle & terminal button beside ⋯ with same gating.
+                if inspectable {
+                    Button("检视", systemImage: "sidebar.right") {
+                        if inspectorOpen && inspectorFocus == .normal {
+                            inspectorOpen = false
+                        } else {
+                            openInspector(.normal)
                         }
                     }
-                    commonMenuSections(running: running, newSession: newSession)
+                }
+                if running && caps.terminal {
+                    Button("终端", systemImage: "terminal") { terminal = true }
+                }
+                if hasSharedMenuActions {
+                    Menu("更多会话操作", systemImage: "ellipsis.circle") {
+                        if canChangesShortcut {
+                            Button("改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
+                        }
+                        if let pk = parentKeeper {
+                            let pname = projectName(pk.session)
+                            let label = pname.isEmpty ? "Keeper" : HNames.projectKeeper(pname)
+                            Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
+                                onUp(pk.session.ref.key)
+                            }
+                        }
+                        commonMenuSections(running: running, newSession: newSession)
+                    }
                 }
             }
         }
@@ -1331,7 +1377,7 @@ struct SessionView: View {
             hubOffline: hub.status.isOffline && !hub.demo
         )
 
-        return HStack(spacing: Space.md) {
+        return HStack(spacing: Space.sm) {
             if let s = summary {
                 if s.isFireKeeper {
                     FireKeeperAvatar(size: 28, hubId: hub.id)
@@ -1344,30 +1390,54 @@ struct SessionView: View {
                     .font(.dsBaseMedium)
                     .foregroundStyle(Color.textPrimary)
                     .lineLimit(1)
+                // V2: use full available width; shorten project name first, never cut role or state.
                 HStack(spacing: Space.xxs) {
-                    if !sub.contextLine.isEmpty {
-                        Text(sub.contextLine)
+                    if !sub.projectPart.isEmpty {
+                        Text(sub.projectPart)
                             .font(.dsXs)
                             .foregroundStyle(Color.textSecondary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
+                    }
+                    if let roleWord = sub.rolePart, !roleWord.isEmpty {
+                        if !sub.projectPart.isEmpty {
+                            Text("·")
+                                .font(.dsXs)
+                                .foregroundStyle(Color.textTertiary)
+                                .fixedSize()
+                                .layoutPriority(2)
+                                .accessibilityHidden(true)
+                        }
+                        Text(roleWord)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(2)
                     }
                     if let stateWord = sub.stateText {
                         if !sub.contextLine.isEmpty {
                             Text("·")
                                 .font(.dsXs)
                                 .foregroundStyle(Color.textTertiary)
+                                .fixedSize()
+                                .layoutPriority(3)
                                 .accessibilityHidden(true)
                         }
                         HStateMark(kind: sub.stateMark, size: 7)
                             .frame(width: 9, height: 9)
+                            .layoutPriority(3)
                         Text(stateWord)
                             .font(.dsXs)
                             .foregroundStyle(stateTextColor(for: sub.stateMark))
                             .lineLimit(1)
                             .fixedSize()
+                            .layoutPriority(3)
                     }
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel([pageTitle, sub.spoken].filter { !$0.isEmpty }.joined(separator: "，"))
@@ -1511,6 +1581,7 @@ private struct Composer: View {
     @State private var resuming = false
     @State private var optionsOpen = false
     @State private var showUsage = false
+    @State private var showBackground = false
     @State private var pendingAttach: ComposerAttachAction?
     @State private var askPhotos = 0
     @State private var showCamera = false
@@ -1563,10 +1634,15 @@ private struct Composer: View {
         )
     }
     private var canSend: Bool { outgoing.ready && (typed || !outgoing.files.isEmpty) }
+    private var supportsSteer: Bool { ComposerBusyMode.supportsSteer(session: session, fleet: fleet) }
     private var effectiveBusyMode: ComposerBusyMode {
         ComposerBusyMode.supportsBoth(session: session, fleet: fleet)
             ? busyMode
-            : ComposerBusyMode.defaultMode(for: session)
+            : ComposerBusyMode.defaultMode(for: session, fleet: fleet)
+    }
+    private var runningBackgroundCount: Int {
+        guard let s = session, !chat, !ended, fleet.supportsBackgroundTasks(s) else { return 0 }
+        return BackgroundTasks.runningCount(s.background, hostStatus: s.hostStatus)
     }
     private var filamentState: HearthFilament.State {
         SessionComposerRules.filamentState(working: working, needsUser: needsUser)
@@ -1613,11 +1689,14 @@ private struct Composer: View {
                     // Run again where its environment can (docs/protocol.md §11.11).
                     if caps.start && !chat && !hideResume { resumeButton }
                 } else {
-                    // Nothing can be typed here: at most the key that stops the agent.
-                    if !caps.send, stop {
+                    // Visible 「后台 N」 indicator while background tasks run (R6), and quiet
+                    // read-only status (model, permission mode, context ring) when !caps.send.
+                    if !caps.send {
+                        readOnlyStatusStrip
+                    } else if runningBackgroundCount > 0, let s = session {
                         HStack {
-                            Spacer()
-                            key
+                            backgroundChip(session: s, count: runningBackgroundCount)
+                            Spacer(minLength: 0)
                         }
                     }
                     // Typing a slash command: the agent's commands to pick from.
@@ -1806,6 +1885,77 @@ private struct Composer: View {
         }
     }
 
+    private func backgroundChip(session s: SessionSummary, count: Int) -> some View {
+        Button { showBackground = true } label: {
+            HStack(spacing: Space.xs) {
+                Image(systemName: "timer")
+                    .font(.dsXsMedium)
+                Text("后台 \(count)")
+                    .font(.dsXsMedium)
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Color.textSecondary)
+            .padding(.horizontal, Space.md)
+            .padding(.vertical, Space.xs)
+            .frame(minHeight: 28)
+            .bonfireCard(cornerRadius: Radius.composer)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("后台任务 \(count) 个在跑")
+        .popover(isPresented: $showBackground) {
+            BackgroundPanel(session: s, model: model, taskStop: taskStop)
+                .presentationCompactAdaptation(.sheet)
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    @ViewBuilder private var readOnlyStatusStrip: some View {
+        let modelLabel = (!chat && session != nil && !session!.model.isEmpty) ? modelName(session!.model) : ""
+        let perm = (!chat && session != nil) ? permission(session!.agent, session!.permissionMode) : nil
+        let hasContext = (!chat && (session?.contextWindow ?? 0) > 0)
+        let hasBg = runningBackgroundCount > 0
+        if !modelLabel.isEmpty || perm != nil || hasContext || hasBg || stop {
+            HStack(spacing: Space.md) {
+                if !modelLabel.isEmpty {
+                    Text(modelLabel)
+                        .font(.dsXsMedium)
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
+                }
+                if let perm {
+                    Text(perm.name)
+                        .font(.dsXs)
+                        .foregroundStyle(perm.loud ? Color.warning : Color.textTertiary)
+                        .lineLimit(1)
+                }
+                if hasBg, let s = session {
+                    backgroundChip(session: s, count: runningBackgroundCount)
+                }
+                Spacer(minLength: 0)
+                if hasContext, let s = session {
+                    Button { showUsage = true } label: {
+                        ContextRingGauge(used: s.contextTokens, window: s.contextWindow)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 32)
+                    .accessibilityLabel("看上下文与用量")
+                    .accessibilityValue("上下文 \(Int((contextFraction(s.contextTokens, s.contextWindow) * 100).rounded()))%")
+                    .popover(isPresented: $showUsage) {
+                        UsagePanel(session: s, usage: usage, onCompact: nil)
+                            .presentationCompactAdaptation(.sheet)
+                            .presentationDetents([.medium, .large])
+                    }
+                }
+                if stop {
+                    key
+                }
+            }
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.sm)
+            .bonfireCard(cornerRadius: Radius.composer)
+        }
+    }
+
     private var plusButton: some View {
         Button {
             focused = false
@@ -1963,7 +2113,7 @@ private struct Composer: View {
         let savedFiles = outgoing.files
         let currentMsgID = msgID
         let currentQueued = session.map(TurnFold.queued)?.yours.map(\.1) ?? []
-        let deliveryMode = working ? effectiveBusyMode.rawValue : ""
+        let deliveryMode = (working && supportsSteer) ? effectiveBusyMode.rawValue : ""
 
         let bubbleID = model.beginOutgoing(
             message,

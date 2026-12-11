@@ -142,6 +142,28 @@ final class DemoFlowTests: XCTestCase {
         XCTAssertTrue(finalReply.isHittable, "Final reply is visible in the transcript")
     }
 
+    func testPhonePermissionDockHugsContent() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Runs on iPhone only")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["BONFIRE_DEMO"] = "1"
+        app.launchEnvironment["BONFIRE_UI_TEST"] = "1"
+        app.launchEnvironment["BONFIRE_DEMO_OPEN_SESSION"] = "my-pc/native/claude:lg"
+        app.launch()
+
+        let dock = element(app, "session.cardDock")
+        XCTAssertTrue(dock.waitForExistence(timeout: timeout), "Permission card dock must appear")
+        XCTAssertGreaterThan(dock.frame.height, 120, "Dock card must render its permission content")
+        XCTAssertLessThan(
+            dock.frame.height,
+            app.frame.height * 0.40,
+            "Short permission card dock should hug content (< 40% of screen), got \(dock.frame.height) / \(app.frame.height)"
+        )
+        XCTAssertTrue(app.buttons["允许这一次"].isHittable)
+        XCTAssertTrue(app.buttons["拒绝这个操作"].isHittable)
+    }
+
     func testPadSidebarAndProjectLink() throws {
         let app = try launch(on: .pad)
         let sidebar = app.collectionViews["Sidebar"]

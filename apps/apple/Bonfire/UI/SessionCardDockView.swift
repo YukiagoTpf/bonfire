@@ -1,12 +1,13 @@
 import SwiftUI
 
 /// Unified card zone pinned above the session composer (docs/design-system.md 6, 7.2):
-/// - Capped at half the viewport height (`maxHeight`) with internal vertical scroll.
-/// - Displays one card at a time with a `1 / N` pager when multiple cards wait.
-/// - Keyed by interaction/item key so cards never shift under the user when another arrives.
+/// - Hugs its current card's content height; caps at half the viewport (`maxHeight`) with
+///   internal vertical scroll and bottom fade ONLY when the card actually overflows (V1, V3).
+/// - Displays one card at a time with a `1 / N` pager when multiple cards wait; pager locks
+///   while an answer is in flight and per-card failures survive paging (R9).
+/// - Backed by reference-type `SessionCardDockController` so 0.9 s receipt-hold and 5 s
+///   stale-confirm timers always read the latest hub items at fire time (R1, R2).
 /// - Light buttons only, consistent left/right order, two-step destructive confirm.
-/// - Failed answers stay open with the error; successful answers hold a one-line receipt (~0.9 s)
-///   and advance to the next card without popping the on-screen keyboard.
 struct SessionCardDockView: View {
     let hubs: Hubs
     let hub: Hub
@@ -16,20 +17,20 @@ struct SessionCardDockView: View {
     let canOpenTerminal: Bool
     let worktreeBusy: Bonfire_V1_WorktreeAction?
     let worktreeError: String?
-    @Binding var dockState: SessionCardDockState
+    let controller: SessionCardDockController
     let onOpenWorker: (String) -> Void
     let onOpenTerminal: () -> Void
     let onKeepWorktree: () -> Void
     let onDeleteWorktree: () -> Void
     let onDismissWorktreeError: () -> Void
 
-    @State private var receiptTask: Task<Void, Never>?
-    @State private var staleCheckTask: Task<Void, Never>?
     @State private var escalationBusy = false
     @State private var escalationError: String?
-    @State private var receiptPulse = 0
     @State private var contentHeights: [String: CGFloat] = [:]
+    @State private var scrolledToBottom = false
     @Environment(\.blobSource) private var pageBlobSource
+
+    private var dockState: SessionCardDockState { controller.state }
 
     var body: some View {
         let displayItems = dockState.visibleItems(from: rawItems)
@@ -45,28 +46,53 @@ struct SessionCardDockView: View {
                     }
 
                     if let item = activeItem {
-                        let maxScrollHeight = max(240, maxHeight - (displayItems.count > 1 ? 64 : 32))
-                        let measuredHeight = contentHeights[item.key].map { min($0, maxScrollHeight) }
+                        let chromeOverhead: CGFloat = displayItems.count > 1 ? 80 : 44
+                        let maxScrollHeight = max(180, floor(maxHeight - chromeOverhead))
+                        let measuredHeight = contentHeights[item.key]
+                        let overflows = (measuredHeight ?? 0) > maxScrollHeight + 1
+
                         VStack(alignment: .leading, spacing: Space.md) {
                             if displayItems.count > 1 {
-                                pagerBar(index: activeIdx, total: displayItems.count, items: displayItems)
+                                pagerBar(
+                                    index: activeIdx,
+                                    total: displayItems.count,
+                                    items: displayItems,
+                                    locked: dockState.isSendingAny || escalationBusy
+                                )
                             }
-                            ScrollView(.vertical) {
-                                cardContent(for: item)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                                        let prev = contentHeights[item.key] ?? 0
-                                        if h > 0, abs(prev - h) > 0.5 { contentHeights[item.key] = h }
+                            if overflows {
+                                ScrollView(.vertical) {
+                                    measuredCardContent(for: item)
+                                }
+                                .scrollIndicators(.hidden)
+                                .scrollBounceBehavior(.basedOnSize)
+                                .onScrollGeometryChange(for: Bool.self) { g in
+                                    g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 8
+                                } action: { _, atEnd in
+                                    scrolledToBottom = atEnd
+                                }
+                                .frame(height: maxScrollHeight)
+                                .overlay(alignment: .bottom) {
+                                    if !scrolledToBottom {
+                                        LinearGradient(
+                                            colors: [Color.raised.opacity(0), Color.raised],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                        .frame(height: 28)
+                                        .allowsHitTesting(false)
                                     }
+                                }
+                            } else {
+                                // Hugs content directly with zero extra height or bottom fade (V1, V3).
+                                measuredCardContent(for: item)
                             }
-                            .scrollIndicators(.hidden)
-                            .scrollBounceBehavior(.basedOnSize)
-                            .frame(height: measuredHeight)
-                            .frame(maxHeight: maxScrollHeight)
                         }
                         .padding(Space.lg)
                         .bonfireCard(cornerRadius: Radius.card, raised: true)
                         .bonfireTray()
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("session.cardDock")
                         .id(item.key)
                         .motionTransition(cardTransition)
                     }
@@ -78,16 +104,31 @@ struct SessionCardDockView: View {
         }
         .motion(Motion.sheet, value: dockState.activeKey)
         .motion(Motion.bouncy, value: dockState.receipt != nil)
-        .onChange(of: rawItems.map(\.key), initial: true) { _, _ in
-            reconcileNow()
+        .onChange(of: rawItems, initial: true) { _, next in
+            controller.updateRawItems(next, agent: session?.agent ?? "")
         }
-        .onChange(of: dockState.answeredIds.count) { _, count in
-            scheduleStaleCheckIfNeeded(hasAnswered: count > 0)
+        .onChange(of: activeItem?.key) { _, _ in
+            scrolledToBottom = false
+        }
+        .onAppear {
+            controller.onAnnounce = { AccessibilityNotification.Announcement($0).post() }
+            controller.updateRawItems(rawItems, agent: session?.agent ?? "")
         }
         .onDisappear {
-            receiptTask?.cancel()
-            staleCheckTask?.cancel()
+            controller.cancelTasks()
         }
+    }
+
+    private func measuredCardContent(for item: SessionDockItem) -> some View {
+        cardContent(for: item)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                let prev = contentHeights[item.key] ?? 0
+                if h > 0, abs(prev - h) > 0.5 {
+                    contentHeights[item.key] = h
+                }
+            }
     }
 
     private var cardTransition: AnyTransition {
@@ -110,7 +151,7 @@ struct SessionCardDockView: View {
     private func receiptRow(_ receipt: SessionCardDockState.Receipt) -> some View {
         HStack(spacing: Space.md) {
             HStateMark(kind: .ended, size: 11, slot: true)
-                .symbolEffect(.bounce, value: receiptPulse)
+                .symbolEffect(.bounce, value: controller.receiptPulse)
             Text(receipt.text)
                 .font(.dsSmMedium)
                 .foregroundStyle(Color.textPrimary)
@@ -124,7 +165,7 @@ struct SessionCardDockView: View {
         .accessibilityLabel(receipt.text)
     }
 
-    private func pagerBar(index: Int, total: Int, items: [SessionDockItem]) -> some View {
+    private func pagerBar(index: Int, total: Int, items: [SessionDockItem], locked: Bool) -> some View {
         HStack(spacing: Space.md) {
             Text("待处理 \(index + 1) / \(total)")
                 .font(.rowMeta)
@@ -134,29 +175,29 @@ struct SessionCardDockView: View {
             HStack(spacing: Space.xs) {
                 Button("上一件", systemImage: "chevron.left") {
                     Motion.animate(Motion.sheet) {
-                        dockState.step(-1, in: items)
+                        controller.state.step(-1, in: items)
                     }
                 }
                 .labelStyle(.iconOnly)
                 .font(.dsSmMedium)
-                .foregroundStyle(index <= 0 ? Color.textDisabled : Color.textSecondary)
+                .foregroundStyle((locked || index <= 0) ? Color.textDisabled : Color.textSecondary)
                 .frame(width: 44, height: 32)
                 .contentShape(.rect)
                 .buttonStyle(.plain)
-                .disabled(index <= 0)
+                .disabled(locked || index <= 0)
 
                 Button("下一件", systemImage: "chevron.right") {
                     Motion.animate(Motion.sheet) {
-                        dockState.step(1, in: items)
+                        controller.state.step(1, in: items)
                     }
                 }
                 .labelStyle(.iconOnly)
                 .font(.dsSmMedium)
-                .foregroundStyle(index >= total - 1 ? Color.textDisabled : Color.textSecondary)
+                .foregroundStyle((locked || index >= total - 1) ? Color.textDisabled : Color.textSecondary)
                 .frame(width: 44, height: 32)
                 .contentShape(.rect)
                 .buttonStyle(.plain)
-                .disabled(index >= total - 1)
+                .disabled(locked || index >= total - 1)
             }
         }
     }
@@ -231,13 +272,15 @@ struct SessionCardDockView: View {
                 permissionDraft: permissionDraftBinding(for: trackId),
                 questionDraft: questionDraftBinding(for: trackId, interaction: ix),
                 planDraft: planDraftBinding(for: trackId),
-                dialogDraft: dialogDraftBinding(for: trackId),
+                dialogDraft: dialogDraftBinding(for: trackId, interaction: ix),
+                externalFailure: failureBinding(for: trackId),
+                onBusyChange: { controller.setSending(trackId, $0) },
                 embeddedInDock: true
             ) { resolution in
                 let failure = await answerCardResult(hubs, hub: hub.id, interaction: ix.id, resolution)
                 if failure == nil {
                     let receipt = SessionCardDockState.receiptText(for: ix, resolution: resolution)
-                    startReceiptHold(for: item, receiptText: receipt)
+                    controller.startReceiptHold(for: item, receiptText: receipt)
                 }
                 // Failed answers return non-nil failure: InteractionPanel stays open with error & retry.
                 return failure
@@ -256,8 +299,8 @@ struct SessionCardDockView: View {
     ) -> some View {
         let trackId = item.answerTrackingId
         let draftBinding = Binding<String>(
-            get: { dockState.escalationDrafts[trackId] ?? "" },
-            set: { dockState.escalationDrafts[trackId] = $0 }
+            get: { controller.state.escalationDrafts[trackId] ?? "" },
+            set: { controller.state.escalationDrafts[trackId] = $0 }
         )
 
         VStack(alignment: .leading, spacing: Space.lg) {
@@ -321,89 +364,57 @@ struct SessionCardDockView: View {
         guard !trimmed.isEmpty else { return }
         escalationBusy = true
         escalationError = nil
+        controller.setSending(item.answerTrackingId, true)
         let msgId = UUID().uuidString
         Task {
             let err = await hubs.sendMessage(hub.id, key: sessionKey, text: trimmed, msgID: msgId)
             escalationBusy = false
+            controller.setSending(item.answerTrackingId, false)
             if let err {
                 escalationError = err
             } else {
-                startReceiptHold(for: item, receiptText: "已回复：\(trimmed)")
+                controller.startReceiptHold(for: item, receiptText: "已回复：\(trimmed)")
             }
         }
     }
 
-    private func startReceiptHold(for item: SessionDockItem, receiptText: String) {
-        receiptTask?.cancel()
-        Motion.animate(Motion.bouncy) {
-            dockState.markAnswered(item: item, receiptText: receiptText, rawItems: rawItems)
-            receiptPulse += 1
-        }
-        AccessibilityNotification.Announcement(receiptText).post()
-
-        let holdMs = Int((SessionCardDockState.receiptHoldSeconds * 1000).rounded())
-        receiptTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(holdMs))
-            guard !Task.isCancelled else { return }
-            // Settle to the next card without focusing the composer (no keyboard pop on touch).
-            Motion.animate(Motion.sheet) {
-                dockState.finishReceipt(rawItems: rawItems)
-            }
-            if let next = dockState.visibleItems(from: rawItems).first(where: { $0.key == dockState.activeKey }),
-               let ix = next.interaction
-            {
-                AccessibilityNotification.Announcement("下一件：\(cardTitle(ix, agent: session?.agent ?? ""))").post()
-            }
-        }
-    }
-
-    private func reconcileNow() {
-        if let announcement = dockState.reconcile(rawItems: rawItems) {
-            AccessibilityNotification.Announcement(announcement).post()
-        }
-    }
-
-    private func scheduleStaleCheckIfNeeded(hasAnswered: Bool) {
-        staleCheckTask?.cancel()
-        staleCheckTask = nil
-        guard hasAnswered else { return }
-        staleCheckTask = Task { @MainActor in
-            while !Task.isCancelled && !dockState.answeredIds.isEmpty {
-                try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled else { return }
-                reconcileNow()
-            }
-        }
-    }
-
-    // MARK: - Per-card draft bindings
+    // MARK: - Per-card draft & failure bindings
 
     private func permissionDraftBinding(for id: String) -> Binding<PermissionCardDraft> {
         Binding(
-            get: { dockState.permissionDrafts[id] ?? PermissionCardDraft() },
-            set: { dockState.permissionDrafts[id] = $0 }
+            get: { controller.state.permissionDrafts[id] ?? PermissionCardDraft() },
+            set: { controller.state.permissionDrafts[id] = $0 }
         )
     }
 
     private func questionDraftBinding(for id: String, interaction ix: Interaction) -> Binding<QuestionFormState>? {
         guard case .question(let q)? = ix.content else { return nil }
         return Binding(
-            get: { dockState.questionDrafts[id] ?? QuestionFormState(questions: q.questions) },
-            set: { dockState.questionDrafts[id] = $0 }
+            get: { controller.state.questionDrafts[id] ?? QuestionFormState(questions: q.questions) },
+            set: { controller.state.questionDrafts[id] = $0 }
         )
     }
 
     private func planDraftBinding(for id: String) -> Binding<String> {
         Binding(
-            get: { dockState.planDrafts[id] ?? "" },
-            set: { dockState.planDrafts[id] = $0 }
+            get: { controller.state.planDrafts[id] ?? "" },
+            set: { controller.state.planDrafts[id] = $0 }
         )
     }
 
-    private func dialogDraftBinding(for id: String) -> Binding<String> {
+    /// Never binds secret password dialogs into shared dock drafts (ui-guidelines 6.5, R8).
+    private func dialogDraftBinding(for id: String, interaction ix: Interaction) -> Binding<String>? {
+        if case .dialog(let d)? = ix.content, d.secret { return nil }
+        return Binding(
+            get: { controller.state.dialogDrafts[id] ?? "" },
+            set: { controller.state.setDialogDraft($0, for: id, secret: false) }
+        )
+    }
+
+    private func failureBinding(for id: String) -> Binding<CardAnswerFailure?> {
         Binding(
-            get: { dockState.dialogDrafts[id] ?? "" },
-            set: { dockState.dialogDrafts[id] = $0 }
+            get: { controller.state.cardFailures[id] },
+            set: { controller.setFailure($0, for: id) }
         )
     }
 }

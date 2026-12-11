@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Per-card draft preserved across 1/N paging in the session card dock (docs/design-system.md 7.2).
 struct PermissionCardDraft: Equatable {
@@ -6,6 +7,39 @@ struct PermissionCardDraft: Equatable {
     var explaining: Bool = false
     var reason: String = ""
     var confirmingDestructive: Bool = false
+    var expandedCommand: Bool = false
+    var expandedInput: Bool = false
+}
+
+/// Pure presentation details for a permission request (docs/ui-guidelines.md 6.4):
+/// ensures what one tap allows is always visible (expandable long command + full input when it differs from summary).
+struct PermissionDisplayModel: Equatable {
+    static let collapsedLineCap = 6
+    static let collapsedCharCap = 240
+
+    let subject: String
+    let isSubjectLong: Bool
+    /// Shown whenever `request.input` carries detail beyond `subject` (e.g. ACP "Run the tests" or headless Edit/Write).
+    let extraInput: String?
+    let isExtraInputLong: Bool
+
+    static func build(from request: Bonfire_V1_PermissionRequest) -> PermissionDisplayModel {
+        let subject = permissionSubject(request)
+        let rawInput = request.input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extra: String? = (!rawInput.isEmpty && rawInput != trimmedSubject) ? rawInput : nil
+        return PermissionDisplayModel(
+            subject: subject,
+            isSubjectLong: Self.exceedsCap(subject),
+            extraInput: extra,
+            isExtraInputLong: extra.map(Self.exceedsCap) ?? false
+        )
+    }
+
+    static func exceedsCap(_ text: String) -> Bool {
+        let lineCount = text.components(separatedBy: .newlines).count
+        return lineCount > collapsedLineCap || text.count > collapsedCharCap
+    }
 }
 
 /// One item displayed inside the session card zone dock above the composer.
@@ -166,12 +200,26 @@ struct SessionCardDockState: Equatable {
     var slowConfirmIds: Set<String> = []
     var receipt: Receipt?
 
-    // Per-card drafts surviving 1/N paging.
+    // Per-card drafts surviving 1/N paging (secret dialogs are never stored here; ui-guidelines 6.5).
     var permissionDrafts: [String: PermissionCardDraft] = [:]
     var questionDrafts: [String: QuestionFormState] = [:]
     var planDrafts: [String: String] = [:]
     var dialogDrafts: [String: String] = [:]
     var escalationDrafts: [String: String] = [:]
+    // Per-card failure and in-flight state surviving 1/N paging (R9).
+    var cardFailures: [String: CardAnswerFailure] = [:]
+    var sendingIds: Set<String> = []
+
+    var isSendingAny: Bool { !sendingIds.isEmpty }
+
+    /// Never persists drafts for secret dialogs (docs/ui-guidelines.md 6.5).
+    mutating func setDialogDraft(_ text: String, for trackingId: String, secret: Bool) {
+        guard !secret else {
+            dialogDrafts.removeValue(forKey: trackingId)
+            return
+        }
+        dialogDrafts[trackingId] = text
+    }
 
     /// Live items remaining after hiding locally answered items (until hub drops them or 30 s expires).
     func liveItems(from raw: [SessionDockItem]) -> [SessionDockItem] {
@@ -206,12 +254,18 @@ struct SessionCardDockState: Equatable {
     mutating func reconcile(rawItems: [SessionDockItem], now: Date = .now) -> String? {
         let liveTrackingIds = Set(rawItems.map(\.answerTrackingId))
 
-        // 1. Prune answered & slow-confirm ids once hub drops them.
+        // 1. Prune answered, slow-confirm, failure & sending ids once hub drops them.
         if !answeredIds.isEmpty {
             answeredIds = answeredIds.filter { liveTrackingIds.contains($0.key) }
         }
         if !slowConfirmIds.isEmpty {
             slowConfirmIds = slowConfirmIds.intersection(liveTrackingIds)
+        }
+        if !cardFailures.isEmpty {
+            cardFailures = cardFailures.filter { liveTrackingIds.contains($0.key) }
+        }
+        if !sendingIds.isEmpty {
+            sendingIds = sendingIds.intersection(liveTrackingIds)
         }
 
         // 2. Unhide any answered card still pending past `staleAnswerTimeout` (30 s) with a quiet note.
@@ -253,13 +307,58 @@ struct SessionCardDockState: Equatable {
     }
 
     /// Moves forward or backward in `displayItems` via the 1/N pager.
+    /// Blocked while an answer is in flight so a card's progress/error isn't lost mid-send (R9).
     mutating func step(_ delta: Int, in displayItems: [SessionDockItem]) {
+        guard !isSendingAny else { return }
         guard !displayItems.isEmpty else { activeKey = nil; return }
         let current = activeIndex(in: displayItems)
         let next = max(0, min(displayItems.count - 1, current + delta))
         guard next != current else { return }
         activeKey = displayItems[next].key
         pageDirection = next > current ? .next : .prev
+    }
+
+    /// Selects a specific interaction id (own or escalated worker) in the dock (R5).
+    @discardableResult
+    mutating func focus(interactionId: String, in rawItems: [SessionDockItem]) -> Bool {
+        let display = visibleItems(from: rawItems)
+        guard let target = display.first(where: { $0.interaction?.id == interactionId }) else {
+            return false
+        }
+        activeKey = target.key
+        keys = display.map(\.key)
+        pageDirection = .none
+        return true
+    }
+
+    /// Selects the dock card matching an `AskScrollTarget` from 「需要你」 / notification deep-link (R5).
+    @discardableResult
+    mutating func focus(target: AskScrollTarget, in rawItems: [SessionDockItem]) -> Bool {
+        let display = visibleItems(from: rawItems)
+        switch target {
+        case .card(let id):
+            return focus(interactionId: id, in: rawItems)
+        case .worktreeAsk:
+            guard let item = display.first(where: {
+                if case .worktree = $0 { return true }
+                return false
+            }) else { return false }
+            activeKey = item.key
+            keys = display.map(\.key)
+            pageDirection = .none
+            return true
+        case .briefAsk:
+            guard let item = display.first(where: {
+                switch $0 {
+                case .worker, .escalationMessage: true
+                default: false
+                }
+            }) else { return false }
+            activeKey = item.key
+            keys = display.map(\.key)
+            pageDirection = .none
+            return true
+        }
     }
 
     /// Records a *successful* answer: hides the card until the hub drops it, clears its draft,
@@ -277,6 +376,8 @@ struct SessionCardDockState: Equatable {
 
         answeredIds[item.answerTrackingId] = now
         slowConfirmIds.remove(item.answerTrackingId)
+        cardFailures.removeValue(forKey: item.answerTrackingId)
+        sendingIds.remove(item.answerTrackingId)
         clearDraft(for: item)
 
         let remaining = liveItems(from: rawItems)
@@ -365,6 +466,132 @@ struct SessionCardDockState: Equatable {
             return "已交给电脑处理"
         case .form, nil:
             return "已处理"
+        }
+    }
+}
+
+/// Reference-type controller for the session card dock timers & live snapshot reconciliation (R1, R2, R5, R9).
+/// Reading `latestRawItems` through a reference type guarantees both the 0.9 s receipt-hold timer and the
+/// 5 s stale-confirm polling loop always inspect the latest hub items at fire time rather than a captured struct copy.
+@MainActor
+@Observable
+final class SessionCardDockController {
+    var state = SessionCardDockState()
+    var receiptPulse = 0
+    private(set) var latestRawItems: [SessionDockItem] = []
+    private(set) var latestAgent: String = ""
+
+    @ObservationIgnored var receiptHoldDuration: Duration
+    @ObservationIgnored var staleCheckInterval: Duration
+    @ObservationIgnored var nowProvider: () -> Date
+    @ObservationIgnored var onAnnounce: (String) -> Void
+    @ObservationIgnored private var receiptTask: Task<Void, Never>?
+    @ObservationIgnored private var staleCheckTask: Task<Void, Never>?
+
+    init(
+        receiptHoldDuration: Duration = .milliseconds(Int((SessionCardDockState.receiptHoldSeconds * 1000).rounded())),
+        staleCheckInterval: Duration = .seconds(5),
+        nowProvider: @escaping () -> Date = { .now },
+        onAnnounce: @escaping (String) -> Void = { _ in }
+    ) {
+        self.receiptHoldDuration = receiptHoldDuration
+        self.staleCheckInterval = staleCheckInterval
+        self.nowProvider = nowProvider
+        self.onAnnounce = onAnnounce
+    }
+
+    func updateRawItems(_ items: [SessionDockItem], agent: String) {
+        latestRawItems = items
+        latestAgent = agent
+        reconcileNow()
+    }
+
+    func reconcileNow() {
+        if let announcement = state.reconcile(rawItems: latestRawItems, now: nowProvider()) {
+            onAnnounce(announcement)
+        }
+        syncStaleCheckLoop()
+    }
+
+    func startReceiptHold(for item: SessionDockItem, receiptText: String) {
+        receiptTask?.cancel()
+        Motion.animate(Motion.bouncy) {
+            state.markAnswered(item: item, receiptText: receiptText, rawItems: latestRawItems, now: nowProvider())
+            receiptPulse += 1
+        }
+        onAnnounce(receiptText)
+        syncStaleCheckLoop()
+
+        let hold = receiptHoldDuration
+        receiptTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: hold)
+            guard !Task.isCancelled, let self else { return }
+            // Read the *latest* hub items at fire time (R2), without focusing the composer.
+            let currentItems = self.latestRawItems
+            Motion.animate(Motion.sheet) {
+                self.state.finishReceipt(rawItems: currentItems)
+            }
+            if let next = self.state.visibleItems(from: currentItems).first(where: { $0.key == self.state.activeKey }),
+               let ix = next.interaction
+            {
+                self.onAnnounce("下一件：\(cardTitle(ix, agent: self.latestAgent))")
+            }
+        }
+    }
+
+    func setSending(_ trackingId: String, _ sending: Bool) {
+        if sending {
+            state.sendingIds.insert(trackingId)
+        } else {
+            state.sendingIds.remove(trackingId)
+        }
+    }
+
+    func setFailure(_ failure: CardAnswerFailure?, for trackingId: String) {
+        if let failure {
+            state.cardFailures[trackingId] = failure
+        } else {
+            state.cardFailures.removeValue(forKey: trackingId)
+        }
+    }
+
+    @discardableResult
+    func focus(target: AskScrollTarget) -> Bool {
+        state.focus(target: target, in: latestRawItems)
+    }
+
+    @discardableResult
+    func focus(interactionId: String) -> Bool {
+        state.focus(interactionId: interactionId, in: latestRawItems)
+    }
+
+    func cancelTasks() {
+        receiptTask?.cancel()
+        receiptTask = nil
+        staleCheckTask?.cancel()
+        staleCheckTask = nil
+    }
+
+    private func syncStaleCheckLoop() {
+        if state.answeredIds.isEmpty {
+            staleCheckTask?.cancel()
+            staleCheckTask = nil
+            return
+        }
+        guard staleCheckTask == nil else { return }
+        let interval = staleCheckInterval
+        staleCheckTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled, let self else { return }
+                if self.state.answeredIds.isEmpty { break }
+                // Always reconcile against `self.latestRawItems`, never a captured copy (R1).
+                if let announcement = self.state.reconcile(rawItems: self.latestRawItems, now: self.nowProvider()) {
+                    self.onAnnounce(announcement)
+                }
+                if self.state.answeredIds.isEmpty { break }
+            }
+            self?.staleCheckTask = nil
         }
     }
 }

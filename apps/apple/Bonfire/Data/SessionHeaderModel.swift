@@ -4,9 +4,16 @@ import Foundation
 /// renders one compact line `「acme-api · Leader」` plus a compact state indicator when the
 /// session is non-idle or its machine/hub is offline.
 struct SessionHeaderSubtitle: Equatable {
-    let contextLine: String
+    /// Shortens first when horizontal space is tight (V2: never truncate role or state).
+    let projectPart: String
+    /// Role badge text (e.g. "Leader", "Worker", "Keeper", "独行"), never truncated.
+    let rolePart: String?
     let stateMark: HStateMarkKind
     let stateText: String?
+
+    var contextLine: String {
+        [projectPart, rolePart ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     var spoken: String {
         [contextLine, stateText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "，")
@@ -20,20 +27,28 @@ struct SessionHeaderSubtitle: Equatable {
         hubOffline: Bool = false
     ) -> SessionHeaderSubtitle {
         guard let s = session else {
-            return SessionHeaderSubtitle(contextLine: "", stateMark: .idle, stateText: nil)
+            return SessionHeaderSubtitle(projectPart: "", rolePart: nil, stateMark: .idle, stateText: nil)
         }
 
-        let context: String
+        let projectPart: String
+        let rolePart: String?
         if s.isFireKeeper {
-            context = "统筹所有电脑上的 Keeper"
+            projectPart = "统筹所有电脑上的 Keeper"
+            rolePart = nil
         } else {
             let roleWord = Self.roleLabel(s.role)
-            let parts = [projectName.trimmed, roleWord].filter { !$0.isEmpty }
-            if !parts.isEmpty {
-                context = parts.joined(separator: " · ")
+            let trimmedProject = projectName.trimmed
+            if !trimmedProject.isEmpty {
+                projectPart = trimmedProject
+                rolePart = roleWord.isEmpty ? nil : roleWord
+            } else if !roleWord.isEmpty {
+                let machine = fleet.machines[s.ref.machineID]?.name.trimmed ?? ""
+                projectPart = machine
+                rolePart = roleWord
             } else {
                 let machine = fleet.machines[s.ref.machineID]?.name.trimmed ?? ""
-                context = machine.isEmpty ? agentLabel(s.agent) : machine
+                projectPart = machine.isEmpty ? agentLabel(s.agent) : machine
+                rolePart = nil
             }
         }
 
@@ -67,7 +82,12 @@ struct SessionHeaderSubtitle: Equatable {
             return (.idle, nil)
         }()
 
-        return SessionHeaderSubtitle(contextLine: context, stateMark: mark, stateText: word)
+        return SessionHeaderSubtitle(
+            projectPart: projectPart,
+            rolePart: rolePart,
+            stateMark: mark,
+            stateText: word
+        )
     }
 
     static func roleLabel(_ role: SessionRole) -> String {

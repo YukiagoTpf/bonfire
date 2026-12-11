@@ -34,22 +34,33 @@ enum ComposerBusyMode: String, CaseIterable, Equatable, Identifiable {
         }
     }
 
-    static func defaultMode(for session: SessionSummary?) -> ComposerBusyMode {
-        session?.busyDefault == "steer" ? .steer : .afterTurn
+    static func defaultMode(for session: SessionSummary?, fleet: Fleet? = nil) -> ComposerBusyMode {
+        if let fleet, !supportsSteer(session: session, fleet: fleet) {
+            return .afterTurn
+        }
+        return session?.busyDefault == "steer" ? .steer : .afterTurn
+    }
+
+    /// Whether the session's agent explicitly advertises `steer` in `AgentCaps`.
+    /// Matches web `mapping.ts` (herdr sessions report no AgentCaps, so `steer == false`;
+    /// herdr keeps its per-item 「立即发送」 context menu on queued messages).
+    static func supportsSteer(session: SessionSummary?, fleet: Fleet) -> Bool {
+        guard let s = session else { return false }
+        let env = fleet.env(of: s)
+        guard let info = env?.agents.first(where: { $0.kind == s.agent }), info.hasCaps else {
+            return false
+        }
+        return info.caps.steer
     }
 
     /// Whether the session's agent supports switching between `after_turn` and `steer` (ui-guidelines 8.13).
     static func supportsBoth(session: SessionSummary?, fleet: Fleet) -> Bool {
         guard let s = session else { return false }
         let env = fleet.env(of: s)
-        let info = env?.agents.first { $0.kind == s.agent }
-        if let info, info.hasCaps {
-            return info.caps.steer && info.caps.queueAfterTurn
+        guard let info = env?.agents.first(where: { $0.kind == s.agent }), info.hasCaps else {
+            return false
         }
-        // Fallback when daemon doesn't send detailed AgentCapabilities:
-        // Claude supports both queueing and mid-turn steering when queue.send_now is available.
-        let actions = fleet.actions(s)
-        return actions.contains("queue.send_now") || s.busyDefault == "steer"
+        return info.caps.steer && info.caps.queueAfterTurn
     }
 }
 

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -226,12 +227,14 @@ type interruptBatch struct {
 	Members    map[string]bool
 }
 
-// Read the instance from the same report as the recovered sessions. The
-// first known instance establishes a baseline, even if the fleet is empty.
-func (h *Hub) herdrBatchLocked(env, instance string, at time.Time) (interruptBatch, bool, []string) {
-	if !validID(instance) {
-		return interruptBatch{}, false, nil
+func (d *daemonConn) keepHerdrBatch(env string, b interruptBatch) {
+	if d.herdrBatches == nil {
+		d.herdrBatches = make(map[string]interruptBatch)
 	}
+	d.herdrBatches[env] = b
+}
+
+func (h *Hub) loadHerdrBatchLocked(env string) (interruptBatch, bool) {
 	var b interruptBatch
 	data, err := h.store.Meta("interrupt_batch:" + env)
 	if err == nil && data != "" {
@@ -239,23 +242,37 @@ func (h *Hub) herdrBatchLocked(env, instance string, at time.Time) (interruptBat
 	}
 	if err != nil {
 		h.log.Error("reading interruption batch failed", "err", err)
+		return interruptBatch{}, false
+	}
+	if b.Instance == "" {
+		// The last known instance remains useful after the old batch is pruned.
+		b.Instance, err = h.store.Meta("herdr_instance:" + env)
+		if err != nil {
+			h.log.Error("reading herdr instance failed", "err", err)
+			return interruptBatch{}, false
+		}
+	}
+	return b, true
+}
+
+// Read the instance from the same report as the recovered sessions. The
+// first known instance establishes a baseline, even if the fleet is empty.
+func (h *Hub) herdrBatchLocked(d *daemonConn, env, instance string, at time.Time) (interruptBatch, bool, []string) {
+	if !validID(instance) {
 		return interruptBatch{}, false, nil
+	}
+	b, ok := d.herdrBatches[env]
+	if !ok {
+		b, ok = h.loadHerdrBatchLocked(env)
+		if !ok {
+			return interruptBatch{}, false, nil
+		}
+		d.keepHerdrBatch(env, b)
 	}
 	if b.Instance == instance {
 		return b, false, nil
 	}
 	previous := b.Instance
-	if previous == "" {
-		// The last known instance remains useful after the old batch is pruned.
-		previous, err = h.store.Meta("herdr_instance:" + env)
-		if err != nil {
-			h.log.Error("reading herdr instance failed", "err", err)
-			return interruptBatch{}, false, nil
-		}
-		if previous == instance {
-			return interruptBatch{}, false, nil
-		}
-	}
 	b = interruptBatch{StartMs: at.UnixMilli(), Instance: instance}
 	if previous == "" {
 		return b, true, nil
@@ -288,6 +305,10 @@ func (h *Hub) batchInterruptionsLocked(b *interruptBatch, keys, interrupted []st
 	for _, k := range interrupted {
 		s := h.sessions[k]
 		if s != nil && s.sum.Trouble.GetKind() == interruptedTrouble && b.Candidates[s.sum.Ref.SessionId] {
+			if !assigned {
+				// The connection caches the committed batch.
+				b.Members = maps.Clone(b.Members)
+			}
 			b.Members[s.sum.Ref.SessionId] = true
 			s.sum.Trouble.BatchId = b.ID
 			assigned = true

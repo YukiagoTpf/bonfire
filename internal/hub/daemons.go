@@ -41,6 +41,8 @@ type daemonConn struct {
 	gen   uint64
 	since time.Time
 	caps  []string
+	// Loaded during hello or on first use, under hub.mu.
+	herdrBatches map[string]interruptBatch
 	// A machine of a chained hub: the link it comes over, and its id
 	// there (hublink.go). Nil for the hub's own machines.
 	link   *uplink
@@ -263,6 +265,12 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 			mach.Os, mach.Arch = info.Os, info.Arch
 		}
 		e, envMoved := h.putEnvLocked(m, info)
+		if e.HostKind == herdrHostKind {
+			key := m + "/" + e.EnvId
+			if batch, ok := h.loadHerdrBatchLocked(key); ok {
+				d.keepHerdrBatch(key, batch)
+			}
+		}
 		changed = append(changed, e)
 		moved = moved || envMoved
 	}
@@ -447,7 +455,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	var interrupted []string
 	quietEnd := map[string]bool{}
 	if d.link == nil && h.envs[envKey].GetHostKind() == herdrHostKind {
-		batch, writeBatch, interrupted = h.herdrBatchLocked(envKey, r.HerdrInstanceId, at)
+		batch, writeBatch, interrupted = h.herdrBatchLocked(d, envKey, r.HerdrInstanceId, at)
 		for _, id := range r.QuietEndSessionIds {
 			if validID(id) {
 				quietEnd[id] = true
@@ -726,6 +734,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	if err := h.publishWithLocked(changed, dels, write); err != nil {
 		h.log.Error("writing session report failed", "err", err)
 		return
+	}
+	if writeBatch {
+		d.keepHerdrBatch(envKey, batch)
 	}
 	h.reconcileFireKeeperSwapLocked()
 	if d.link == nil {

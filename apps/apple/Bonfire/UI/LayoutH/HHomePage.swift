@@ -446,7 +446,7 @@ struct HHomePage: View {
                     Text(HomeLayoutRules.fireKeeperSummary(fk, fleet: fleet))
                         .monospacedDigit()
                 } trailing: {
-                    if fk.working > 0 {
+                    if fk.working > 0 && !(fk.sessionId == nil && fleet.hiddenFireKeeper != nil) {
                         HStateMark(kind: .working, slot: true)
                             .accessibilityHidden(true)
                     } else {

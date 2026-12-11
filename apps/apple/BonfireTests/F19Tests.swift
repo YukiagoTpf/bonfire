@@ -251,10 +251,11 @@ struct F19Tests {
         #expect(hubs.hiddenFireKeeper(in: "h1")?.1.ref.key == fkRef.key)
         #expect(hubs.endedFireKeeper(in: "h1") == nil)
 
-        // When working/waiting are 0, summary shows hidden-running text instead of 「未开启」.
-        let idleFK = HomeModel.FireKeeper(sessionId: nil, working: 0, waiting: 0)
-        #expect(HomeLayoutRules.fireKeeperSummary(idleFK, fleet: f) == HiddenPaneSessions.fireKeeperHiddenSummary)
-        #expect(HomeLayoutRules.fireKeeperSummary(idleFK, fleet: f) != "未开启")
+        // Summary shows exact running-but-hidden copy with no working/waiting counts, and filament stays idle.
+        let busyFK = HomeModel.FireKeeper(sessionId: nil, working: 2, waiting: 1)
+        #expect(HomeLayoutRules.fireKeeperSummary(busyFK, fleet: f) == "在电脑上运行，认不出窗格")
+        #expect(HomeLayoutRules.fireKeeperFilamentState(busyFK, fleet: f) == .idle)
+        #expect(HiddenPaneSessions.fireKeeperHiddenDescription == "在电脑上运行，认不出窗格。在电脑上的 herdr 里打开它；同一个文件夹里只开一个 Codex 就能认出来。")
 
         // Visible Worker's ask surfaces with targetSessionId == workerRef.key (never swallowed by hidden Leader).
         let rows = model.needYou.visible + model.needYou.overflow
@@ -307,7 +308,7 @@ struct F19Tests {
         #expect(Set(hiddenOnMac.map { HiddenPaneSessions.title(for: $0) }) == ["重构推送证书", "检查索引脚本"])
 
         #expect(HiddenPaneSessions.summaryText(count: hiddenOnMac.count) == "2 个会话认不出窗格，已隐藏")
-        #expect(HiddenPaneSessions.helpSentence == "在电脑上的 herdr 里打开它们；同一个文件夹里只开一个 Codex 就能认出来")
+        #expect(HiddenPaneSessions.helpSentence == "在电脑上的 herdr 里打开它们；同一个文件夹里只开一个 Codex 就能认出来。")
 
         let hiddenOnOther = HiddenPaneSessions.forMachine("dev-box", in: f)
         #expect(hiddenOnOther.map(\.ref.key) == [otherMachine.key])
@@ -598,6 +599,45 @@ struct F19Tests {
             }
         }
 
+        let solo2Ref = SessionRef.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "claude:solo-int-2" }
+        f.sessions[solo2Ref.key] = .with {
+            $0.ref = solo2Ref
+            $0.role = .unspecified
+            $0.hostStatus = .notRunning
+            $0.state = .offline
+            $0.attention = .waitingOnYou
+            $0.launcher = "claude"
+            $0.cwd = "/home/me/docs2"
+            $0.updatedAtMs = now - 4 * minMs
+            $0.title = "普通独行中断二"
+            $0.trouble = .with {
+                $0.kind = .interrupted
+                $0.sinceMs = now - 4 * minMs
+                $0.batchID = "restart-mix"
+                $0.batchSize = 3
+            }
+        }
+
+        // First verify with only 1 non-task-interrupted member: 「都知道了」 is hidden (canAcknowledgeAll == false).
+        var twoMemberFleet = f
+        twoMemberFleet.sessions[solo2Ref.key] = nil
+        let twoModel = buildHomeModel(twoMemberFleet, now: now, ledger: true, owner: true, worktrees: true, trouble: true)
+        let twoRows = twoModel.needYou.visible + twoModel.needYou.overflow
+        let twoLeaderRow = try #require(twoRows.first(where: { $0.targetSessionId == leaderRef.key }))
+        let twoSpec = InterruptedDecisionSpec.build(
+            row: twoLeaderRow,
+            session: twoMemberFleet.sessions[leaderRef.key]!,
+            liveRows: twoRows,
+            fleet: twoMemberFleet,
+            hasTroubleCap: true,
+            isOwner: true,
+            stale: false
+        )
+        #expect(twoSpec.acknowledgeableBatchKeys == [soloRef.key])
+        #expect(!twoSpec.canAcknowledgeAll)
+        #expect(twoSpec.canResumeAll)
+
+        // With 2 non-task-interrupted members + 1 interrupted-task Leader: 「都知道了」 is shown and excludes the Leader.
         let model = buildHomeModel(f, now: now, ledger: true, owner: true, worktrees: true, trouble: true)
         let rows = model.needYou.visible + model.needYou.overflow
         let leaderRow = try #require(rows.first(where: { $0.targetSessionId == leaderRef.key }))
@@ -616,17 +656,18 @@ struct F19Tests {
         #expect(leaderSpec.canMarkDone)
         #expect(leaderSpec.canAbandon)
         #expect(leaderSpec.canResume)
-        // Batch 「都知道了」 excludes the Leader whose task was interrupted; only the solo session is acknowledged.
-        #expect(leaderSpec.acknowledgeableBatchKeys == [soloRef.key])
+        // Batch 「都知道了」 excludes the Leader whose task was interrupted; only the two solo sessions are acknowledged.
+        #expect(Set(leaderSpec.acknowledgeableBatchKeys) == [soloRef.key, solo2Ref.key])
         #expect(leaderSpec.canAcknowledgeAll)
         #expect(leaderSpec.canResumeAll)
 
-        // 1) Batch 都知道了 resolves solo, leaves interrupted-task Leader untouched.
+        // 1) Batch 都知道了 resolves both solos, leaves interrupted-task Leader untouched.
         do {
             let hubs = Hubs(testHubs: [(makeAccount(), f, true, false, nil)], defaults: makeDefaults())
             let err = await InterruptedDecisionSpec.perform(.acknowledgeAll, hubs: hubs, hubId: "h1", session: f.sessions[leaderRef.key]!, spec: leaderSpec)
             #expect(err == nil)
             #expect(hubs.hub("h1")?.fleet.sessions[soloRef.key]?.hasTrouble == false)
+            #expect(hubs.hub("h1")?.fleet.sessions[solo2Ref.key]?.hasTrouble == false)
             #expect(hubs.hub("h1")?.fleet.sessions[leaderRef.key]?.isInterruptedTrouble == true)
             #expect(hubs.hub("h1")?.fleet.tasks["task-int-1"]?.state == .interrupted)
         }

@@ -260,7 +260,7 @@ final class DemoFlowTests: XCTestCase {
         reveal(hiddenTitle1, in: machineList)
         XCTAssertTrue(hiddenTitle1.waitForExistence(timeout: timeout))
         XCTAssertTrue(app.staticTexts["优化 SQLite 批量索引脚本"].exists)
-        XCTAssertTrue(app.staticTexts["在电脑上的 herdr 里打开它们；同一个文件夹里只开一个 Codex 就能认出来"].exists)
+        XCTAssertTrue(app.staticTexts["在电脑上的 herdr 里打开它们；同一个文件夹里只开一个 Codex 就能认出来。"].exists)
     }
 
     func testPhoneInterruptedBatchFlow() throws {

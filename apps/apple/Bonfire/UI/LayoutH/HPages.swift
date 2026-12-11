@@ -208,13 +208,8 @@ struct HFireKeeperPage: View {
             }
         } description: {
             if hiddenFK != nil {
-                VStack(spacing: Space.sm) {
-                    Text(HiddenPaneSessions.fireKeeperHiddenDescription)
-                    Text(HiddenPaneSessions.helpSentence)
-                        .font(.dsXs)
-                        .foregroundStyle(Color.textTertiary)
-                }
-                .accessibilityIdentifier("fireKeeper.hidden")
+                Text(HiddenPaneSessions.fireKeeperHiddenDescription)
+                    .accessibilityIdentifier("fireKeeper.hidden")
             } else if !hasLedger {
                 Text("还没有 \(HNames.fireKeeper)。返回首页派活给各项目的 Keeper。")
             } else if !isOwner {

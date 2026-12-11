@@ -388,21 +388,26 @@ enum HomeLayoutRules {
     }
 
     /// Live 1-line summary for the Fire Keeper row: 「3 个在跑 · 1 个等你」 (design-system 7.1).
-    /// When the Fire Keeper is running but hidden (`paneUnverified`), never labels it 「未开启」 (F19).
+    /// When the Fire Keeper is running but hidden (`paneUnverified`), shows the quiet hidden line
+    /// with no working/waiting counts (matching web parity, F19).
     static func fireKeeperSummary(_ fk: HomeModel.FireKeeper, fleet: Fleet? = nil) -> String {
+        if fk.sessionId == nil, fleet?.hiddenFireKeeper != nil {
+            return HiddenPaneSessions.fireKeeperHiddenSummary
+        }
         var parts: [String] = []
         if fk.working > 0 { parts.append("\(fk.working) 个在跑") }
         if fk.waiting > 0 { parts.append("\(fk.waiting) 个等你") }
         if !parts.isEmpty { return parts.joined(separator: " · ") }
-        if fk.sessionId != nil { return "空闲" }
-        if fleet?.hiddenFireKeeper != nil { return HiddenPaneSessions.fireKeeperHiddenSummary }
-        return "未开启"
+        return fk.sessionId == nil ? "未开启" : "空闲"
     }
 
     /// Hearth filament state for the Fire Keeper card (design-system 5.3):
     /// steady red when the Fire Keeper session itself needs you, breathing ember while anything
-    /// works, idle/gone otherwise.
+    /// works, idle/gone otherwise (always idle when Fire Keeper is hidden/pane-unverified, F19).
     static func fireKeeperFilamentState(_ fk: HomeModel.FireKeeper, fleet: Fleet) -> HearthFilament.State {
+        if fk.sessionId == nil, fleet.hiddenFireKeeper != nil {
+            return .idle
+        }
         if let fkKey = fk.sessionId, let s = fleet.sessions[fkKey] {
             let needs = s.attention == .waitingOnYou || (s.attention == .unspecified && s.state == .needsYou)
             if needs { return .needs }

@@ -200,7 +200,7 @@ struct InterruptedDecisionSpec {
             resumableBatchSessions: resumable,
             acknowledgeableBatchRows: ackRows,
             acknowledgeableBatchKeys: ackKeys,
-            canAcknowledgeAll: isBatch && canAct && hasTroubleCap && !ackKeys.isEmpty,
+            canAcknowledgeAll: isBatch && canAct && hasTroubleCap && ackKeys.count > 1,
             canResumeAll: isBatch && canAct && !resumable.isEmpty
         )
     }
@@ -369,6 +369,8 @@ struct DecisionSheet: View {
                     }
                 }
                 Button("取消", role: .cancel) { confirmAbandonTask = nil }
+            } message: {
+                Text("任务会标为失败并退出「需要你」。对话记录还在。")
             }
             .alert(
                 "仍然删掉 worktree？",
@@ -439,7 +441,7 @@ struct DecisionSheet: View {
         let escalationCtx = row.kind == .escalation ? HomeLayoutRules.escalationContext(for: row, in: fleet) : nil
         let targetKey = escalationCtx?.session.ref.key ?? row.interactionSessionId ?? row.targetSessionId
         let targetSession = escalationCtx?.session ?? fleet.sessions[targetKey] ?? fleet.sessions[row.targetSessionId]
-        let liveCard = row.interactionId.flatMap { fleet.interactions[$0] }
+        let liveCard = (row.kind == .error || row.kind == .worktree) ? nil : row.interactionId.flatMap { fleet.interactions[$0] }
 
         return ScrollView {
             VStack(alignment: .leading, spacing: Space.lg) {
@@ -595,7 +597,7 @@ struct DecisionSheet: View {
             }
 
             if spec.hasBatchActions {
-                Text("同批共 \(spec.batchRows.count) 个会话中断")
+                Text("同批 herdr 重启共 \(spec.batchRows.count) 个中断会话")
                     .font(.dsXs)
                     .foregroundStyle(Color.textSecondary)
             }

@@ -298,7 +298,7 @@ struct HPadShell: View {
                             .monospacedDigit()
                             .lineLimit(1)
                     } trailing: {
-                        if model.fireKeeper.working > 0 {
+                        if model.fireKeeper.working > 0 && !(model.fireKeeper.sessionId == nil && fleet.hiddenFireKeeper != nil) {
                             HStateMark(kind: .working, size: 9, slot: true)
                                 .accessibilityHidden(true)
                         }

@@ -35,6 +35,7 @@ class FlowTransport extends FakeTransport {
 }
 
 const PHONE_LEADER = "claude:l-login";
+const MEDIA_SESSION = "claude:s-slog";
 const mode = new URLSearchParams(location.search).get("scenario");
 const transport = new FlowTransport(mode === "conversation" ? {
   ...SCENARIOS.busy,
@@ -44,6 +45,100 @@ const transport = new FlowTransport(mode === "conversation" ? {
     const session = snapshot.sessions.find((entry) => entry.id === SESSION)!;
     session.role = "solo";
     delete session.parentId;
+    return snapshot;
+  },
+} : mode === "media-delayed" ? {
+  ...SCENARIOS.media,
+  snapshot() {
+    const snapshot = SCENARIOS.media.snapshot();
+    const detail = snapshot.details[MEDIA_SESSION];
+    if (detail) {
+      detail.turns = [
+        {
+          id: "turn-media-delayed",
+          cause: "you",
+          prompt: "检查带延迟图片和视频的布局稳定性。",
+          attachments: [
+            {
+              id: "11111111111111111111111111111111",
+              name: "layout-before.png",
+              mime: "image/png",
+              size: 42_000,
+              width: 160,
+              height: 100,
+              url: "/v1/blobs/11111111111111111111111111111111?session=my-mac%2Fnative%2Fclaude%3As-slog",
+            },
+          ],
+          startedAt: Date.now() - 120_000,
+          endedAt: Date.now() - 60_000,
+          state: "done",
+          blocks: [
+            {
+              kind: "files",
+              id: "b-meta-image",
+              files: [
+                {
+                  id: "22222222222222222222222222222222",
+                  name: "layout-after.png",
+                  mime: "image/png",
+                  size: 48_000,
+                  width: 480,
+                  height: 300,
+                  url: "/v1/blobs/22222222222222222222222222222222?session=my-mac%2Fnative%2Fclaude%3As-slog",
+                },
+              ],
+            },
+            { kind: "text", id: "b-after-meta", text: "第一段结论：已知尺寸图片下方的正文。" },
+            {
+              kind: "files",
+              id: "b-nometa-image",
+              files: [
+                {
+                  id: "33333333333333333333333333333333",
+                  name: "no-meta.png",
+                  mime: "image/png",
+                  size: 32_000,
+                  url: "/v1/blobs/33333333333333333333333333333333?session=my-mac%2Fnative%2Fclaude%3As-slog",
+                },
+              ],
+            },
+            { kind: "text", id: "b-after-nometa", text: "第二段结论：无尺寸元数据图片下方的正文。" },
+            {
+              kind: "files",
+              id: "b-broken-image",
+              files: [
+                {
+                  id: "44444444444444444444444444444444",
+                  name: "broken.png",
+                  mime: "image/png",
+                  size: 12_000,
+                  width: 160,
+                  height: 100,
+                  url: "/v1/blobs/44444444444444444444444444444444?session=my-mac%2Fnative%2Fclaude%3As-slog",
+                },
+              ],
+            },
+            { kind: "text", id: "b-after-broken", text: "第三段结论：加载失败图片下方的正文。" },
+            {
+              kind: "files",
+              id: "b-delayed-video",
+              files: [
+                {
+                  id: "55555555555555555555555555555555",
+                  name: "clip.webm",
+                  mime: "video/webm",
+                  size: 9_639,
+                  width: 160,
+                  height: 90,
+                  url: "/v1/blobs/55555555555555555555555555555555?session=my-mac%2Fnative%2Fclaude%3As-slog",
+                },
+              ],
+            },
+            { kind: "text", id: "b-after-video", text: "第四段结论：视频下方的正文。" },
+          ],
+        },
+      ];
+    }
     return snapshot;
   },
 } : mode === "phone-session" ? {
@@ -109,9 +204,11 @@ window.flow = {
 const initialPlace =
   mode === "conversation"
     ? { page: "agents" as const, session: SESSION }
-    : mode === "phone-session"
-      ? { page: "agents" as const, session: PHONE_LEADER }
-      : undefined;
+    : mode === "media-delayed"
+      ? { page: "agents" as const, session: MEDIA_SESSION }
+      : mode === "phone-session"
+        ? { page: "agents" as const, session: PHONE_LEADER }
+        : undefined;
 
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>

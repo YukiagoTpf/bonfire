@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { hasSessionDraft } from "@/model/selectors";
+import { batchInterruptedTitle } from "@/model/trouble";
 import { boardEntryTitle } from "@/screens/board/boardState";
 import { StatusMark } from "@/ui/agent";
+import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { BoardIcon, ForwardIcon } from "@/ui/icons";
 
-import { BatchInterruptedNotice, TroubleText } from "../../session/TroubleNotice";
+import { TroubleText } from "../../session/TroubleNotice";
 import { DraftMark } from "../DraftMark";
+import { needRowKey } from "../layoutH/RootList";
 import { needYouItems, partitionNeedYou, type NeedYouEntry, type NeedYouItem } from "../layoutH/useAsks";
 
 const MAX_SIDEBAR_NEEDS = 3;
@@ -34,11 +37,13 @@ export function SidebarNeedYou({
   activeBoardId,
   onSelect,
   onSelectBoard,
+  onOpenDecision,
 }: {
   activeSessionId?: string;
   activeBoardId?: string;
   onSelect: (item: NeedYouItem) => void;
   onSelectBoard?: (boardId: string) => void;
+  onOpenDecision?: (key?: string) => void;
 }) {
   const hub = useHub();
   const items = needYouItems(hub);
@@ -68,6 +73,7 @@ export function SidebarNeedYou({
       activeBoardId={activeBoardId}
       onSelect={onSelect}
       onSelectBoard={onSelectBoard}
+      onOpenDecision={onOpenDecision}
     />
   );
 }
@@ -79,6 +85,7 @@ function SidebarNeedYouList({
   activeBoardId,
   onSelect,
   onSelectBoard,
+  onOpenDecision,
 }: {
   liveRows: SidebarNeedRow[];
   waitingCount: number;
@@ -86,6 +93,7 @@ function SidebarNeedYouList({
   activeBoardId?: string;
   onSelect: (item: NeedYouItem) => void;
   onSelectBoard?: (boardId: string) => void;
+  onOpenDecision?: (key?: string) => void;
 }) {
   const [frozenKeys, setFrozenKeys] = useState<string[] | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -181,9 +189,6 @@ function SidebarNeedYouList({
             {waitingCount}
           </span>
         </div>
-        {frozenKeys ? (
-          <span className="text-2xs text-tertiary">已冻结</span>
-        ) : null}
       </div>
       <ul aria-label="需要你列表" className="flex flex-col gap-0.5">
         {visibleRows.map((row) => {
@@ -215,14 +220,52 @@ function SidebarNeedYouList({
           }
 
           if (row.entry.kind === "batch") {
+            const group = row.entry.group;
+            const batchTitle = batchInterruptedTitle(group.count);
+            const memberNames = group.items.map((member) => member.title).join("、");
+            const firstMember = group.items[0];
+            const firstKey = firstMember
+              ? needRowKey({ targetSessionId: firstMember.session.id, kind: "error" })
+              : undefined;
+            const active = group.items.some((member) => member.session.id === activeSessionId);
+            const openBatch = () => {
+              if (onOpenDecision && firstKey) onOpenDecision(firstKey);
+              else if (firstMember) onSelect(firstMember);
+            };
             return (
-              <li key={row.key} className="py-0.5">
-                <BatchInterruptedNotice
-                  group={row.entry.group}
-                  variant="tree"
-                  selectedSessionId={activeSessionId}
-                  onSelect={onSelect}
-                />
+              <li
+                key={row.key}
+                data-batch-interrupted={group.key}
+                className={cn(
+                  "mx-2 flex min-h-ctl-row items-center gap-1.5 rounded-md pr-1.5",
+                  active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                )}
+              >
+                <button
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  aria-label={`${batchTitle}，${memberNames}`}
+                  onClick={openBatch}
+                  className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-md py-1.5 pl-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                >
+                  <span className="mt-0.5 inline-flex shrink-0">
+                    <StatusMark state="error" leading />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span data-row-title="" className="truncate text-sm font-medium text-text">
+                      {batchTitle}
+                    </span>
+                    <span className="truncate text-xs text-secondary">{memberNames}</span>
+                  </span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`处理 ${batchTitle}`}
+                  onClick={openBatch}
+                >
+                  处理
+                </Button>
               </li>
             );
           }
@@ -230,6 +273,54 @@ function SidebarNeedYouList({
           const item = row.entry.item;
           const active = activeSessionId === item.session.id;
           const isError = Boolean(item.trouble);
+          const isInterrupted = item.trouble?.kind === "interrupted";
+          const openInterrupted = () => {
+            if (onOpenDecision) onOpenDecision(needRowKey({ targetSessionId: item.session.id, kind: "error" }));
+            else onSelect(item);
+          };
+          if (isInterrupted && item.trouble) {
+            return (
+              <li
+                key={row.key}
+                className={cn(
+                  "mx-2 flex min-h-ctl-row items-center gap-1.5 rounded-md pr-1.5",
+                  active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                )}
+              >
+                <button
+                  type="button"
+                  data-need-you={item.session.id}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={`${item.title}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
+                  onClick={() => onSelect(item)}
+                  className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-md py-1.5 pl-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                >
+                  <span className="mt-0.5 inline-flex shrink-0">
+                    <StatusMark state="error" leading />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">
+                        {item.title}
+                      </span>
+                      {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                    </span>
+                    <span className="truncate text-xs text-secondary">
+                      <TroubleText trouble={item.trouble} />
+                    </span>
+                  </span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`处理 ${item.title}`}
+                  onClick={openInterrupted}
+                >
+                  处理
+                </Button>
+              </li>
+            );
+          }
           return (
             <li key={row.key} className="flex">
               <button

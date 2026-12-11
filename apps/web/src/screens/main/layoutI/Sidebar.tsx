@@ -93,6 +93,7 @@ export function RepoSidebar({
   onToggleProject,
   onView,
   onJumpAsk,
+  onOpenDecision,
   onNewSession,
   onStartProject,
   onAddProject,
@@ -103,6 +104,7 @@ export function RepoSidebar({
   onToggleProject?: (key: string) => void;
   onView: (view: View) => void;
   onJumpAsk?: (item: NeedYouItem) => void;
+  onOpenDecision?: (key?: string) => void;
   onNewSession?: () => void;
   onStartProject?: (projectId: string, role: StartRole) => void;
   onAddProject?: () => void;
@@ -561,6 +563,7 @@ export function RepoSidebar({
             activeBoardId={view.kind === "board" ? view.id : undefined}
             onSelect={(item) => (onJumpAsk ? onJumpAsk(item) : onView({ kind: "session", id: item.session.id }))}
             onSelectBoard={(id) => onView({ kind: "board", id })}
+            onOpenDecision={onOpenDecision}
           />
 
           <section aria-label="项目" className="flex flex-col">

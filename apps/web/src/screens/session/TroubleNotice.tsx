@@ -5,7 +5,6 @@ import { useHub, useTransport } from "@/model/hub";
 import { taskOfSession } from "@/model/selectors";
 import { failureText } from "@/model/transport";
 import {
-  batchInterruptedTitle,
   hasParentToldTrouble,
   hasUserTrouble,
   parentToldLabel,
@@ -18,12 +17,9 @@ import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Elapsed } from "@/ui/Elapsed";
-import { StatusDot } from "@/ui/StatusDot";
 import { useToast } from "@/ui/Toast";
 
-import { DraftMark } from "../main/DraftMark";
 import { nameOf } from "../main/layoutH/names";
-import type { BatchInterruptedGroup, NeedYouItem } from "../main/layoutH/useAsks";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 
 type ActionKind = "nudge" | "end" | "resume" | "dismiss" | "done" | "abandon";
@@ -246,120 +242,5 @@ export function SessionTroubleNotice({ session }: { session: Session }) {
         </Card>
       </div>
     </section>
-  );
-}
-
-/** Grouped notice replacing N separate interrupted asks when batch_size > 1. */
-export function BatchInterruptedNotice({
-  group,
-  variant = "list",
-  selectedSessionId,
-  onSelect,
-}: {
-  group: BatchInterruptedGroup;
-  variant?: "tree" | "list";
-  selectedSessionId?: string;
-  onSelect: (item: NeedYouItem) => void;
-}) {
-  const transport = useTransport();
-  const toast = useToast();
-  const bulkInFlight = useRef(false);
-  const rowInFlight = useRef(new Set<string>());
-  const [bulkBusy, setBulkBusy] = useState(false);
-  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
-
-  const resumeOne = async (sessionId: string) => {
-    if (bulkInFlight.current || rowInFlight.current.has(sessionId)) return;
-    rowInFlight.current.add(sessionId);
-    setBusyIds(new Set(rowInFlight.current));
-    try {
-      await transport.resumeSession(sessionId);
-    } catch (e: unknown) {
-      toast.error(failureText("没恢复成", e));
-    } finally {
-      rowInFlight.current.delete(sessionId);
-      setBusyIds(new Set(rowInFlight.current));
-    }
-  };
-
-  const resumeAll = async () => {
-    if (bulkInFlight.current || rowInFlight.current.size > 0) return;
-    bulkInFlight.current = true;
-    setBulkBusy(true);
-    try {
-      const results = await Promise.allSettled(group.items.map((item) => transport.resumeSession(item.session.id)));
-      const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-      if (failed) toast.error(failureText("没全部恢复", failed.reason));
-    } finally {
-      bulkInFlight.current = false;
-      setBulkBusy(false);
-    }
-  };
-
-  const heading = batchInterruptedTitle(group.count);
-  const tree = variant === "tree";
-
-  return (
-    <div
-      data-batch-interrupted={group.key}
-      className={cn(
-        "flex flex-col gap-2 rounded-lg border border-border bg-surface",
-        tree ? "mx-2 p-2" : "mx-1 p-3",
-      )}
-    >
-      <div className="flex items-start gap-2">
-        <span aria-hidden className={tree ? "mt-1.5 shrink-0" : "mt-2 shrink-0"}>
-          <StatusDot tone="waiting" />
-        </span>
-        <p className={cn("min-w-0 flex-1 font-medium text-text", tree ? "text-xs" : "text-sm")}>{heading}</p>
-      </div>
-      <div>
-        <Button
-          size="sm"
-          variant="primary"
-          busy={bulkBusy}
-          disabled={bulkBusy || busyIds.size > 0}
-          onClick={() => void resumeAll()}
-        >
-          全部恢复
-        </Button>
-      </div>
-      <ul className="flex flex-col gap-1">
-        {group.items.map((item) => {
-          const id = item.session.id;
-          const active = selectedSessionId === id;
-          const rowBusy = busyIds.has(id);
-          return (
-            <li key={id} data-batch-item={id} className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-current={active ? "true" : undefined}
-                aria-label={`${item.title}，${item.where}`}
-                onClick={() => onSelect(item)}
-                className={cn(
-                  "flex min-w-0 flex-1 cursor-pointer flex-col rounded-md px-1.5 py-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-                  active ? "bg-selected" : "hover:bg-hover active:bg-selected",
-                )}
-              >
-                <span className={cn("flex min-w-0 items-center gap-1.5 font-medium text-text", tree ? "text-xs" : "text-sm")}>
-                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                  {item.session.draft?.text.trim() ? <DraftMark /> : null}
-                </span>
-                <span className="truncate text-xs text-secondary">{item.where}</span>
-              </button>
-              <Button
-                size="sm"
-                variant="secondary"
-                busy={rowBusy}
-                disabled={bulkBusy || rowBusy}
-                onClick={() => void resumeOne(id)}
-              >
-                恢复
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
   );
 }

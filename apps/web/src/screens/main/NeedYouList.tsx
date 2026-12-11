@@ -1,13 +1,16 @@
 import { useHub } from "@/model/hub";
 import { hasSessionDraft } from "@/model/selectors";
+import { batchInterruptedTitle } from "@/model/trouble";
 import { boardEntryTitle } from "@/screens/board/boardState";
+import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { BoardIcon, ForwardIcon } from "@/ui/icons";
 
 import { DraftMark } from "./DraftMark";
+import { needRowKey } from "./layoutH/RootList";
 import { needYouItems, partitionNeedYou, type NeedYouItem } from "./layoutH/useAsks";
 import { StateMark } from "./layoutI/StateMark";
-import { BatchInterruptedNotice, TroubleText } from "../session/TroubleNotice";
+import { TroubleText } from "../session/TroubleNotice";
 
 /**
  * 「需要你 N」 (IA-1 UPDATE): every conversation waiting on the user, plus
@@ -19,12 +22,14 @@ export function NeedYouList({
   activeBoardId,
   onSelect,
   onSelectBoard,
+  onOpenDecision,
   variant = "tree",
 }: {
   activeSessionId?: string;
   activeBoardId?: string;
   onSelect: (item: NeedYouItem) => void;
   onSelectBoard?: (boardId: string) => void;
+  onOpenDecision?: (key?: string) => void;
   /** "tree": Desktop sidebar (`mx-2`, `min-h-ctl-sm`); "list": Layout H Phone/Fold (`mx-1`, `min-h-ctl-row`). */
   variant?: "tree" | "list";
 }) {
@@ -46,19 +51,90 @@ export function NeedYouList({
       <ul className="flex flex-col gap-0.5">
         {entries.map((entry) => {
           if (entry.kind === "batch") {
+            const group = entry.group;
+            const batchTitle = batchInterruptedTitle(group.count);
+            const memberNames = group.items.map((member) => member.title).join("、");
+            const firstMember = group.items[0];
+            const firstKey = firstMember
+              ? needRowKey({ targetSessionId: firstMember.session.id, kind: "error" })
+              : undefined;
+            const active = group.items.some((member) => member.session.id === activeSessionId);
+            const openBatch = () => {
+              if (onOpenDecision && firstKey) onOpenDecision(firstKey);
+              else if (firstMember) onSelect(firstMember);
+            };
             return (
-              <li key={entry.group.key} className="py-0.5">
-                <BatchInterruptedNotice
-                  group={entry.group}
-                  variant={variant}
-                  selectedSessionId={activeSessionId}
-                  onSelect={onSelect}
-                />
+              <li
+                key={group.key}
+                data-batch-interrupted={group.key}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-md pr-1.5",
+                  variant === "tree" ? "mx-2 min-h-ctl-sm" : "mx-1 min-h-ctl-row",
+                  active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                )}
+              >
+                <button
+                  type="button"
+                  aria-label={`${batchTitle}，${memberNames}`}
+                  onClick={openBatch}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 pl-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                >
+                  <span data-row-leading="" aria-hidden className="inline-flex size-4 shrink-0 items-center justify-center">
+                    <StateMark state="error" slot={false} />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span data-row-title="" className="truncate text-sm font-medium text-text">{batchTitle}</span>
+                    <span className="truncate text-xs text-tertiary">{memberNames}</span>
+                  </span>
+                </button>
+                <Button size="sm" variant="secondary" aria-label={`处理 ${batchTitle}`} onClick={openBatch}>
+                  处理
+                </Button>
               </li>
             );
           }
           const item = entry.item;
           const active = activeSessionId === item.session.id;
+          if (item.trouble?.kind === "interrupted") {
+            const openInterrupted = () => {
+              if (onOpenDecision) onOpenDecision(needRowKey({ targetSessionId: item.session.id, kind: "error" }));
+              else onSelect(item);
+            };
+            return (
+              <li
+                key={item.session.id}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-md pr-1.5",
+                  variant === "tree" ? "mx-2 min-h-ctl-sm" : "mx-1 min-h-ctl-row",
+                  active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                )}
+              >
+                <button
+                  type="button"
+                  data-need-you={item.session.id}
+                  aria-label={`${item.title}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
+                  onClick={() => onSelect(item)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 pl-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                >
+                  <span data-row-leading="" aria-hidden className="inline-flex size-4 shrink-0 items-center justify-center">
+                    <StateMark state="error" slot={false} />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
+                      {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                    </span>
+                    <span className="truncate text-xs text-tertiary">
+                      <TroubleText trouble={item.trouble} />
+                    </span>
+                  </span>
+                </button>
+                <Button size="sm" variant="secondary" aria-label={`处理 ${item.title}`} onClick={openInterrupted}>
+                  处理
+                </Button>
+              </li>
+            );
+          }
           return (
             <li key={item.session.id} className="flex">
               <button

@@ -6,7 +6,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { DraftId } from "@/model/messageId";
 import { keeperWhere, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { MaybeDoneError } from "@/model/transport";
-import { hasUserTrouble, troubleLineText } from "@/model/trouble";
+import { hasUserTrouble, interruptedBatchKey, troubleLineText } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, SessionView as Session, TroubleView } from "@/model/types";
 import { hasWorktreeAsk, WORKTREE_ASK_QUESTION } from "@/model/worktree";
 import { NAMES } from "@/model/names";
@@ -203,6 +203,7 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
   }
   return out.sort(
     (a, b) =>
+      Number(Boolean(b.trouble)) - Number(Boolean(a.trouble)) ||
       (a.session.trouble?.sinceMs ?? a.session.escalation?.at ?? a.session.updatedAt) -
       (b.session.trouble?.sinceMs ?? b.session.escalation?.at ?? b.session.updatedAt),
   );
@@ -215,23 +216,16 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
  */
 export function partitionNeedYou(items: readonly NeedYouItem[], hub: Pick<HubSnapshot, "hub">): NeedYouEntry[] {
   if (!hub.hub.caps.trouble) return items.map((item) => ({ kind: "item", item }));
-  const batchKey = (item: NeedYouItem): string | undefined => {
-    const t = item.trouble;
-    if (!t || t.kind !== "interrupted") return undefined;
-    if (t.batchId) return `batch:${t.batchId}`;
-    if ((t.batchSize ?? 0) > 1) return "batch:__unnamed__";
-    return undefined;
-  };
   const grouped = new Map<string, NeedYouItem[]>();
   for (const item of items) {
-    const key = batchKey(item);
+    const key = interruptedBatchKey(item.trouble);
     if (!key) continue;
     grouped.set(key, [...(grouped.get(key) ?? []), item]);
   }
   const emitted = new Set<string>();
   const out: NeedYouEntry[] = [];
   for (const item of items) {
-    const key = batchKey(item);
+    const key = interruptedBatchKey(item.trouble);
     const members = key ? grouped.get(key) : undefined;
     if (!key || !members || members.length <= 1) {
       out.push({ kind: "item", item });

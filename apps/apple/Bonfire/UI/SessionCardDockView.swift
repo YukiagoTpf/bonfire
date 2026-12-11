@@ -48,12 +48,16 @@ struct SessionCardDockView: View {
                             if displayItems.count > 1 {
                                 pagerBar(index: activeIdx, total: displayItems.count, items: displayItems)
                             }
-                            ScrollView(.vertical) {
+                            ViewThatFits(in: .vertical) {
                                 cardContent(for: item)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                ScrollView(.vertical) {
+                                    cardContent(for: item)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .scrollIndicators(.hidden)
+                                .scrollBounceBehavior(.basedOnSize)
                             }
-                            .scrollIndicators(.hidden)
-                            .scrollBounceBehavior(.basedOnSize)
                             .frame(maxHeight: max(180, maxHeight - (displayItems.count > 1 ? 72 : 36)))
                         }
                         .padding(Space.lg)

@@ -341,7 +341,7 @@ struct SessionView: View {
         }
         .background(Color.bg.ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            if h > 100 { viewportHeight = h }
+            if h > 100, abs(viewportHeight - h) > 1 { viewportHeight = h }
         }
         .scrollPosition($position)
         // The brief's "见下方": to the card it asks about.
@@ -395,8 +395,9 @@ struct SessionView: View {
             let yours = summary.map(TurnFold.queued)?.yours.map(\.1) ?? []
             model.reconcileQueued(yours)
         }
-        // A bar, not an inset: the scroll edge softens under the composer and card zone.
-        .safeAreaBar(edge: .bottom) { bottomBar(cards: cards, dockItems: dockItems, needsUser: waiting) }
+        // Docked card zone + composer pinned at the bottom with BarFade above;
+        // safeAreaInset avoids iPadOS safeAreaBar/ToolbarBridge loops with Menus inside cards.
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(cards: cards, dockItems: dockItems, needsUser: waiting) }
         }
         .safeAreaBar(edge: .top) { header }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))

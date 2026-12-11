@@ -54,7 +54,14 @@ func troubleReport(p sessionPlaces, rows ...*pb.DaemonSession) {
 		byEnv[env] = append(byEnv[env], row)
 	}
 	for _, env := range []string{"native", "runtime"} {
-		d.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: env, Sessions: byEnv[env]}}})
+		report := &pb.SessionsReport{EnvId: env, Sessions: byEnv[env]}
+		if env == "native" {
+			report.HerdrInstanceId = h.herdrInstance
+			if report.HerdrInstanceId == "" {
+				report.HerdrInstanceId = "initial-herdr"
+			}
+		}
+		d.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: report}})
 	}
 }
 
@@ -62,7 +69,7 @@ func restartTroubleHub(t *testing.T, h *testHub) *testHub {
 	t.Helper()
 	loaded := reloadHub(t, h.store)
 	loaded.now = h.clock.now
-	next := &testHub{Hub: loaded, store: loaded.store, dev: h.dev, fleet: newMirror(), clock: h.clock}
+	next := &testHub{Hub: loaded, store: loaded.store, dev: h.dev, fleet: newMirror(), clock: h.clock, herdrInstance: h.herdrInstance}
 	if err := loaded.subscribeFleet(next.fleet, 0); err != nil {
 		t.Fatal(err)
 	}

@@ -63,6 +63,7 @@ type Env struct {
 	uplink           Uplink
 	hostUp           bool
 	hostStarting     bool
+	herdrInstance    string
 	reported         []byte // last SessionsReport, to skip duplicates
 	watched          []string
 	expected         map[string]string // session id or "pane:<id>" -> launcher, for our launches
@@ -128,6 +129,8 @@ type session struct {
 	launched       bool
 	live           bool
 	lastPaneProof  time.Time
+	claim          paneClaim
+	quietEndUntil  time.Time
 	approvalRev    string
 	teamRole       pb.SessionRole
 	teamParentPane string
@@ -195,6 +198,8 @@ func (e *Env) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-e.kick:
+			e.reconcile(ctx)
+		case <-w.done:
 			e.reconcile(ctx)
 		case <-snap.C:
 			e.reconcile(ctx)
@@ -389,15 +394,19 @@ func (e *Env) reconcile(ctx context.Context) {
 	owners := map[string]int{}
 	ownerPane := map[string]string{}
 	observed := map[string]*agent.Identity{}
-	inSnapshot := map[string]bool{}
+	inSnapshot := map[string]herdr.Pane{}
+	folders := map[paneFolder]int{}
 	for _, p := range snap.Panes {
-		inSnapshot[p.PaneID] = true
+		inSnapshot[p.PaneID] = p
+		if f := folderOfPane(p); f.agent != "" && f.cwd != "" {
+			folders[f]++
+		}
 	}
 	workspaceDirs := workspaceFolders(snap)
 	if team != nil {
 		// A closed pane's place goes with it; one whose agent was cleared
 		// or resumed in place keeps it.
-		team.prune(mark, func(id string) bool { return inSnapshot[id] })
+		team.prune(mark, func(id string) bool { _, ok := inSnapshot[id]; return ok })
 	}
 	for _, f := range found {
 		if f.ident.Provisional && !(footerMode && f.ad.Kind() == "codex") {
@@ -424,15 +433,26 @@ func (e *Env) reconcile(ctx context.Context) {
 	e.mu.Lock()
 	e.workspaceDirs = workspaceDirs
 	now := e.now()
+	sameServer := e.herdrInstance == snap.ServerIdentity
+	serverChanged := !sameServer && snap.ServerIdentity != "" && e.herdrInstance != ""
+	e.herdrInstance = snap.ServerIdentity
 	live := map[string]bool{}
 	ambiguous := map[string]bool{}
 	footerUnverified := map[string]bool{}
 	duplicate := func(id string) bool {
 		return owners[id] > 1 || owners[id] == 0 && panesOf[id] > 1
 	}
+	folderConflicts := map[paneFolder]bool{}
+	for _, f := range found {
+		kind := f.ad.Kind()
+		folder := folderOfPane(f.pane)
+		if !(footerMode && kind == "codex") && folder.cwd != "" && duplicate(kind+":"+f.ident.SessionID) {
+			folderConflicts[folder] = true
+		}
+	}
 	for pane, old := range e.byPane {
 		if owners[old.id] == 1 && ownerPane[old.id] != pane ||
-			duplicate(old.id) && !(footerMode && old.adapter.Kind() == "codex") {
+			(serverChanged || duplicate(old.id)) && !(footerMode && old.adapter.Kind() == "codex") {
 			delete(e.byPane, pane)
 		}
 	}
@@ -443,7 +463,17 @@ func (e *Env) reconcile(ctx context.Context) {
 		if !f.ident.PaneVerified && owners[sid] > 0 {
 			continue
 		}
-		if duplicate(sid) || footer && !f.ident.PaneVerified && !f.ident.Provisional {
+		doubt := duplicate(sid)
+		if !footer {
+			doubt = doubt || !f.ident.PaneVerified && folderConflicts[folderOfPane(f.pane)]
+			if s != nil {
+				doubt = s.claim.observe(f.pane, folders, now, doubt, e.ambiguous[sid], f.ident.PaneVerified)
+			}
+		}
+		if doubt || footer && !f.ident.PaneVerified && !f.ident.Provisional {
+			if !footer && s == nil && f.ident.Provisional {
+				continue
+			}
 			ambiguous[sid] = true
 			if footer {
 				footerUnverified[sid] = true
@@ -451,6 +481,9 @@ func (e *Env) reconcile(ctx context.Context) {
 			if s == nil {
 				s = e.newSessionLocked(sid, f.ad)
 				s.ident = f.ident
+				if !footer {
+					s.claim.observe(f.pane, folders, now, true, false, false)
+				}
 				if !footer && s.synced && s.ident.Transcript != "" {
 					transcripts = append(transcripts, transcriptOpen{s, s.ident.Transcript, "", ""})
 				}
@@ -466,8 +499,12 @@ func (e *Env) reconcile(ctx context.Context) {
 		firstBinding := s == nil || s.paneID == ""
 		if s == nil {
 			s = e.newSessionLocked(sid, f.ad)
+			if !footer {
+				s.claim.observe(f.pane, folders, now, false, false, f.ident.PaneVerified)
+			}
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
 		}
+		s.quietEndUntil = time.Time{}
 		if firstBinding {
 			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
 				if name, ok := e.expected[key]; ok {
@@ -495,11 +532,13 @@ func (e *Env) reconcile(ctx context.Context) {
 					s.launcher, s.launched = old.launcher, old.launched
 				}
 				e.log.Info("session named", "session", sid, "was", old.id)
-			} else {
+			} else if footer || panesOf[old.id] == 0 {
 				// The pane switched to a new session (e.g. /clear).
 				old.continued = sid
-				old.live = false
-				old.stall.endTurn()
+				if footer {
+					old.live = false
+					old.stall.endTurn()
+				}
 			}
 		}
 		e.byPane[f.pane.PaneID] = s
@@ -547,7 +586,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	}
 	gone := false
 	for pane := range e.paneSession {
-		if !inSnapshot[pane] {
+		if _, ok := inSnapshot[pane]; !ok {
 			delete(e.paneSession, pane)
 			gone = true
 		}
@@ -581,6 +620,17 @@ func (e *Env) reconcile(ctx context.Context) {
 	}
 	for id, s := range e.sessions {
 		wasUnbound := e.ambiguous[id] && !e.footerUnverified[id]
+		if !live[id] && !ambiguous[id] && (s.live || wasUnbound) && !(footerMode && s.adapter.Kind() == "codex") {
+			folder := s.claim.folder
+			seen := observed[s.paneID]
+			if s.claim.holdMissing(now, wasUnbound, folderConflicts[folder], folders[folder]) {
+				ambiguous[id] = true
+			} else if p, exists := inSnapshot[s.paneID]; sameServer && exists &&
+				p.Agent == s.adapter.Kind() && p.TerminalID == s.pane.TerminalID &&
+				seen != nil && !seen.Provisional && seen.SessionID != s.ident.SessionID {
+				s.quietEndUntil = now.Add(paneAmbiguityGrace)
+			}
+		}
 		if !live[id] && (s.live || wasUnbound && !ambiguous[id]) {
 			// live tracks a usable binding. Keep reporting an ambiguous
 			// session until the last claim disappears.
@@ -589,6 +639,9 @@ func (e *Env) reconcile(ctx context.Context) {
 			s.stall.endTurn()
 			s.updatedAt = now.UnixMilli()
 			if !ambiguous[id] && !footerUnverified[id] {
+				if wasUnbound {
+					s.quietEndUntil = now.Add(paneAmbiguityGrace)
+				}
 				e.log.Info("session ended", "session", id)
 			}
 		}
@@ -596,6 +649,12 @@ func (e *Env) reconcile(ctx context.Context) {
 	e.ambiguous = ambiguous
 	e.footerUnverified = footerUnverified
 	for pane, s := range e.byPane {
+		// Keep an ambiguous provisional name for the eventual rename,
+		// but leave it unbound until the same pane's claim is usable.
+		if p, exists := inSnapshot[pane]; exists && !serverChanged && p.Agent == s.adapter.Kind() &&
+			p.TerminalID == s.pane.TerminalID && s.ident.Provisional && ambiguous[s.id] && !footerUnverified[s.id] {
+			continue
+		}
 		if !s.live || footerMode && s.ident.PaneVerified && pane != s.paneID {
 			delete(e.byPane, pane)
 		}
@@ -660,14 +719,18 @@ func (e *Env) reportSessions(ctx context.Context) error {
 // sessionsReportLocked returns a SessionsReport if it differs from the last
 // one sent.
 func (e *Env) sessionsReportLocked() *pb.Envelope {
-	r := &pb.SessionsReport{EnvId: e.ID}
+	r := &pb.SessionsReport{EnvId: e.ID, HerdrInstanceId: e.herdrInstance}
+	now := e.now()
 	ids := make([]string, 0, len(e.sessions))
 	for id, s := range e.sessions {
 		if s.live || e.paneUnverifiedLocked(id) {
 			ids = append(ids, id)
+		} else if s.quietEndUntil.After(now) {
+			r.QuietEndSessionIds = append(r.QuietEndSessionIds, id)
 		}
 	}
 	slices.Sort(ids)
+	slices.Sort(r.QuietEndSessionIds)
 	for _, id := range ids {
 		s := e.sessions[id]
 		ds := s.proto()

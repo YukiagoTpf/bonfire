@@ -847,8 +847,9 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
   - Leader 有任务、任务还没定（不是 `done` / `failed`）：任务进 `interrupted`，流水写「中断：<目标>」；卡片上「恢复会话」「标为完成」（`ResolveTrouble{task_state: DONE}`）、「放弃」（`ResolveTrouble{task_state: FAILED}`）。
   - Worker：`trouble` 也记上、`parent_told`，告诉它的 Leader（`TeamWait`「<名字> 在工作中中断了」），不进用户的等你。
 - 一轮做完（宿主报 `idle` / `done`，这一轮已结束）以后退出、或者 Leader 熄火（`done_at_ms`）的，照旧算完成：任务没定就进 `done`。
-- 最后一次状态是 `pane_unverified` 的会话消失时，hub 不生成中断提醒。
-- hub 在同一个 daemon 连接上看到同一 herdr 环境从 `online` 变成 `host_down` 或 `host_starting`，再恢复为 `online`，才合批。掉线前已在该宿主运行的会话，恢复后 10 秒内中断时共用一个 `batch_id`，同一会话只计一次。其它中断各自提醒，`batch_id` 留空，`batch_size` 为 0。
+- 最后一次状态是 `pane_unverified` 的会话消失，或原窗格仍开着并换成同种 agent 的新会话时，hub 不生成中断提醒。
+- daemon 从快照连接的对端 PID 和进程创建时间生成 `herdr_instance_id`。同一环境的实例 ID 变化才确认重启。事件流结束会促使 daemon 重新取快照。快照超时、机器断线或实例 ID 为空均不足以确认重启。
+- 重启前已运行的会话，在恢复后 10 秒内中断时共用一个 `batch_id`。确认重启前 5 秒内已报出的同环境独立中断也加入这批。同一会话只计一次。其它中断各自提醒，`batch_id` 留空，`batch_size` 为 0。
 - 合批后还有会话等用户处理，就推一条通知。单个会话写「工作中中断了」，多个写「N 个会话中断」。只有 Worker 中断时由上级处理。
 - 恢复以后（会话又在宿主里跑起来，或者它的续接会话报上来）`trouble` 清掉；`interrupted` 的任务回到 `working`，流水写「继续：<目标>」。
 
@@ -1893,7 +1894,9 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 - 带 `renamed_from` 的会话，是同一个会话换了 id（比如 Codex 第一轮开始前用的临时 id）。hub 删掉旧 id 的会话。
 - 带 `continued_by` 的，是这个窗格里换了一个会话接着干，hub 记进会话摘要。
-- 默认模式下，同一个会话 ID 同时归到多个窗格且无法确认归属时，daemon 仍以 `pane_unverified`（7）上报，保留历史，窗格、工作区和标签页留空。客户端只在机器页计数。只剩一个窗格报告该会话时自动恢复正常状态，所有窗格都不再报告时才按退出处理。归属未确认期间，远程写入回 `REFUSAL_PANE_UNVERIFIED`（82），`delivery = NONE`。
+- 默认模式下，同一个会话 ID 同时归到多个窗格且无法确认归属时，daemon 仍以 `pane_unverified`（7）上报，保留历史，窗格、工作区和标签页留空。客户端只在机器页计数。同目录同种 agent 的窗格仍在时，短暂消失的 ID 继续保留。窗格都没了以后，距最后一次看到该 ID 满两分钟才算结束。
+- 若同目录同种 agent 只剩一个窗格，且它唯一认领该 ID，立即恢复。还有多个窗格时，须连续 45 秒由同一个窗格唯一认领。归属未确认期间，远程写入回 `REFUSAL_PANE_UNVERIFIED`（82），`delivery = NONE`。
+- `quiet_end_session_ids` 重报两分钟内的静默退出。包括归属待确认后消失的会话，以及原窗格仍开着、同种 agent 已换到另一个会话的旧 ID。hub 据此跳过中断提醒。
 - 启用线程 ID 页脚的 Codex 会话归属无法确认时，daemon 仍报告该会话，`host_status = pane_unverified`（7），窗格、工作区和标签页留空，已确认的队伍身份仍会上报。hub 保留对话和开放的轮次，清掉实时窗格片段。客户端提示归属待确认并暂停远程操作。daemon 拒绝向该会话写入或重复恢复，回 `REFUSAL_PANE_UNVERIFIED`（82），`delivery = NONE`。
 - 消失的会话，hub 标成 `not_running`。一条条目都没有的独行会话干净退出时删除，在工作中中断时保留提醒（第 5.10 节）。队伍成员保留位置。插件明确报 `forget` 时按第 11.11 节删除，Leader 的任务先按退出情况写流水。
 

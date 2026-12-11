@@ -267,10 +267,11 @@ func (f *fakeDaemon) disconnect() {
 
 type testHub struct {
 	*Hub
-	store *Store
-	clock *clock
-	dev   *Device
-	fleet *mirror
+	store         *Store
+	clock         *clock
+	dev           *Device
+	fleet         *mirror
+	herdrInstance string
 }
 
 type clock struct {

@@ -9,6 +9,7 @@ import (
 )
 
 func restartTestHerdr(h *testHub, down pb.EnvStatus) {
+	h.herdrInstance = ledgerID()
 	h.mu.Lock()
 	d := h.daemons[h.dev.ID]
 	h.mu.Unlock()

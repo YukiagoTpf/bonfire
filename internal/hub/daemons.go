@@ -41,8 +41,6 @@ type daemonConn struct {
 	gen   uint64
 	since time.Time
 	caps  []string
-	// Sessions exposed to a herdr outage, by environment, under hub.mu.
-	herdrDown map[string]map[string]bool
 	// A machine of a chained hub: the link it comes over, and its id
 	// there (hublink.go). Nil for the hub's own machines.
 	link   *uplink
@@ -413,7 +411,6 @@ func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {
 	if d.conn != nil && h.daemons[m] != d {
 		return
 	}
-	writeBatch := h.hostRecoveryLocked(d, h.envs[m+"/"+info.EnvId], info)
 	e, moved := h.putEnvLocked(m, info)
 	changed := []proto.Message{e}
 	if moved {
@@ -425,9 +422,7 @@ func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {
 			changed = append(changed, s.sum)
 		}
 	}
-	if err := h.publishWithLocked(changed, nil, writeBatch); err != nil {
-		h.log.Error("writing environment update failed", "err", err)
-	}
+	h.publishLocked(changed, nil)
 }
 
 // sessionsReport applies an environment's full list of running sessions.
@@ -443,10 +438,29 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	}
 	var changed []proto.Message
 	var dels []*pb.Deleted
-	var interrupted []string
 	present := map[string]bool{}
-	byPane := map[string]string{}
+	byPane := map[string]*pb.DaemonSession{}
 	at := h.now()
+	envKey := m + "/" + r.EnvId
+	var batch interruptBatch
+	var writeBatch bool
+	var interrupted []string
+	quietEnd := map[string]bool{}
+	if d.link == nil && h.envs[envKey].GetHostKind() == herdrHostKind {
+		batch, writeBatch, interrupted = h.herdrBatchLocked(envKey, r.HerdrInstanceId, at)
+		for _, id := range r.QuietEndSessionIds {
+			if validID(id) {
+				quietEnd[id] = true
+			}
+		}
+	}
+	// After a restart, a pane ID in the new server may name another pane.
+	restarted := writeBatch && batch.ID != ""
+	for _, ds := range r.Sessions {
+		if validID(ds.SessionId) && ds.PaneId != "" && ds.HostStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+			byPane[ds.PaneId] = ds
+		}
+	}
 	// Cards can reach the hub before their first session report.
 	pending := make(map[string]uint32)
 	for _, it := range h.ixs {
@@ -462,9 +476,6 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		ref := &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: ds.SessionId}
 		skey := sessionKey(ref)
 		present[skey] = true
-		if ds.PaneId != "" && ds.HostStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING {
-			byPane[ds.PaneId] = ds.SessionId
-		}
 		var previous *session
 		if old := ds.RenamedFrom; validID(old) && old != ds.SessionId {
 			okey := sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: old})
@@ -515,7 +526,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			previous = s
 		}
 		if d.link == nil && ds.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
-			if h.interruptedLocked(previous) {
+			if !quietEnd[ds.SessionId] && h.interruptedLocked(previous) {
 				s.markInterrupted(at)
 				interrupted = append(interrupted, skey)
 			}
@@ -611,7 +622,6 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 	}
 	now := at.UnixMilli()
-	envKey := m + "/" + r.EnvId
 	keys := h.sessionsOfLocked(envKey + "/")
 	for _, skey := range keys {
 		s := h.sessions[skey]
@@ -622,7 +632,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if !s.teamStarted.IsZero() && at.Sub(s.teamStarted) < teamSpawnGrace {
 			continue
 		}
-		if d.link == nil && h.interruptedLocked(s) {
+		next := byPane[s.sum.PaneId]
+		sameAgent := !restarted && next != nil && next.Agent == s.sum.Agent
+		if d.link == nil && !quietEnd[s.sum.Ref.SessionId] && !sameAgent && h.interruptedLocked(s) {
 			s.markInterrupted(at)
 			interrupted = append(interrupted, skey)
 		} else if s.sum.Trouble != nil && (s.sum.Trouble.Kind == stalledTrouble || d.link != nil) {
@@ -665,8 +677,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		h.clearLiveLocked(s)
 		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs, s.sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		// The pane now runs another session (e.g. after /clear).
-		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
-			s.sum.ContinuedBy = next
+		if sameAgent {
+			s.sum.ContinuedBy = next.SessionId
 		}
 		s.sum.State = h.stateLocked(s.sum)
 		changed = append(changed, s.sum)
@@ -690,7 +702,6 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			changed = append(changed, old.sum)
 		}
 	}
-	var writeBatch func(*sql.Tx) error
 	if d.link == nil {
 		changed = append(changed, h.teamHintsLocked(present, at)...)
 		for _, key := range keys {
@@ -703,12 +714,16 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 				changed = append(changed, s.sum)
 			}
 		}
-		var batchChanges []proto.Message
-		batchChanges, writeBatch = h.batchInterruptionsLocked(envKey, keys, interrupted, at)
+		batchChanges := h.batchInterruptionsLocked(&batch, keys, interrupted, at)
+		writeBatch = writeBatch || len(batchChanges) != 0
 		changed = append(changed, batchChanges...)
 		h.tellTroubledChildrenLocked(keys)
 	}
-	if err := h.publishWithLocked(changed, dels, writeBatch); err != nil {
+	var write func(*sql.Tx) error
+	if writeBatch {
+		write = func(tx *sql.Tx) error { return batch.save(tx, envKey) }
+	}
+	if err := h.publishWithLocked(changed, dels, write); err != nil {
 		h.log.Error("writing session report failed", "err", err)
 		return
 	}

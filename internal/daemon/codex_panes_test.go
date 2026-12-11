@@ -262,6 +262,8 @@ func TestF18CodexDefaultDuplicateClaims(t *testing.T) {
 	ad := []agent.Adapter{&codex.Adapter{Home: defaultCodexRollouts(t, cwd, id, "different-id")}}
 	var log bytes.Buffer
 	env := NewEnv("native", host, ad, slog.New(slog.NewTextHandler(&log, nil)))
+	now := time.Now()
+	env.now = func() time.Time { return now }
 	act := NewActions(env, &Config{}, ad, "", "", nil)
 	up := &fakeUplink{}
 	env.uplink = up
@@ -326,6 +328,11 @@ func TestF18CodexDefaultDuplicateClaims(t *testing.T) {
 	panes[0].AgentSession = codexSessionHint(id)
 	env.reconcile(t.Context())
 	host.snap.Panes = nil
+	env.reconcile(t.Context())
+	if s := reported(); s.GetHostStatus() != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED {
+		t.Fatalf("a last claim within the grace period was lost: %v", s)
+	}
+	now = now.Add(paneAmbiguityGrace)
 	env.reconcile(t.Context())
 	if s := reported(); s != nil || strings.Count(log.String(), "msg=\"session ended\" env=native session="+sid+"\n") != 1 {
 		t.Fatalf("lost all claims: report=%v, log=%s", s, &log)

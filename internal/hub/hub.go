@@ -529,7 +529,18 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 
 func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write func(*sql.Tx) error) error {
 	if len(objs) == 0 && len(dels) == 0 {
-		return nil
+		if write == nil {
+			return nil
+		}
+		tx, err := h.store.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := write(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	objs = h.teamPublishLocked(objs)
 	defer h.team.kickLocked()

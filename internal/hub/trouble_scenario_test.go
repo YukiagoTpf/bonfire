@@ -618,6 +618,7 @@ func TestScenarioMassRestart(t *testing.T) {
 				rows = append(rows, row)
 			}
 			troubleReport(r, rows...)
+			restartTestHerdr(r.testHub, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 			troubleReport(r.testHub)
 			var batch string
 			for _, row := range rows {
@@ -654,6 +655,7 @@ func TestScenarioMassRestart(t *testing.T) {
 		b := troubleRow("b", pb.HostStatus_HOST_STATUS_WORKING)
 		c := troubleRow("c", pb.HostStatus_HOST_STATUS_WORKING)
 		troubleReport(h, a, b, c)
+		restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_STARTING)
 		troubleReport(h, b, c)
 		first := liveSummary(t, h, "a").GetTrouble()
 		if first.GetBatchId() == "" || first.GetBatchSize() != 1 {
@@ -679,7 +681,7 @@ func TestScenarioMassRestart(t *testing.T) {
 		h.clock.add(11 * time.Second)
 		troubleReport(h)
 		third := liveSummary(t, h, "c").GetTrouble()
-		if third.GetBatchId() == "" || third.GetBatchId() == first.BatchId || third.GetBatchSize() != 1 {
+		if third.GetKind() != interruptedTrouble || third.GetBatchId() != "" || third.GetBatchSize() > 1 {
 			t.Fatalf("a drop outside the 10s window joined the old batch: %+v", third)
 		}
 		if liveSummary(t, h, "a").GetTrouble().GetBatchSize() != 2 {
@@ -700,6 +702,7 @@ func TestScenarioMassRestart(t *testing.T) {
 			two.Title = "two"
 			two.TeamRole, two.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
 			troubleReport(r, parent, one, two)
+			restartTestHerdr(r.testHub, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 			troubleReport(r, parent)
 			var batch string
 			for _, id := range []string{"one", "two"} {

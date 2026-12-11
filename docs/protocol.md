@@ -847,7 +847,9 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
   - Leader 有任务、任务还没定（不是 `done` / `failed`）：任务进 `interrupted`，流水写「中断：<目标>」；卡片上「恢复会话」「标为完成」（`ResolveTrouble{task_state: DONE}`）、「放弃」（`ResolveTrouble{task_state: FAILED}`）。
   - Worker：`trouble` 也记上、`parent_told`，告诉它的 Leader（`TeamWait`「<名字> 在工作中中断了」），不进用户的等你。
 - 一轮做完（宿主报 `idle` / `done`，这一轮已结束）以后退出、或者 Leader 熄火（`done_at_ms`）的，照旧算完成：任务没定就进 `done`。
-- 同一个环境从首个中断起合并 10 秒。首个会话的 `batch_size` 为 1，后来的会话共用它的 `batch_id`，已有会话的数量也随之更新。同一会话在窗口内只计一次。窗口结束时还有会话等用户处理，就推一条通知。单个会话写「工作中中断了」，多个写「N 个会话中断」。只有 Worker 中断时由上级处理。
+- 最后一次状态是 `pane_unverified` 的会话消失时，hub 不生成中断提醒。
+- hub 在同一个 daemon 连接上看到同一 herdr 环境从 `online` 变成 `host_down` 或 `host_starting`，再恢复为 `online`，才合批。掉线前已在该宿主运行的会话，恢复后 10 秒内中断时共用一个 `batch_id`，同一会话只计一次。其它中断各自提醒，`batch_id` 留空，`batch_size` 为 0。
+- 合批后还有会话等用户处理，就推一条通知。单个会话写「工作中中断了」，多个写「N 个会话中断」。只有 Worker 中断时由上级处理。
 - 恢复以后（会话又在宿主里跑起来，或者它的续接会话报上来）`trouble` 清掉；`interrupted` 的任务回到 `working`，流水写「继续：<目标>」。
 
 **请求**：

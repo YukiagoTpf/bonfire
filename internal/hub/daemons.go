@@ -41,6 +41,8 @@ type daemonConn struct {
 	gen   uint64
 	since time.Time
 	caps  []string
+	// Sessions exposed to a herdr outage, by environment, under hub.mu.
+	herdrDown map[string]map[string]bool
 	// A machine of a chained hub: the link it comes over, and its id
 	// there (hublink.go). Nil for the hub's own machines.
 	link   *uplink
@@ -411,6 +413,7 @@ func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {
 	if d.conn != nil && h.daemons[m] != d {
 		return
 	}
+	writeBatch := h.hostRecoveryLocked(d, h.envs[m+"/"+info.EnvId], info)
 	e, moved := h.putEnvLocked(m, info)
 	changed := []proto.Message{e}
 	if moved {
@@ -422,7 +425,9 @@ func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {
 			changed = append(changed, s.sum)
 		}
 	}
-	h.publishLocked(changed, nil)
+	if err := h.publishWithLocked(changed, nil, writeBatch); err != nil {
+		h.log.Error("writing environment update failed", "err", err)
+	}
 }
 
 // sessionsReport applies an environment's full list of running sessions.
@@ -438,6 +443,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	}
 	var changed []proto.Message
 	var dels []*pb.Deleted
+	var interrupted []string
 	present := map[string]bool{}
 	byPane := map[string]string{}
 	at := h.now()
@@ -511,6 +517,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if d.link == nil && ds.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
 			if h.interruptedLocked(previous) {
 				s.markInterrupted(at)
+				interrupted = append(interrupted, skey)
 			}
 		} else if d.link != nil {
 			// Only the source hub decides what went wrong and who handles it.
@@ -617,6 +624,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		if d.link == nil && h.interruptedLocked(s) {
 			s.markInterrupted(at)
+			interrupted = append(interrupted, skey)
 		} else if s.sum.Trouble != nil && (s.sum.Trouble.Kind == stalledTrouble || d.link != nil) {
 			s.sum.Trouble = nil
 			if !running(s.sum) {
@@ -696,7 +704,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			}
 		}
 		var batchChanges []proto.Message
-		batchChanges, writeBatch = h.batchInterruptionsLocked(envKey, keys, at)
+		batchChanges, writeBatch = h.batchInterruptionsLocked(envKey, keys, interrupted, at)
 		changed = append(changed, batchChanges...)
 		h.tellTroubledChildrenLocked(keys)
 	}

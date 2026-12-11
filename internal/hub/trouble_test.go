@@ -270,6 +270,7 @@ func TestTroubleRestartBatch(t *testing.T) {
 				}
 				rows[3].TeamRole = pb.SessionRole_SESSION_ROLE_WORKER
 				troubleReport(r, rows...)
+				restartTestHerdr(r.testHub, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 				if split {
 					// The parent handles the batch's first interruption.
 					troubleReport(r, rows[:3]...)
@@ -659,9 +660,11 @@ func TestTroubleKeepsOnlyTheCurrentBatch(t *testing.T) {
 	h.connect(t)
 	a, b := troubleRow("a", pb.HostStatus_HOST_STATUS_WORKING), troubleRow("b", pb.HostStatus_HOST_STATUS_WORKING)
 	troubleReport(h, a, b)
+	restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 	troubleReport(h, b)
 	first := h.fleet.session(h.skey("a")).GetTrouble().GetBatchId()
 	h.clock.add(11 * time.Second)
+	restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_STARTING)
 	troubleReport(h)
 	second := h.fleet.session(h.skey("b")).GetTrouble()
 	if first == "" || second.GetBatchId() == first || second.GetBatchSize() != 1 {
@@ -685,6 +688,7 @@ func TestTroubleRestartRecovery(t *testing.T) {
 	if rep, err := h.client(t, ledgerOwner).call(t, resolveRequest(splitKey(h.skey("stuck")), 0)); err != nil || rep.GetOk() == nil {
 		t.Fatal(rep, err)
 	}
+	restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 	troubleReport(h, b, stalled)
 	first := h.fleet.session(h.skey("a")).GetTrouble()
 	if first == nil || h.fleet.session(h.skey("stuck")).GetTrouble() != nil {

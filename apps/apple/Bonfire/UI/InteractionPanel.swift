@@ -228,66 +228,118 @@ struct InteractionPanel: View {
     let ix: Interaction
     let agent: String
     var onOpenTerminal: (() -> Void)? = nil
+    /// Shown quietly when the hub accepted an answer but kept the card pending past 30 s.
+    var slowConfirmNote: Bool = false
+    /// Optional per-card draft bindings (used by `SessionCardDockView` across 1/N paging).
+    var permissionDraft: Binding<PermissionCardDraft>? = nil
+    var questionDraft: Binding<QuestionFormState>? = nil
+    var planDraft: Binding<String>? = nil
+    var dialogDraft: Binding<String>? = nil
+    /// Optional external failure binding so failed answers survive 1/N paging (R9).
+    var externalFailure: Binding<CardAnswerFailure?>? = nil
+    /// Reports in-flight sending state to the dock so paging can lock while sending (R9).
+    var onBusyChange: ((Bool) -> Void)? = nil
+    /// When true, renders without its own outer card chrome because the dock card supplies it.
+    var embeddedInDock: Bool = false
     let onAnswer: (Resolution) async -> CardAnswerFailure?
 
     @State private var busy = false
-    @State private var failure: CardAnswerFailure?
+    @State private var localFailure: CardAnswerFailure?
     @State private var answered = 0
     @State private var failed = 0
 
+    private var activeFailure: CardAnswerFailure? {
+        externalFailure?.wrappedValue ?? localFailure
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                CardIconTile(ix: ix, size: 28)
-                Text(cardTitle(ix, agent: agent)).font(.headline)
+        let currentFailure = activeFailure
+        let content = VStack(alignment: .leading, spacing: Space.lg) {
+            HStack(spacing: Space.md) {
+                HStateMark(kind: .asks, size: 10, slot: true)
+                Text(cardTitle(ix, agent: agent))
+                    .font(.dsBaseMedium)
+                    .foregroundStyle(Color.textPrimary)
+                Spacer(minLength: 0)
             }
-            if let failure {
+            if slowConfirmNote {
+                NoticeLine(kind: .info, text: "还在等电脑确认")
+                    .font(.dsXs)
+            }
+            if let currentFailure {
                 CardFailureBanner(
-                    failure: failure,
-                    onOpenTerminal: failure.offerTerminal ? onOpenTerminal : nil
+                    failure: currentFailure,
+                    onOpenTerminal: currentFailure.offerTerminal ? onOpenTerminal : nil
                 )
-                .transition(.blurReplace)
+                .motionTransition(.blurReplace)
             }
             switch ix.content {
             case .question(let q):
-                QuestionsForm(questions: q.questions, busy: busy, submit: answer)
-                    .id(ix.id)
-            case .plan(let p): PlanForm(plan: p.planMarkdown, busy: busy, submit: answer)
-            case .permission(let p): PermissionForm(request: p, via: ix.via, busy: busy, submit: answer)
-            case .dialog(let d): DialogForm(dialog: d, busy: busy, submit: answer)
+                QuestionsForm(
+                    questions: q.questions,
+                    busy: busy,
+                    externalDraft: questionDraft,
+                    submit: answer
+                )
+                .id(ix.id)
+            case .plan(let p):
+                PlanForm(plan: p.planMarkdown, busy: busy, externalDraft: planDraft, submit: answer)
+            case .permission(let p):
+                PermissionForm(
+                    request: p,
+                    via: ix.via,
+                    busy: busy,
+                    embeddedInDock: embeddedInDock,
+                    externalDraft: permissionDraft,
+                    submit: answer
+                )
+            case .dialog(let d):
+                DialogForm(dialog: d, busy: busy, externalDraft: dialogDraft, submit: answer)
             case .form(let f):
-                VStack(alignment: .leading, spacing: 6) {
-                    if !f.title.isEmpty { Text(f.title).font(.subheadline.weight(.semibold)) }
-                    if !f.message.isEmpty { Text(f.message).font(.subheadline) }
-                    Text("在新版里回答").font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    if !f.title.isEmpty { Text(f.title).font(.dsBaseMedium) }
+                    if !f.message.isEmpty { Text(f.message).font(.dsBase) }
+                    Text("在新版里回答").font(.dsSm).foregroundStyle(Color.textSecondary)
                 }
             case nil:
                 if !ix.title.isEmpty {
-                    Text(ix.title).font(.subheadline)
+                    Text(ix.title).font(.dsBase)
                 }
                 if ix.via == .runtime {
-                    Text("在新版里回答").font(.footnote).foregroundStyle(.secondary)
+                    Text("在新版里回答").font(.dsSm).foregroundStyle(Color.textSecondary)
                 }
             }
             if ix.via != .runtime {
                 Button("交给电脑处理") { answer(.with { $0.handBack = .init() }) }
-                    .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).disabled(busy)
+                    .font(.dsXs)
+                    .foregroundStyle(Color.textSecondary)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 32)
+                    .disabled(busy)
             }
         }
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 22))
-        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(StateTone.needsYou.dot.opacity(0.3)) }
-        .motion(Motion.snappy, value: failure)
+        .motion(Motion.snappy, value: currentFailure)
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
+
+        if embeddedInDock {
+            content
+        } else {
+            content
+                .padding(Space.xl)
+                .bonfireCard(cornerRadius: Radius.sheet)
+        }
     }
 
     private func answer(_ r: Resolution) {
         busy = true
-        failure = nil
+        onBusyChange?(true)
+        localFailure = nil
+        externalFailure?.wrappedValue = nil
         Task {
             let result = await onAnswer(r)
-            failure = result
+            localFailure = result
+            externalFailure?.wrappedValue = result
             if result == nil {
                 answered += 1
             } else {
@@ -297,6 +349,7 @@ struct InteractionPanel: View {
                 }
             }
             busy = false
+            onBusyChange?(false)
         }
     }
 }
@@ -420,8 +473,12 @@ private struct OptionBox<Footer: View>: View {
             }
             footer
         }
-        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
-        .clipShape(.rect(cornerRadius: 14))
+        .background(Color.surface, in: .rect(cornerRadius: Radius.card))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.card)
+                .strokeBorder(Color.line, lineWidth: 0.5)
+        }
+        .clipShape(.rect(cornerRadius: Radius.card))
         .motion(Motion.snappy, value: picked)
     }
 
@@ -594,18 +651,40 @@ private struct CompactPreviewDisclosure: View {
 private struct QuestionsForm: View {
     let questions: [Bonfire_V1_Question]
     let busy: Bool
+    var externalDraft: Binding<QuestionFormState>? = nil
     let submit: (Resolution) -> Void
 
-    @State private var form: QuestionFormState
+    @State private var localForm: QuestionFormState
     @State private var availableWidth: CGFloat?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(questions: [Bonfire_V1_Question], busy: Bool, submit: @escaping (Resolution) -> Void) {
+    init(
+        questions: [Bonfire_V1_Question],
+        busy: Bool,
+        externalDraft: Binding<QuestionFormState>? = nil,
+        submit: @escaping (Resolution) -> Void
+    ) {
         self.questions = questions
         self.busy = busy
+        self.externalDraft = externalDraft
         self.submit = submit
-        _form = State(initialValue: QuestionFormState(questions: questions))
+        _localForm = State(initialValue: externalDraft?.wrappedValue ?? QuestionFormState(questions: questions))
+    }
+
+    private var form: QuestionFormState {
+        get { externalDraft?.wrappedValue ?? localForm }
+        nonmutating set {
+            if let externalDraft {
+                externalDraft.wrappedValue = newValue
+            } else {
+                localForm = newValue
+            }
+        }
+    }
+
+    private var formBinding: Binding<QuestionFormState> {
+        externalDraft ?? $localForm
     }
 
     private var previewLayout: QuestionPreviewLayout {
@@ -796,17 +875,18 @@ private struct QuestionsForm: View {
             // "Something else": a row that turns into a field. With previews
             // the words are an optional note sent with the pick (protocol §7.4).
             if form.writing[i] {
-                TextField(form.noteFieldPlaceholder(for: i), text: $form.texts[i], axis: .vertical)
-                    .font(.subheadline)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
+                TextField(form.noteFieldPlaceholder(for: i), text: formBinding.texts[i], axis: .vertical)
+                    .font(.dsBase)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.lg)
                     .frame(minHeight: 44)
+                    .accessibilityIdentifier("question.otherField")
             } else {
-                Button { Motion.animate(Motion.snappy) { form.writing[i] = true } } label: {
+                Button { Motion.animate(Motion.snappy) { formBinding.wrappedValue.writing[i] = true } } label: {
                     Text(form.noteRowLabel(for: i))
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.dsBase).foregroundStyle(Color.textSecondary)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.leading, 48).padding(.trailing, 12)
+                        .padding(.leading, 48).padding(.trailing, Space.lg)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain).disabled(busy)
@@ -818,141 +898,413 @@ private struct QuestionsForm: View {
 private struct PlanForm: View {
     let plan: String
     let busy: Bool
+    var externalDraft: Binding<String>? = nil
     let submit: (Resolution) -> Void
 
-    @State private var feedback = ""
+    @State private var localFeedback = ""
+    @State private var rejecting = false
+
+    private var feedbackBinding: Binding<String> {
+        externalDraft ?? $localFeedback
+    }
 
     var body: some View {
-        ScrollView {
-            Markdown(text: plan, font: .subheadline).padding(12)
+        VStack(alignment: .leading, spacing: Space.lg) {
+            ScrollView {
+                Markdown(text: plan, font: .dsBase).padding(Space.lg)
+            }
+            .frame(maxHeight: 260)
+            .bonfireSunken(cornerRadius: Radius.control)
+
+            if rejecting {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    TextField("打回的意见", text: feedbackBinding, axis: .vertical)
+                        .font(.dsBase)
+                        .padding(.horizontal, Space.lg)
+                        .padding(.vertical, Space.md)
+                        .bonfireSunken(cornerRadius: Radius.control)
+                    HStack(spacing: Space.md) {
+                        Button("取消") {
+                            Motion.animate(Motion.snappy) { rejecting = false }
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        Spacer(minLength: 0)
+                        Button("打回计划") {
+                            submit(.with { $0.plan = .with { $0.approve = false; $0.feedback = feedbackBinding.wrappedValue } })
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy || feedbackBinding.wrappedValue.trimmed.isEmpty)
+                    }
+                }
+            } else {
+                // One consistent order (design-system 6, 7.2): reject left, approve right; light buttons only.
+                HStack(spacing: Space.md) {
+                    Button("打回计划") {
+                        Motion.animate(Motion.snappy) { rejecting = true }
+                    }
+                    .answerStyle(primary: false)
+                    .disabled(busy)
+
+                    Spacer(minLength: 0)
+
+                    Menu {
+                        Button("批准，accept edits") {
+                            submit(.with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } })
+                        }
+                        Button("批准，逐个确认") {
+                            submit(.with { $0.plan = .with { $0.approve = true; $0.mode = .default } })
+                        }
+                    } label: {
+                        HStack(spacing: Space.xs) {
+                            Text("批准计划")
+                            Image(systemName: "chevron.down").font(.ds2xsMedium)
+                        }
+                    }
+                    .answerStyle(primary: false)
+                    .disabled(busy)
+                }
+            }
         }
-        .frame(maxHeight: 360)
-        .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 14))
-        FlowLayout(spacing: 8) {
-            // The mode in the agent's own words (docs/ui-guidelines.md 11.2). On the
-            // session page only the send key is filled (1.6).
-            Button("批准，accept edits") { submit(.with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }) }
-                .answerStyle(primary: false)
-            Button("批准，逐个确认") { submit(.with { $0.plan = .with { $0.approve = true; $0.mode = .default } }) }
-                .answerStyle(primary: false)
-        }
-        .disabled(busy)
-        HStack(spacing: 8) {
-            TextField("打回的意见", text: $feedback, axis: .vertical)
-                .padding(.horizontal, 12).padding(.vertical, Space.md)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
-            Button("打回计划") { submit(.with { $0.plan = .with { $0.approve = false; $0.feedback = feedback } }) }
-                .answerStyle(primary: false)
-                .disabled(busy || feedback.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
+        .motion(Motion.snappy, value: rejecting)
     }
 }
 
+/// Permission card form (docs/design-system.md 6, 7.2; docs/ui-guidelines.md 6.4):
+/// - Shows the command itself (`permissionSubject`) in a sunken mono box, with optional note below.
+/// - One button order everywhere: 「拒绝」 on the left, 「允许这一次」 on the right.
+/// - All buttons stay light; wider scopes are opt-in via 「范围：只这一次 ▾」 and never offered for destructive commands.
+/// - Destructive permissions use an inline two-step confirmation (「核对并允许…」 -> 「取消」 / 「确认允许这一次」).
 private struct PermissionForm: View {
     let request: Bonfire_V1_PermissionRequest
     var via: Bonfire_V1_InteractionVia = .unspecified
     let busy: Bool
+    var embeddedInDock: Bool = false
+    var externalDraft: Binding<PermissionCardDraft>? = nil
     let submit: (Resolution) -> Void
 
-    @State private var reason = ""
-    /// A way to allow what cannot be undone, waiting for a yes (6.1, 6.4).
-    @State private var confirming: Bonfire_V1_PermissionScope?
+    @State private var localDraft = PermissionCardDraft()
+
+    private var draftBinding: Binding<PermissionCardDraft> {
+        externalDraft ?? $localDraft
+    }
 
     var body: some View {
         let p = request
         let destructive = isDestructive(p)
-        // What cannot be undone is allowed once at most (ui-guidelines 6.4):
-        // a session rule would let the next one through without a card.
         let grants = destructive ? [] : permissionGrants(p)
-        // 「允许这一次」 is this once, when the agent offers it: one offering only
-        // wider grants gets those (the daemon refuses once there, protocol 7.2).
         let once = offersOnce(p, via: via)
-        VStack(alignment: .leading, spacing: 6) {
-            Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let display = PermissionDisplayModel.build(from: p)
+        let note = permissionNote(p)
+        let allowedScopes: [Bonfire_V1_PermissionScope] = (once ? [.once] : []) + grants.map(\.scope)
+        let selectedScope: Bonfire_V1_PermissionScope = {
+            if destructive { return .once }
+            let picked = draftBinding.wrappedValue.scope
+            if allowedScopes.contains(picked) { return picked }
+            return once ? .once : (grants.first?.scope ?? .once)
+        }()
+        let hasScopeMenu = !destructive && allowedScopes.count > 1
+
+        VStack(alignment: .leading, spacing: Space.lg) {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                if !p.toolName.isEmpty {
+                    Text(p.toolName)
+                        .font(.dsXsMedium)
+                        .foregroundStyle(Color.textSecondary)
+                }
+                // Full command visibility (ui-guidelines 6.4, R3, N5): short commands render in full;
+                // commands past 6 lines / 240 chars offer an explicit expand toggle.
+                // When embedded in the dock, expanded text renders directly so the dock's single ScrollView scrolls (no nested scroll).
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    if display.isSubjectLong && draftBinding.wrappedValue.expandedCommand && !embeddedInDock {
+                        ScrollView(.vertical) {
+                            Text(display.subject)
+                                .font(.mono)
+                                .foregroundStyle(Color.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 220)
+                    } else {
+                        Text(display.subject)
+                            .font(.mono)
+                            .foregroundStyle(Color.textPrimary)
+                            .lineLimit((display.isSubjectLong && !draftBinding.wrappedValue.expandedCommand) ? PermissionDisplayModel.collapsedLineCap : nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if display.isSubjectLong {
+                        Button(draftBinding.wrappedValue.expandedCommand ? "收起" : "展开完整命令") {
+                            Motion.animate(Motion.snappy) {
+                                draftBinding.wrappedValue.expandedCommand.toggle()
+                            }
+                        }
+                        .font(.dsXsMedium)
+                        .foregroundStyle(Color.textSecondary)
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 28)
+                    }
+                }
                 .padding(Space.lg)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
-            if !p.reason.isEmpty {
-                Text(p.reason).font(.footnote).foregroundStyle(.secondary)
+                .bonfireSunken(cornerRadius: Radius.control)
+
+                // Full tool input when it differs from the summary (ACP / headless Edit/Write; ui-guidelines 6.4, R3, N5).
+                if let extra = display.extraInput {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("详细输入")
+                            .font(.ds2xsMedium)
+                            .foregroundStyle(Color.textTertiary)
+                        if display.isExtraInputLong && draftBinding.wrappedValue.expandedInput && !embeddedInDock {
+                            ScrollView(.vertical) {
+                                Text(extra)
+                                    .font(.mono)
+                                    .foregroundStyle(Color.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 180)
+                        } else {
+                            Text(extra)
+                                .font(.mono)
+                                .foregroundStyle(Color.textSecondary)
+                                .lineLimit((display.isExtraInputLong && !draftBinding.wrappedValue.expandedInput) ? PermissionDisplayModel.collapsedLineCap : nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if display.isExtraInputLong {
+                            Button(draftBinding.wrappedValue.expandedInput ? "收起" : "展开完整输入") {
+                                Motion.animate(Motion.snappy) {
+                                    draftBinding.wrappedValue.expandedInput.toggle()
+                                }
+                            }
+                            .font(.dsXsMedium)
+                            .foregroundStyle(Color.textSecondary)
+                            .buttonStyle(.plain)
+                            .frame(minHeight: 28)
+                        }
+                    }
+                    .padding(Space.lg)
+                    .bonfireSunken(cornerRadius: Radius.control)
+                }
+
+                if let note {
+                    Text(note)
+                        .font(.dsSm)
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !p.reason.isEmpty && p.reason != note {
+                    Text(p.reason)
+                        .font(.dsSm)
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if !p.input.isEmpty && !p.summary.isEmpty && p.input != p.summary {
-                ScrollView { Text(p.input).font(.mono).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                    .frame(maxHeight: 160)
+
+            if destructive {
+                NoticeLine(
+                    kind: .warning,
+                    text: destructiveLine(p) + (once ? " · 需二次确认" : " · 这里只能拒绝")
+                )
+                .font(.dsSm)
+            }
+
+            if hasScopeMenu && !draftBinding.wrappedValue.explaining {
+                Menu {
+                    if once {
+                        Choice(title: "只这一次", on: selectedScope == .once) {
+                            draftBinding.wrappedValue.scope = .once
+                        }
+                    }
+                    ForEach(Array(grants.enumerated()), id: \.offset) { _, g in
+                        Choice(
+                            title: scopeMenuTitle(g.scope),
+                            subtitle: g.note,
+                            on: selectedScope == g.scope
+                        ) {
+                            draftBinding.wrappedValue.scope = g.scope
+                        }
+                    }
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Text("范围：\(scopeMenuTitle(selectedScope))")
+                            .foregroundStyle(selectedScope == .always ? Color.warning : Color.textSecondary)
+                        Image(systemName: "chevron.down")
+                            .font(.ds2xsMedium)
+                            .foregroundStyle(Color.textTertiary)
+                    }
+                    .font(.dsSmMedium)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.sm)
+                    .frame(minHeight: 36)
+                    .background(Color.sunken, in: Capsule())
+                }
+                .disabled(busy)
+                .accessibilityLabel("选择允许范围")
+                .accessibilityValue(scopeMenuTitle(selectedScope))
+            }
+
+            if draftBinding.wrappedValue.explaining {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    TextField("拒绝的理由（可选）", text: draftBinding.reason, axis: .vertical)
+                        .font(.dsBase)
+                        .padding(.horizontal, Space.lg)
+                        .padding(.vertical, Space.md)
+                        .bonfireSunken(cornerRadius: Radius.control)
+                    HStack(spacing: Space.md) {
+                        Button("取消") {
+                            Motion.animate(Motion.snappy) { draftBinding.wrappedValue.explaining = false }
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        Spacer(minLength: 0)
+                        let why = draftBinding.wrappedValue.reason.trimmed
+                        Button(why.isEmpty ? "拒绝" : "拒绝并说明") {
+                            submit(.with { $0.permission = .with { $0.allow = false; $0.message = why } })
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                    }
+                }
+            } else if destructive && draftBinding.wrappedValue.confirmingDestructive {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    Text("确认执行不可逆操作？")
+                        .font(.dsSmMedium)
+                        .foregroundStyle(Color.danger)
+                    Text(destructiveConfirm(p))
+                        .font(.dsXs)
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: Space.md) {
+                        Button("取消") {
+                            Motion.animate(Motion.snappy) { draftBinding.wrappedValue.confirmingDestructive = false }
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        Spacer(minLength: 0)
+                        Button {
+                            submit(.with { $0.permission = .with { $0.allow = true; $0.scope = .once } })
+                        } label: {
+                            Text("确认允许这一次")
+                                .opacity(busy ? 0 : 1)
+                                .overlay { if busy { ProgressView().controlSize(.small) } }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(Color.danger)
+                        .buttonBorderShape(.capsule)
+                        .disabled(busy)
+                    }
+                }
+            } else {
+                // Unified action order (design-system 6, 7.2): 拒绝 left, 允许 right; light buttons only.
+                HStack(spacing: Space.md) {
+                    Menu {
+                        Button("拒绝") {
+                            submit(.with { $0.permission = .with { $0.allow = false } })
+                        }
+                        Button("拒绝并说明…") {
+                            Motion.animate(Motion.snappy) { draftBinding.wrappedValue.explaining = true }
+                        }
+                    } label: {
+                        Text("拒绝")
+                            .lineLimit(1)
+                            .fixedSize()
+                    } primaryAction: {
+                        submit(.with { $0.permission = .with { $0.allow = false } })
+                    }
+                    .answerStyle(primary: false)
+                    .disabled(busy)
+                    .accessibilityLabel("拒绝")
+                    .accessibilityIdentifier("拒绝这个操作")
+
+                    Spacer(minLength: 0)
+
+                    if destructive {
+                        if once {
+                            Button("核对并允许…") {
+                                Motion.animate(Motion.snappy) { draftBinding.wrappedValue.confirmingDestructive = true }
+                            }
+                            .answerStyle(primary: false)
+                            .disabled(busy)
+                        }
+                    } else if !allowedScopes.isEmpty {
+                        Button {
+                            submit(.with { $0.permission = .with { $0.allow = true; $0.scope = selectedScope } })
+                        } label: {
+                            Text(grantLabel(selectedScope))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .opacity(busy ? 0 : 1)
+                                .overlay { if busy { ProgressView().controlSize(.small) } }
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        .accessibilityLabel(grantLabel(selectedScope))
+                    }
+                }
             }
         }
-        // Each way to allow on its own row, with what it lets through.
-        if destructive {
-            NoticeLine(kind: .warning, text: destructiveLine(p) + (once ? "。允许前会再问一次" : "。这里只能拒绝")).font(.footnote)
+        .motion(Motion.snappy, value: draftBinding.wrappedValue.explaining)
+        .motion(Motion.snappy, value: draftBinding.wrappedValue.confirmingDestructive)
+    }
+
+    private func scopeMenuTitle(_ scope: Bonfire_V1_PermissionScope) -> String {
+        switch scope {
+        case .once: "只这一次"
+        case .session: "这个会话里都允许"
+        case .always: "以后都允许"
+        default: "这个会话里都允许"
         }
-        OptionBox(options: (once ? [.init(label: grantLabel(.once))] : []) + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
-            let scope: Bonfire_V1_PermissionScope = once ? (i == 0 ? .once : grants[i - 1].scope) : grants[i].scope
-            // Cannot be undone: not one tap; a yes first.
-            if destructive { confirming = scope } else { submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } }) }
-        }
-        .confirmationDialog("允许这一步？", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-                            titleVisibility: .visible, presenting: confirming) { scope in
-            Button(grantLabel(scope), role: .destructive) {
-                submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } })
-            }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text(destructiveConfirm(p))
-        }
-        // One field for the reason; the button says whether it goes along.
-        HStack(spacing: 8) {
-            TextField("拒绝的理由（可选）", text: $reason, axis: .vertical)
-                .padding(.horizontal, 12).padding(.vertical, Space.md)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
-            let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-            Button(why.isEmpty ? "拒绝这个操作" : "拒绝并说明") { submit(.with { $0.permission = .with { $0.allow = false; $0.message = why } }) }
-                .answerStyle(primary: false)
-                .contentTransition(.interpolate)
-        }
-        .disabled(busy)
-        .motion(Motion.snappy, value: reason.isEmpty)
     }
 }
 
 private struct DialogForm: View {
     let dialog: Bonfire_V1_Dialog
     let busy: Bool
+    var externalDraft: Binding<String>? = nil
     let submit: (Resolution) -> Void
 
-    @State private var typed = ""
+    @State private var localTyped = ""
+
+    private var typedBinding: Binding<String> {
+        // Secret prompts never persist into shared dock drafts (ui-guidelines 6.5, R8).
+        dialog.secret ? $localTyped : (externalDraft ?? $localTyped)
+    }
 
     var body: some View {
         let d = dialog
         let choices = d.options.filter { $0.kind != "type_something" }
-        if !d.header.isEmpty { Text(d.header).font(.footnote.weight(.semibold)).foregroundStyle(.secondary) }
-        if !d.question.isEmpty { Text(d.question) }
+        if !d.header.isEmpty { Text(d.header).font(.dsSmMedium).foregroundStyle(Color.textSecondary) }
+        if !d.question.isEmpty { Text(d.question).font(.dsBase) }
         if !d.detail.isEmpty {
-            ScrollView { Text(d.detail).font(.mono).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(Space.lg) }
+            ScrollView { Text(d.detail).font(.mono).foregroundStyle(Color.textSecondary).frame(maxWidth: .infinity, alignment: .leading).padding(Space.lg) }
                 .frame(maxHeight: 200)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
+                .bonfireSunken(cornerRadius: Radius.control)
         }
         OptionBox(options: choices.map { .init(label: $0.label, detail: $0.detail) }, enabled: !busy) { i in
             submit(.with { $0.dialog = .with { $0.optionKey = choices[i].key; $0.rev = d.rev } })
         }
         if let typeIn = d.options.first(where: { $0.kind == "type_something" }) {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.md) {
                 Group {
                     // A password prompt: never shown, never kept.
-                    if d.secret { SecureField(typeIn.label, text: $typed) } else { TextField(typeIn.label, text: $typed) }
+                    if d.secret { SecureField(typeIn.label, text: typedBinding) } else { TextField(typeIn.label, text: typedBinding) }
                 }
-                .padding(.horizontal, 12).padding(.vertical, Space.md)
-                .background(Color(uiColor: .systemBackground), in: .rect(cornerRadius: 12))
-                // A round arrow as the box's own, not filled: on this page only the
-                // box's key is (docs/ui-guidelines.md 1.1, 1.6).
+                .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
+                .bonfireSunken(cornerRadius: Radius.control)
                 Button("发送回答", systemImage: "arrow.up") {
-                    submit(.with { $0.dialog = .with { $0.optionKey = typeIn.key; $0.text = typed; $0.rev = d.rev } })
+                    submit(.with { $0.dialog = .with { $0.optionKey = typeIn.key; $0.text = typedBinding.wrappedValue; $0.rev = d.rev } })
                 }
                 .labelStyle(.iconOnly)
-                .font(.body.weight(.bold))
+                .font(.dsBaseMedium)
                 .frame(width: 32, height: 32)
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .buttonBorderShape(.circle)
-                .disabled(busy || typed.isEmpty)
+                .disabled(busy || typedBinding.wrappedValue.isEmpty)
             }
         }
     }

@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A session: its turns, the cards waiting in it, and a box to write to the
 /// agent (docs/architecture.md §7.3, §7.4).
@@ -46,6 +47,12 @@ struct SessionView: View {
     /// Context inspector presentation (sheet on compact iPhone, `.inspector` on regular iPad).
     @State private var inspectorOpen = false
     @State private var inspectorFocus: InspectorInitialFocus = .normal
+    /// Unified card zone controller above the composer (1/N pager, live timers, per-card drafts & failures).
+    @State private var dockController = SessionCardDockController()
+    /// Measured session viewport height to cap the card zone at half the screen.
+    @State private var viewportHeight: CGFloat = 800
+    /// Delivery mode when sending while the agent is working (after_turn vs steer).
+    @State private var busyMode: ComposerBusyMode = .afterTurn
     /// Scroll straight to the pending question card (or escalated brief) when opened from 「需要你」.
     @State private var pendingAskScroll = false
     @State private var handledAskToken = 0
@@ -180,8 +187,8 @@ struct SessionView: View {
     }
     /// What its environment does: herdr all of it, a plugin what it says (docs/protocol.md §11.11).
     private var caps: EnvCaps { summary.map { hub.fleet.caps($0) } ?? .all }
-    private var paneUnverified: Bool { summary?.hostStatus == .paneUnverified }
-    private var canOpenTerminal: Bool { !paneUnverified && summary?.hostStatus != .notRunning && caps.terminal }
+    private var paneUnverified: Bool { SessionComposerRules.isPaneUnverified(summary) }
+    private var canOpenTerminal: Bool { SessionComposerRules.canOpenTerminal(session: summary, caps: caps) }
     /// The agent's own command works only where it runs in a terminal.
     private var resumeCommand: String? { caps.herdr ? summary?.resumeCommand : nil }
     /// The accounts of the session's agent on its computer.
@@ -198,24 +205,38 @@ struct SessionView: View {
 
     var body: some View {
         let cards = ownPendingCards(hub.fleet.pending, sessionKey: key)
-        let waiting = isWaitingOnUser(summary, pendingCards: cards.count)
+        let dockItems = SessionCardDockBuilder.items(
+            session: summary,
+            fleet: hub.fleet,
+            hasUserLeaders: hub.hasUserLeaders
+        )
+        let liveOwnCards = cards.filter { dockController.state.answeredIds[$0.id] == nil }
+        // Only this session's own pending interactions count as waiting (R7): a direct Worker's
+        // card or worktree ask must not hide the Leader's running thinking line or turn its filament red.
+        let waiting = isWaitingOnUser(summary, pendingCards: liveOwnCards.count)
         // Until the turn ends: the session's state may change before the
         // words reach the transcript, and the hub clears them once they have.
         let live = !model.liveTail.isEmpty && model.turns.last?.state == .running
         ScrollViewReader { proxy in
         ScrollView {
             // 12 between things, a rule between events (docs/ui-guidelines.md 2.4).
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: Space.lg) {
                 top
                 if let movedFrom = HeadlessMoveRules.movedFromKey(for: summary) {
                     HeadlessMovedFromLine { onDown(movedFrom) }
                 }
                 if let lead { lead }
                 if let it = item, showsBrief(it) {
-                    BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
-                                onAnswer: { await answerUserCard(it, $0) }, onOpen: { openCard(it) })
-                        .id("brief-ask")
-                        .padding(.bottom, 4)
+                    BriefHeader(
+                        item: it,
+                        card: hub.fleet.userCard(it.session),
+                        showAsk: dockItems.isEmpty,
+                        toCard: toCard(cards),
+                        onAnswer: { await answerUserCard(it, $0) },
+                        onOpen: { openCard(it) }
+                    )
+                    .id("brief-ask")
+                    .padding(.bottom, Space.xs)
                 }
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
@@ -300,67 +321,50 @@ struct SessionView: View {
                         .transition(.identity)
                     }
                 }
-                ForEach(cards, id: \.id) { ix in
-                    InteractionPanel(
-                        ix: ix,
-                        agent: summary?.agent ?? "",
-                        onOpenTerminal: canOpenTerminal ? { terminal = true } : nil
-                    ) {
-                        await answerCardResult(hubs, hub: hub.id, interaction: ix.id, $0)
-                    }
-                    .id(ix.id)
-                    .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity.combined(with: .scale(scale: 0.95))))
-                }
-                if let s = summary, WorktreeRules.canShowAskCard(session: s, hasUserLeaders: hub.hasUserLeaders) {
-                    WorktreeCardView(
-                        worktree: s.worktree,
-                        busy: worktreeBusy,
-                        error: worktreeError,
-                        onKeep: { keepWorktree() },
-                        onDelete: { deleteWorktree(force: false) },
-                        onDismissError: { worktreeError = nil }
-                    )
-                    .id("worktree-ask")
-                    .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity.combined(with: .scale(scale: 0.95))))
-                }
                 if let next = continuedKey {
                     Button { onOpen(next) } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Space.sm) {
                             Text("窗格里开始了新会话")
                             Image(systemName: "arrow.right")
                         }
-                        .font(.subheadline)
-                        .padding(.horizontal, 6)
+                        .font(.dsBase)
+                        .padding(.horizontal, Space.sm)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.horizontal, Space.pageMargin)
+            .padding(.top, Space.lg)
             .padding(.bottom, 56)
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
-            .motion(Motion.sheet, value: cards.map(\.id))
             .motion(Motion.sheet, value: (summary?.queued ?? []) + model.pending)
             .motion(Motion.sheet, value: live)
         }
+        .background(Color.bg.ignoresSafeArea())
         .scrollPosition($position)
-        // The brief's "见下方": to the card it asks about.
+        // The brief's "见下方": focus the requested card in the dock (R5).
         .onChange(of: cardShown) { _, id in
             guard let id else { return }
-            Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+            dockController.updateRawItems(dockItems, agent: summary?.agent ?? "")
+            if !dockController.focus(interactionId: id) {
+                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+            }
             cardShown = nil
         }
         .onChange(of: pendingAskScroll, initial: true) { _, shouldScroll in
             guard shouldScroll else { return }
-            tryScrollToPendingAsk(proxy: proxy, cards: cards)
+            tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems)
         }
         .onChange(of: cards.map(\.id)) { _, _ in
-            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards) }
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems) }
+        }
+        .onChange(of: dockItems.map(\.key)) { _, _ in
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems) }
         }
         .onChange(of: model.loaded) { _, _ in
-            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards) }
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards, dockItems: dockItems) }
         }
         .defaultScrollAnchor(.bottom)
         // Follows new content at the bottom; holds still while reading above,
@@ -397,10 +401,20 @@ struct SessionView: View {
             let yours = summary.map(TurnFold.queued)?.yours.map(\.1) ?? []
             model.reconcileQueued(yours)
         }
-        // A bar, not an inset: the scroll edge softens under the glass.
-        .safeAreaBar(edge: .bottom) { bottomBar(cards: cards) }
+        // Docked card zone + composer pinned at the bottom with BarFade above;
+        // safeAreaInset avoids iPadOS safeAreaBar/ToolbarBridge loops with Menus inside cards.
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(cards: cards, dockItems: dockItems, needsUser: waiting) }
         }
         .safeAreaBar(edge: .top) { header }
+        // Measure viewport height ignoring keyboard safe area (N1) so opening the keyboard
+        // does not shrink the dock cap under a focused card TextField while rotation/split still updates it.
+        .background {
+            Color.clear
+                .ignoresSafeArea(.keyboard)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                    if h > 100, abs(viewportHeight - h) > 1 { viewportHeight = h }
+                }
+        }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         // The title for the back button's history; the bar shows the face.
         .navigationTitle(pageTitle)
@@ -428,11 +442,14 @@ struct SessionView: View {
             }
         }
         .sheet(isPresented: $childrenSheetOpen) {
-            if let cs = childrenSummary {
+            if let cs = childrenSummary, let parentItem = item {
                 ChildrenSheet(
                     hubs: hubs,
+                    parent: parentItem,
                     summary: cs,
                     parentTitle: pageTitle,
+                    parentTurns: model.turns,
+                    parentItems: model.items,
                     isPresented: $childrenSheetOpen,
                     onSelectChild: { onDown($0) }
                 )
@@ -491,6 +508,7 @@ struct SessionView: View {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
             model.setWorking(state == .working)
+            busyMode = ComposerBusyMode.defaultMode(for: summary, fleet: hub.fleet)
             checkOpenAtAskOnAppear()
             observedHeadlessMovePhase = summary?.headlessMove.phase
             #if DEBUG
@@ -602,21 +620,28 @@ struct SessionView: View {
         }
     }
 
-    private func tryScrollToPendingAsk(proxy: ScrollViewProxy, cards: [Interaction]) {
+    private func tryScrollToPendingAsk(proxy: ScrollViewProxy, cards: [Interaction], dockItems: [SessionDockItem]) {
         guard let target = SessionInspectorRules.resolveAskScrollTarget(summary: summary, ownCards: cards, fleet: hub.fleet) else {
             return
         }
         pendingAskScroll = false
+        dockController.updateRawItems(dockItems, agent: summary?.agent ?? "")
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(60))
             switch target {
             case .card(let id):
-                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+                if !dockController.focus(target: .card(id: id)) {
+                    Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
+                }
             case .briefAsk:
-                nearBottom = false
-                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("brief-ask", anchor: .top) }
+                if !dockController.focus(target: .briefAsk) {
+                    nearBottom = false
+                    Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("brief-ask", anchor: .top) }
+                }
             case .worktreeAsk:
-                Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("worktree-ask", anchor: .center) }
+                if !dockController.focus(target: .worktreeAsk) {
+                    Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo("worktree-ask", anchor: .center) }
+                }
             }
         }
     }
@@ -759,19 +784,28 @@ struct SessionView: View {
     @ViewBuilder private var teamHeader: some View {
         if let it = item {
             if it.role == .worker {
-                WorkerBar(item: it, leader: leader, canTakeOver: hub.canSteer && it.running,
-                          onLeader: { if let l = leader { onUp(l.session.ref.key) } },
-                          onTakeOver: { await takeOver() })
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: readableWidth)
-                    .frame(maxWidth: .infinity)
+                let canWrite = hub.account.role == "owner" || hub.account.role == "limited"
+                WorkerBar(
+                    item: it,
+                    leader: leader,
+                    canTakeOver: WorkerTakeOverRules.canOfferTakeOver(
+                        session: summary,
+                        canSteer: hub.canSteer,
+                        canWrite: canWrite
+                    ),
+                    onLeader: { if let l = leader { onUp(l.session.ref.key) } },
+                    onTakeOver: { await takeOver() }
+                )
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
+                .frame(maxWidth: readableWidth)
+                .frame(maxWidth: .infinity)
             } else if let cs = childrenSummary {
                 ChildrenEntry(style: .summarySheet, summary: cs) {
                     childrenSheetOpen = true
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
                 .frame(maxWidth: readableWidth)
                 .frame(maxWidth: .infinity)
             }
@@ -797,31 +831,72 @@ struct SessionView: View {
     }
 
     @ViewBuilder
-    private func bottomBar(cards: [Interaction]) -> some View {
+    private func bottomBar(cards: [Interaction], dockItems: [SessionDockItem], needsUser: Bool) -> some View {
         let hideResume = item?.session.hasUserFacingTrouble == true && item?.session.isInterruptedTrouble == true
-        VStack(spacing: 8) {
+        VStack(spacing: Space.md) {
             troubleBarIfNeeded()
-            if paneUnverified {
-                NoticeLine(kind: .warning, text: "暂时无法确认窗格。修改 thread-id 设置后，请重启已打开的 Codex。")
-            } else if isReadOnlyWorker {
+            // Keep a single card dock mounted above the bottom bar across paneUnverified / readOnlyWorker / composer (N2, N3):
+            // a Leader whose own pane cannot be verified still receives Worker escalations and worktree asks.
+            if SessionComposerRules.canShowCardDock(session: summary) {
+                SessionCardDockView(
+                    hubs: hubs,
+                    hub: hub,
+                    session: summary,
+                    rawItems: dockItems,
+                    maxHeight: max(240, viewportHeight * 0.5),
+                    canOpenTerminal: canOpenTerminal,
+                    worktreeBusy: worktreeBusy,
+                    worktreeError: worktreeError,
+                    controller: dockController,
+                    onOpenWorker: { onDown($0) },
+                    onOpenTerminal: { terminal = true },
+                    onKeepWorktree: { keepWorktree() },
+                    onDeleteWorktree: { deleteWorktree(force: false) },
+                    onDismissWorktreeError: { worktreeError = nil }
+                )
+            }
+            switch SessionComposerRules.bottomBarKind(session: summary, isReadOnlyWorker: isReadOnlyWorker) {
+            case .paneUnverifiedWarning:
+                NoticeLine(kind: .warning, text: SessionComposerRules.paneUnverifiedWarning)
+                    .font(.dsSm)
+                    .noticeSurface()
+                    .padding(.horizontal, Space.lg)
+                    .padding(.bottom, Space.md)
+                    .frame(maxWidth: readableWidth)
+                    .frame(maxWidth: .infinity)
+            case .readOnlyWorker:
                 readOnlyBottomBar(cards: cards)
-            } else {
-                Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                         asking: cards.contains { if case .question = $0.content { true } else { false } },
-                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
-                         focusFirst: focusFirst, caps: caps,
-                         interrupts: false,
-                         chat: chat, quick: chat ? chatSuggestions : [],
-                         remoteDraftNonce: remoteDraftNonce,
-                         onSendStarted: {
-                             nearBottom = true
-                             position.scrollTo(edge: .bottom)
-                         },
-                         onOpenTerminal: canOpenTerminal ? { terminal = true } : nil,
-                         hideResume: hideResume)
-                    .background { BarFade() }
+            case .composer:
+                Composer(
+                    model: model,
+                    fleet: hub.fleet,
+                    text: $draft,
+                    busyMode: $busyMode,
+                    working: state == .working,
+                    needsUser: needsUser,
+                    ended: summary?.hostStatus == .notRunning,
+                    asking: cards.contains { if case .question = $0.content { true } else { false } },
+                    session: summary,
+                    usage: usage,
+                    taskStop: taskStop,
+                    pickPhotos: $pickPhotos,
+                    photos: $photos,
+                    focusFirst: focusFirst,
+                    caps: caps,
+                    interrupts: false,
+                    chat: chat,
+                    quick: chat ? chatSuggestions : [],
+                    remoteDraftNonce: remoteDraftNonce,
+                    onSendStarted: {
+                        nearBottom = true
+                        position.scrollTo(edge: .bottom)
+                    },
+                    onOpenTerminal: canOpenTerminal ? { terminal = true } : nil,
+                    hideResume: hideResume
+                )
             }
         }
+        .background { BarFade() }
     }
 
     @ViewBuilder
@@ -866,7 +941,6 @@ struct SessionView: View {
             .padding(.bottom, 8)
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
-            .background { BarFade() }
         }
     }
 
@@ -879,41 +953,48 @@ struct SessionView: View {
 
     @ToolbarContentBuilder
     private var sessionToolbar: some ToolbarContent {
-        let running = !paneUnverified && summary?.hostStatus != .notRunning
-        let newSession = caps.start ? onNewSession : nil
+        let running = SessionComposerRules.isRunningForToolbar(summary)
         let isCompact = sizeClass != .regular
+        let newSession = caps.start ? onNewSession : nil
         let canChangesShortcut = SessionInspectorRules.canInspectChanges(
             session: summary, turns: model.turns, hasCanonicalProject: canonicalProjectId(for: summary, hub: hub) != nil
         )
         let canOfferHeadlessMove = HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless)
         let canDeleteWorktree = WorktreeRules.canShowDeleteMenuItem(session: summary, hasUserLeaders: hub.hasUserLeaders)
-        let hasExtraMenuActions = newSession != nil
+        let hasSharedMenuActions = canChangesShortcut
             || canOfferHeadlessMove
             || canDeleteWorktree
+            || newSession != nil
             || (hub.canSetEmoji && summary != nil)
             || (hub.canRename && summary != nil)
             || projectDestination != nil
             || parentKeeper != nil
             || (running && caps.focus)
-            || canChangesShortcut
             || resumeCommand != nil
             || (running && caps.end)
+        let hasCompactMenuActions = hasSharedMenuActions || inspectable || (running && caps.terminal)
 
         ToolbarItem(placement: .principal) { titleView }
             .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .topBarTrailing) {
             if isCompact {
-                // iPhone compact nav bar rule: at most one trailing control besides Back.
-                if hasExtraMenuActions || (running && caps.terminal) {
+                // Design-system 7.2 (phone): single ⋯ menu hosting 检视, 改动, 终端, 切到无头, 结束 & capability-gated actions.
+                if hasCompactMenuActions {
                     Menu("更多会话操作", systemImage: "ellipsis.circle") {
                         if inspectable {
-                            Button("检视", systemImage: "sidebar.right") { openInspector(.normal) }
+                            Button("检视", systemImage: "sidebar.right") {
+                                if inspectorOpen && inspectorFocus == .normal {
+                                    inspectorOpen = false
+                                } else {
+                                    openInspector(.normal)
+                                }
+                            }
                         }
                         if canChangesShortcut {
-                            Button("看改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
+                            Button("改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
                         }
                         if running && caps.terminal {
-                            Button("打开终端", systemImage: "terminal") { terminal = true }
+                            Button("终端", systemImage: "terminal") { terminal = true }
                         }
                         if let pk = parentKeeper {
                             let pname = projectName(pk.session)
@@ -924,17 +1005,9 @@ struct SessionView: View {
                         }
                         commonMenuSections(running: running, newSession: newSession)
                     }
-                } else if inspectable {
-                    Button("检视", systemImage: "sidebar.right") {
-                        if inspectorOpen && inspectorFocus == .normal {
-                            inspectorOpen = false
-                        } else {
-                            openInspector(.normal)
-                        }
-                    }
-                    .accessibilityLabel("检视")
                 }
             } else {
+                // Regular width (iPad, V4): keep inspector toggle & terminal button beside ⋯ with same gating.
                 if inspectable {
                     Button("检视", systemImage: "sidebar.right") {
                         if inspectorOpen && inspectorFocus == .normal {
@@ -943,15 +1016,14 @@ struct SessionView: View {
                             openInspector(.normal)
                         }
                     }
-                    .accessibilityLabel("检视")
                 }
                 if running && caps.terminal {
-                    Button("打开终端", systemImage: "terminal") { terminal = true }
+                    Button("终端", systemImage: "terminal") { terminal = true }
                 }
-                if hasExtraMenuActions {
+                if hasSharedMenuActions {
                     Menu("更多会话操作", systemImage: "ellipsis.circle") {
                         if canChangesShortcut {
-                            Button("看改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
+                            Button("改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
                         }
                         if let pk = parentKeeper {
                             let pname = projectName(pk.session)
@@ -1131,7 +1203,12 @@ struct SessionView: View {
     }
 
     private var canRetry: Bool {
-        !paneUnverified && summary?.hostStatus != .notRunning && caps.send && state != .working && (hub.account.role == "owner" || hub.account.role == "limited")
+        SessionComposerRules.canRetry(
+            session: summary,
+            caps: caps,
+            state: state,
+            canWrite: hub.account.role == "owner" || hub.account.role == "limited"
+        )
     }
 
     /// After the agent gave up on a passing error: go on.
@@ -1186,8 +1263,12 @@ struct SessionView: View {
     /// Going back works where the agent offers it, from a device that may
     /// write, while it does nothing.
     private var canRewind: Bool {
-        !paneUnverified && actions.contains("rewind") && summary?.hostStatus != .notRunning && state != .working
-            && (hub.account.role == "owner" || hub.account.role == "limited")
+        SessionComposerRules.canRewind(
+            session: summary,
+            actions: actions,
+            state: state,
+            canWrite: hub.account.role == "owner" || hub.account.role == "limited"
+        )
     }
 
     /// Long press on one of the user's messages: go back to before it, the
@@ -1272,37 +1353,97 @@ struct SessionView: View {
         }
     }
 
-    /// The bar's title: the session's face beside its title, and under it
-    /// the state and where it runs.
+    /// The bar's title (design-system 7.2): 28 pt face, title, and one line 「acme-api · Leader」 + compact state.
     private var titleView: some View {
-        HStack(spacing: 8) {
+        let cardsCount = ownPendingCards(hub.fleet.pending, sessionKey: key).count
+        let pname: String = {
+            guard let s = summary else { return "" }
+            if hub.hasLedger && !s.projectID.isEmpty, let canonical = hub.fleet.projects[s.projectID]?.name, !canonical.isEmpty {
+                return canonical
+            }
+            return projectName(s)
+        }()
+        let sub = SessionHeaderSubtitle.build(
+            session: summary,
+            fleet: hub.fleet,
+            projectName: pname,
+            pendingCards: cardsCount,
+            hubOffline: hub.status.isOffline && !hub.demo
+        )
+
+        return HStack(spacing: Space.sm) {
             if let s = summary {
                 if s.isFireKeeper {
                     FireKeeperAvatar(size: 28, hubId: hub.id)
                 } else {
-                    SessionFace(hubId: hub.id, session: s, project: projectName(s), size: 28)
+                    SessionFace(hubId: hub.id, session: s, project: pname, size: 28)
                 }
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(pageTitle).font(.headline).lineLimit(1)
-                subtitle.font(.caption).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(pageTitle)
+                    .font(.dsBaseMedium)
+                    .foregroundStyle(Color.textPrimary)
+                    .lineLimit(1)
+                // V2: use full available width; shorten project name first, never cut role or state.
+                HStack(spacing: Space.xxs) {
+                    if !sub.projectPart.isEmpty {
+                        Text(sub.projectPart)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
+                    }
+                    if let roleWord = sub.rolePart, !roleWord.isEmpty {
+                        if !sub.projectPart.isEmpty {
+                            Text("·")
+                                .font(.dsXs)
+                                .foregroundStyle(Color.textTertiary)
+                                .fixedSize()
+                                .layoutPriority(2)
+                                .accessibilityHidden(true)
+                        }
+                        Text(roleWord)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(2)
+                    }
+                    if let stateWord = sub.stateText {
+                        if !sub.contextLine.isEmpty {
+                            Text("·")
+                                .font(.dsXs)
+                                .foregroundStyle(Color.textTertiary)
+                                .fixedSize()
+                                .layoutPriority(3)
+                                .accessibilityHidden(true)
+                        }
+                        HStateMark(kind: sub.stateMark, size: 7)
+                            .frame(width: 9, height: 9)
+                            .layoutPriority(3)
+                        Text(stateWord)
+                            .font(.dsXs)
+                            .foregroundStyle(stateTextColor(for: sub.stateMark))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(3)
+                    }
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel([pageTitle, sub.spoken].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 
-    private var subtitle: Text {
-        // Layout H: a question passed up to it (a Smith asked by its Leader)
-        // waits on the user though the agent itself is done, as its row
-        // says (4.3); while it works, it says it works.
-        let state = summary?.attention == .waitingOnYou && self.state != .working ? .needsYou : self.state
-        let tone = StateTone.of(state)
-        let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
-        let dot = Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.ds2xs)
-        let label = Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
-        let suffix = Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary)
-        return Text("\(dot)\(label)\(suffix)")
+    private func stateTextColor(for mark: HStateMarkKind) -> Color {
+        switch mark {
+        case .asks: StateTone.needsYou.text
+        case .error: Color.danger
+        case .offline: Color.textTertiary
+        default: Color.textSecondary
+        }
     }
 
     @ViewBuilder private var top: some View {
@@ -1326,7 +1467,7 @@ private struct BarFade: View {
     private static let fade: CGFloat = 56
 
     var body: some View {
-        let page = Color(uiColor: .systemBackground)
+        let page = Color.bg
         VStack(spacing: 0) {
             LinearGradient(stops: [
                 .init(color: page.opacity(0), location: 0),
@@ -1371,14 +1512,17 @@ struct Bubble: View {
         VStack(alignment: .trailing, spacing: 4) {
             if !attachments.isEmpty { AttachmentList(attachments: attachments) }
             if !text.isEmpty {
-                Text(text).lineLimit(30)
-                    .foregroundStyle(queued ? .secondary : .primary)
-                    .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
-                    .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
+                Text(text)
+                    .font(.dsMd)
+                    .lineLimit(30)
+                    .foregroundStyle(queued ? Color.textSecondary : Color.textPrimary)
+                    .padding(.horizontal, Space.xl)
+                    .padding(.vertical, Space.md)
+                    .background(Color.bubbleOut, in: .rect(cornerRadius: Radius.bubble, style: .continuous))
                     .overlay {
                         if queued {
-                            RoundedRectangle(cornerRadius: 20)
-                                .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            RoundedRectangle(cornerRadius: Radius.bubble, style: .continuous)
+                                .strokeBorder(Color.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
                     }
                     .textSelection(.enabled)
@@ -1392,12 +1536,17 @@ struct Bubble: View {
     }
 }
 
-/// The box to write to the agent, with the refusals explained. The round key
-/// sends; with nothing typed while the agent works it stops the agent.
+/// Single-row session composer (docs/design-system.md 5.3, 6, 7.2):
+/// `+` (attachments, model, effort, permission, busy-mode), multiline field,
+/// non-spinner `ContextRingGauge`, and the sole solid `Color.ink` send/stop button,
+/// topped with `HearthFilament` (ember breathing while working, steady red when needing user).
 private struct Composer: View {
     let model: SessionModel
+    let fleet: Fleet
     @Binding var text: String
+    @Binding var busyMode: ComposerBusyMode
     let working: Bool
+    let needsUser: Bool
     let ended: Bool
     /// A question card waits: stopping would cancel the question (F17).
     let asking: Bool
@@ -1424,7 +1573,15 @@ private struct Composer: View {
     @State private var askInterrupt = false
     @State private var interruptAgreed = false
     @State private var resuming = false
+    @State private var optionsOpen = false
+    @State private var showUsage = false
+    @State private var showBackground = false
+    @State private var pendingAttach: ComposerAttachAction?
+    @State private var askPhotos = 0
+    @State private var showCamera = false
+    @State private var showFiles = false
     @Environment(NoticeBoard.self) private var board
+    @Environment(\.displayScale) private var displayScale
     /// A draft on the computer that blocks sending, and the key that clears it.
     @State private var draft: (text: String, clearable: String)?
     /// Unrecognized terminal screen blocking sending (`dialog_open` + `screen_unrecognized`).
@@ -1453,22 +1610,56 @@ private struct Composer: View {
     private var slashQuery: String? {
         text.hasPrefix("/") && !text.contains(where: \.isWhitespace) ? String(text.dropFirst()) : nil
     }
-    private var stop: Bool { working && caps.interrupt && !typed && outgoing.isEmpty }
+    private var primaryAction: ComposerPrimaryAction {
+        SessionComposerRules.primaryAction(
+            working: working,
+            canInterrupt: caps.interrupt,
+            hasText: typed,
+            hasAttachments: !outgoing.isEmpty
+        )
+    }
+    private var stop: Bool { primaryAction == .stop }
+    private var showGhostStop: Bool {
+        SessionComposerRules.showsSecondaryStop(
+            working: working,
+            canInterrupt: caps.interrupt,
+            hasText: typed,
+            hasAttachments: !outgoing.isEmpty
+        )
+    }
     private var canSend: Bool { outgoing.ready && (typed || !outgoing.files.isEmpty) }
+    private var supportsSteer: Bool { ComposerBusyMode.supportsSteer(session: session, fleet: fleet) }
+    private var effectiveBusyMode: ComposerBusyMode {
+        ComposerBusyMode.supportsBoth(session: session, fleet: fleet)
+            ? busyMode
+            : ComposerBusyMode.defaultMode(for: session, fleet: fleet)
+    }
+    private var runningBackgroundCount: Int {
+        guard let s = session, !chat, !ended, fleet.supportsBackgroundTasks(s) else { return 0 }
+        return BackgroundTasks.runningCount(s.background, hostStatus: s.hostStatus)
+    }
+    private var filamentState: HearthFilament.State {
+        SessionComposerRules.filamentState(working: working, needsUser: needsUser)
+    }
+    private var placeholderText: String {
+        if working { return effectiveBusyMode.placeholder }
+        if chat { return "跟 \(HNames.fireKeeper) 说…" }
+        return "发给 agent"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let hairline = 1 / max(displayScale, 1)
+        VStack(alignment: .leading, spacing: Space.sm) {
             // What the agent suggests sending next, over the bar; a tap puts
             // it in the box to edit and send (docs/ui-polish.md U7, F18, F25).
             if chat {
                 if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !quick.isEmpty {
-                    // Two side by side when they fit, else the first (F25).
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { ForEach(quick.prefix(2), id: \.self) { quickReply($0) } }
+                        HStack(spacing: Space.md) { ForEach(quick.prefix(2), id: \.self) { quickReply($0) } }
                         quick.first.map { quickReply($0) }
                     }
                     .frame(maxWidth: .infinity)
-                    .transition(.blurReplace)
+                    .motionTransition(.blurReplace)
                 }
             } else if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !model.suggestion.isEmpty {
                 Button {
@@ -1476,89 +1667,131 @@ private struct Composer: View {
                     focused = true
                 } label: {
                     Label(model.suggestion, systemImage: "sparkles")
-                        .font(.subheadline).lineLimit(2).multilineTextAlignment(.center)
+                        .font(.dsBase).lineLimit(2).multilineTextAlignment(.center)
                         .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+                .bonfireCard(cornerRadius: Radius.composer)
                 .accessibilityHint("填进输入框")
                 .frame(maxWidth: .infinity)
-                .transition(.blurReplace)
+                .motionTransition(.blurReplace)
             }
             notice
-            GlassEffectContainer(spacing: 10) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let session, !chat {
-                        ControlBar(session: session, usage: usage, model: model, taskStop: taskStop, canChange: caps.options)
-                            .id(session.ref.key)
+            VStack(alignment: .leading, spacing: Space.md) {
+                if ended {
+                    // Run again where its environment can (docs/protocol.md §11.11).
+                    if caps.start && !chat && !hideResume { resumeButton }
+                } else {
+                    // Visible 「后台 N」 indicator while background tasks run (R6), and quiet
+                    // read-only status (model, permission mode, context ring) when !caps.send.
+                    if !caps.send {
+                        readOnlyStatusStrip
+                    } else if runningBackgroundCount > 0, let s = session {
+                        HStack {
+                            backgroundChip(session: s, count: runningBackgroundCount)
+                            Spacer(minLength: 0)
+                        }
                     }
-                    if ended {
-                        // Run again where its environment can (docs/protocol.md §11.11).
-                        if caps.start && !chat && !hideResume { resumeButton }
-                    } else {
-                        // Nothing can be typed here: at most the key that stops the agent.
-                        if !caps.send, stop {
-                            HStack {
-                                Spacer()
-                                key
+                    // Typing a slash command: the agent's commands to pick from.
+                    if caps.send, caps.commands, let q = slashQuery, outgoing.files.isEmpty {
+                        CommandPalette(commands: model.commands, query: q) { name in
+                            text = "/" + name
+                            send()
+                        }
+                        .task { await model.loadCommands() }
+                        .motionTransition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    // Typing "@": the directory's files to pick from.
+                    if caps.send, caps.files, let q = atQuery {
+                        FilePalette(model: model, query: q) { path in
+                            if let r = text.range(of: #"@[^\s@]*$"#, options: .regularExpression) {
+                                text.replaceSubrange(r, with: "@" + path + " ")
                             }
                         }
-                        // Typing a slash command: the agent's commands to pick from.
-                        if caps.send, caps.commands, let q = slashQuery, outgoing.files.isEmpty {
-                            CommandPalette(commands: model.commands, query: q) { name in
-                                text = "/" + name
-                                send()
-                            }
-                            .task { await model.loadCommands() }
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        // Typing "@": the directory's files to pick from.
-                        if caps.send, caps.files, let q = atQuery {
-                            FilePalette(model: model, query: q) { path in
-                                if let r = text.range(of: #"@[^\s@]*$"#, options: .regularExpression) {
-                                    text.replaceSubrange(r, with: "@" + path + " ")
+                        .motionTransition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if caps.send, !outgoing.isEmpty {
+                        OutgoingFiles(outgoing: outgoing)
+                            .motionTransition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if caps.send {
+                        // Single-row composer with top-edge hearth filament (design-system 5.3, 6, 7.2).
+                        HStack(alignment: .bottom, spacing: Space.md) {
+                            plusButton
+
+                            TextField(placeholderText, text: $text, axis: .vertical)
+                                .font(.dsMd)
+                                .foregroundStyle(Color.textPrimary)
+                                .lineLimit(1...8)
+                                // Not disabled while sending: that took the
+                                // keyboard away and brought it back (F5, F6).
+                                .focused($focused)
+                                .onChange(of: remoteDraftNonce) { _, _ in
+                                    lastSent = nil
+                                }
+                                .onChange(of: text) { _, t in
+                                    guard let l = lastSent, Date.now.timeIntervalSince(l.at) < 5, !t.isEmpty else { return }
+                                    if Drafts.sameWords(t, l.text) { text = "" }
+                                }
+                                .onAppear {
+                                    if focusFirst && !focusedFirst { focusedFirst = true; focused = true }
+                                }
+                                .padding(.vertical, Space.md)
+                                .frame(minHeight: 36)
+
+                            if let s = session, !chat, s.contextWindow > 0 {
+                                Button { showUsage = true } label: {
+                                    ContextRingGauge(used: s.contextTokens, window: s.contextWindow)
+                                }
+                                .buttonStyle(.plain)
+                                .frame(minHeight: 36)
+                                .accessibilityLabel("看上下文与用量")
+                                .accessibilityValue("上下文 \(Int((contextFraction(s.contextTokens, s.contextWindow) * 100).rounded()))%")
+                                .popover(isPresented: $showUsage) {
+                                    UsagePanel(session: s, usage: usage, onCompact: caps.options ? { compactContext() } : nil)
+                                        .presentationCompactAdaptation(.sheet)
+                                        .presentationDetents([.medium, .large])
                                 }
                             }
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        if caps.send, !outgoing.isEmpty {
-                            OutgoingFiles(outgoing: outgoing)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        if caps.send {
-                            HStack(alignment: .bottom, spacing: 10) {
-                                AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos)
-                                // While it works, say how it lands (docs/ui-guidelines.md 8.13).
-                                TextField(working ? sendWhileWorking(session?.busyDefault) : chat ? "跟 \(HNames.fireKeeper) 说…" : "发给 agent", text: $text, axis: .vertical)
-                                    .lineLimit(1...8)
-                                    // Not disabled while sending: that took the
-                                    // keyboard away and brought it back (F5, F6).
-                                    .focused($focused)
-                                    .onChange(of: remoteDraftNonce) { _, _ in
-                                        lastSent = nil
-                                    }
-                                    .onChange(of: text) { _, t in
-                                        guard let l = lastSent, Date.now.timeIntervalSince(l.at) < 5, !t.isEmpty else { return }
-                                        if Drafts.sameWords(t, l.text) { text = "" }
-                                    }
-                                    .onAppear {
-                                        if focusFirst && !focusedFirst { focusedFirst = true; focused = true }
-                                    }
-                                    .padding(.horizontal, 16).padding(.vertical, 12)
-                                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-                                key
+
+                            if showGhostStop {
+                                Button {
+                                    if asking { confirmStop = true } else { interrupt() }
+                                } label: {
+                                    Image(systemName: "stop.circle")
+                                        .font(.dsLg)
+                                        .foregroundStyle(Color.textSecondary)
+                                        .frame(width: 34, height: 36)
+                                        .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("中断这一轮")
                             }
+
+                            key
                         }
+                        .padding(.horizontal, Space.md)
+                        .padding(.vertical, Space.sm)
+                        .background(Color.raised, in: .rect(cornerRadius: Radius.composer, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Radius.composer, style: .continuous)
+                                .strokeBorder(Color.lineInput, lineWidth: hairline)
+                        }
+                        .overlay(alignment: .top) {
+                            HearthFilament(state: filamentState)
+                        }
+                        .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 2)
                     }
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 6)
+        .padding(.horizontal, Space.lg)
+        .padding(.bottom, Space.sm)
         .frame(maxWidth: readableWidth)
         .frame(maxWidth: .infinity)
         .motion(Motion.snappy, value: stop)
+        .motion(Motion.snappy, value: showGhostStop)
         .motion(Motion.snappy, value: board.shape)
         .motion(Motion.snappy, value: model.error)
         .motion(Motion.snappy, value: model.suggestion)
@@ -1579,6 +1812,39 @@ private struct Composer: View {
                 }
             }
             #endif
+        }
+        .onChange(of: askPhotos) { pickPhotos = true }
+        .onChange(of: photos) { _, picked in
+            guard !picked.isEmpty else { return }
+            photos = []
+            outgoing.take(picked)
+        }
+        .sheet(isPresented: $optionsOpen, onDismiss: { triggerPendingAttach() }) {
+            ComposerOptionsSheet(
+                session: session,
+                usage: usage,
+                model: model,
+                fleet: fleet,
+                caps: caps,
+                taskStop: taskStop,
+                chat: chat,
+                ended: ended,
+                busyMode: $busyMode,
+                onAttach: { pendingAttach = $0 },
+                onCompact: { compactContext() }
+            )
+            .environment(board)
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for u in urls { outgoing.add(file: u) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { img in
+                guard let data = img.jpegData(compressionQuality: 0.9) else { return }
+                outgoing.add(image: data, name: "photo-\(Outgoing.stamp()).jpg")
+            }
+            .ignoresSafeArea()
         }
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
@@ -1613,20 +1879,136 @@ private struct Composer: View {
         }
     }
 
-    /// The round key: sends; with nothing typed while the agent works, stops it.
+    private func backgroundChip(session s: SessionSummary, count: Int) -> some View {
+        Button { showBackground = true } label: {
+            HStack(spacing: Space.xs) {
+                Image(systemName: "timer")
+                    .font(.dsXsMedium)
+                Text("后台 \(count)")
+                    .font(.dsXsMedium)
+                    .monospacedDigit()
+            }
+            .foregroundStyle(Color.textSecondary)
+            .padding(.horizontal, Space.md)
+            .padding(.vertical, Space.xs)
+            .frame(minHeight: 28)
+            .bonfireCard(cornerRadius: Radius.composer)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("后台任务 \(count) 个在跑")
+        .popover(isPresented: $showBackground) {
+            BackgroundPanel(session: s, model: model, taskStop: taskStop)
+                .presentationCompactAdaptation(.sheet)
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    @ViewBuilder private var readOnlyStatusStrip: some View {
+        let modelLabel = (!chat && session != nil && !session!.model.isEmpty) ? modelName(session!.model) : ""
+        let perm = (!chat && session != nil) ? permission(session!.agent, session!.permissionMode) : nil
+        let hasContext = (!chat && (session?.contextWindow ?? 0) > 0)
+        let hasBg = runningBackgroundCount > 0
+        if !modelLabel.isEmpty || perm != nil || hasContext || hasBg || stop {
+            HStack(spacing: Space.md) {
+                if !modelLabel.isEmpty {
+                    Text(modelLabel)
+                        .font(.dsXsMedium)
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
+                }
+                if let perm {
+                    Text(perm.name)
+                        .font(.dsXs)
+                        .foregroundStyle(perm.loud ? Color.warning : Color.textTertiary)
+                        .lineLimit(1)
+                }
+                if hasBg, let s = session {
+                    backgroundChip(session: s, count: runningBackgroundCount)
+                }
+                Spacer(minLength: 0)
+                if hasContext, let s = session {
+                    Button { showUsage = true } label: {
+                        ContextRingGauge(used: s.contextTokens, window: s.contextWindow)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 32)
+                    .accessibilityLabel("看上下文与用量")
+                    .accessibilityValue("上下文 \(Int((contextFraction(s.contextTokens, s.contextWindow) * 100).rounded()))%")
+                    .popover(isPresented: $showUsage) {
+                        UsagePanel(session: s, usage: usage, onCompact: nil)
+                            .presentationCompactAdaptation(.sheet)
+                            .presentationDetents([.medium, .large])
+                    }
+                }
+                if stop {
+                    key
+                }
+            }
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.sm)
+            .bonfireCard(cornerRadius: Radius.composer)
+        }
+    }
+
+    private var plusButton: some View {
+        Button {
+            focused = false
+            optionsOpen = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.dsBaseMedium)
+                .foregroundStyle(Color.textSecondary)
+                .frame(width: 34, height: 34)
+                .background(Color.sunken, in: Circle())
+                .frame(minWidth: 36, minHeight: 36)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("输入选项")
+        .accessibilityHint("添加附件或修改模型、思考强度、权限模式")
+    }
+
+    private func triggerPendingAttach() {
+        guard let action = pendingAttach else { return }
+        pendingAttach = nil
+        switch action {
+        case .photos:
+            if pickPhotos {
+                pickPhotos = false
+                askPhotos += 1
+            } else {
+                pickPhotos = true
+            }
+        case .camera:
+            showCamera = true
+        case .files:
+            showFiles = true
+        }
+    }
+
+    private func compactContext() {
+        Task {
+            await board.run("正在压缩上下文…", done: "已压缩上下文", failed: "没压缩成") { await model.compact() }
+        }
+    }
+
+    /// The sole solid `Color.ink` round button on the session page:
+    /// sends; with nothing typed while the agent works, stops it (design-system 2.3, 6).
     private var key: some View {
-        Button(action: tapKey) {
+        let enabled = stop || canSend
+        return Button(action: tapKey) {
             Image(systemName: stop ? "stop.fill" : "arrow.up")
                 .contentTransition(.symbolEffect(.replace))
-                .font(.body.weight(.bold))
-                .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
-                .frame(width: 32, height: 32)
+                .font(.dsSmMedium)
+                .foregroundStyle(enabled ? Color.onInk : Color.textDisabled)
+                .frame(width: 34, height: 34)
+                .background(enabled ? Color.ink : Color.sunken, in: Circle())
+                .frame(minWidth: 36, minHeight: 36)
+                .contentShape(.circle)
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.circle)
-        .tint(stop ? Color.danger : .ink)
-        .disabled(!(stop || canSend))
-        .accessibilityLabel(stop ? "中断这一轮" : working ? sendWhileWorking(session?.busyDefault) : "发送消息")
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(stop ? "中断这一轮" : working ? effectiveBusyMode.placeholder : "发送消息")
     }
 
     /// The page's notice, else why the page could not load (with a retry):
@@ -1635,18 +2017,18 @@ private struct Composer: View {
     @ViewBuilder private var notice: some View {
         if let n = board.current {
             NoticeLine(kind: n.kind, text: n.text, action: n.action)
-                .font(.footnote)
+                .font(.dsSm)
                 .noticeSurface()
                 .contentShape(.rect)
                 .onTapGesture { if n.kind != .progress { board.clear() } }
                 .accessibilityAction(named: "关掉提示") { board.clear() }
-                .transition(.blurReplace)
+                .motionTransition(.blurReplace)
                 .id(n.id)
         } else if let e = model.error {
             NoticeLine(kind: .error, text: e, action: NoticeAction(label: "重新加载会话", run: model.retry))
-                .font(.footnote)
+                .font(.dsSm)
                 .noticeSurface()
-                .transition(.blurReplace)
+                .motionTransition(.blurReplace)
         }
     }
 
@@ -1664,20 +2046,20 @@ private struct Composer: View {
                 resuming = false
             }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.md) {
                 if resuming {
-                    ProgressView().tint(Color(uiColor: .systemBackground))
+                    ProgressView().tint(Color.onInk)
                 } else {
                     Image(systemName: "play.fill")
                 }
                 Text("恢复会话")
             }
-            .font(.body.weight(.semibold))
-            .foregroundStyle(Color(uiColor: .systemBackground))
+            .font(.dsBaseMedium)
+            .foregroundStyle(Color.onInk)
             .frame(maxWidth: .infinity).frame(height: 44)
+            .background(Color.ink, in: Capsule())
         }
-        .buttonStyle(.glassProminent)
-        .tint(.ink)
+        .buttonStyle(.plain)
         .disabled(resuming || session == nil)
         .accessibilityLabel("恢复会话")
     }
@@ -1689,12 +2071,13 @@ private struct Composer: View {
             focused = true
         } label: {
             Text(words)
-                .font(.subheadline).lineLimit(1)
+                .font(.dsBase).lineLimit(1)
+                .foregroundStyle(Color.textPrimary)
                 .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                 .frame(minHeight: 40)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .bonfireCard(cornerRadius: Radius.composer)
         .accessibilityHint("填进输入框")
         .fixedSize()
     }
@@ -1724,6 +2107,7 @@ private struct Composer: View {
         let savedFiles = outgoing.files
         let currentMsgID = msgID
         let currentQueued = session.map(TurnFold.queued)?.yours.map(\.1) ?? []
+        let deliveryMode = (working && supportsSteer) ? effectiveBusyMode.rawValue : ""
 
         let bubbleID = model.beginOutgoing(
             message,
@@ -1743,6 +2127,7 @@ private struct Composer: View {
                 id: bubbleID,
                 clearDraft: clear,
                 sendAnyway: sendAnyway,
+                delivery: deliveryMode,
                 queuedTexts: { session.map(TurnFold.queued)?.yours.map(\.1) ?? [] },
                 agent: { session?.agent ?? "" },
                 onSent: {

@@ -271,6 +271,7 @@ struct ContextBar: View {
 struct ModelPanel: View {
     let session: SessionSummary
     let model: SessionModel
+    var embedded: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var models: [Bonfire_V1_ModelOption]?
     @State private var pending: String?
@@ -280,35 +281,35 @@ struct ModelPanel: View {
 
     var body: some View {
         let busy = session.state == .working
-        NavigationStack {
-            List {
-                if let error {
-                    NoticeLine(kind: .error, text: error)
-                }
-                if busy {
-                    Text("Agent 工作中，做完再换").foregroundStyle(.secondary)
-                } else if let models {
-                    ForEach(models.filter { !$0.relaunch }, id: \.label) { m in
-                        row(m, title: m.label) { pick(m.label) }
-                    }
-                    let more = models.filter(\.relaunch)
-                    if !more.isEmpty {
-                        Section {
-                            ForEach(more, id: \.label) { m in
-                                row(m, title: modelName(m.label)) { relaunching = m }
-                            }
-                        } header: {
-                            Text("重开会话才能用")
-                        }
-                    }
-                } else if error == nil {
-                    HStack { Spacer(); ProgressView(); Spacer() }
-                }
+        let list = List {
+            if let error {
+                NoticeLine(kind: .error, text: error)
             }
-            .navigationTitle("模型")
-            .navigationBarTitleDisplayMode(.inline)
+            if busy {
+                Text("Agent 工作中，做完再换").foregroundStyle(Color.textSecondary)
+            } else if let models {
+                ForEach(models.filter { !$0.relaunch }, id: \.label) { m in
+                    row(m, title: m.label) { pick(m.label) }
+                }
+                let more = models.filter(\.relaunch)
+                if !more.isEmpty {
+                    Section {
+                        ForEach(more, id: \.label) { m in
+                            row(m, title: modelName(m.label)) { relaunching = m }
+                        }
+                    } header: {
+                        Text("重开会话才能用")
+                    }
+                }
+            } else if error == nil {
+                // Calm loading text instead of an extra continuous spinner (design-system 2.3).
+                Text("正在读模型列表…")
+                    .font(.dsSm)
+                    .foregroundStyle(Color.textSecondary)
+            }
         }
-        .frame(minWidth: 360, idealWidth: 400, minHeight: 420)
+        .navigationTitle("模型")
+        .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: done)
         .task {
             guard !busy else { return }
@@ -322,6 +323,13 @@ struct ModelPanel: View {
             Button("重开") { relaunch(m.label) }
         } message: { _ in
             Text("agent 先退出，再带着这个模型接着这段对话")
+        }
+
+        if embedded {
+            list
+        } else {
+            NavigationStack { list }
+                .frame(minWidth: 360, idealWidth: 400, minHeight: 420)
         }
     }
 
@@ -387,6 +395,7 @@ struct BackgroundPanel: View {
     let session: SessionSummary
     var model: SessionModel?
     var taskStop: TaskStop = .none
+    var embedded: Bool = false
     /// Asked to stop, until the hub says they ended.
     @State private var stopping: Set<String> = []
     @State private var confirmAll = false
@@ -399,60 +408,64 @@ struct BackgroundPanel: View {
         let tasks = session.background.reversed()
         let running = tasks.filter { BackgroundTasks.isRunning($0, hostStatus: session.hostStatus) }
         let ended = tasks.filter { !BackgroundTasks.isRunning($0, hostStatus: session.hostStatus) }
-        NavigationStack {
-            List {
-                if !running.isEmpty {
-                    Section {
-                        ForEach(running, id: \.toolUseID) { t in
-                            BackgroundTaskRow(task: t, hostStatus: session.hostStatus, stopping: stopping.contains(t.toolUseID))
-                                .swipeActions(edge: .trailing) {
-                                    if taskStop == .each, model != nil, !stopping.contains(t.toolUseID) {
-                                        Button("停止", systemImage: "stop.fill", role: .destructive) { confirmOne = t }
-                                    }
+        let list = List {
+            if !running.isEmpty {
+                Section {
+                    ForEach(running, id: \.toolUseID) { t in
+                        BackgroundTaskRow(task: t, hostStatus: session.hostStatus, stopping: stopping.contains(t.toolUseID))
+                            .swipeActions(edge: .trailing) {
+                                if taskStop == .each, model != nil, !stopping.contains(t.toolUseID) {
+                                    Button("停止", systemImage: "stop.fill", role: .destructive) { confirmOne = t }
                                 }
-                        }
-                    } header: {
-                        Text("在跑")
-                    } footer: {
-                        if let error {
-                            Text(error).foregroundStyle(Color.danger)
-                        } else if taskStop == .each {
-                            Text("左滑可以停止")
-                        }
+                            }
                     }
-                }
-                if !ended.isEmpty {
-                    Section(session.hostStatus == .notRunning ? "记录" : "结束了") {
-                        ForEach(ended, id: \.toolUseID) { t in
-                            BackgroundTaskRow(task: t, hostStatus: session.hostStatus)
-                        }
+                } header: {
+                    Text("在跑")
+                } footer: {
+                    if let error {
+                        Text(error).foregroundStyle(Color.danger)
+                    } else if taskStop == .each {
+                        Text("左滑可以停止")
                     }
                 }
             }
-            .navigationTitle("后台任务")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if taskStop == .all, model != nil, !running.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("停止全部后台任务", systemImage: "stop.fill", role: .destructive) { confirmAll = true }
-                            .disabled(!stopping.isEmpty)
+            if !ended.isEmpty {
+                Section(session.hostStatus == .notRunning ? "记录" : "结束了") {
+                    ForEach(ended, id: \.toolUseID) { t in
+                        BackgroundTaskRow(task: t, hostStatus: session.hostStatus)
                     }
                 }
             }
-            .confirmationDialog("停止全部后台任务？", isPresented: $confirmAll, titleVisibility: .visible) {
-                Button("全部停止", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
-            } message: {
-                Text("Codex 只能一起停止，不能只停一个。")
+        }
+        .navigationTitle("后台任务")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if taskStop == .all, model != nil, !running.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("停止全部后台任务", systemImage: "stop.fill", role: .destructive) { confirmAll = true }
+                        .disabled(!stopping.isEmpty)
+                }
             }
-            .confirmationDialog("停止这个后台任务？", isPresented: Binding { confirmOne != nil } set: { if !$0 { confirmOne = nil } },
-                                titleVisibility: .visible, presenting: confirmOne) { t in
-                Button("停止", role: .destructive) { stop([t.toolUseID], all: false) }
-            } message: { t in
-                Text(t.description_p.isEmpty ? "停了就不能接着跑" : "「\(t.description_p)」停了就不能接着跑")
-            }
-            .sensoryFeedback(.success, trigger: done)
-            .motion(Motion.snappy, value: stopping)
-            .motion(Motion.snappy, value: error)
+        }
+        .confirmationDialog("停止全部后台任务？", isPresented: $confirmAll, titleVisibility: .visible) {
+            Button("全部停止", role: .destructive) { stop(running.map(\.toolUseID), all: true) }
+        } message: {
+            Text("Codex 只能一起停止，不能只停一个。")
+        }
+        .confirmationDialog("停止这个后台任务？", isPresented: Binding { confirmOne != nil } set: { if !$0 { confirmOne = nil } },
+                            titleVisibility: .visible, presenting: confirmOne) { t in
+            Button("停止", role: .destructive) { stop([t.toolUseID], all: false) }
+        } message: { t in
+            Text(t.description_p.isEmpty ? "停了就不能接着跑" : "「\(t.description_p)」停了就不能接着跑")
+        }
+        .sensoryFeedback(.success, trigger: done)
+        .motion(Motion.snappy, value: stopping)
+        .motion(Motion.snappy, value: error)
+
+        if embedded {
+            list
+        } else {
+            NavigationStack { list }
         }
     }
 
@@ -525,56 +538,61 @@ struct UsagePanel: View {
     /// Starts compacting; it shows in the page's notice line, the panel
     /// goes. None where the environment cannot.
     let onCompact: (() -> Void)?
+    var embedded: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let s = session
         let f = contextFraction(s.contextTokens, s.contextWindow)
-        NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("\(Int((f * 100).rounded()))%").font(.title3.weight(.semibold)).monospacedDigit()
-                            Spacer()
-                            Text("\(tokens(s.contextTokens)) / \(tokens(s.contextWindow))")
-                                .monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        ProgressView(value: f).tint(MeterLevel(fraction: f).color)
+        let list = List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("\(Int((f * 100).rounded()))%").font(.title3.weight(.medium)).monospacedDigit()
+                        Spacer()
+                        Text("\(tokens(s.contextTokens)) / \(tokens(s.contextWindow))")
+                            .monospacedDigit().foregroundStyle(Color.textSecondary)
                     }
-                    if let onCompact {
-                        Button("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left") {
-                            dismiss()
-                            onCompact()
-                        }
-                        .disabled(s.state == .working)
+                    ProgressView(value: f).tint(MeterLevel(fraction: f).color)
+                }
+                if let onCompact {
+                    Button("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left") {
+                        dismiss()
+                        onCompact()
+                    }
+                    .disabled(s.state == .working)
+                }
+            } header: {
+                Text("上下文")
+            } footer: {
+                if onCompact != nil && s.state == .working { Text("Agent 工作中，做完再压缩") }
+            }
+            if let usage, !usage.accounts.isEmpty {
+                Section {
+                    ForEach(Array(usage.accounts.enumerated()), id: \.offset) { _, a in
+                        AccountRow(account: a, current: !a.id.isEmpty && a.id == s.accountID)
                     }
                 } header: {
-                    Text("上下文")
+                    Text("额度")
                 } footer: {
-                    if onCompact != nil && s.state == .working { Text("Agent 工作中，做完再压缩") }
-                }
-                if let usage, !usage.accounts.isEmpty {
-                    Section {
-                        ForEach(Array(usage.accounts.enumerated()), id: \.offset) { _, a in
-                            AccountRow(account: a, current: !a.id.isEmpty && a.id == s.accountID)
-                        }
-                    } header: {
-                        Text("额度")
-                    } footer: {
-                        if usage.todayCostUsd > 0 || usage.weekCostUsd > 0 {
-                            Text("今日 \(money(usage.todayCostUsd)) · 本周 \(money(usage.weekCostUsd))")
-                        }
+                    if usage.todayCostUsd > 0 || usage.weekCostUsd > 0 {
+                        Text("今日 \(money(usage.todayCostUsd)) · 本周 \(money(usage.weekCostUsd))")
                     }
                 }
-                if s.costUsd > 0 {
-                    LabeledContent("费用", value: money(s.costUsd))
-                }
             }
-            .navigationTitle(modelName(s.model))
-            .navigationBarTitleDisplayMode(.inline)
+            if s.costUsd > 0 {
+                LabeledContent("费用", value: money(s.costUsd))
+            }
         }
-        .frame(minWidth: 360, idealWidth: 420, minHeight: 520)
+        .navigationTitle(modelName(s.model))
+        .navigationBarTitleDisplayMode(.inline)
+
+        if embedded {
+            list
+        } else {
+            NavigationStack { list }
+                .frame(minWidth: 360, idealWidth: 420, minHeight: 520)
+        }
     }
 }
 

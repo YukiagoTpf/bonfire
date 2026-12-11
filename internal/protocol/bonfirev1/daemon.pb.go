@@ -1021,6 +1021,12 @@ type SessionsReport struct {
 	// follows a window of its platform names what left it (docs/protocol.md
 	// §11.11). Those not named, and not listed, end as before.
 	Forget []string `protobuf:"bytes,3,rep,name=forget,proto3" json:"forget,omitempty"`
+	// Opaque identity of the herdr server that answered this snapshot.
+	// Empty when unavailable or sent by another kind of host.
+	HerdrInstanceId string `protobuf:"bytes,4,opt,name=herdr_instance_id,json=herdrInstanceId,proto3" json:"herdr_instance_id,omitempty"`
+	// Recently ended IDs that lost pane attribution or whose pane stayed
+	// open and changed sessions. These exits do not raise interruption trouble.
+	QuietEndSessionIds []string `protobuf:"bytes,5,rep,name=quiet_end_session_ids,json=quietEndSessionIds,proto3" json:"quiet_end_session_ids,omitempty"`
 	// Hub links only. A remote hub lists ended sessions too, as not running.
 	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1074,6 +1080,20 @@ func (x *SessionsReport) GetSessions() []*DaemonSession {
 func (x *SessionsReport) GetForget() []string {
 	if x != nil {
 		return x.Forget
+	}
+	return nil
+}
+
+func (x *SessionsReport) GetHerdrInstanceId() string {
+	if x != nil {
+		return x.HerdrInstanceId
+	}
+	return ""
+}
+
+func (x *SessionsReport) GetQuietEndSessionIds() []string {
+	if x != nil {
+		return x.QuietEndSessionIds
 	}
 	return nil
 }
@@ -3365,11 +3385,13 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\bworktree\x18C \x01(\v2\x1b.bonfire.v1.SessionWorktreeR\bworktreeB\v\n" +
 	"\t_repo_keyB\f\n" +
 	"\n" +
-	"_repo_root\"\x95\x01\n" +
+	"_repo_root\"\xf4\x01\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
 	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x16\n" +
-	"\x06forget\x18\x03 \x03(\tR\x06forget\x12\x1d\n" +
+	"\x06forget\x18\x03 \x03(\tR\x06forget\x12*\n" +
+	"\x11herdr_instance_id\x18\x04 \x01(\tR\x0fherdrInstanceId\x121\n" +
+	"\x15quiet_end_session_ids\x18\x05 \x03(\tR\x12quietEndSessionIds\x12\x1d\n" +
 	"\n" +
 	"machine_id\x182 \x01(\tR\tmachineId\"\xf1\x02\n" +
 	"\vItemsReport\x12\x15\n" +

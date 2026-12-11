@@ -187,6 +187,12 @@ message SessionsReport {
   // follows a window of its platform names what left it (docs/protocol.md
   // §11.11). Those not named, and not listed, end as before.
   repeated string forget = 3;
+  // Opaque identity of the herdr server that answered this snapshot.
+  // Empty when unavailable or sent by another kind of host.
+  string herdr_instance_id = 4;
+  // Recently ended IDs that lost pane attribution or whose pane stayed
+  // open and changed sessions. These exits do not raise interruption trouble.
+  repeated string quiet_end_session_ids = 5;
   // Hub links only. A remote hub lists ended sessions too, as not running.
   string machine_id = 50;
 }

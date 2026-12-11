@@ -142,6 +142,10 @@ func readLine(r *bufio.Reader) ([]byte, error) {
 
 // call performs one request and decodes the result object into out.
 func (c *Client) call(ctx context.Context, method string, params, out any) error {
+	return c.callWithPeer(ctx, method, params, out, nil)
+}
+
+func (c *Client) callWithPeer(ctx context.Context, method string, params, out any, peer *string) error {
 	conn, r, err := c.open(ctx, method, params)
 	if err != nil {
 		return err
@@ -163,6 +167,9 @@ func (c *Client) call(ctx context.Context, method string, params, out any) error
 	if err := json.Unmarshal(resp.Result, out); err != nil {
 		return fmt.Errorf("herdr: decode %s: %w", method, err)
 	}
+	if peer != nil {
+		*peer = serverIdentity(conn)
+	}
 	return nil
 }
 
@@ -175,9 +182,11 @@ func (c *Client) Snapshot(ctx context.Context) (*Snapshot, error) {
 	var out struct {
 		Snapshot Snapshot `json:"snapshot"`
 	}
-	if err := c.call(ctx, "session.snapshot", nil, &out); err != nil {
+	var peer string
+	if err := c.callWithPeer(ctx, "session.snapshot", nil, &out, &peer); err != nil {
 		return nil, err
 	}
+	out.Snapshot.ServerIdentity = peer
 	return &out.Snapshot, nil
 }
 

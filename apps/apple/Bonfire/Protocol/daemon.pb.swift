@@ -627,6 +627,14 @@ public nonisolated struct Bonfire_V1_SessionsReport: Sendable {
   /// §11.11). Those not named, and not listed, end as before.
   public var forget: [String] = []
 
+  /// Opaque identity of the herdr server that answered this snapshot.
+  /// Empty when unavailable or sent by another kind of host.
+  public var herdrInstanceID: String = String()
+
+  /// Recently ended IDs that lost pane attribution or whose pane stayed
+  /// open and changed sessions. These exits do not raise interruption trouble.
+  public var quietEndSessionIds: [String] = []
+
   /// Hub links only. A remote hub lists ended sessions too, as not running.
   public var machineID: String = String()
 
@@ -2234,7 +2242,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionsReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}sessions\0\u{1}forget\0\u{4}/machine_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}sessions\0\u{1}forget\0\u{3}herdr_instance_id\0\u{3}quiet_end_session_ids\0\u{4}-machine_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2245,6 +2253,8 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
       case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
       case 2: try { try decoder.decodeRepeatedMessageField(value: &self.sessions) }()
       case 3: try { try decoder.decodeRepeatedStringField(value: &self.forget) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.herdrInstanceID) }()
+      case 5: try { try decoder.decodeRepeatedStringField(value: &self.quietEndSessionIds) }()
       case 50: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
       default: break
       }
@@ -2261,6 +2271,12 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
     if !self.forget.isEmpty {
       try visitor.visitRepeatedStringField(value: self.forget, fieldNumber: 3)
     }
+    if !self.herdrInstanceID.isEmpty {
+      try visitor.visitSingularStringField(value: self.herdrInstanceID, fieldNumber: 4)
+    }
+    if !self.quietEndSessionIds.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.quietEndSessionIds, fieldNumber: 5)
+    }
     if !self.machineID.isEmpty {
       try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 50)
     }
@@ -2271,6 +2287,8 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
     if lhs.envID != rhs.envID {return false}
     if lhs.sessions != rhs.sessions {return false}
     if lhs.forget != rhs.forget {return false}
+    if lhs.herdrInstanceID != rhs.herdrInstanceID {return false}
+    if lhs.quietEndSessionIds != rhs.quietEndSessionIds {return false}
     if lhs.machineID != rhs.machineID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

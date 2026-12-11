@@ -65,6 +65,7 @@ struct SessionCardDockView: View {
                             ScrollView(.vertical) {
                                 measuredCardContent(for: item)
                             }
+                            .defaultScrollAnchor(.top)
                             .scrollIndicators(.hidden)
                             .scrollBounceBehavior(.basedOnSize)
                             .scrollDisabled(!overflows)
@@ -73,8 +74,7 @@ struct SessionCardDockView: View {
                             } action: { _, atEnd in
                                 scrolledToBottom = atEnd
                             }
-                            .frame(height: measuredHeight.map { min($0, maxScrollHeight) })
-                            .frame(maxHeight: maxScrollHeight)
+                            .frame(height: measuredHeight.map { min($0, maxScrollHeight) } ?? maxScrollHeight)
                             .overlay(alignment: .bottom) {
                                 if overflows && !scrolledToBottom {
                                     LinearGradient(
@@ -120,8 +120,8 @@ struct SessionCardDockView: View {
 
     private func measuredCardContent(for item: SessionDockItem) -> some View {
         cardContent(for: item)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
                 let prev = contentHeights[item.key] ?? 0
                 if h > 0, abs(prev - h) > 0.5 {

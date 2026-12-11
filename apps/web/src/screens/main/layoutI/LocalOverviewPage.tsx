@@ -4,7 +4,7 @@ import { agoFor, duration } from "@/model/format";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { projectById, sessionProjectKey } from "@/model/selectors";
+import { hiddenSessionsOnMachine, projectById, sessionProjectKey } from "@/model/selectors";
 import { Activity, MachineChip, Rhythm, StatusMark, TaskRing } from "@/ui/agent";
 import { ProjectAvatar, SoloAvatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
@@ -19,6 +19,7 @@ import { Notice } from "@/ui/Notice";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { TruncatedPath } from "@/ui/TruncatedText";
 
+import { HiddenSessionsLine } from "../HiddenSessionsLine";
 import { nameOf } from "../layoutH/names";
 import type { StartPageSeed } from "../start/StartPage";
 import { MOD } from "./keys";
@@ -65,6 +66,7 @@ export function LocalOverviewPage({
   const targetMachine = selection.machine;
   const health = useMemo(() => localHealthSummary(hub, targetMachine), [hub, targetMachine]);
   const runningSessions = useMemo(() => runningSessionsOnMachine(hub, targetMachine), [hub, targetMachine]);
+  const hiddenSessions = useMemo(() => hiddenSessionsOnMachine(hub, targetMachine), [hub, targetMachine]);
   const folders = useMemo(() => recentFoldersOnMachine(hub, targetMachine), [hub, targetMachine]);
   const activities = useMemo(() => teamActivityForMachine(hub, targetMachine), [hub, targetMachine]);
 
@@ -255,6 +257,8 @@ export function LocalOverviewPage({
                     )}
                   </Tray>
                 </section>
+
+                <HiddenSessionsLine sessions={hiddenSessions} />
 
                 {folders.length > 0 ? (
                   <section aria-label="最近文件夹">

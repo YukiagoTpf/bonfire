@@ -30,6 +30,45 @@ function batchOnePlainOneTaskSnapshot() {
   return snap;
 }
 
+function twoInterruptedTaskLeadersSnapshot() {
+  const snap = troubleInterruptedSnapshot();
+  snap.boards = [];
+  snap.details = {};
+  const ciTask = snap.tasks.find((t) => t.id === "t-ci");
+  if (ciTask) {
+    ciTask.state = "interrupted";
+    ciTask.updatedAt = snap.now - 6 * 60_000;
+  }
+  snap.sessions = snap.sessions.map((s) => {
+    if (s.id === "claude:l-login") return s;
+    if (s.id === "grok:l-ci") {
+      return {
+        ...s,
+        ended: true,
+        working: false,
+        attention: "waiting" as const,
+        escalation: undefined,
+        trouble: { kind: "interrupted" as const, sinceMs: snap.now - 6 * 60_000, step: 0, parentTold: false },
+      };
+    }
+    return { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined };
+  });
+  return snap;
+}
+
+function twoInterruptedSecondOnlySnapshot() {
+  const snap = twoInterruptedTaskLeadersSnapshot();
+  // First Leader (claude:l-login) recovers on the computer and leaves the queue.
+  const loginTask = snap.tasks.find((t) => t.id === "t-login");
+  if (loginTask) loginTask.state = "working";
+  snap.sessions = snap.sessions.map((s) =>
+    s.id === "claude:l-login"
+      ? { ...s, ended: false, working: true, attention: "working" as const, trouble: undefined }
+      : s,
+  );
+  return snap;
+}
+
 function batchFollowedByTwoQuestionsSnapshot() {
   const snap = troubleBatchInterruptedSnapshot();
   const tBatch = snap.now - 10 * 60_000;
@@ -727,5 +766,53 @@ describe("DecisionSheet", () => {
     expect(counterText()).toBe("1/2");
     expect(document.body.querySelector<HTMLElement>("[data-decision-card]")?.getAttribute("data-decision-card")).toBe("claude:s-plan");
     tPos.dispose();
+  });
+
+  it("closes abandon confirm and never abandons another interrupted Leader when the original Leader recovers and leaves the queue (X1)", async () => {
+    const tFirst = new FakeTransport({ title: "two-interrupted-leaders", snapshot: twoInterruptedTaskLeadersSnapshot });
+    const resolveFirst = vi.spyOn(tFirst, "resolveTrouble").mockResolvedValue();
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={tFirst}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="claude:l-login:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const card = document.body.querySelector<HTMLElement>('[data-decision-interrupted="claude:l-login"]')!;
+    expect(card).not.toBeNull();
+    act(() => {
+      Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "放弃")!.click();
+    });
+    expect(document.body.querySelector('[role="alertdialog"]')?.textContent).toContain("放弃这个任务？");
+
+    // claude:l-login recovers on the computer and leaves the queue; sheet lands on grok:l-ci (another interrupted-task Leader).
+    const tRecovered = new FakeTransport({ title: "first-leader-recovered", snapshot: twoInterruptedSecondOnlySnapshot });
+    const resolveRecovered = vi.spyOn(tRecovered, "resolveTrouble").mockResolvedValue();
+    act(() => {
+      root.render(
+        <TransportProvider transport={tRecovered}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="claude:l-login:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    // Sheet landed on grok:l-ci, and the stale confirm dialog from claude:l-login MUST be closed (never targeting grok:l-ci).
+    expect(document.body.querySelector('[data-decision-interrupted="grok:l-ci"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(resolveFirst).not.toHaveBeenCalled();
+    expect(resolveRecovered).not.toHaveBeenCalled();
+
+    tFirst.dispose();
+    tRecovered.dispose();
   });
 });

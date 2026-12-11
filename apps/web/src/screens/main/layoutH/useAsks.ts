@@ -13,7 +13,7 @@ import { NAMES } from "@/model/names";
 import { useAnnounce } from "@/ui/LiveRegion";
 
 import { useAnswer } from "../../session/useAnswer";
-import { askTarget, pendingOf } from "../layoutI/model";
+import { askTarget, pendingOf, workerAsks } from "../layoutI/model";
 import { nameOf } from "./names";
 
 /** An answer stays on its row, saying how it went, about this long before the row closes (5.11). */
@@ -163,14 +163,30 @@ export type NeedYouEntry =
   | { kind: "item"; item: NeedYouItem }
   | { kind: "batch"; group: BatchInterruptedGroup };
 
-/** Priority tier matching buildHomeModel (design-system 4.3): error & destructive first, then approvals/questions, then escalations/worktree. */
+/** Collects all pending cards belonging to `targetSession` (its escalation, own pending cards, and for Leaders its Workers' pending cards). */
+function pendingCardsFor(hub: HubSnapshot, targetSession: Session): InteractionView[] {
+  const seen = new Set<string>();
+  const cards: InteractionView[] = [];
+  const add = (card: InteractionView | undefined) => {
+    if (!card || card.state !== "pending" || seen.has(card.id)) return;
+    seen.add(card.id);
+    cards.push(card);
+  };
+  add(escalationCard(hub, targetSession));
+  for (const card of pendingOf(hub, targetSession.id)) add(card);
+  if (targetSession.role === "leader") {
+    for (const ask of workerAsks(hub, targetSession)) add(ask.interaction);
+  }
+  return cards;
+}
+
+/** Priority tier matching buildHomeModel (design-system 4.3): error & destructive first (highest tier across all pending cards), then approvals/questions, then escalations/worktree. */
 function needItemPriority(hub: HubSnapshot, targetSession: Session, trouble: TroubleView | undefined, worktreeAsk: boolean): number {
   if (trouble) return 0;
-  const permission = pendingPermission(hub, targetSession);
-  if (permission?.destructive) return 0;
+  const cards = pendingCardsFor(hub, targetSession);
+  if (cards.some((card) => card.kind === "permission" && card.destructive)) return 0;
+  if (cards.length > 0) return 1;
   if (worktreeAsk) return 2;
-  const card = escalationCard(hub, targetSession);
-  if (card && card.state === "pending") return 1;
   if (targetSession.escalation && !targetSession.escalation.card) return 2;
   return 1;
 }

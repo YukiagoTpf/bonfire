@@ -182,7 +182,7 @@ export function DecisionSheet({
   const [replyError, setReplyError] = useState<string | null>(null);
   const [troubleBusy, setTroubleBusy] = useState<"dismiss" | "done" | "abandon" | "resume" | "dismiss-all" | "resume-all" | null>(null);
   const [troubleError, setTroubleError] = useState<string | null>(null);
-  const [confirmAbandon, setConfirmAbandon] = useState(false);
+  const [confirmAbandon, setConfirmAbandon] = useState<{ sessionId: string; key: string } | null>(null);
   const troubleInFlight = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -209,7 +209,7 @@ export function DecisionSheet({
       setReceipt(null);
       setReplyError(null);
       setTroubleError(null);
-      setConfirmAbandon(false);
+      setConfirmAbandon(null);
     }
   }
 
@@ -224,6 +224,9 @@ export function DecisionSheet({
 
   const currentRow = currentIndex >= 0 ? queue[currentIndex] : undefined;
   const currentKey = currentRow ? needRowKey(currentRow) : undefined;
+  if (confirmAbandon && confirmAbandon.key !== currentKey) {
+    setConfirmAbandon(null);
+  }
   const session = currentRow && currentRow.kind !== "board" ? sessionById(hub, currentRow.targetSessionId) : undefined;
   const interaction = currentRow ? findPendingInteraction(hub, currentRow, session) : undefined;
   const board = currentRow?.kind === "board" ? hub.boards.find((b) => b.id === currentRow.targetSessionId) : undefined;
@@ -240,7 +243,7 @@ export function DecisionSheet({
     if (receipt || nextIndex < 0 || nextIndex >= queue.length) return;
     setReplyError(null);
     setTroubleError(null);
-    setConfirmAbandon(false);
+    setConfirmAbandon(null);
     setLastIndex(nextIndex);
     setSelectedKey(queueKeys[nextIndex]);
   };
@@ -253,7 +256,7 @@ export function DecisionSheet({
       .slice(0, resolvedIndex)
       .filter((row) => removedKeys.has(answeredRowKey(row))).length;
     const nextIndex = Math.max(0, resolvedIndex - removedBefore);
-    setConfirmAbandon(false);
+    setConfirmAbandon(null);
     setAnsweredMap((prev) => {
       const next = new Map(prev);
       for (const row of list) next.set(answeredRowKey(row), text);
@@ -285,8 +288,38 @@ export function DecisionSheet({
 
   const runInterruptedAction = async (
     kind: "dismiss" | "done" | "abandon" | "resume" | "dismiss-all" | "resume-all",
+    expectedSessionId?: string,
   ) => {
-    if (!currentRow || !session || troubleInFlight.current) return;
+    if (troubleInFlight.current) return;
+    if (kind === "abandon") {
+      if (!expectedSessionId) return;
+      const targetSession = sessionById(hub, expectedSessionId);
+      const targetIdx = queue.findIndex((row) => row.kind === "error" && row.targetSessionId === expectedSessionId);
+      const targetRow = targetIdx >= 0 ? queue[targetIdx] : undefined;
+      if (
+        !targetSession
+        || !targetRow
+        || targetSession.trouble?.kind !== "interrupted"
+        || !isInterruptedTaskLeader(hub, targetSession)
+      ) {
+        setConfirmAbandon(null);
+        return;
+      }
+      troubleInFlight.current = true;
+      setTroubleBusy("abandon");
+      setTroubleError(null);
+      try {
+        await transport.resolveTrouble(expectedSessionId, "failed");
+        showReceiptThenNext("已放弃任务", targetIdx, queue.length, targetRow);
+      } catch (cause: unknown) {
+        setTroubleError(failureText("没放弃成", cause));
+      } finally {
+        troubleInFlight.current = false;
+        setTroubleBusy(null);
+      }
+      return;
+    }
+    if (!currentRow || !session) return;
     const resolvedIndex = currentIndex;
     const resolvedTotal = queue.length;
     const resolvedRow = currentRow;
@@ -301,18 +334,15 @@ export function DecisionSheet({
     setTroubleBusy(kind);
     setTroubleError(null);
     try {
-      if (kind === "dismiss" || kind === "done" || kind === "abandon" || kind === "resume") {
+      if (kind === "dismiss" || kind === "done" || kind === "resume") {
         if (kind === "resume") await transport.resumeSession(session.id);
         else if (kind === "done") await transport.resolveTrouble(session.id, "done");
-        else if (kind === "abandon") await transport.resolveTrouble(session.id, "failed");
         else await transport.resolveTrouble(session.id);
         const receiptLabel = kind === "resume"
           ? "已恢复会话"
           : kind === "done"
             ? "已标为完成"
-            : kind === "abandon"
-              ? "已放弃任务"
-              : "知道了";
+            : "知道了";
         showReceiptThenNext(receiptLabel, resolvedIndex, resolvedTotal, resolvedRow);
         return;
       }
@@ -367,9 +397,7 @@ export function DecisionSheet({
         ? "没恢复成"
         : kind === "done"
           ? "没标成完成"
-          : kind === "abandon"
-            ? "没放弃成"
-            : "没处理成";
+          : "没处理成";
       setTroubleError(failureText(prefix, cause));
     } finally {
       troubleInFlight.current = false;
@@ -462,7 +490,7 @@ export function DecisionSheet({
           setReceipt(null);
           setReplyError(null);
           setTroubleError(null);
-          setConfirmAbandon(false);
+          setConfirmAbandon(null);
         }
         onOpenChange(next);
       }}
@@ -613,7 +641,9 @@ export function DecisionSheet({
                             busy={troubleBusy === "abandon"}
                             disabled={troubleBusy !== null}
                             onClick={() => {
-                              if (!troubleInFlight.current) setConfirmAbandon(true);
+                              if (!troubleInFlight.current && currentKey) {
+                                setConfirmAbandon({ sessionId: session.id, key: currentKey });
+                              }
                             }}
                           >
                             放弃
@@ -674,13 +704,22 @@ export function DecisionSheet({
                       </div>
                     ) : null}
                     <ConfirmDialog
-                      open={confirmAbandon}
-                      onOpenChange={setConfirmAbandon}
+                      open={Boolean(
+                        confirmAbandon
+                        && confirmAbandon.sessionId === session.id
+                        && confirmAbandon.key === currentKey
+                        && interruptedTask,
+                      )}
+                      onOpenChange={(next) => {
+                        if (!next) setConfirmAbandon(null);
+                      }}
                       title="放弃这个任务？"
                       description="任务会标为失败并退出「需要你」。对话记录还在。"
                       confirmLabel="放弃"
                       onConfirm={async () => {
-                        await runInterruptedAction("abandon");
+                        const targetId = confirmAbandon?.sessionId;
+                        if (!targetId) return;
+                        await runInterruptedAction("abandon", targetId);
                       }}
                     />
                   </div>

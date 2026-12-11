@@ -516,6 +516,21 @@ function registerBridge() {
   });
 }
 
+/**
+ * The tray image. macOS: the monochrome template glyph (with its @2x sibling) so the menu bar tints it like the
+ * system icons (ui-guidelines 8.15b). Elsewhere, or if the template is missing: the colour app icon at 16 px.
+ */
+function trayIcon(uiDir) {
+  if (process.platform === 'darwin') {
+    const template = nativeImage.createFromPath(path.join(uiDir, 'trayTemplate.png'));
+    if (!template.isEmpty()) {
+      template.setTemplateImage(true);
+      return template;
+    }
+  }
+  return nativeImage.createFromPath(path.join(uiDir, 'tray.png')).resize({ width: 16, height: 16 });
+}
+
 function refreshTray() {
   if (!tray) return;
   const entries = spaces.records.map((record) => {
@@ -648,10 +663,8 @@ else {
     powerMonitor.on('unlock-screen', () => { locked = false; publishState(); });
     powerMonitor.on('suspend', () => { sleeping = true; parkWires(); });
     powerMonitor.on('resume', () => { sleeping = false; publishState(); updater.nudge('resume'); });
-    const iconPath = app.isPackaged
-      ? path.join(process.resourcesPath, 'ui', 'tray.png')
-      : path.join(__dirname, '../resources/ui/tray.png');
-    const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+    const uiDir = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.join(__dirname, '../resources/ui');
+    const icon = trayIcon(uiDir);
     if (!icon.isEmpty()) {
       tray = new Tray(icon);
       tray.on('click', () => showSpace(spaces.active));

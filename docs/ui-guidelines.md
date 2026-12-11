@@ -279,6 +279,7 @@
 - 8.14 原生会话页的待答卡不在视野里时（2026-11-25，`layout.md` 第 11.3 节）：输入框上方一行整行可点的提示「有一个提问等你回答 ›」（权限、计划、选择各有说法），点了滚到卡上，焦点放进卡里。卡本身或简报里「要你定」那一行看得见时不出（0.4）。这行随滚动出现、消失，读屏不念（5.9）。简报那行的「见下方」点了也滚到卡上。Web 布局 I 把待答卡固定在输入框上方，Worker 转上的待答也在这里。
 
 - 8.15 桌面窗口保留系统窗口按钮。标题栏空白可拖动，可点的控件排在系统按钮的区域之外。桌面「本机」和「添加 Firelink」面板右上角的关闭图标读作「关闭」。Esc、遮罩和关闭图标走同一条退出路径，焦点回到打开面板的控件。
+- 8.15b macOS 菜单栏图标（2026-12-11）：用单色模板图（`trayTemplate.png` 和 `@2x`，黑色加透明，图形高 18 pt），由系统按菜单栏深浅染色，和系统图标一个样子；不用彩色 App 图标缩小。图形就是 App 图标里的剑和火焰剪影。Windows 托盘仍用彩色图标。
 - 8.16 Web 滚动、手势与系统壳（含 Android WebView）：
   - 根文档禁用回弹与默认点击高亮（`overscroll-behavior: none`、`-webkit-tap-highlight-color: transparent`）；按钮、行与输入框开启 `touch-action: manipulation`。
   - 内层纵向滚动区用 `overscroll-behavior-y: contain` + `touch-action: pan-y pinch-zoom`；横向代码块、表格与标签栏用 `overscroll-behavior-x: contain` + `touch-action: pan-x pan-y pinch-zoom`（保留双指缩放）；嵌套在横向滚动区内的纵滚列（如看板列）须保留 `pan-x pan-y pinch-zoom`，`NavStack` 等外层导航容器不得用 `touch-pan-y` 屏蔽子级横向滚动。不叠套两层同向主滚动容器（例如弹窗内嵌页面应去掉内层滚动）。

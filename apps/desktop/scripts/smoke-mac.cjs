@@ -309,6 +309,15 @@ async function smoke() {
     await empty.waitForFunction(() => document.activeElement?.textContent === '本机');
     await empty.getByRole('heading', { name: '在手机上批准' }).waitFor();
     console.log('Packaged app opened with only the restricted bridge');
+    // The menu bar uses the monochrome template glyph with a Retina representation (ui-guidelines 8.15b).
+    const trayImage = await instance.evaluate(({ nativeImage }) => {
+      const image = nativeImage.createFromPath(`${process.resourcesPath}/ui/trayTemplate.png`);
+      return { empty: image.isEmpty(), size: image.getSize(), scales: image.getScaleFactors() };
+    });
+    assert.equal(trayImage.empty, false, 'packaged app ships trayTemplate.png');
+    assert.deepEqual(trayImage.size, { width: 11, height: 18 });
+    assert.ok(trayImage.scales.includes(2), 'trayTemplate@2x.png is loaded with the template');
+    console.log('Menu bar icon is the 18 pt template glyph with a @2x representation');
 
     const ownerA = await phone(alpha, children, wire);
     const localRequest = await ownerA.get(request.id);

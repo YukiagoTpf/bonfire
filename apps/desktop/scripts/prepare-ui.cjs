@@ -16,3 +16,8 @@ if (process.platform === 'darwin') {
 } else {
   fs.copyFileSync(icon, path.join(output, 'tray.png'));
 }
+// macOS menu bar: monochrome template glyph that the system tints (ui-guidelines 8.15b).
+// Copied for every build; main.cjs picks it only when running on macOS.
+for (const name of ['trayTemplate.png', 'trayTemplate@2x.png']) {
+  fs.copyFileSync(path.resolve(__dirname, '../build/tray', name), path.join(output, name));
+}

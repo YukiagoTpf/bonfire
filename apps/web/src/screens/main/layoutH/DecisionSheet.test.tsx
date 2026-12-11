@@ -22,6 +22,42 @@ const counterText = () => document.body.querySelector("[data-decision-counter]")
 const nextBtn = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="下一张"]')!;
 const prevBtn = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="上一张"]')!;
 
+function batchOnePlainOneTaskSnapshot() {
+  const snap = troubleBatchInterruptedSnapshot();
+  snap.sessions = snap.sessions.map((s) =>
+    s.id === "claude:k-acme" ? { ...s, ended: false, attention: "quiet" as const, trouble: undefined } : s,
+  );
+  return snap;
+}
+
+function batchFollowedByTwoQuestionsSnapshot() {
+  const snap = troubleBatchInterruptedSnapshot();
+  const tBatch = snap.now - 10 * 60_000;
+  const tQ1 = snap.now - 5 * 60_000;
+  const tQ2 = snap.now - 2 * 60_000;
+  snap.boards = [];
+  snap.details = {};
+  snap.sessions = snap.sessions.map((s) => {
+    if (s.id === "claude:k-acme" || s.id === "grok:s-research") {
+      return {
+        ...s,
+        ended: true,
+        attention: "waiting" as const,
+        escalation: undefined,
+        trouble: { kind: "interrupted" as const, sinceMs: tBatch, step: 0, parentTold: false, batchId: "b-pos", batchSize: 2 },
+      };
+    }
+    if (s.id === "claude:s-plan") {
+      return { ...s, ended: false, attention: "waiting" as const, updatedAt: tQ1, escalation: { text: "问题一", at: tQ1 }, trouble: undefined };
+    }
+    if (s.id === "codex:k-shop") {
+      return { ...s, ended: false, attention: "waiting" as const, updatedAt: tQ2, escalation: { text: "问题二", at: tQ2 }, trouble: undefined };
+    }
+    return { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined };
+  });
+  return snap;
+}
+
 describe("DecisionSheet", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -531,10 +567,165 @@ describe("DecisionSheet", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(resolveSpy).toHaveBeenCalledTimes(3);
+    // W1: batch 「都知道了」 excludes interrupted-task Leaders (grok:l-ci has task t-ci interrupted).
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
     expect(resolveSpy).toHaveBeenCalledWith("claude:k-acme");
-    expect(resolveSpy).toHaveBeenCalledWith("grok:l-ci");
     expect(resolveSpy).toHaveBeenCalledWith("grok:s-research");
+    expect(resolveSpy).not.toHaveBeenCalledWith("grok:l-ci");
     tDismiss.dispose();
+  });
+
+  it("shows 放弃 (with confirm), 标为完成, and 恢复会话 for an interrupted-task Leader instead of 知道了, and hides 都知道了 when <2 plain batch members remain (W1)", async () => {
+    const tDone = new FakeTransport({ title: "interrupted-task-done", snapshot: troubleInterruptedSnapshot });
+    const resolveDoneSpy = vi.spyOn(tDone, "resolveTrouble").mockResolvedValue();
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={tDone}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="claude:l-login:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const card = document.body.querySelector<HTMLElement>('[data-decision-interrupted="claude:l-login"]');
+    expect(card).not.toBeNull();
+    const labels = Array.from(card!.querySelectorAll<HTMLButtonElement>("button")).map((b) => b.textContent?.trim());
+    expect(labels).toEqual(["放弃", "标为完成", "恢复会话"]);
+    expect(labels).not.toContain("知道了");
+
+    await act(async () => {
+      Array.from(card!.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "标为完成")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolveDoneSpy).toHaveBeenCalledWith("claude:l-login", "done");
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    tDone.dispose();
+
+    const tAbandon = new FakeTransport({ title: "interrupted-task-abandon", snapshot: troubleInterruptedSnapshot });
+    const resolveAbandonSpy = vi.spyOn(tAbandon, "resolveTrouble").mockResolvedValue();
+    act(() => {
+      root.render(
+        <TransportProvider transport={tAbandon}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="claude:l-login:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const card2 = document.body.querySelector<HTMLElement>('[data-decision-interrupted="claude:l-login"]')!;
+    act(() => {
+      Array.from(card2.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "放弃")!.click();
+    });
+    // Clicking 放弃 opens confirm dialog first without resolving immediately.
+    expect(resolveAbandonSpy).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("放弃这个任务？");
+
+    const confirmBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')).find(
+      (b) => b.textContent?.trim() === "放弃",
+    )!;
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolveAbandonSpy).toHaveBeenCalledWith("claude:l-login", "failed");
+
+    // Batch with 1 plain member + 1 interrupted-task Leader hides 「都知道了」 and keeps 「全部恢复」.
+    act(() => root.unmount());
+    root = createRoot(host);
+    tAbandon.dispose();
+    const tTwo = new FakeTransport({ title: "batch-one-plain-one-task", snapshot: batchOnePlainOneTaskSnapshot });
+    act(() => {
+      root.render(
+        <TransportProvider transport={tTwo}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="grok:l-ci:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+    const batchCard = document.body.querySelector<HTMLElement>('[data-decision-interrupted="grok:l-ci"]')!;
+    const batchLabels = Array.from(batchCard.querySelectorAll<HTMLButtonElement>("button")).map((b) => b.textContent?.trim());
+    expect(batchLabels).toEqual(["放弃", "标为完成", "恢复会话", "全部恢复"]);
+    tTwo.dispose();
+  });
+
+  it("keeps partial batch failure visible when current card succeeded, and preserves queue position when earlier batch members are removed (W6)", async () => {
+    vi.useFakeTimers();
+    // 1) Partial failure: current card (claude:k-acme) succeeds, another member (grok:s-research) fails.
+    const tPartial = new FakeTransport({ title: "batch-partial-fail", snapshot: troubleBatchInterruptedSnapshot });
+    vi.spyOn(tPartial, "resumeSession").mockImplementation(async (id: string) => {
+      if (id === "grok:s-research") throw new Error("主机暂时不可达");
+    });
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={tPartial}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="claude:k-acme:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const card = document.body.querySelector<HTMLElement>('[data-decision-interrupted="claude:k-acme"]')!;
+    await act(async () => {
+      Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "全部恢复")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Current card left the queue, failed member stays focused, and sheet-level error remains visible.
+    expect(document.body.querySelector('[data-decision-trouble-error]')?.textContent).toContain("主机暂时不可达");
+    expect(document.body.querySelector('[data-decision-card="grok:s-research"]')).not.toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    tPartial.dispose();
+
+    // 2) Position preservation: queue is [claude:k-acme (batch 1/4), grok:s-research (batch 2/4), claude:s-plan (3/4), codex:k-shop (4/4)].
+    // Resuming the whole batch from card 2/4 removes card 1/4 before it, so after receipt we must land on claude:s-plan (1/2) without skipping it!
+    const tPos = new FakeTransport({ title: "batch-pos", snapshot: batchFollowedByTwoQuestionsSnapshot });
+    vi.spyOn(tPos, "resumeSession").mockResolvedValue();
+    act(() => {
+      root.render(
+        <TransportProvider transport={tPos}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="grok:s-research:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    expect(counterText()).toBe("2/4");
+    expect(document.body.querySelector('[data-decision-interrupted="grok:s-research"]')).not.toBeNull();
+
+    await act(async () => {
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "全部恢复")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      vi.advanceTimersByTime(DECISION_RECEIPT_MS + 50);
+    });
+    expect(counterText()).toBe("1/2");
+    expect(document.body.querySelector<HTMLElement>("[data-decision-card]")?.getAttribute("data-decision-card")).toBe("claude:s-plan");
+    tPos.dispose();
   });
 });

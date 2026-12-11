@@ -10,7 +10,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { DraftId } from "@/model/messageId";
 import { scopesOffered } from "@/model/permission";
-import { projectById, sessionById, sessionProjectKey } from "@/model/selectors";
+import { projectById, sessionById, sessionProjectKey, taskOfSession } from "@/model/selectors";
 import { failureText, MaybeDoneError, type Resolution } from "@/model/transport";
 import { interruptedBatchKey } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, PermissionScope, SessionView } from "@/model/types";
@@ -18,6 +18,7 @@ import { permissionToolWords } from "@/model/words";
 import { ApprovalCard, ApprovalReceipt } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { BackIcon, CloseIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
@@ -46,6 +47,10 @@ interface TextDraftEntry {
   ids: DraftId;
 }
 
+function isInterruptedTaskLeader(hub: HubSnapshot, session: SessionView | undefined): boolean {
+  return Boolean(session && session.role === "leader" && taskOfSession(hub, session)?.state === "interrupted");
+}
+
 /** Local answer-tracking key: uses interaction id when present, else includes subtitle so a new question in the same session is never hidden. */
 function answeredRowKey(row: Pick<NeedRow, "targetSessionId" | "interactionId" | "kind" | "subtitle">): string {
   return row.interactionId
@@ -54,7 +59,7 @@ function answeredRowKey(row: Pick<NeedRow, "targetSessionId" | "interactionId" |
 }
 
 function findPendingInteraction(hub: HubSnapshot, row: NeedRow, session: SessionView | undefined): InteractionView | undefined {
-  if (row.kind === "board") return undefined;
+  if (row.kind === "board" || row.kind === "error" || row.kind === "worktree") return undefined;
   if (row.interactionId) {
     const ownerId = row.interactionSessionId ?? row.targetSessionId;
     for (const turn of hub.details[ownerId]?.turns ?? []) {
@@ -175,8 +180,9 @@ export function DecisionSheet({
   const [receipt, setReceipt] = useState<{ text: string; index: number; total: number } | null>(null);
   const [replyBusy, setReplyBusy] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
-  const [troubleBusy, setTroubleBusy] = useState<"dismiss" | "resume" | "dismiss-all" | "resume-all" | null>(null);
+  const [troubleBusy, setTroubleBusy] = useState<"dismiss" | "done" | "abandon" | "resume" | "dismiss-all" | "resume-all" | null>(null);
   const [troubleError, setTroubleError] = useState<string | null>(null);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
   const troubleInFlight = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -203,6 +209,7 @@ export function DecisionSheet({
       setReceipt(null);
       setReplyError(null);
       setTroubleError(null);
+      setConfirmAbandon(false);
     }
   }
 
@@ -233,6 +240,7 @@ export function DecisionSheet({
     if (receipt || nextIndex < 0 || nextIndex >= queue.length) return;
     setReplyError(null);
     setTroubleError(null);
+    setConfirmAbandon(false);
     setLastIndex(nextIndex);
     setSelectedKey(queueKeys[nextIndex]);
   };
@@ -240,6 +248,12 @@ export function DecisionSheet({
   const showReceiptThenNext = (text: string, resolvedIndex: number, resolvedTotal: number, resolvedRows: NeedRow | readonly NeedRow[]) => {
     clearTimer();
     const list = Array.isArray(resolvedRows) ? resolvedRows : [resolvedRows];
+    const removedKeys = new Set(list.map(answeredRowKey));
+    const removedBefore = queue
+      .slice(0, resolvedIndex)
+      .filter((row) => removedKeys.has(answeredRowKey(row))).length;
+    const nextIndex = Math.max(0, resolvedIndex - removedBefore);
+    setConfirmAbandon(false);
     setAnsweredMap((prev) => {
       const next = new Map(prev);
       for (const row of list) next.set(answeredRowKey(row), text);
@@ -250,11 +264,12 @@ export function DecisionSheet({
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       setReceipt(null);
-      setLastIndex(resolvedIndex);
+      setLastIndex(nextIndex);
       setSelectedKey(undefined);
     }, DECISION_RECEIPT_MS);
   };
 
+  const interruptedTask = currentRow?.kind === "error" && session?.trouble?.kind === "interrupted" && isInterruptedTaskLeader(hub, session);
   const batchKey = currentRow?.kind === "error" ? interruptedBatchKey(session?.trouble) : undefined;
   const batchMembers = batchKey
     ? queue
@@ -266,27 +281,39 @@ export function DecisionSheet({
         })
         .filter((entry): entry is { row: NeedRow; session: SessionView } => Boolean(entry))
     : [];
+  const dismissableBatchMembers = batchMembers.filter((member) => !isInterruptedTaskLeader(hub, member.session));
 
   const runInterruptedAction = async (
-    kind: "dismiss" | "resume" | "dismiss-all" | "resume-all",
+    kind: "dismiss" | "done" | "abandon" | "resume" | "dismiss-all" | "resume-all",
   ) => {
     if (!currentRow || !session || troubleInFlight.current) return;
     const resolvedIndex = currentIndex;
     const resolvedTotal = queue.length;
     const resolvedRow = currentRow;
-    const members = kind === "dismiss-all" || kind === "resume-all"
+    const members = kind === "resume-all"
       ? batchMembers
-      : [{ row: resolvedRow, session }];
+      : kind === "dismiss-all"
+        ? dismissableBatchMembers
+        : [{ row: resolvedRow, session }];
     if (members.length === 0) return;
 
     troubleInFlight.current = true;
     setTroubleBusy(kind);
     setTroubleError(null);
     try {
-      if (members.length === 1 && (kind === "dismiss" || kind === "resume")) {
+      if (kind === "dismiss" || kind === "done" || kind === "abandon" || kind === "resume") {
         if (kind === "resume") await transport.resumeSession(session.id);
+        else if (kind === "done") await transport.resolveTrouble(session.id, "done");
+        else if (kind === "abandon") await transport.resolveTrouble(session.id, "failed");
         else await transport.resolveTrouble(session.id);
-        showReceiptThenNext(kind === "resume" ? "已恢复会话" : "知道了", resolvedIndex, resolvedTotal, resolvedRow);
+        const receiptLabel = kind === "resume"
+          ? "已恢复会话"
+          : kind === "done"
+            ? "已标为完成"
+            : kind === "abandon"
+              ? "已放弃任务"
+              : "知道了";
+        showReceiptThenNext(receiptLabel, resolvedIndex, resolvedTotal, resolvedRow);
         return;
       }
       const results = await Promise.allSettled(
@@ -297,23 +324,34 @@ export function DecisionSheet({
         ),
       );
       const succeededRows: NeedRow[] = [];
+      let firstFailedRow: NeedRow | undefined;
       let firstError: unknown;
       results.forEach((res, idx) => {
+        const item = members[idx];
         if (res.status === "fulfilled") {
-          const item = members[idx];
           if (item) succeededRows.push(item.row);
         } else if (firstError === undefined) {
           firstError = res.reason;
+          firstFailedRow = item?.row;
         }
       });
       if (firstError !== undefined) {
         if (succeededRows.length > 0) {
+          const removedKeys = new Set(succeededRows.map(answeredRowKey));
+          const removedBefore = queue
+            .slice(0, resolvedIndex)
+            .filter((row) => removedKeys.has(answeredRowKey(row))).length;
+          const nextIndex = Math.max(0, resolvedIndex - removedBefore);
           setAnsweredMap((prev) => {
             const next = new Map(prev);
             const label = kind === "resume-all" ? "已恢复会话" : "知道了";
             for (const row of succeededRows) next.set(answeredRowKey(row), label);
             return next;
           });
+          setLastIndex(nextIndex);
+          if (removedKeys.has(answeredRowKey(resolvedRow))) {
+            setSelectedKey(firstFailedRow ? needRowKey(firstFailedRow) : undefined);
+          }
         }
         setTroubleError(failureText(kind === "resume-all" ? "没全部恢复" : "没全部处理成", firstError));
         return;
@@ -325,7 +363,14 @@ export function DecisionSheet({
         succeededRows,
       );
     } catch (cause: unknown) {
-      setTroubleError(failureText(kind === "resume" ? "没恢复成" : "没处理成", cause));
+      const prefix = kind === "resume"
+        ? "没恢复成"
+        : kind === "done"
+          ? "没标成完成"
+          : kind === "abandon"
+            ? "没放弃成"
+            : "没处理成";
+      setTroubleError(failureText(prefix, cause));
     } finally {
       troubleInFlight.current = false;
       setTroubleBusy(null);
@@ -417,6 +462,7 @@ export function DecisionSheet({
           setReceipt(null);
           setReplyError(null);
           setTroubleError(null);
+          setConfirmAbandon(false);
         }
         onOpenChange(next);
       }}
@@ -462,6 +508,13 @@ export function DecisionSheet({
     >
       {open ? (
         <InteractionDraftProvider store={cardDraftStore}>
+          {troubleError ? (
+            <div data-decision-trouble-error="" className="mb-3">
+              <Notice tone="error" onDismiss={() => setTroubleError(null)}>
+                {troubleError}
+              </Notice>
+            </div>
+          ) : null}
           {receipt ? (
             <div data-decision-receipt="" className="px-1 py-2">
               <ApprovalReceipt text={receipt.text} fresh />
@@ -552,15 +605,40 @@ export function DecisionSheet({
                       ) : null}
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        busy={troubleBusy === "dismiss"}
-                        disabled={troubleBusy !== null}
-                        onClick={() => void runInterruptedAction("dismiss")}
-                      >
-                        知道了
-                      </Button>
+                      {interruptedTask ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            busy={troubleBusy === "abandon"}
+                            disabled={troubleBusy !== null}
+                            onClick={() => {
+                              if (!troubleInFlight.current) setConfirmAbandon(true);
+                            }}
+                          >
+                            放弃
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            busy={troubleBusy === "done"}
+                            disabled={troubleBusy !== null}
+                            onClick={() => void runInterruptedAction("done")}
+                          >
+                            标为完成
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          busy={troubleBusy === "dismiss"}
+                          disabled={troubleBusy !== null}
+                          onClick={() => void runInterruptedAction("dismiss")}
+                        >
+                          知道了
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="outline"
@@ -573,15 +651,17 @@ export function DecisionSheet({
                     </div>
                     {batchMembers.length > 1 ? (
                       <div className="flex flex-wrap items-center justify-end gap-2 border-t-hairline border-border pt-2">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          busy={troubleBusy === "dismiss-all"}
-                          disabled={troubleBusy !== null}
-                          onClick={() => void runInterruptedAction("dismiss-all")}
-                        >
-                          都知道了
-                        </Button>
+                        {dismissableBatchMembers.length > 1 ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            busy={troubleBusy === "dismiss-all"}
+                            disabled={troubleBusy !== null}
+                            onClick={() => void runInterruptedAction("dismiss-all")}
+                          >
+                            都知道了
+                          </Button>
+                        ) : null}
                         <Button
                           size="sm"
                           variant="ghost"
@@ -593,11 +673,16 @@ export function DecisionSheet({
                         </Button>
                       </div>
                     ) : null}
-                    {troubleError ? (
-                      <Notice tone="error" onDismiss={() => setTroubleError(null)}>
-                        {troubleError}
-                      </Notice>
-                    ) : null}
+                    <ConfirmDialog
+                      open={confirmAbandon}
+                      onOpenChange={setConfirmAbandon}
+                      title="放弃这个任务？"
+                      description="任务会标为失败并退出「需要你」。对话记录还在。"
+                      confirmLabel="放弃"
+                      onConfirm={async () => {
+                        await runInterruptedAction("abandon");
+                      }}
+                    />
                   </div>
                 </Card>
               ) : currentRow.kind === "error" && session.trouble ? (

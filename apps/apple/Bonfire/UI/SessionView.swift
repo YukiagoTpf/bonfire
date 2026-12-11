@@ -340,9 +340,6 @@ struct SessionView: View {
             .motion(Motion.sheet, value: live)
         }
         .background(Color.bg.ignoresSafeArea())
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            if h > 100, abs(viewportHeight - h) > 1 { viewportHeight = h }
-        }
         .scrollPosition($position)
         // The brief's "见下方": to the card it asks about.
         .onChange(of: cardShown) { _, id in
@@ -400,6 +397,9 @@ struct SessionView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(cards: cards, dockItems: dockItems, needsUser: waiting) }
         }
         .safeAreaBar(edge: .top) { header }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            if h > 100, abs(viewportHeight - h) > 1 { viewportHeight = h }
+        }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         // The title for the back button's history; the bar shows the face.
         .navigationTitle(pageTitle)

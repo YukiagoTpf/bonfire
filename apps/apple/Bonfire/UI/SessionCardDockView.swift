@@ -28,6 +28,7 @@ struct SessionCardDockView: View {
     @State private var escalationBusy = false
     @State private var escalationError: String?
     @State private var receiptPulse = 0
+    @State private var contentHeight: CGFloat = 0
     @Environment(\.blobSource) private var pageBlobSource
 
     var body: some View {
@@ -44,21 +45,23 @@ struct SessionCardDockView: View {
                     }
 
                     if let item = activeItem {
+                        let maxScrollHeight = max(240, maxHeight - (displayItems.count > 1 ? 64 : 32))
+                        let measuredHeight = contentHeight > 0 ? min(contentHeight, maxScrollHeight) : nil
                         VStack(alignment: .leading, spacing: Space.md) {
                             if displayItems.count > 1 {
                                 pagerBar(index: activeIdx, total: displayItems.count, items: displayItems)
                             }
-                            ViewThatFits(in: .vertical) {
+                            ScrollView(.vertical) {
                                 cardContent(for: item)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                ScrollView(.vertical) {
-                                    cardContent(for: item)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .scrollIndicators(.hidden)
-                                .scrollBounceBehavior(.basedOnSize)
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                                        if h > 0, abs(contentHeight - h) > 0.5 { contentHeight = h }
+                                    }
                             }
-                            .frame(maxHeight: max(180, maxHeight - (displayItems.count > 1 ? 72 : 36)))
+                            .scrollIndicators(.hidden)
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(height: measuredHeight)
+                            .frame(maxHeight: maxScrollHeight)
                         }
                         .padding(Space.lg)
                         .bonfireCard(cornerRadius: Radius.card, raised: true)
@@ -76,6 +79,9 @@ struct SessionCardDockView: View {
         .motion(Motion.bouncy, value: dockState.receipt != nil)
         .onChange(of: rawItems.map(\.key), initial: true) { _, _ in
             reconcileNow()
+        }
+        .onChange(of: activeItem?.key) { _, _ in
+            contentHeight = 0
         }
         .onChange(of: dockState.answeredIds.count) { _, count in
             scheduleStaleCheckIfNeeded(hasAnswered: count > 0)

@@ -13,6 +13,11 @@ export function fireKeeperForList(hub: HubSnapshot) {
   return hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
 }
 
+/** A running Fire Keeper whose pane cannot be verified (hidden, NOT ended). */
+export function hiddenFireKeeperForList(hub: HubSnapshot) {
+  return hub.sessions.find((s) => s.role === "super" && s.paneUnverified && !s.ended && s.attention !== "archived");
+}
+
 export type HomeMark = "error" | "needs" | "working" | "unread" | "none";
 export type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree" | "board";
 

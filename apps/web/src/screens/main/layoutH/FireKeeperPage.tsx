@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { fireKeeperForList } from "@/model/home";
+import { fireKeeperForList, hiddenFireKeeperForList } from "@/model/home";
 import { useHub } from "@/model/hub";
 import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import { keeperHome } from "@/model/selectors";
@@ -80,8 +80,9 @@ export function FireKeeperPage({
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
 
   const running = fireKeeperForList(hub);
+  const hiddenFk = running ? undefined : hiddenFireKeeperForList(hub);
   const terminal = useTerminalActions(running, (tone, text) => setTerminalNotice({ tone, text }));
-  const ended = hub.sessions.filter((s) => s.role === "super" && !isLiveOrUserTroubled(hub, s));
+  const ended = hub.sessions.filter((s) => s.role === "super" && !s.paneUnverified && !isLiveOrUserTroubled(hub, s));
   const previous = ended.find((s) => s.id === running?.fireKeeperReplaces) ??
     ended.sort((a, b) => b.updatedAt - a.updatedAt)[0];
   const swap = hub.fireKeeperSwap;
@@ -221,6 +222,28 @@ export function FireKeeperPage({
             onSubmitted={(message) => setSubmitted({ message, before: swap })}
           />
         ) : null}
+      </div>
+    );
+  }
+
+  if (hiddenFk) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-bg">
+        {renderNavBar()}
+        <HubPluginApprovalNotice onOpen={onOpenPlugins} />
+        {onBack ? <PairRequestCards /> : null}
+        {swapNotice}
+        <div
+          data-fire-keeper-hidden=""
+          data-safe-bottom={safeBottom ? "" : undefined}
+          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-6"
+        >
+          <FireKeeperAvatar size="xl" />
+          <EmptyState
+            title={NAMES.superAgent}
+            detail="在电脑上运行，认不出窗格。在电脑上的 herdr 里打开它；同一个文件夹里只开一个 Codex 就能认出来。"
+          />
+        </div>
       </div>
     );
   }

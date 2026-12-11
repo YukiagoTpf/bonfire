@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { fireKeeperForList } from "@/model/home";
+import { fireKeeperForList, hiddenFireKeeperForList } from "@/model/home";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
@@ -134,6 +134,7 @@ export function RepoSidebar({
   );
   const sidebarBoards = hub.boards.filter((b) => b.waiting === 0 || !shownWaitingBoards.has(b.id));
   const runningFk = fireKeeperForList(hub);
+  const hiddenFk = runningFk ? undefined : hiddenFireKeeperForList(hub);
   const fkState: IState = runningFk ? sessionState(hub, runningFk, true) : "idle";
   const selectedSessionId = view.kind === "session" ? view.id : view.kind === "board" ? view.sessionId : undefined;
   const activeNeedYouId =
@@ -528,19 +529,28 @@ export function RepoSidebar({
     >
       <SpaceSwitcher variant="rail" />
       <div className="flex shrink-0 items-center gap-1 px-2 pt-2 pb-1">
-        <Tooltip label={`${NAMES.superAgent}（${MOD}J 来回切）`}>
+        <Tooltip label={hiddenFk ? `${NAMES.superAgent} · 在电脑上运行，认不出窗格（${MOD}J 来回切）` : `${NAMES.superAgent}（${MOD}J 来回切）`}>
           <button
             type="button"
             data-fire-keeper-row=""
             aria-current={view.kind === "fire-keeper" ? "page" : undefined}
+            aria-label={hiddenFk ? `${NAMES.superAgent}，在电脑上运行，认不出窗格` : undefined}
             onClick={() => onView({ kind: "fire-keeper" })}
             className={cn(
               "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base font-medium text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+              hiddenFk && "py-1",
               view.kind === "fire-keeper" ? "bg-selected" : "hover:bg-hover active:bg-selected",
             )}
           >
             <FireKeeperAvatar size="xs" />
-            <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
+            {hiddenFk ? (
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-medium">{NAMES.superAgent}</span>
+                <span className="truncate text-xs font-normal text-secondary">在电脑上运行，认不出窗格</span>
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
+            )}
             {runningFk && hasSessionDraft(runningFk) ? (
               <DraftMark />
             ) : fkState !== "idle" && fkState !== "ended" ? (

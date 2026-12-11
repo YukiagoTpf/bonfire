@@ -2,7 +2,7 @@ import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "reac
 
 import { homeSessions } from "@/model/boards";
 import { ago } from "@/model/format";
-import { fireKeeperForList, type HomeMachine, type HomeModel, type HomeProject, type NeedRow } from "@/model/home";
+import { fireKeeperForList, hiddenFireKeeperForList, type HomeMachine, type HomeModel, type HomeProject, type NeedRow } from "@/model/home";
 import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
@@ -211,7 +211,9 @@ function fireKeeperSummaryText(
   hub: HubSnapshot,
   fk: { sessionId?: string; working: number; waiting: number },
   runningFk: SessionView | undefined,
+  hiddenFk: SessionView | undefined,
 ): string {
+  if (!runningFk && hiddenFk) return "在电脑上运行，认不出窗格";
   const parts: string[] = [];
   if (fk.working > 0) parts.push(`${fk.working} 个在跑`);
   if (fk.waiting > 0) parts.push(`${fk.waiting} 个等你`);
@@ -331,6 +333,7 @@ export function RootList({
   const totalNeeds = allNeeds.length;
 
   const runningFk = (model.fireKeeper.sessionId ? sessionById(hub, model.fireKeeper.sessionId) : undefined) ?? fireKeeperForList(hub);
+  const hiddenFk = runningFk ? undefined : hiddenFireKeeperForList(hub);
   const repos = useMemo(() => treeReposOf(hub, localMachine), [hub, localMachine]);
   const machineExpansion = useMachineExpansion(local?.spaceId ?? activeSpace?.id);
 
@@ -405,8 +408,8 @@ export function RootList({
       .filter((s): s is SessionView => Boolean(s))
       .sort(bySessionStart);
 
-  const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk);
-  const fkFilament = runningFk?.attention === "waiting" ? "needs" : model.fireKeeper.working > 0 ? "working" : "idle";
+  const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk, hiddenFk);
+  const fkFilament = runningFk?.attention === "waiting" ? "needs" : !hiddenFk && model.fireKeeper.working > 0 ? "working" : "idle";
   const hasAnyProjects = model.machines.some((m) => m.projects.length > 0);
   const hasAnySolo = model.machines.some((m) => m.soloCount > 0);
   const showEmptyHub = !hasAnyProjects && !hasAnySolo && totalNeeds === 0 && !runningFk;
@@ -911,7 +914,7 @@ export function RootList({
                 meta={
                   runningFk && hasSessionDraft(runningFk) ? (
                     <DraftMark />
-                  ) : model.fireKeeper.working > 0 ? (
+                  ) : !hiddenFk && model.fireKeeper.working > 0 ? (
                     <StatusMark state="working" slot={false} />
                   ) : undefined
                 }

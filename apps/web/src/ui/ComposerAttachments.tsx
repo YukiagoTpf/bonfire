@@ -6,7 +6,7 @@ import type { DraftFile } from "@/model/draftFiles";
 
 import { cn } from "./cn";
 import { installFocusModalityTracker } from "./focusModality";
-import { AttachIcon, CloseIcon, ReadFileIcon, RetryIcon, SendIcon } from "./icons";
+import { AttachIcon, CloseIcon, ImageIcon, ReadFileIcon, RetryIcon, SendIcon } from "./icons";
 import { IconButton } from "./IconButton";
 import { Lightbox } from "./Lightbox";
 import { Spinner } from "./Spinner";
@@ -43,6 +43,7 @@ export function AttachmentStrip({
   onRetry?: (id: string) => void;
 }) {
   const [previewId, setPreviewId] = useState<string>();
+  const [brokenPreviews, setBrokenPreviews] = useState<Set<string>>(() => new Set());
   const [leavingIds, setLeavingIds] = useState<Set<string>>(() => new Set());
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const focusTimer = useRef<number | undefined>(undefined);
@@ -95,13 +96,33 @@ export function AttachmentStrip({
                   setPreviewId(file.id);
                 }}
                 className={cn(
-                  "press block size-14 cursor-pointer overflow-hidden rounded-lg border outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+                  "press relative flex size-14 cursor-pointer items-center justify-center overflow-hidden rounded-lg border bg-surface-sunken outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
                   border,
                   // oxlint-disable-next-line bonfire/no-opacity-text -- The uploading preview contains only an image.
                   uploading && "opacity-60",
                 )}
               >
-                <img src={file.previewUrl} alt="" className="size-full object-cover" />
+                {brokenPreviews.has(file.previewUrl) ? (
+                  <ImageIcon aria-hidden className="size-4 text-tertiary" />
+                ) : (
+                  <img
+                    src={file.previewUrl}
+                    alt=""
+                    width={56}
+                    height={56}
+                    onError={() => {
+                      const failedUrl = file.previewUrl;
+                      if (!failedUrl) return;
+                      setBrokenPreviews((prev) => {
+                        if (prev.has(failedUrl)) return prev;
+                        const next = new Set(prev);
+                        next.add(failedUrl);
+                        return next;
+                      });
+                    }}
+                    className="absolute inset-0 size-full object-cover"
+                  />
+                )}
               </button>
             ) : (
               <div className={cn("flex h-14 min-w-0 items-center gap-2 rounded-lg border bg-surface-sunken pr-3 pl-2", border)}>

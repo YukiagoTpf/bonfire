@@ -53,7 +53,58 @@ enum ComposerBusyMode: String, CaseIterable, Equatable, Identifiable {
     }
 }
 
+/// Bottom bar surface shown at the foot of a session page (F14 paneUnverified + read-only worker + composer).
+enum SessionBottomBarKind: Equatable {
+    case paneUnverifiedWarning
+    case readOnlyWorker
+    case composer
+}
+
 enum SessionComposerRules {
+    /// F14 warning shown instead of the composer / read-only bar when pane ownership is unverified.
+    static let paneUnverifiedWarning = "暂时无法确认窗格。修改 thread-id 设置后，请重启已打开的 Codex。"
+
+    static func isPaneUnverified(_ session: SessionSummary?) -> Bool {
+        session?.hostStatus == .paneUnverified
+    }
+
+    static func bottomBarKind(session: SessionSummary?, isReadOnlyWorker: Bool) -> SessionBottomBarKind {
+        if isPaneUnverified(session) { return .paneUnverifiedWarning }
+        if isReadOnlyWorker { return .readOnlyWorker }
+        return .composer
+    }
+
+    static func canShowComposer(session: SessionSummary?, isReadOnlyWorker: Bool) -> Bool {
+        bottomBarKind(session: session, isReadOnlyWorker: isReadOnlyWorker) == .composer
+    }
+
+    /// Running-only toolbar actions (terminal, focus, end/stopTeam) are suppressed when pane ownership is unverified.
+    static func isRunningForToolbar(_ session: SessionSummary?) -> Bool {
+        !isPaneUnverified(session) && session?.hostStatus != .notRunning
+    }
+
+    static func canOpenTerminal(session: SessionSummary?, caps: EnvCaps) -> Bool {
+        isRunningForToolbar(session) && caps.terminal
+    }
+
+    static func canRetry(
+        session: SessionSummary?,
+        caps: EnvCaps,
+        state: SessionState,
+        canWrite: Bool
+    ) -> Bool {
+        isRunningForToolbar(session) && caps.send && state != .working && canWrite
+    }
+
+    static func canRewind(
+        session: SessionSummary?,
+        actions: Set<String>,
+        state: SessionState,
+        canWrite: Bool
+    ) -> Bool {
+        isRunningForToolbar(session) && actions.contains("rewind") && state != .working && canWrite
+    }
+
     /// Primary circular button is `.stop` ONLY when working with interrupt capability and an empty field/attachments.
     static func primaryAction(
         working: Bool,

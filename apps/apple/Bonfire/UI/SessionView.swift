@@ -187,8 +187,8 @@ struct SessionView: View {
     }
     /// What its environment does: herdr all of it, a plugin what it says (docs/protocol.md §11.11).
     private var caps: EnvCaps { summary.map { hub.fleet.caps($0) } ?? .all }
-    private var paneUnverified: Bool { summary?.hostStatus == .paneUnverified }
-    private var canOpenTerminal: Bool { !paneUnverified && summary?.hostStatus != .notRunning && caps.terminal }
+    private var paneUnverified: Bool { SessionComposerRules.isPaneUnverified(summary) }
+    private var canOpenTerminal: Bool { SessionComposerRules.canOpenTerminal(session: summary, caps: caps) }
     /// The agent's own command works only where it runs in a terminal.
     private var resumeCommand: String? { caps.herdr ? summary?.resumeCommand : nil }
     /// The accounts of the session's agent on its computer.
@@ -813,15 +813,16 @@ struct SessionView: View {
         let hideResume = item?.session.hasUserFacingTrouble == true && item?.session.isInterruptedTrouble == true
         VStack(spacing: Space.md) {
             troubleBarIfNeeded()
-            if paneUnverified {
-                NoticeLine(kind: .warning, text: "暂时无法确认窗格。修改 thread-id 设置后，请重启已打开的 Codex。")
+            switch SessionComposerRules.bottomBarKind(session: summary, isReadOnlyWorker: isReadOnlyWorker) {
+            case .paneUnverifiedWarning:
+                NoticeLine(kind: .warning, text: SessionComposerRules.paneUnverifiedWarning)
                     .font(.dsSm)
                     .noticeSurface()
                     .padding(.horizontal, Space.lg)
                     .padding(.bottom, Space.md)
                     .frame(maxWidth: readableWidth)
                     .frame(maxWidth: .infinity)
-            } else {
+            case .readOnlyWorker:
                 SessionCardDockView(
                     hubs: hubs,
                     hub: hub,
@@ -838,37 +839,51 @@ struct SessionView: View {
                     onDeleteWorktree: { deleteWorktree(force: false) },
                     onDismissWorktreeError: { worktreeError = nil }
                 )
-                if isReadOnlyWorker {
-                    readOnlyBottomBar(cards: cards)
-                } else {
-                    Composer(
-                        model: model,
-                        fleet: hub.fleet,
-                        text: $draft,
-                        busyMode: $busyMode,
-                        working: state == .working,
-                        needsUser: needsUser,
-                        ended: summary?.hostStatus == .notRunning,
-                        asking: cards.contains { if case .question = $0.content { true } else { false } },
-                        session: summary,
-                        usage: usage,
-                        taskStop: taskStop,
-                        pickPhotos: $pickPhotos,
-                        photos: $photos,
-                        focusFirst: focusFirst,
-                        caps: caps,
-                        interrupts: false,
-                        chat: chat,
-                        quick: chat ? chatSuggestions : [],
-                        remoteDraftNonce: remoteDraftNonce,
-                        onSendStarted: {
-                            nearBottom = true
-                            position.scrollTo(edge: .bottom)
-                        },
-                        onOpenTerminal: canOpenTerminal ? { terminal = true } : nil,
-                        hideResume: hideResume
-                    )
-                }
+                readOnlyBottomBar(cards: cards)
+            case .composer:
+                SessionCardDockView(
+                    hubs: hubs,
+                    hub: hub,
+                    session: summary,
+                    rawItems: dockItems,
+                    maxHeight: max(240, viewportHeight * 0.5),
+                    canOpenTerminal: canOpenTerminal,
+                    worktreeBusy: worktreeBusy,
+                    worktreeError: worktreeError,
+                    dockState: $dockState,
+                    onOpenWorker: { onDown($0) },
+                    onOpenTerminal: { terminal = true },
+                    onKeepWorktree: { keepWorktree() },
+                    onDeleteWorktree: { deleteWorktree(force: false) },
+                    onDismissWorktreeError: { worktreeError = nil }
+                )
+                Composer(
+                    model: model,
+                    fleet: hub.fleet,
+                    text: $draft,
+                    busyMode: $busyMode,
+                    working: state == .working,
+                    needsUser: needsUser,
+                    ended: summary?.hostStatus == .notRunning,
+                    asking: cards.contains { if case .question = $0.content { true } else { false } },
+                    session: summary,
+                    usage: usage,
+                    taskStop: taskStop,
+                    pickPhotos: $pickPhotos,
+                    photos: $photos,
+                    focusFirst: focusFirst,
+                    caps: caps,
+                    interrupts: false,
+                    chat: chat,
+                    quick: chat ? chatSuggestions : [],
+                    remoteDraftNonce: remoteDraftNonce,
+                    onSendStarted: {
+                        nearBottom = true
+                        position.scrollTo(edge: .bottom)
+                    },
+                    onOpenTerminal: canOpenTerminal ? { terminal = true } : nil,
+                    hideResume: hideResume
+                )
             }
         }
         .background { BarFade() }
@@ -929,7 +944,7 @@ struct SessionView: View {
 
     @ToolbarContentBuilder
     private var sessionToolbar: some ToolbarContent {
-        let running = !paneUnverified && summary?.hostStatus != .notRunning
+        let running = SessionComposerRules.isRunningForToolbar(summary)
         let newSession = caps.start ? onNewSession : nil
         let canChangesShortcut = SessionInspectorRules.canInspectChanges(
             session: summary, turns: model.turns, hasCanonicalProject: canonicalProjectId(for: summary, hub: hub) != nil
@@ -1148,7 +1163,12 @@ struct SessionView: View {
     }
 
     private var canRetry: Bool {
-        !paneUnverified && summary?.hostStatus != .notRunning && caps.send && state != .working && (hub.account.role == "owner" || hub.account.role == "limited")
+        SessionComposerRules.canRetry(
+            session: summary,
+            caps: caps,
+            state: state,
+            canWrite: hub.account.role == "owner" || hub.account.role == "limited"
+        )
     }
 
     /// After the agent gave up on a passing error: go on.
@@ -1203,8 +1223,12 @@ struct SessionView: View {
     /// Going back works where the agent offers it, from a device that may
     /// write, while it does nothing.
     private var canRewind: Bool {
-        !paneUnverified && actions.contains("rewind") && summary?.hostStatus != .notRunning && state != .working
-            && (hub.account.role == "owner" || hub.account.role == "limited")
+        SessionComposerRules.canRewind(
+            session: summary,
+            actions: actions,
+            state: state,
+            canWrite: hub.account.role == "owner" || hub.account.role == "limited"
+        )
     }
 
     /// Long press on one of the user's messages: go back to before it, the

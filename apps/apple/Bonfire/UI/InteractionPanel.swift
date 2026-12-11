@@ -1132,6 +1132,7 @@ private struct PermissionForm: View {
                     .answerStyle(primary: false)
                     .disabled(busy)
                     .accessibilityLabel("拒绝")
+                    .accessibilityIdentifier("拒绝这个操作")
 
                     Spacer(minLength: 0)
 

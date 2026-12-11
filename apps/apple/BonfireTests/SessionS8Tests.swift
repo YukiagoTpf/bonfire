@@ -320,6 +320,37 @@ struct SessionS8Tests {
         #expect(captured?.text == "插一句")
     }
 
+    @Test func paneUnverifiedDisablesComposerTerminalToolbarRetryAndRewind() {
+        let unverified = SessionSummary.with {
+            $0.ref = SessionRef.with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = "codex:1" }
+            $0.hostStatus = .paneUnverified
+            $0.state = .idle
+        }
+        #expect(SessionComposerRules.isPaneUnverified(unverified))
+        #expect(SessionComposerRules.bottomBarKind(session: unverified, isReadOnlyWorker: false) == .paneUnverifiedWarning)
+        #expect(SessionComposerRules.bottomBarKind(session: unverified, isReadOnlyWorker: true) == .paneUnverifiedWarning)
+        #expect(!SessionComposerRules.canShowComposer(session: unverified, isReadOnlyWorker: false))
+        #expect(!SessionComposerRules.isRunningForToolbar(unverified))
+        #expect(!SessionComposerRules.canOpenTerminal(session: unverified, caps: .all))
+        #expect(!SessionComposerRules.canRetry(session: unverified, caps: .all, state: .idle, canWrite: true))
+        #expect(!SessionComposerRules.canRewind(session: unverified, actions: ["rewind", "rewind.code"], state: .idle, canWrite: true))
+
+        // Refusal text keeps the F14 Codex thread-id restart guidance.
+        let refusal = Bonfire_V1_SendRefusal.with { $0.refusal = .paneUnverified }
+        #expect(refusalText(refusal) == SessionComposerRules.paneUnverifiedWarning)
+
+        // Contrast: a verified active session allows composer, terminal, toolbar running items, retry, and rewind.
+        var active = unverified
+        active.hostStatus = .idle
+        #expect(!SessionComposerRules.isPaneUnverified(active))
+        #expect(SessionComposerRules.bottomBarKind(session: active, isReadOnlyWorker: false) == .composer)
+        #expect(SessionComposerRules.canShowComposer(session: active, isReadOnlyWorker: false))
+        #expect(SessionComposerRules.isRunningForToolbar(active))
+        #expect(SessionComposerRules.canOpenTerminal(session: active, caps: .all))
+        #expect(SessionComposerRules.canRetry(session: active, caps: .all, state: .idle, canWrite: true))
+        #expect(SessionComposerRules.canRewind(session: active, actions: ["rewind"], state: .idle, canWrite: true))
+    }
+
     @Test func cardZoneViewsContainNoProminentSolidButtons() throws {
         let uiDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

@@ -51,7 +51,13 @@ async function connectOwner(invite, wire, cleanup) {
   const ws = new WebSocket(new URL('/v1/client', origin.replace(/^https:/, 'wss:')), {
     agent, headers: { Authorization: 'Bonfire ' + reply.token }, handshakeTimeout: 5_000,
   });
-  cleanup.push(() => { ws.terminate(); agent.destroy(); });
+  const closed = new Promise((resolve) => ws.once('close', resolve));
+  async function disconnect() {
+    ws.terminate();
+    agent.destroy();
+    await closed;
+  }
+  cleanup.push(disconnect);
   const pending = new Map();
   let fullFleet;
   let fleetCount = 0;
@@ -93,6 +99,7 @@ async function connectOwner(invite, wire, cleanup) {
   assert.ok(welcome.capabilities.includes('ledger') && welcome.capabilities.includes('teams'));
   return {
     call,
+    disconnect,
     async approveSignIn(matchCode) {
       const request = await until(() => pairRequests.find((entry) => entry.matchCode === matchCode), 'matching sign-in request');
       const details = await call('getPairRequest', { requestId: request.requestId });
@@ -153,6 +160,7 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
   const logs = [];
   const cleanup = [];
   let owner;
+  let openOwner;
   const cli = (cmd, args) => execFileSync(cmd, args, { cwd: root, env, encoding: 'utf8', timeout: 15_000 });
   function start(name, cmd, args) {
     const child = spawn(cmd, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -191,9 +199,12 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
   async function dispose() {
     try {
       if (owner) {
-        const fleet = await owner.fleet();
+        // The seeding connection may have expired during a packaged smoke.
+        await owner.disconnect();
+        const cleanupOwner = await openOwner();
+        const fleet = await cleanupOwner.fleet();
         await Promise.allSettled(fleet.sessions.filter((session) => session.hostStatus !== ended).map((session) =>
-          owner.call('endSession', { session: session.ref, closePane: true, force: true })));
+          cleanupOwner.call('endSession', { session: session.ref, closePane: true, force: true })));
       }
     } finally {
       for (const stop of cleanup.reverse()) await stop();
@@ -266,7 +277,8 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
     assert.equal(local.bonfire_home, home);
     assert.equal(local.machine_id, machineId);
     assert.ok(local.ipc_reachable, 'fixture daemon IPC is unavailable');
-    owner = await connectOwner(invite('Smoke owner'), wire, cleanup);
+    openOwner = () => connectOwner(invite('Smoke owner'), wire, cleanup);
+    owner = await openOwner();
     const waitFleet = (predicate, label) => until(async () => predicate(await owner.fleet()), label, 18_000);
     await waitFleet((fleet) => fleet.envs.some((env) => env.machineId === machineId && env.envId === envId), 'runtime environment');
     const project = await owner.call('addProject', { machineId, envId, dir: dirs[active] });

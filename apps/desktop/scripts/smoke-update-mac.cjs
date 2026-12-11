@@ -288,6 +288,9 @@ async function main() {
     for (const name of ['Update Home', 'Update Away']) {
       rigs.push(await createRig({ binary: path.join(old.app, binary), firelink, spaceName: name }));
     }
+    // Exercise teardown after the seeding connections have closed. All test
+    // scenarios pair through their own desktop clients.
+    await Promise.all(rigs.map((rig) => rig.owner.disconnect()));
     for (const mode of cases) {
       console.log('Running ' + mode);
       try {

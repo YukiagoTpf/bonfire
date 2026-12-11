@@ -326,15 +326,12 @@ struct F19Tests {
         }
 
         // I5: Leader's card dock surfaces only the visible Worker's card, never the hidden Worker's.
-        let items = SessionCardDock.items(
-            for: f.sessions[leaderRef.key]!,
+        let items = SessionCardDockBuilder.items(
+            session: f.sessions[leaderRef.key],
             fleet: f,
-            hubId: "h1",
-            owner: true,
-            worktrees: true,
-            now: now
+            hasUserLeaders: true
         )
-        #expect(items.map(\.key) == ["card:ix-vis"])
+        #expect(items.map(\.key) == ["worker:\(visibleWorkerRef.key):ix-vis"])
     }
 
     @Test func machineHiddenPaneSessionsHelperFiltersByMachineExcludesArchivedAndMatchesCopy() {

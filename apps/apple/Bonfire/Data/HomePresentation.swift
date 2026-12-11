@@ -79,8 +79,8 @@ struct HomeEscalationContext {
     let asker: String?
 }
 
-/// Grouped entry in Home's 需要你 section: either one `NeedRow` or a grouped restart batch
-/// (`HInterruptedBatchRow`) when >= 2 interrupted sessions share the same `batchID`.
+/// Grouped entry in Home's 需要你 section: either one `NeedRow` or a grouped restart batch row
+/// when >= 2 interrupted sessions share the same `batchID`.
 enum HomeNeedEntry: Identifiable {
     case row(HomeModel.NeedRow)
     case batch(InterruptedBatch, firstDecisionId: String)
@@ -189,7 +189,7 @@ enum HomeLayoutRules {
     }
 
     /// Groups interrupted sessions sharing the same non-empty `batchID` (>= 2 rows) into one
-    /// `HInterruptedBatchRow` entry while preserving all other rows in priority order.
+    /// batch row entry while preserving all other rows in priority order.
     static func groupNeedRows(
         _ rows: [HomeModel.NeedRow],
         fleet: Fleet,
@@ -366,6 +366,7 @@ enum HomeLayoutRules {
         return fleet.sessions.values.contains { s in
             s.ref.machineID == machineId
                 && s.hostStatus != .notRunning
+                && s.hostStatus != .paneUnverified
                 && s.doneAtMs == 0
                 && !s.isFireKeeper
                 && (s.projectID == p.id || projectName(s) == p.name)
@@ -387,7 +388,12 @@ enum HomeLayoutRules {
     }
 
     /// Live 1-line summary for the Fire Keeper row: 「3 个在跑 · 1 个等你」 (design-system 7.1).
-    static func fireKeeperSummary(_ fk: HomeModel.FireKeeper) -> String {
+    /// When the Fire Keeper is running but hidden (`paneUnverified`), shows the quiet hidden line
+    /// with no working/waiting counts (matching web parity, F19).
+    static func fireKeeperSummary(_ fk: HomeModel.FireKeeper, fleet: Fleet? = nil) -> String {
+        if fk.sessionId == nil, fleet?.hiddenFireKeeper != nil {
+            return HiddenPaneSessions.fireKeeperHiddenSummary
+        }
         var parts: [String] = []
         if fk.working > 0 { parts.append("\(fk.working) 个在跑") }
         if fk.waiting > 0 { parts.append("\(fk.waiting) 个等你") }
@@ -397,8 +403,11 @@ enum HomeLayoutRules {
 
     /// Hearth filament state for the Fire Keeper card (design-system 5.3):
     /// steady red when the Fire Keeper session itself needs you, breathing ember while anything
-    /// works, idle/gone otherwise.
+    /// works, idle/gone otherwise (always idle when Fire Keeper is hidden/pane-unverified, F19).
     static func fireKeeperFilamentState(_ fk: HomeModel.FireKeeper, fleet: Fleet) -> HearthFilament.State {
+        if fk.sessionId == nil, fleet.hiddenFireKeeper != nil {
+            return .idle
+        }
         if let fkKey = fk.sessionId, let s = fleet.sessions[fkKey] {
             let needs = s.attention == .waitingOnYou || (s.attention == .unspecified && s.state == .needsYou)
             if needs { return .needs }
@@ -427,6 +436,7 @@ enum HomeLayoutRules {
         let sessions = fleet.sessions.values.filter { s in
             s.ref.machineID == machineId
                 && s.hostStatus != .notRunning
+                && s.hostStatus != .paneUnverified
                 && s.doneAtMs == 0
                 && !s.isFireKeeper
                 && (s.projectID == p.id || projectName(s) == p.name)
@@ -455,7 +465,12 @@ enum HomeLayoutRules {
     }
 
     /// Display title and "where · subtitle" for a `HomeModel.NeedRow`.
-    static func needDisplay(_ row: HomeModel.NeedRow, fleet: Fleet, ledger: Bool) -> (title: String, whereLabel: String, subtitle: String) {
+    static func needDisplay(
+        _ row: HomeModel.NeedRow,
+        fleet: Fleet,
+        ledger: Bool,
+        now: Int64 = nowMs()
+    ) -> (title: String, whereLabel: String, subtitle: String) {
         if row.kind == .board {
             let env = fleet.envs[row.targetSessionId]
             let title = env.flatMap { envName($0).trimmed.nonEmpty ?? $0.envID.trimmed.nonEmpty } ?? row.targetSessionId
@@ -476,7 +491,12 @@ enum HomeLayoutRules {
             let pname = canonicalProjectName(for: s, fleet: fleet, ledger: ledger)
             return pname.isEmpty ? "独行" : pname
         }()
-        let sub = row.subtitle?.trimmed.nonEmpty ?? "要你回答"
+        let sub: String = {
+            if row.kind == .error, let t = session?.activeTrouble, t.kind == .interrupted {
+                return troubleInterruptedLine(sinceMs: t.sinceMs, now: now)
+            }
+            return row.subtitle?.trimmed.nonEmpty ?? "要你回答"
+        }()
         return (title, whereLabel, sub)
     }
 

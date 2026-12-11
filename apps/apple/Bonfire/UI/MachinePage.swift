@@ -75,6 +75,13 @@ struct MachinePage: View {
     @State private var hold = FleetHold()
     @State private var updateNote: String?
     @State private var updating = false
+    @State private var hiddenExpanded: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["BONFIRE_DEMO_MACHINE_EXPAND_HIDDEN"] == "1"
+        #else
+        return false
+        #endif
+    }()
 
     var body: some View {
         if let hub = hubs.hub(hubId), let m = hold.fleet(hub).machines[machineId] {
@@ -89,7 +96,8 @@ struct MachinePage: View {
         let mine = hubs.listed(hold.fleet).filter { $0.hubId == hub.id && $0.session.ref.machineID == m.machineID }
         let projects = Projects.recent(Projects.group(mine), limit: .max)
         let envs = fleet.envs(of: m.machineID)
-        let stale = hub.isStale
+        let stale = hub.demo ? hub.debugOffline : hub.isStale
+        let hiddenSessions = HiddenPaneSessions.forMachine(m.machineID, in: fleet)
         return List {
             Section {
                 VStack(spacing: 8) {
@@ -123,6 +131,26 @@ struct MachinePage: View {
             if let new = actions.newSession, let seed = startSeed(hub, fleet, m) {
                 Section {
                     Button("在这台电脑上新建会话", systemImage: "plus") { new(seed) }
+                }
+            }
+            if !stale && !hiddenSessions.isEmpty {
+                Section {
+                    DisclosureGroup(isExpanded: $hiddenExpanded) {
+                        ForEach(hiddenSessions, id: \.ref.key) { s in
+                            Text(HiddenPaneSessions.title(for: s))
+                                .font(.dsSm)
+                                .foregroundStyle(Color.textPrimary)
+                                .lineLimit(2)
+                        }
+                        Text(HiddenPaneSessions.helpSentence)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textTertiary)
+                    } label: {
+                        Text(HiddenPaneSessions.summaryText(count: hiddenSessions.count))
+                            .font(.dsSm)
+                            .foregroundStyle(Color.textSecondary)
+                            .accessibilityIdentifier("machine.hiddenPaneSessions")
+                    }
                 }
             }
             if !projects.isEmpty {
@@ -213,7 +241,8 @@ struct MachinePage: View {
     /// "在线 · macOS arm64 · home", "离线 · 3 小时前在线".
     private func status(_ hub: Hub, _ m: Bonfire_V1_Machine) -> String {
         var parts: [String] = []
-        if hub.isStale {
+        let stale = hub.demo ? hub.debugOffline : hub.isStale
+        if stale {
             parts.append(hubLine(hub))
         } else if m.online {
             parts.append("在线")

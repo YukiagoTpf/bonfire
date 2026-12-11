@@ -253,7 +253,8 @@ struct RootView: View {
             if env["BONFIRE_DEMO_DISPATCH"] == "1", sheet == nil {
                 sheet = .keeper(KeeperAsk())
             } else if env["BONFIRE_DEMO_DECISION"] == "1", sheet == nil {
-                sheet = .decision(spaceId: hubs.activeHub?.id, initialId: nil)
+                let initialId = env["BONFIRE_DEMO_DECISION_ID"]?.nonEmpty
+                sheet = .decision(spaceId: hubs.activeHub?.id, initialId: initialId)
             } else if env["BONFIRE_DEMO_ADD_PROJECT"] == "1",
                sheet == nil,
                hubs.canAddProject(in: hubs.activeHub?.id) {
@@ -277,6 +278,17 @@ struct RootView: View {
                let h = hubs.activeHub {
                 let targetHub = h.id
                 spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: openKey, openAtAsk: true))
+            } else if let openMachine = env["BONFIRE_DEMO_OPEN_MACHINE"],
+                      !openMachine.isEmpty,
+                      let h = hubs.activeHub {
+                let targetHub = h.id
+                let route = Route.machine(hub: targetHub, machine: openMachine)
+                if sizeClass == .regular {
+                    spaceMemory.setPadDestination(.machine(hubId: targetHub, machineId: openMachine), for: targetHub)
+                    spaceMemory.navigator(for: targetHub).detail = route
+                } else {
+                    spaceMemory.navigator(for: targetHub).show(route)
+                }
             }
         }
         #endif

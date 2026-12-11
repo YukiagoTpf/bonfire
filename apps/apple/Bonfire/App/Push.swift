@@ -144,17 +144,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 guard targetHub == hub.id else { return false }
                 switch d["kind"] {
                 case "needs_you":
+                    let sessionKey = d["session"] ?? ""
+                    if !sessionKey.isEmpty, hub.fleet.sessions[sessionKey]?.hostStatus == .paneUnverified {
+                        return true
+                    }
                     return hub.fleet.interactions[d["ix"] ?? ""]?.state != .pending
                 case "turn_done":
                     guard let s = hub.fleet.sessions[d["session"] ?? ""] else { return false }
+                    if s.hostStatus == .paneUnverified { return true }
                     return s.lastTurnEndedAtMs > 0 && s.seenAtMs >= s.lastTurnEndedAtMs
                 case "trouble":
                     let known = Set(hub.fleet.sessions.keys)
                     let troubling = Set(hub.fleet.sessions.values.filter {
-                        $0.hasTrouble && $0.trouble.kind != .unspecified
+                        $0.hostStatus != .paneUnverified && $0.hasTrouble && $0.trouble.kind != .unspecified
                     }.map(\.ref.key))
                     let batches = Set(hub.fleet.sessions.values.compactMap {
-                        $0.hasTrouble && $0.trouble.kind == .interrupted && !$0.trouble.batchID.isEmpty ? $0.trouble.batchID : nil
+                        $0.hostStatus != .paneUnverified && $0.hasTrouble && $0.trouble.kind == .interrupted && !$0.trouble.batchID.isEmpty ? $0.trouble.batchID : nil
                     })
                     return PushContent.shouldTidyTrouble(
                         d,

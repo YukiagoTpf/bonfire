@@ -63,7 +63,7 @@ struct TroubleTests {
         #expect(stallProgressText(sinceMs: now - 20_000, now: now) == "不到 1 分钟没有进展")
         #expect(stallParentToldLine(sinceMs: now - 12 * min, now: now) == "12 分钟没有进展 · 已告诉 Leader")
         #expect(troubleInterruptedLine(sinceMs: now - 5 * min, now: now) == "工作中中断了 · 5 分钟前")
-        #expect(troubleBatchTitle(count: 3) == "3 个会话中断了，可能是 herdr 重启")
+        #expect(troubleBatchTitle(count: 3) == "herdr 重启，3 个会话中断了")
     }
 
     @Test func troublePushDressesSubtitleKeepsBodyAndHasNoActionButtons() {
@@ -304,7 +304,7 @@ struct TroubleTests {
         }
         // Uses actually listed member count (2), not batchSize (3).
         #expect(batch.totalCount == 2)
-        #expect(batch.headline == "2 个会话中断了，可能是 herdr 重启")
+        #expect(batch.headline == "herdr 重启，2 个会话中断了")
         #expect(batch.sessions.map(\.session.ref.sessionID) == ["b1", "b2"])
 
         // When only one member remains in the batch, it falls back to a normal single interrupted ask.

@@ -806,6 +806,17 @@ final class Hubs {
         return firstError
     }
 
+    /// Clears the trouble flag on each session in an interrupted batch once (no automatic retry, ui-guidelines 5.7).
+    func resolveTroubleBatch(_ hubId: String, keys: [String]) async -> String? {
+        var firstError: String?
+        for key in keys {
+            if let err = await resolveTrouble(hubId, key: key, taskState: .unspecified), firstError == nil {
+                firstError = err
+            }
+        }
+        return firstError
+    }
+
     /// Tells every connected hub about this device's pushes again.
     func refreshPush() {
         guard let r = registerPush else { return }
@@ -1807,7 +1818,7 @@ extension Hubs {
                     guard s.handoffs[i].state == .draft else { return (s.handoffs[i], nil, false) }
                     s.handoffs[i].state = .sent
                     let pid = s.handoffs[i].projectID
-                    if let smith = h.fleet.sessions.values.first(where: { $0.role == .keeper && $0.projectID == pid && $0.hostStatus != .notRunning }) {
+                    if let smith = h.fleet.sessions.values.first(where: { $0.role == .keeper && $0.projectID == pid && $0.hostStatus != .notRunning && $0.hostStatus != .paneUnverified }) {
                         s.handoffs[i].smith = smith.ref
                     }
                     let updated = s.handoffs[i]

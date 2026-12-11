@@ -29,7 +29,7 @@ func troubleInterruptedLine(sinceMs: Int64, now: Int64 = nowMs()) -> String {
 
 /// Grouped notice headline when more than one session in an environment was interrupted together.
 func troubleBatchTitle(count: Int) -> String {
-    "\(max(2, count)) 个会话中断了，可能是 herdr 重启"
+    "herdr 重启，\(max(2, count)) 个会话中断了"
 }
 
 /// Single headline for a trouble record (without parentTold suffix).
@@ -234,6 +234,11 @@ struct InterruptedBatch: Identifiable, Equatable {
 
     var headline: String { troubleBatchTitle(count: totalCount) }
 
+    /// Joined display names of member sessions for the ordinary batch row subtitle.
+    var memberNamesSubtitle: String {
+        sessions.map { HNames.of($0) }.joined(separator: "、")
+    }
+
     var resumableSessions: [SessionSummary] {
         sessions.filter(\.canStart).map(\.session)
     }
@@ -296,6 +301,48 @@ enum TroubleListEntry<Item: Identifiable & Equatable>: Identifiable, Equatable {
             }
         }
         return result
+    }
+}
+
+/// Pure helpers for sessions hidden from Home/lists because their pane cannot be verified (`hostStatus == .paneUnverified`).
+enum HiddenPaneSessions {
+    /// Quiet disclosure header shown on the Machine page when `count > 0`.
+    static func summaryText(count: Int) -> String {
+        "\(count) 个会话认不出窗格，已隐藏"
+    }
+
+    /// Help sentence shown inside the Machine page disclosure (matches web copy).
+    static let helpSentence = "在电脑上的 herdr 里打开它们；同一个文件夹里只开一个 Codex 就能认出来。"
+
+    /// Quiet summary shown on the Fire Keeper row when the Fire Keeper is running but pane-unverified (F19).
+    static let fireKeeperHiddenSummary = "在电脑上运行，认不出窗格"
+
+    /// Description shown on the Fire Keeper page when the Fire Keeper is running but pane-unverified (F19).
+    static let fireKeeperHiddenDescription = "在电脑上运行，认不出窗格。在电脑上的 herdr 里打开它；同一个文件夹里只开一个 Codex 就能认出来。"
+
+    /// Display title for one hidden session inside the Machine page disclosure.
+    static func title(for session: SessionSummary) -> String {
+        session.brief.goal.trimmed.nonEmpty
+            ?? session.title.trimmed.nonEmpty
+            ?? session.displayTitle
+    }
+
+    /// Non-archived `.paneUnverified` sessions on `machineId`, sorted deterministically.
+    static func forMachine(_ machineId: String, in fleet: Fleet) -> [SessionSummary] {
+        fleet.sessions.values
+            .filter { s in
+                !s.ref.sessionID.isEmpty
+                    && s.ref.machineID == machineId
+                    && s.hostStatus == .paneUnverified
+                    && !(s.attention == .archived || (s.attention == .unspecified && s.archivedAtMs > 0))
+            }
+            .sorted { a, b in
+                let ta = title(for: a)
+                let tb = title(for: b)
+                let cmp = ta.localizedStandardCompare(tb)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return a.ref.key < b.ref.key
+            }
     }
 }
 

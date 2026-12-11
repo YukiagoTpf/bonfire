@@ -243,10 +243,8 @@ struct HPadShell: View {
                             switch entry {
                             case .row(let row):
                                 needYouSidebarRow(row, fleet: fleet, ledger: ledger, hubId: spaceId, boards: boards)
-                            case .batch(let batch, _):
-                                HInterruptedBatchRow(hubs: hubs, batch: batch) { s in
-                                    selection = .ask(hubId: s.hubId, key: s.session.ref.key)
-                                }
+                            case .batch(let batch, let firstDecisionId):
+                                needYouBatchSidebarRow(batch, firstDecisionId: firstDecisionId, spaceId: spaceId)
                             }
                         }
                         if overflowCount > 0 {
@@ -296,17 +294,17 @@ struct HPadShell: View {
                     ) {
                         FireKeeperAvatar(size: RowLeadingSlot.avatarCompact.width, hubId: spaceId, strict: true)
                     } subtitle: {
-                        Text(HomeLayoutRules.fireKeeperSummary(model.fireKeeper))
+                        Text(HomeLayoutRules.fireKeeperSummary(model.fireKeeper, fleet: fleet))
                             .monospacedDigit()
                             .lineLimit(1)
                     } trailing: {
-                        if model.fireKeeper.working > 0 {
+                        if model.fireKeeper.working > 0 && !(model.fireKeeper.sessionId == nil && fleet.hiddenFireKeeper != nil) {
                             HStateMark(kind: .working, size: 9, slot: true)
                                 .accessibilityHidden(true)
                         }
                     }
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(model.fireKeeper))")
+                    .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(model.fireKeeper, fleet: fleet))")
                     .modifier(sidebarRow(.fireKeeper))
                     .accessibilityIdentifier("home.keeper")
                 }
@@ -482,23 +480,74 @@ struct HPadShell: View {
             let targetKey = escalationOwnerKey ?? row.interactionSessionId ?? row.targetSessionId
             return .ask(hubId: hubId, key: targetKey)
         }()
-        return BonfireRow(
-            leadingSlot: .mark,
-            density: .compact,
-            title: info.title,
-            titleLineLimit: 1
-        ) {
-            HStateMark(kind: row.kind == .error ? .error : .asks, slot: true)
-                .accessibilityHidden(true)
-        } subtitle: {
-            Text("\(info.whereLabel) · \(info.subtitle)").lineLimit(1)
-        } trailing: {
-            EmptyView()
+        let isInterrupted = row.kind == .error && fleet.sessions[row.targetSessionId]?.isInterruptedTrouble == true
+        return HStack(spacing: Space.sm) {
+            BonfireRow(
+                leadingSlot: .mark,
+                density: .compact,
+                title: info.title,
+                titleLineLimit: 1
+            ) {
+                HStateMark(kind: row.kind == .error ? .error : .asks, slot: true)
+                    .accessibilityHidden(true)
+            } subtitle: {
+                Text("\(info.whereLabel) · \(info.subtitle)").lineLimit(1)
+            } trailing: {
+                EmptyView()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(info.title)，\(info.whereLabel)，\(info.subtitle)")
+            .modifier(sidebarRow(destination))
+            .accessibilityIdentifier("home.need.\(row.decisionId)")
+
+            if isInterrupted {
+                Button("处理") {
+                    actions.openDecision(hubId, row.decisionId)
+                }
+                .answerStyle(primary: false)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("处理 \(info.title)")
+            }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(info.title)，\(info.whereLabel)，\(info.subtitle)")
-        .modifier(sidebarRow(destination))
-        .accessibilityIdentifier("home.need.\(row.decisionId)")
+    }
+
+    private func needYouBatchSidebarRow(_ batch: InterruptedBatch, firstDecisionId: String, spaceId: String) -> some View {
+        let subtitle = batch.memberNamesSubtitle
+        return HStack(spacing: Space.sm) {
+            Button {
+                actions.openDecision(spaceId, firstDecisionId)
+            } label: {
+                BonfireRow(
+                    leadingSlot: .mark,
+                    density: .compact,
+                    title: batch.headline,
+                    titleLineLimit: 1
+                ) {
+                    HStateMark(kind: .error, slot: true)
+                        .accessibilityHidden(true)
+                } subtitle: {
+                    if !subtitle.isEmpty {
+                        Text(subtitle).lineLimit(1)
+                    }
+                } trailing: {
+                    EmptyView()
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(subtitle.isEmpty ? batch.headline : "\(batch.headline)，\(subtitle)")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("home.need.batch.\(batch.batchId)")
+
+            Button("处理") {
+                actions.openDecision(spaceId, firstDecisionId)
+            }
+            .answerStyle(primary: false)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityLabel("处理 \(batch.headline)")
+        }
     }
 
     private func projectSidebarRow(

@@ -114,14 +114,22 @@ enum SessionCardDockBuilder {
                 {
                     seenInteractionIds.insert(escIx.id)
                     if let worker = fleet.sessions[escIx.session.key], worker.ref.key != session.ref.key {
-                        out.append(.worker(worker: worker, interaction: escIx))
+                        if worker.hostStatus != .paneUnverified {
+                            out.append(.worker(worker: worker, interaction: escIx))
+                        }
                     } else {
                         out.append(.own(escIx))
                     }
                 }
 
                 let directWorkers = fleet.sessions.values
-                    .filter { $0.role == .worker && $0.hasParent && $0.parent.key == session.ref.key && $0.hostStatus != .notRunning }
+                    .filter {
+                        $0.role == .worker
+                            && $0.hasParent
+                            && $0.parent.key == session.ref.key
+                            && $0.hostStatus != .notRunning
+                            && $0.hostStatus != .paneUnverified
+                    }
                     .sorted { $0.ref.key < $1.ref.key }
                 for worker in directWorkers {
                     let wCards = fleet.pending.filter {

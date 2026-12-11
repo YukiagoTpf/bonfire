@@ -30,6 +30,7 @@ struct DispatchSheet: View {
     let onStartSession: (Starting) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var mode: DispatchMode
     @State private var pickedId: String
     @State private var text = ""
@@ -101,22 +102,21 @@ struct DispatchSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityIdentifier("dispatch.mode")
                     .padding(.horizontal, Space.xl)
                     .padding(.top, Space.md)
                     .padding(.bottom, Space.sm)
                 }
 
-                if mode == .keeper {
-                    keeperPane(choices: allChoices, choice: selectedChoice)
-                } else {
-                    NewSessionSheet(
-                        hubs: hubs,
-                        seed: manualSeed(from: selectedChoice),
-                        embedded: true,
-                        sharedPrompt: $text,
-                        onStart: onStartSession
-                    )
+                Group {
+                    if mode == .keeper {
+                        keeperPane(choices: allChoices, choice: selectedChoice)
+                    } else {
+                        manualPane(selectedChoice: selectedChoice)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
             .background(Color.bg.ignoresSafeArea())
             .navigationTitle("派活")
@@ -134,6 +134,28 @@ struct DispatchSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(busy)
+    }
+
+    /// Hosts `NewSessionSheet` in a bounded scroll container so its bottom bar and
+    /// accessibility-sized rows never overflow the parent `VStack` into the navigation
+    /// bar at medium detents or large Dynamic Type sizes (design-system 7.3).
+    private func manualPane(selectedChoice: KeeperMachineChoice?) -> some View {
+        GeometryReader { proxy in
+            ScrollView {
+                NewSessionSheet(
+                    hubs: hubs,
+                    seed: manualSeed(from: selectedChoice),
+                    embedded: true,
+                    sharedPrompt: $text,
+                    onStart: onStartSession
+                )
+                .frame(width: proxy.size.width)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: proxy.size.height, alignment: .bottom)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+        }
     }
 
     private func keeperPane(choices: [KeeperMachineChoice], choice: KeeperMachineChoice?) -> some View {
@@ -159,7 +181,8 @@ struct DispatchSheet: View {
                                 Text("\(choice.project) · \(choice.scopeLabel)")
                                     .font(.dsBaseMedium)
                                     .foregroundStyle(Color.textPrimary)
-                                    .lineLimit(1)
+                                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                                    .multilineTextAlignment(.leading)
                                 Image(systemName: "chevron.down")
                                     .font(.dsXsMedium)
                                     .foregroundStyle(Color.textTertiary)
@@ -223,6 +246,7 @@ struct DispatchSheet: View {
             }
             .padding(Space.xl)
         }
+        .scrollDismissesKeyboard(.interactively)
         .onAppear {
             if !choices.contains(where: { $0.id == pickedId }) {
                 pickedId = KeeperMachineChoices.pick(choices, ask)?.id ?? choices.first?.id ?? ""

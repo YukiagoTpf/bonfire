@@ -43,6 +43,9 @@ type daemonConn struct {
 	caps  []string
 	// Loaded during hello or on first use, under hub.mu.
 	herdrBatches map[string]interruptBatch
+	// Per herdr environment after its first report. Entries are session IDs
+	// held while the new connection cannot account for their pane.
+	herdrDiscovery map[string]map[string]bool
 	// A machine of a chained hub: the link it comes over, and its id
 	// there (hublink.go). Nil for the hub's own machines.
 	link   *uplink
@@ -454,7 +457,13 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	var writeBatch bool
 	var interrupted []string
 	quietEnd := map[string]bool{}
-	if d.link == nil && h.envs[envKey].GetHostKind() == herdrHostKind {
+	isHerdr := d.link == nil && h.envs[envKey].GetHostKind() == herdrHostKind
+	prevDiscovery := d.herdrDiscovery[r.EnvId]
+	var discovery map[string]bool
+	type folder struct{ agent, cwd string }
+	var unverifiedFolders map[folder]bool
+	if isHerdr {
+		discovery = make(map[string]bool)
 		batch, writeBatch, interrupted = h.herdrBatchLocked(d, envKey, r.HerdrInstanceId, at)
 		for _, id := range r.QuietEndSessionIds {
 			if validID(id) {
@@ -465,7 +474,16 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	// After a restart, a pane ID in the new server may name another pane.
 	restarted := writeBatch && batch.ID != ""
 	for _, ds := range r.Sessions {
-		if validID(ds.SessionId) && ds.PaneId != "" && ds.HostStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+		if !validID(ds.SessionId) {
+			continue
+		}
+		if isHerdr && !restarted && ds.HostStatus == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED && ds.Agent != "" && ds.Cwd != "" {
+			if unverifiedFolders == nil {
+				unverifiedFolders = make(map[folder]bool)
+			}
+			unverifiedFolders[folder{ds.Agent, ds.Cwd}] = true
+		}
+		if ds.PaneId != "" && ds.HostStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING {
 			byPane[ds.PaneId] = ds
 		}
 	}
@@ -640,9 +658,25 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if !s.teamStarted.IsZero() && at.Sub(s.teamStarted) < teamSpawnGrace {
 			continue
 		}
+		id := s.sum.Ref.SessionId
+		if (prevDiscovery == nil || prevDiscovery[id]) && !forget[skey] && !quietEnd[id] &&
+			running(s.sum) && unverifiedFolders[folder{s.sum.Agent, s.sum.Cwd}] {
+			discovery[id] = true
+			if prev := s.sum.HostStatus; prev != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED {
+				s.sum.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
+				s.sum.PaneId, s.sum.WorkspaceName, s.sum.TabName = "", "", ""
+				s.sum.Trouble = nil
+				s.sum.UpdatedAtMs = now
+				s.noteStoppedLocked(prev, at)
+				h.clearLiveLocked(s)
+				s.sum.State = h.stateLocked(s.sum)
+				changed = append(changed, s.sum)
+			}
+			continue
+		}
 		next := byPane[s.sum.PaneId]
 		sameAgent := !restarted && next != nil && next.Agent == s.sum.Agent
-		if d.link == nil && !quietEnd[s.sum.Ref.SessionId] && !sameAgent && h.interruptedLocked(s) {
+		if d.link == nil && !quietEnd[id] && !sameAgent && h.interruptedLocked(s) {
 			s.markInterrupted(at)
 			interrupted = append(interrupted, skey)
 		} else if s.sum.Trouble != nil && (s.sum.Trouble.Kind == stalledTrouble || d.link != nil) {
@@ -737,6 +771,12 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	}
 	if writeBatch {
 		d.keepHerdrBatch(envKey, batch)
+	}
+	if isHerdr {
+		if d.herdrDiscovery == nil {
+			d.herdrDiscovery = make(map[string]map[string]bool)
+		}
+		d.herdrDiscovery[r.EnvId] = discovery
 	}
 	h.reconcileFireKeeperSwapLocked()
 	if d.link == nil {

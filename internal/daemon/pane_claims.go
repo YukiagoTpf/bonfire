@@ -35,6 +35,7 @@ type paneClaim struct {
 	lastConflict   time.Time
 	candidate      string
 	candidateSince time.Time
+	requireStable  bool
 }
 
 func (c *paneClaim) observe(p herdr.Pane, counts map[paneFolder]int, now time.Time, conflict, wasUnverified, verified bool) bool {
@@ -48,7 +49,7 @@ func (c *paneClaim) observe(p herdr.Pane, counts map[paneFolder]int, now time.Ti
 		c.lastConflict, c.candidate = now, ""
 		return true
 	}
-	if wasUnverified && !verified && c.folderPanes > 1 {
+	if !verified && (c.requireStable || wasUnverified && c.folderPanes > 1) {
 		if p.PaneID != c.candidate {
 			c.candidate, c.candidateSince = p.PaneID, now
 		}
@@ -57,18 +58,19 @@ func (c *paneClaim) observe(p herdr.Pane, counts map[paneFolder]int, now time.Ti
 		}
 	}
 	c.candidate = ""
+	c.requireStable = false
 	if wasUnverified {
 		c.lastConflict = now
 	}
 	return false
 }
 
-func (c *paneClaim) holdMissing(now time.Time, wasUnverified, folderConflict bool, folderPanes int) bool {
+func (c *paneClaim) holdMissing(now time.Time, wasUnverified, folderConflict, folderUnstable bool) bool {
 	c.candidate = ""
-	if folderConflict && (wasUnverified || c.folderPanes > 1) {
+	if folderConflict {
 		c.lastConflict = now
 		return true
 	}
 	recent := !c.lastConflict.IsZero() && now.Sub(c.lastConflict) < paneAmbiguityGrace
-	return (wasUnverified || recent) && (folderPanes > 0 || now.Sub(c.lastSeen) < paneAmbiguityGrace)
+	return (wasUnverified || recent) && (folderUnstable || now.Sub(c.lastSeen) < paneAmbiguityGrace)
 }

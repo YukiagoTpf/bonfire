@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -21,8 +22,16 @@ import (
 
 type rev1Herdr struct {
 	*fakeHost
-	stream chan herdr.Event
-	fail   bool
+	stream             chan herdr.Event
+	fail               bool
+	processUnavailable string
+}
+
+func (h *rev1Herdr) ProcessInfo(ctx context.Context, pane string) (*herdr.ProcessInfo, error) {
+	if pane == h.processUnavailable {
+		return nil, errors.New("pane process unavailable")
+	}
+	return h.fakeHost.ProcessInfo(ctx, pane)
 }
 
 func (h *rev1Herdr) Snapshot(ctx context.Context) (*herdr.Snapshot, error) {
@@ -60,6 +69,8 @@ func (h *rev1Herdr) instance(id string) {
 
 type rev1Rig struct {
 	store *hub.Store
+	hub   *hub.Hub
+	dev   *hub.Device
 	link  *protocol.Conn
 	host  *rev1Herdr
 	env   *Env
@@ -88,24 +99,31 @@ func newRev1Rig(t *testing.T, log *slog.Logger) *rev1Rig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	host := &rev1Herdr{fakeHost: newFakeHost(), stream: make(chan herdr.Event)}
+	ad := &codex.Adapter{Home: defaultCodexRollouts(t, "/home/me/project", "w", "x", "y", "z")}
+	env := NewEnv("native", host, []agent.Adapter{ad}, log)
+	r := &rev1Rig{store: store, hub: h, dev: dev, host: host, env: env}
+	r.connect(t)
+	return r
+}
+
+func (r *rev1Rig) connect(t *testing.T) {
+	t.Helper()
 	a, b := protocol.Pipe()
 	ctx, cancel := context.WithCancel(t.Context())
+	quiet := slog.New(slog.DiscardHandler)
 	link := protocol.NewConn(b, &wireClient{}, quiet)
 	hubDone, linkDone := make(chan struct{}), make(chan struct{})
-	go func() { defer close(hubDone); _ = h.ServeDaemon(ctx, a, dev) }()
+	go func() { defer close(hubDone); _ = r.hub.ServeDaemon(ctx, a, r.dev) }()
 	go func() { defer close(linkDone); _ = link.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-linkDone; <-hubDone })
-	host := &rev1Herdr{fakeHost: newFakeHost(), stream: make(chan herdr.Event)}
-	ad := &codex.Adapter{Home: defaultCodexRollouts(t, "/home/me/project", "x", "y", "z")}
-	env := NewEnv("native", host, []agent.Adapter{ad}, log)
 	reply, err := link.Call(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: &pb.DaemonHello{
-		ProtocolVersion: protocol.Version, Envs: []*pb.EnvInfo{env.Info()},
+		ProtocolVersion: protocol.Version, Envs: []*pb.EnvInfo{r.env.Info()},
 	}}})
 	if err != nil || reply.GetDaemonWelcome() == nil {
 		t.Fatalf("daemon hello: %v, %v", reply, err)
 	}
-	env.uplink = link
-	return &rev1Rig{store: store, link: link, host: host, env: env}
+	r.link, r.env.uplink = link, link
 }
 
 func (r *rev1Rig) flush(t *testing.T) {
@@ -180,14 +198,15 @@ func TestF18Rev1FlappingClaims(t *testing.T) {
 	require("x", hidden)
 	require("y", hidden)
 	require("z", hidden)
+	if strings.Contains(log.String(), "session ended") {
+		t.Fatalf("ended while claims were flapping: %s", &log)
+	}
 	now = now.Add(3 * time.Minute)
 	r.step(t, "z")
-	require("x", hidden)
-	require("y", hidden)
-	require("z", working)
-	if strings.Contains(log.String(), "session ended") {
-		t.Fatalf("ended while panes were alive: %s", &log)
+	for _, id := range []string{"x", "y"} {
+		requireRev2QuietEnd(t, r, id)
 	}
+	require("z", working)
 	now = now.Add(time.Second)
 	r.step(t)
 	require("z", hidden)
@@ -211,8 +230,8 @@ func TestF18Rev1ReplacementWithUnverifiedSuccessor(t *testing.T) {
 	r.env.reconcile(t.Context())
 	r.flush(t)
 	s := r.summary(t, "x")
-	if s != nil && (s.GetHostStatus() != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.GetTrouble() != nil) {
-		t.Fatalf("live pane changing threads opened trouble: %v", s)
+	if s.GetHostStatus() != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || s.GetTrouble() != nil {
+		t.Fatalf("held session did not stay unverified: %v", s)
 	}
 	if s := r.summary(t, "y"); s.GetHostStatus() != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED {
 		t.Fatalf("successor was not unverified: %v", s)

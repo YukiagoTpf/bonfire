@@ -316,6 +316,13 @@ func TestF18CodexDefaultDuplicateClaims(t *testing.T) {
 	host.snap.Panes = panes
 	panes[0].AgentSession = codexSessionHint("different-id")
 	env.reconcile(t.Context())
+	if err := sendTestCodexKey(t, act, "different-id"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("new claim in the recently conflicted directory: %v", err)
+	}
+	for _, d := range []time.Duration{20 * time.Second, 20 * time.Second, 5 * time.Second} {
+		now = now.Add(d)
+		env.reconcile(t.Context())
+	}
 	for _, id := range []string{id, "different-id"} {
 		if err := sendTestCodexKey(t, act, id); err != nil {
 			t.Fatalf("distinct claim %s: %v", id, err)

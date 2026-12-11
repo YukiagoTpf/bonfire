@@ -70,6 +70,7 @@ type Env struct {
 	ambiguous        map[string]bool   // sessions with duplicate claims or an unverified footer
 	footerUnverified map[string]bool   // opt-in sessions whose footer did not prove attribution
 	ambiguityLog     map[string]time.Time
+	folderConflictAt map[paneFolder]time.Time
 	// Working folder of each workspace in the last herdr snapshot.
 	workspaceDirs []string
 	// Agent session id of each pane we launched an agent in, kept in
@@ -167,7 +168,7 @@ func NewEnv(id string, host Host, adapters []agent.Adapter, log *slog.Logger) *E
 		ID: id, host: host, adapters: m, log: log.With("env", id), now: time.Now,
 		kick: make(chan struct{}, 1), requests: make(chan func(), 16), stopped: make(chan struct{}),
 		sessions: map[string]*session{}, byPane: map[string]*session{}, expected: map[string]string{}, paneSession: map[string]string{},
-		ambiguityLog: map[string]time.Time{},
+		ambiguityLog: map[string]time.Time{}, folderConflictAt: map[paneFolder]time.Time{},
 	}
 }
 
@@ -396,6 +397,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	observed := map[string]*agent.Identity{}
 	inSnapshot := map[string]herdr.Pane{}
 	folders := map[paneFolder]int{}
+	identified := map[paneFolder]int{}
 	for _, p := range snap.Panes {
 		inSnapshot[p.PaneID] = p
 		if f := folderOfPane(p); f.agent != "" && f.cwd != "" {
@@ -416,6 +418,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		}
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
 		panesOf[sid]++
+		identified[folderOfPane(f.pane)]++
 		observed[f.pane.PaneID] = f.ident
 		if f.ident.PaneVerified {
 			owners[sid]++
@@ -443,6 +446,11 @@ func (e *Env) reconcile(ctx context.Context) {
 		return owners[id] > 1 || owners[id] == 0 && panesOf[id] > 1
 	}
 	folderConflicts := map[paneFolder]bool{}
+	for folder, count := range folders {
+		if count > 1 && identified[folder] < count && !(footerMode && folder.agent == "codex") {
+			folderConflicts[folder] = true
+		}
+	}
 	for _, f := range found {
 		kind := f.ad.Kind()
 		folder := folderOfPane(f.pane)
@@ -451,11 +459,30 @@ func (e *Env) reconcile(ctx context.Context) {
 		}
 	}
 	for pane, old := range e.byPane {
+		p, exists := inSnapshot[pane]
+		folder := folderOfPane(p)
+		seen := observed[pane]
+		footer := footerMode && old.adapter.Kind() == "codex"
+		// A new ID in a surviving pane may just be a stale shared-service
+		// report when this directory still has other candidate panes.
+		if !footer && sameServer && exists && p.TerminalID == old.pane.TerminalID &&
+			folder == old.claim.folder && folders[folder] > 1 && panesOf[old.id] == 0 &&
+			old.live && old.ident != nil && !old.ident.Provisional && seen != nil &&
+			!seen.Provisional && !seen.PaneVerified {
+			folderConflicts[folder] = true
+		}
 		if owners[old.id] == 1 && ownerPane[old.id] != pane ||
-			(serverChanged || duplicate(old.id)) && !(footerMode && old.adapter.Kind() == "codex") {
+			(serverChanged || duplicate(old.id)) && !footer {
 			delete(e.byPane, pane)
 		}
 	}
+	maps.DeleteFunc(e.folderConflictAt, func(_ paneFolder, at time.Time) bool {
+		return now.Sub(at) >= paneAmbiguityGrace
+	})
+	for folder := range folderConflicts {
+		e.folderConflictAt[folder] = now
+	}
+	folderUnstable := maps.Clone(folderConflicts)
 	for _, f := range found {
 		sid := f.ad.Kind() + ":" + f.ident.SessionID
 		s := e.sessions[sid]
@@ -464,10 +491,24 @@ func (e *Env) reconcile(ctx context.Context) {
 			continue
 		}
 		doubt := duplicate(sid)
+		var claim paneClaim
 		if !footer {
-			doubt = doubt || !f.ident.PaneVerified && folderConflicts[folderOfPane(f.pane)]
+			folder := folderOfPane(f.pane)
+			wasUnverified := e.ambiguous[sid]
+			doubt = doubt || !f.ident.PaneVerified && folderConflicts[folder]
 			if s != nil {
-				doubt = s.claim.observe(f.pane, folders, now, doubt, e.ambiguous[sid], f.ident.PaneVerified)
+				claim = s.claim
+			}
+			if serverChanged {
+				claim.candidate = ""
+			}
+			if panesOf[sid] == 1 && !f.ident.PaneVerified && (s == nil || !s.live && !wasUnverified) &&
+				!e.folderConflictAt[folder].IsZero() {
+				claim.requireStable = true
+			}
+			doubt = claim.observe(f.pane, folders, now, doubt, wasUnverified, f.ident.PaneVerified)
+			if doubt {
+				folderUnstable[folder] = true
 			}
 		}
 		if doubt || footer && !f.ident.PaneVerified && !f.ident.Provisional {
@@ -481,12 +522,12 @@ func (e *Env) reconcile(ctx context.Context) {
 			if s == nil {
 				s = e.newSessionLocked(sid, f.ad)
 				s.ident = f.ident
-				if !footer {
-					s.claim.observe(f.pane, folders, now, true, false, false)
-				}
 				if !footer && s.synced && s.ident.Transcript != "" {
 					transcripts = append(transcripts, transcriptOpen{s, s.ident.Transcript, "", ""})
 				}
+			}
+			if !footer {
+				s.claim = claim
 			}
 			continue
 		}
@@ -499,10 +540,10 @@ func (e *Env) reconcile(ctx context.Context) {
 		firstBinding := s == nil || s.paneID == ""
 		if s == nil {
 			s = e.newSessionLocked(sid, f.ad)
-			if !footer {
-				s.claim.observe(f.pane, folders, now, false, false, f.ident.PaneVerified)
-			}
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
+		}
+		if !footer {
+			s.claim = claim
 		}
 		s.quietEndUntil = time.Time{}
 		if firstBinding {
@@ -532,7 +573,7 @@ func (e *Env) reconcile(ctx context.Context) {
 					s.launcher, s.launched = old.launcher, old.launched
 				}
 				e.log.Info("session named", "session", sid, "was", old.id)
-			} else if footer || panesOf[old.id] == 0 {
+			} else if footer || panesOf[old.id] == 0 && folders[old.claim.folder] <= 1 {
 				// The pane switched to a new session (e.g. /clear).
 				old.continued = sid
 				if footer {
@@ -623,11 +664,13 @@ func (e *Env) reconcile(ctx context.Context) {
 		if !live[id] && !ambiguous[id] && (s.live || wasUnbound) && !(footerMode && s.adapter.Kind() == "codex") {
 			folder := s.claim.folder
 			seen := observed[s.paneID]
-			if s.claim.holdMissing(now, wasUnbound, folderConflicts[folder], folders[folder]) {
+			p, exists := inSnapshot[s.paneID]
+			samePane := sameServer && exists && p.Agent == s.adapter.Kind() && p.TerminalID == s.pane.TerminalID
+			replaced := samePane && seen != nil && !seen.Provisional && seen.SessionID != s.ident.SessionID
+			conflict := folderConflicts[folder] && (wasUnbound || s.claim.folderPanes > 1 || samePane)
+			if s.claim.holdMissing(now, wasUnbound, conflict, folderUnstable[folder]) {
 				ambiguous[id] = true
-			} else if p, exists := inSnapshot[s.paneID]; sameServer && exists &&
-				p.Agent == s.adapter.Kind() && p.TerminalID == s.pane.TerminalID &&
-				seen != nil && !seen.Provisional && seen.SessionID != s.ident.SessionID {
+			} else if replaced && folders[folder] <= 1 {
 				s.quietEndUntil = now.Add(paneAmbiguityGrace)
 			}
 		}

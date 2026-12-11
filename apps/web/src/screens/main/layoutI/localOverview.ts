@@ -298,7 +298,7 @@ export function recentFoldersOnMachine(hub: HubSnapshot, machine?: MachineView, 
   const latestByProjectScope = new Map<string, number>();
 
   for (const s of hub.sessions) {
-    if (!sessionBelongsToMachine(s, machine)) continue;
+    if (s.paneUnverified || !sessionBelongsToMachine(s, machine)) continue;
     const pid = sessionProjectKey(hub, s);
     const ts = Math.max(s.updatedAt, s.startedAt);
     if (pid) {
@@ -333,7 +333,7 @@ export function recentFoldersOnMachine(hub: HubSnapshot, machine?: MachineView, 
   }
 
   for (const s of hub.sessions) {
-    if (!sessionBelongsToMachine(s, machine) || !s.cwd || s.role === "super") continue;
+    if (s.paneUnverified || !sessionBelongsToMachine(s, machine) || !s.cwd || s.role === "super") continue;
     const dir = s.cwd.trim();
     if (!dir) continue;
     const scope = scopeForSession(hub, s);
@@ -426,7 +426,7 @@ export function teamActivityForMachine(hub: HubSnapshot, machine?: MachineView, 
   if (hit) return hit;
 
   const candidates = hub.sessions.filter(
-    (s) => s.role !== "super" && s.attention !== "archived" && sessionBelongsToMachine(s, machine),
+    (s) => !s.paneUnverified && s.role !== "super" && s.attention !== "archived" && sessionBelongsToMachine(s, machine),
   );
   const result = candidates
     .map((s) => sessionActivityItem(hub, s))
@@ -449,7 +449,7 @@ export function teamActivityForSession(hub: HubSnapshot, session: Session, limit
   const seen = new Set<string>();
   const related: Session[] = [];
   const add = (s: Session | undefined) => {
-    if (!s || seen.has(s.id) || s.attention === "archived") return;
+    if (!s || seen.has(s.id) || s.attention === "archived" || s.paneUnverified) return;
     seen.add(s.id);
     related.push(s);
   };

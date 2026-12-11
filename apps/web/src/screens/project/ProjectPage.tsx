@@ -142,7 +142,7 @@ export function ProjectPage({
   const effectiveTab: ProjectSegment = !hasLedger ? "sessions" : tab === "sessions" ? "log" : tab;
   // Ended Leaders live under each project's 「已完成 N」 in the tree; only ended solo sessions appear here.
   const endedSessions = hub.sessions
-    .filter((s) => sessionProjectKey(hub, s) === project.id && s.role === "solo" && s.ended)
+    .filter((s) => !s.paneUnverified && sessionProjectKey(hub, s) === project.id && s.role === "solo" && s.ended)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   const locations: ProjectLocationView[] =
@@ -202,7 +202,7 @@ export function ProjectPage({
   }
   const projectEdits = [...projectEditsMap.values()];
   const changedSessions = hub.sessions.filter(
-    (s) => sessionProjectKey(hub, s) === project.id && s.role !== "super" && ((s.editedFiles ?? 0) > 0 || (s.linesAdded ?? 0) > 0 || (s.linesRemoved ?? 0) > 0),
+    (s) => !s.paneUnverified && sessionProjectKey(hub, s) === project.id && s.role !== "super" && ((s.editedFiles ?? 0) > 0 || (s.linesAdded ?? 0) > 0 || (s.linesRemoved ?? 0) > 0),
   );
   const projectEditCount = projectEdits.length || changedSessions.reduce((sum, s) => sum + (s.editedFiles ?? 0), 0);
 

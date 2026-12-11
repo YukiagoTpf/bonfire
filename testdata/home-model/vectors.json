@@ -593,5 +593,60 @@
         {"id":"trouble-only","name":"trouble-only","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":1,"soloSessionIds":["trouble-only/native/interrupted-solo"]}
       ]
     }
+  },
+  {
+    "name": "Pane-unverified sessions are excluded from needs, counts, projects, solo, Fire Keeper, and local overview",
+    "now": 1000,
+    "localMachineId": "local",
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"local","online":true,"daemonBuild":9}
+      ],
+      "projects": [
+        {"id":"app","name":"app","locations":[{"machineId":"local","envId":"native","dir":"/home/me/app"}],"createdAtMs":10}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"local","envId":"native","sessionId":"visible-solo"},"title":"visible-solo","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","turnStartedAtMs":700,"updatedAtMs":800},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"hidden-fire-keeper"},"title":"hidden-fire-keeper","hostStatus":"HOST_STATUS_PANE_UNVERIFIED","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","role":"SESSION_ROLE_FIRE_KEEPER","updatedAtMs":950},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"hidden-keeper"},"title":"hidden-keeper","hostStatus":"HOST_STATUS_PANE_UNVERIFIED","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","role":"SESSION_ROLE_KEEPER","projectId":"app","updatedAtMs":910},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"hidden-leader"},"title":"hidden-leader","hostStatus":"HOST_STATUS_PANE_UNVERIFIED","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","role":"SESSION_ROLE_LEADER","projectId":"app","updatedAtMs":920,"trouble":{"kind":"SESSION_TROUBLE_KIND_INTERRUPTED","sinceMs":50},"todos":[{"text":"Hidden step","status":"TODO_STATUS_IN_PROGRESS"}]},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"hidden-solo"},"title":"hidden-solo","hostStatus":"HOST_STATUS_PANE_UNVERIFIED","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":930}
+      ],
+      "interactions": [
+        {"id":"hidden-ask","session":{"machineId":"local","envId":"native","sessionId":"hidden-solo"},"createdAtMs":40,"state":"INTERACTION_STATE_PENDING","question":{"questions":[{"question":"Should stay hidden?"}]}}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 1,
+        "waiting": 0
+      },
+      "machines": [
+        {"id":"local","name":"local","online":true,"expandedByDefault":true,"working":1,"waiting":0,"projects":[{"id":"app","name":"app","pinned":false,"mark":"none","keeperState":"none","runningLeaders":0}],"soloCount":1,"soloSessionIds":["local/native/visible-solo"]}
+      ],
+      "localOverview": {
+        "machineId": "local",
+        "groups": [
+          {
+            "sessions": [
+              {"id":"local/native/visible-solo","state":"working","elapsedMs":300}
+            ]
+          }
+        ],
+        "health": {
+          "daemon": {
+            "online": true,
+            "build": 9
+          },
+          "herdr": [],
+          "runtime": []
+        }
+      }
+    }
   }
 ]

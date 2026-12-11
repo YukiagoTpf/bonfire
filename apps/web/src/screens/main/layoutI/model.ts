@@ -101,6 +101,7 @@ function lastTurnFailed(hub: HubSnapshot, s: Session): boolean {
 
 /** Waiting on the user: its own question, user-facing trouble, worktree ASK, or for a Leader one of its Workers'. */
 export function asks(hub: HubSnapshot, s: Session): boolean {
+  if (s.paneUnverified) return false;
   if (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s)) return true;
   if (s.ended || s.role === "super") return false;
   if (s.attention === "waiting") return true;
@@ -117,6 +118,7 @@ export function asks(hub: HubSnapshot, s: Session): boolean {
  * their own).
  */
 export function askTarget(hub: HubSnapshot, s: Session): { session: Session; worker?: Session } | undefined {
+  if (s.paneUnverified) return undefined;
   if (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s)) return { session: s };
   if (s.ended || s.role === "super" || s.role === "worker") return undefined;
   if (s.attention === "waiting") {

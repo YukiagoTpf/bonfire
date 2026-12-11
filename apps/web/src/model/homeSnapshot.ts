@@ -280,7 +280,13 @@ export function fleetFromSnapshot(hub: HubSnapshot): { fleet: Fleet; sessionIdBy
         parent: parentRef,
         attention: ATTENTION_MAP[s.attention],
         state,
-        hostStatus: s.ended ? HostStatus.NOT_RUNNING : s.attention === "working" ? HostStatus.WORKING : HostStatus.IDLE,
+        hostStatus: s.paneUnverified
+          ? HostStatus.PANE_UNVERIFIED
+          : s.ended
+            ? HostStatus.NOT_RUNNING
+            : s.attention === "working"
+              ? HostStatus.WORKING
+              : HostStatus.IDLE,
         doneAtMs: s.ended ? toBigIntMs(s.updatedAt || hub.now) : 0n,
         updatedAtMs: toBigIntMs(s.updatedAt),
         turnStartedAtMs: toBigIntMs(s.turnStartedAt),

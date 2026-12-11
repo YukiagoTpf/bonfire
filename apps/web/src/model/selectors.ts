@@ -13,9 +13,25 @@ export function byAttention(a: SessionView, b: SessionView): number {
   return ATTENTION_RANK[a.attention] - ATTENTION_RANK[b.attention] || b.updatedAt - a.updatedAt;
 }
 
-/** On the lists: not ended, not archived, not a worker its Leader looks after, not the Fire Keeper. */
+/** On the lists: not ended, not archived, not hidden (pane unverified), not a worker its Leader looks after, not the Fire Keeper. */
 export function isListed(s: SessionView): boolean {
-  return !s.ended && s.attention !== "archived" && s.role !== "worker" && s.role !== "super";
+  return !s.ended && !s.paneUnverified && s.attention !== "archived" && s.role !== "worker" && s.role !== "super";
+}
+
+/** Non-archived sessions on `machine` whose herdr pane cannot be verified (hidden from all lists). */
+export function hiddenSessionsOnMachine(
+  snapshot: HubSnapshot,
+  machine: { id: string; name: string } | undefined,
+): SessionView[] {
+  if (!machine) return [];
+  return snapshot.sessions
+    .filter((s) => {
+      if (!s.paneUnverified || s.attention === "archived") return false;
+      if (s.machineId) return s.machineId === machine.id;
+      if (s.id.startsWith(`${machine.id}/`)) return true;
+      return s.machine === machine.name;
+    })
+    .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
 }
 
 export function sessionById(snapshot: HubSnapshot, id: string | undefined): SessionView | undefined {
@@ -104,7 +120,7 @@ export function projectRuntimeIssue(
 }
 
 export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[] {
-  return snapshot.sessions.filter((s) => s.parentId === leaderId && s.role === "worker").sort(byAttention);
+  return snapshot.sessions.filter((s) => s.parentId === leaderId && s.role === "worker" && !s.paneUnverified).sort(byAttention);
 }
 
 /** A session's name on lists: its custom title, brief goal, or agent title (docs/layout.md 11.1). */

@@ -30,7 +30,7 @@ export function ProjectSessionsTab({
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
   const keepers = projectKeepers(hub, project.id);
-  const mine = hub.sessions.filter((s) => sessionProjectKey(hub, s) === project.id);
+  const mine = hub.sessions.filter((s) => !s.paneUnverified && sessionProjectKey(hub, s) === project.id);
   const leaders = mine.filter((s) => s.role === "leader" && live(s)).sort(byStart);
   const solo = mine.filter((s) => s.role === "solo" && live(s)).sort(byStart);
   const ended = mine.filter((s) => s.role !== "worker" && s.role !== "super" && s.ended).sort((a, b) => b.updatedAt - a.updatedAt);

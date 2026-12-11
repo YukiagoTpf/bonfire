@@ -9,9 +9,10 @@ function sessionEnv(id: string): string {
 }
 
 export function homeSessions(snapshot: HubSnapshot): SessionView[] {
-  if (snapshot.boards.length === 0) return snapshot.sessions;
+  const visible = snapshot.sessions.filter((s) => !s.paneUnverified);
+  if (snapshot.boards.length === 0) return visible;
   const boardEnvs = new Set(snapshot.boards.map((board) => board.id));
-  return snapshot.sessions.filter((s) => !boardEnvs.has(sessionEnv(s.id)));
+  return visible.filter((s) => !boardEnvs.has(sessionEnv(s.id)));
 }
 
 const waiting = (s: SessionView) => s.attention === "waiting";
@@ -32,6 +33,7 @@ export function boardsOf(
   }
   const groups = new Map<string, Set<string>>();
   for (const session of sessions) {
+    if (session.paneUnverified) continue;
     const id = sessionEnv(session.id);
     const board = boards.get(id);
     if (!board) continue;

@@ -3,7 +3,7 @@ import type { HubSnapshot, SessionView, TroubleView } from "./types";
 
 /** Trouble attached to a session only when the hub announced `trouble` capability. */
 export function activeTrouble(hub: Pick<HubSnapshot, "hub">, session: SessionView | undefined): TroubleView | undefined {
-  if (!session?.trouble || !hub.hub.caps.trouble || session.attention === "archived") return undefined;
+  if (!session?.trouble || !hub.hub.caps.trouble || session.attention === "archived" || session.paneUnverified) return undefined;
   return session.trouble;
 }
 
@@ -29,7 +29,7 @@ export function hasUserTrouble(hub: Pick<HubSnapshot, "hub">, session: SessionVi
 
 /** Whether a session should stay listed in active views (live, or interrupted waiting on the user). */
 export function isLiveOrUserTroubled(hub: Pick<HubSnapshot, "hub">, session: SessionView): boolean {
-  if (session.attention === "archived") return false;
+  if (session.attention === "archived" || session.paneUnverified) return false;
   return !session.ended || hasUserTrouble(hub, session);
 }
 
@@ -55,5 +55,13 @@ export function troubleLineText(trouble: TroubleView, now: number): string {
 
 /** Heading when multiple sessions interrupted together (`batch_size > 1`). */
 export function batchInterruptedTitle(count: number): string {
-  return `${count} 个会话中断了，可能是 herdr 重启`;
+  return `herdr 重启，${count} 个会话中断了`;
+}
+
+/** Stable batch key for an interrupted trouble when it belongs to a multi-session restart batch. */
+export function interruptedBatchKey(trouble: TroubleView | undefined): string | undefined {
+  if (!trouble || trouble.kind !== "interrupted") return undefined;
+  if (trouble.batchId) return `batch:${trouble.batchId}`;
+  if ((trouble.batchSize ?? 0) > 1) return "batch:__unnamed__";
+  return undefined;
 }

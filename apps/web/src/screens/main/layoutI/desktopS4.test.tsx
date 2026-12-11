@@ -254,11 +254,12 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     expect(selected.length).toBe(1);
     expect(visibleIds).not.toContain(selected[0]);
 
-    // Hover freezes, then window blur clears freeze.
+    // Hover freezes silently (no visible 「已冻结」 text), then window blur clears freeze.
     act(() => {
       section!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
     });
     expect(section!.getAttribute("data-frozen")).toBe("true");
+    expect(section!.textContent).not.toContain("已冻结");
     act(() => {
       window.dispatchEvent(new Event("blur"));
     });
@@ -313,6 +314,40 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
       );
     });
     expect(host.querySelector("[data-sidebar-needs]")?.getAttribute("data-frozen")).toBeNull();
+  });
+
+  it("opens shared DecisionSheet from desktop sidebar 处理 button on a batch interrupted row", () => {
+    const transport = new FakeTransport(SCENARIOS["trouble-batch"]);
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <DispatchDraftProvider>
+              <LocalMachine value={{ spaceId: "s4-batch", machineId: "m-1", inDesktop: true }}>
+                <TransportProvider transport={transport}>
+                  <PcI />
+                </TransportProvider>
+              </LocalMachine>
+            </DispatchDraftProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+
+    const batchRow = host.querySelector('[data-batch-interrupted="batch:batch-herdr-restart"]');
+    expect(batchRow).not.toBeNull();
+    const handleBtn = Array.from(batchRow!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "处理",
+    );
+    expect(handleBtn).toBeDefined();
+    act(() => {
+      handleBtn!.click();
+    });
+    const card = document.body.querySelector('[data-decision-interrupted="claude:k-acme"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain("都知道了");
+    expect(card?.textContent).toContain("全部恢复");
+    transport.dispose();
   });
 
   it("carries folder dir and WSL env from 「在这里开会话」 into StartPageSeed and startModel (rev1 #3)", () => {

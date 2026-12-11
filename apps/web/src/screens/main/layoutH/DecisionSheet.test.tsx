@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeTransport } from "@/dev/FakeTransport";
 import { SCENARIOS } from "@/dev/fixtures/scenarios";
+import { troubleBatchInterruptedSnapshot, troubleInterruptedSnapshot } from "@/dev/fixtures/trouble";
 import { TransportProvider } from "@/model/hub";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
@@ -415,5 +416,125 @@ describe("DecisionSheet", () => {
     });
     expect(Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).some((b) => b.textContent === "核对并允许…")).toBe(false);
     expect(Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).some((b) => b.textContent === "拒绝")).toBe(true);
+  });
+
+  it("renders single interrupted card with 知道了 (left) and 恢复会话 (right) calling resolveTrouble and resumeSession", async () => {
+    const transport1 = new FakeTransport({ title: "interrupted-dismiss", snapshot: troubleInterruptedSnapshot });
+    const resolveSpy = vi.spyOn(transport1, "resolveTrouble").mockResolvedValue();
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport1}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="grok:s-research:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const card = document.body.querySelector<HTMLElement>('[data-decision-interrupted="grok:s-research"]');
+    expect(card).not.toBeNull();
+    const labels = Array.from(card!.querySelectorAll<HTMLButtonElement>("button")).map((b) => b.textContent?.trim());
+    expect(labels).toEqual(["知道了", "恢复会话"]);
+    expect(card!.querySelector(".bg-ink")).toBeNull();
+
+    await act(async () => {
+      Array.from(card!.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "知道了")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolveSpy).toHaveBeenCalledWith("grok:s-research");
+    expect(document.body.querySelector("[data-decision-receipt]")).not.toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    transport1.dispose();
+
+    const transport2 = new FakeTransport({ title: "interrupted-resume", snapshot: troubleInterruptedSnapshot });
+    const resumeSpy = vi.spyOn(transport2, "resumeSession").mockResolvedValue();
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport2}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="grok:s-research:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+    const card2 = document.body.querySelector<HTMLElement>('[data-decision-interrupted="grok:s-research"]')!;
+    await act(async () => {
+      Array.from(card2.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "恢复会话")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resumeSpy).toHaveBeenCalledWith("grok:s-research");
+    transport2.dispose();
+  });
+
+  it("renders quiet batch actions 都知道了 and 全部恢复 for batch members and calls transport on the whole batch", async () => {
+    const tResume = new FakeTransport({ title: "batch-resume", snapshot: troubleBatchInterruptedSnapshot });
+    const resumeSpy = vi.spyOn(tResume, "resumeSession").mockResolvedValue();
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={tResume}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="claude:k-acme:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const card = document.body.querySelector<HTMLElement>('[data-decision-interrupted="claude:k-acme"]');
+    expect(card).not.toBeNull();
+    const labels = Array.from(card!.querySelectorAll<HTMLButtonElement>("button")).map((b) => b.textContent?.trim());
+    expect(labels).toEqual(["知道了", "恢复会话", "都知道了", "全部恢复"]);
+    expect(card!.querySelector(".bg-ink")).toBeNull();
+
+    await act(async () => {
+      Array.from(card!.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "全部恢复")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resumeSpy).toHaveBeenCalledTimes(3);
+    expect(resumeSpy).toHaveBeenCalledWith("claude:k-acme");
+    expect(resumeSpy).toHaveBeenCalledWith("grok:l-ci");
+    expect(resumeSpy).toHaveBeenCalledWith("grok:s-research");
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    tResume.dispose();
+
+    const tDismiss = new FakeTransport({ title: "batch-dismiss", snapshot: troubleBatchInterruptedSnapshot });
+    const resolveSpy = vi.spyOn(tDismiss, "resolveTrouble").mockResolvedValue();
+    act(() => {
+      root.render(
+        <TransportProvider transport={tDismiss}>
+          <TooltipProvider>
+            <LiveRegionProvider>
+              <DecisionSheet open initialKey="claude:k-acme:error" onOpenChange={() => {}} onOpenSession={() => {}} />
+            </LiveRegionProvider>
+          </TooltipProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const card2 = document.body.querySelector<HTMLElement>('[data-decision-interrupted="claude:k-acme"]')!;
+    await act(async () => {
+      Array.from(card2.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "都知道了")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(3);
+    expect(resolveSpy).toHaveBeenCalledWith("claude:k-acme");
+    expect(resolveSpy).toHaveBeenCalledWith("grok:l-ci");
+    expect(resolveSpy).toHaveBeenCalledWith("grok:s-research");
+    tDismiss.dispose();
   });
 });

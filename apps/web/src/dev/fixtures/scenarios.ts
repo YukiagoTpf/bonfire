@@ -11,6 +11,7 @@ import {
   headlessMovePhaseSnapshot,
 } from "./headlessMove";
 import {
+  hiddenPaneUnverifiedSnapshot,
   troubleBatchInterruptedSnapshot,
   troubleInterruptedSnapshot,
   troubleLegacyHubSnapshot,
@@ -1157,8 +1158,12 @@ export const SCENARIOS = {
     snapshot: troubleInterruptedSnapshot,
   },
   "trouble-batch": {
-    title: "批量中断（3 个会话合并提示 · 全部恢复与逐条恢复）",
+    title: "批量中断（herdr 重启单行「处理」进决定面板）",
     snapshot: troubleBatchInterruptedSnapshot,
+  },
+  "hidden-sessions": {
+    title: "隐藏会话（认不出窗格，仅电脑页留一行）",
+    snapshot: hiddenPaneUnverifiedSnapshot,
   },
   "trouble-legacy": {
     title: "旧 Firelink（未声明 trouble 能力，不显示新按钮）",

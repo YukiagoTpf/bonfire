@@ -9,6 +9,7 @@ struct WorktreeCardView: View {
     let onKeep: () -> Void
     let onDelete: () -> Void
     let onDismissError: () -> Void
+    var embeddedInDock: Bool = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -17,32 +18,32 @@ struct WorktreeCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+        let cardBody = VStack(alignment: .leading, spacing: Space.lg) {
+            HStack(spacing: Space.md) {
                 Image(systemName: "arrow.triangle.branch")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .font(.dsBaseMedium)
+                    .foregroundStyle(Color.textPrimary)
                     .frame(width: 28, height: 28)
-                    .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 8))
+                    .background(Color.sunken, in: .rect(cornerRadius: Radius.control))
                     .accessibilityHidden(true)
                 Text(WorktreeRules.cardTitle)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
+                    .font(.dsBaseMedium)
+                    .foregroundStyle(Color.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 if !worktree.branch.isEmpty {
                     Text(worktree.branch)
-                        .font(.subheadline.monospaced())
-                        .foregroundStyle(.primary)
+                        .font(.mono)
+                        .foregroundStyle(Color.textPrimary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !shortPath.isEmpty {
                     Text(shortPath)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(.dsXs.monospaced())
+                        .foregroundStyle(Color.textSecondary)
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -55,33 +56,36 @@ struct WorktreeCardView: View {
                     text: error,
                     action: NoticeAction(label: "关掉提示", symbol: "xmark", run: onDismissError)
                 )
-                .font(.footnote)
-                .transition(.blurReplace)
+                .font(.dsSm)
+                .motionTransition(.blurReplace)
             }
 
             actions
         }
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 22))
-        .overlay {
-            RoundedRectangle(cornerRadius: 22)
-                .strokeBorder(StateTone.needsYou.dot.opacity(0.3))
-        }
         .motion(Motion.snappy, value: error)
         .motion(Motion.snappy, value: busy)
+
+        if embeddedInDock {
+            cardBody
+        } else {
+            cardBody
+                .padding(Space.xl)
+                .bonfireCard(cornerRadius: Radius.sheet)
+        }
     }
 
     @ViewBuilder
     private var actions: some View {
+        // Unified order (design-system 6, 7.2): destructive/decline left, keep/allow right; light buttons only.
         if typeSize.isAccessibilitySize {
-            VStack(spacing: 8) {
-                keepButton
+            VStack(spacing: Space.md) {
                 deleteButton
+                keepButton
             }
         } else {
-            HStack(spacing: 10) {
-                keepButton
+            HStack(spacing: Space.md) {
                 deleteButton
+                keepButton
             }
         }
     }

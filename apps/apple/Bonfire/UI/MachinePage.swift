@@ -75,6 +75,7 @@ struct MachinePage: View {
     @State private var hold = FleetHold()
     @State private var updateNote: String?
     @State private var updating = false
+    @State private var hiddenExpanded = false
 
     var body: some View {
         if let hub = hubs.hub(hubId), let m = hold.fleet(hub).machines[machineId] {
@@ -90,6 +91,7 @@ struct MachinePage: View {
         let projects = Projects.recent(Projects.group(mine), limit: .max)
         let envs = fleet.envs(of: m.machineID)
         let stale = hub.isStale
+        let hiddenSessions = HiddenPaneSessions.forMachine(m.machineID, in: fleet)
         return List {
             Section {
                 VStack(spacing: 8) {
@@ -133,6 +135,26 @@ struct MachinePage: View {
                         }
                         .contextMenu { ProjectMenu(project: p) }
                     }
+                }
+            }
+            if !stale && !hiddenSessions.isEmpty {
+                Section {
+                    DisclosureGroup(isExpanded: $hiddenExpanded) {
+                        ForEach(hiddenSessions, id: \.ref.key) { s in
+                            Text(HiddenPaneSessions.title(for: s))
+                                .font(.dsSm)
+                                .foregroundStyle(Color.textPrimary)
+                                .lineLimit(2)
+                        }
+                        Text(HiddenPaneSessions.helpSentence)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textTertiary)
+                    } label: {
+                        Text(HiddenPaneSessions.summaryText(count: hiddenSessions.count))
+                            .font(.dsSm)
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                    .accessibilityIdentifier("machine.hiddenPaneSessions")
                 }
             }
             Section {

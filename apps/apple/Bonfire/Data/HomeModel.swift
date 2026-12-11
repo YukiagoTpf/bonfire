@@ -142,8 +142,8 @@ private func homeLine(_ text: String) -> String? {
 }
 
 private extension SessionSummary {
-    var homeRunning: Bool { hostStatus != .notRunning && doneAtMs == 0 }
-    var hostingFireKeeper: Bool { isFireKeeper && hostStatus != .notRunning }
+    var homeRunning: Bool { hostStatus != .notRunning && hostStatus != .paneUnverified && doneAtMs == 0 }
+    var hostingFireKeeper: Bool { isFireKeeper && hostStatus != .notRunning && hostStatus != .paneUnverified }
     var homeArchived: Bool { attention == .archived || (attention == .unspecified && archivedAtMs > 0) }
     var homeWaiting: Bool { attention == .waitingOnYou || (attention == .unspecified && state == .needsYou) }
     var homeUpdated: Int64 {
@@ -232,7 +232,8 @@ private func homeAttention(
         if let card, !userCardIds.contains(card.id) { return nil }
         let from = escalation.hasFrom ? escalation.from : session.ref
         let id = (card?.session ?? from).key
-        return fleet.sessions[id]?.role == .worker ? id : nil
+        guard let worker = fleet.sessions[id], worker.role == .worker, worker.hostStatus != .paneUnverified else { return nil }
+        return id
     })
 
     func mark(_ id: String, _ value: HomeMark) {
@@ -240,7 +241,8 @@ private func homeAttention(
     }
     func leaderOf(_ s: SessionSummary) -> String? {
         let parentId = s.parent.key
-        return s.role == .worker && fleet.sessions[parentId]?.role == .leader ? parentId : nil
+        guard let parent = fleet.sessions[parentId], parent.role == .leader, parent.hostStatus != .paneUnverified else { return nil }
+        return parentId
     }
     for session in sessions {
         let id = session.ref.key
@@ -288,8 +290,9 @@ private func homeAttention(
         }
         if plainAsk || unresolvedEscalation {
             let from = fleet.sessions[escalation.from.key]
+            let workerSource = (from?.role == .worker && from?.hostStatus != .paneUnverified) ? from : nil
             offer(.escalation, since: escalation.atMs == 0 ? session.homeUpdated : escalation.atMs,
-                  subtitle: homeLine(escalation.text) ?? "请求协助", source: from?.role == .worker ? from : nil)
+                  subtitle: homeLine(escalation.text) ?? "请求协助", source: workerSource)
         }
         if worktree { offer(.worktree, since: session.homeUpdated, subtitle: WorktreeRules.needYouQuestion) }
         // WAITING alone does not distinguish a failure from a blocked host or a missing card.
@@ -319,7 +322,12 @@ func buildHomeModel(
     _ fleet: Fleet, now: Int64, localMachineId: String? = nil, ledger: Bool, owner: Bool, worktrees: Bool, trouble: Bool,
     pinnedOverrides: [String: Bool] = [:], canRespond: Bool = true
 ) -> HomeModel {
-    let sessions = fleet.sessions.values.filter { !$0.ref.sessionID.isEmpty && !$0.ref.machineID.isEmpty && !$0.homeArchived }
+    let sessions = fleet.sessions.values.filter {
+        !$0.ref.sessionID.isEmpty
+            && !$0.ref.machineID.isEmpty
+            && !$0.homeArchived
+            && $0.hostStatus != .paneUnverified
+    }
     let runningSessions = sessions.filter(\.homeRunning)
     let isBoardSession: (SessionSummary) -> Bool = {
         fleet.envs[$0.ref.machineID + "/" + $0.ref.envID]?.board.columns.isEmpty == false

@@ -1807,7 +1807,7 @@ extension Hubs {
                     guard s.handoffs[i].state == .draft else { return (s.handoffs[i], nil, false) }
                     s.handoffs[i].state = .sent
                     let pid = s.handoffs[i].projectID
-                    if let smith = h.fleet.sessions.values.first(where: { $0.role == .keeper && $0.projectID == pid && $0.hostStatus != .notRunning }) {
+                    if let smith = h.fleet.sessions.values.first(where: { $0.role == .keeper && $0.projectID == pid && $0.hostStatus != .notRunning && $0.hostStatus != .paneUnverified }) {
                         s.handoffs[i].smith = smith.ref
                     }
                     let updated = s.handoffs[i]

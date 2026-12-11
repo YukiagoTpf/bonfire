@@ -465,7 +465,7 @@ extension Hubs {
             let f = fleet(h)
             let hasLedger = h.hasLedger
             let stale = h.demo ? h.debugOffline : h.isStale
-            return f.sessions.values.filter { shows(h, machineID: $0.ref.machineID) }.map { s in
+            return f.sessions.values.filter { $0.hostStatus != .paneUnverified && shows(h, machineID: $0.ref.machineID) }.map { s in
                 let canonicalName = hasLedger && !s.projectID.isEmpty ? (f.projects[s.projectID]?.name ?? "") : ""
                 return HubSession(hubId: h.id, session: s, machine: f.machines[s.ref.machineID]?.name ?? s.ref.machineID, stale: stale,
                                   canStart: f.caps(s).start, onBoard: f.env(of: s)?.showsBoard ?? false,

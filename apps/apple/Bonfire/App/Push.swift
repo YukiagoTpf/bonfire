@@ -151,10 +151,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 case "trouble":
                     let known = Set(hub.fleet.sessions.keys)
                     let troubling = Set(hub.fleet.sessions.values.filter {
-                        $0.hasTrouble && $0.trouble.kind != .unspecified
+                        $0.hostStatus != .paneUnverified && $0.hasTrouble && $0.trouble.kind != .unspecified
                     }.map(\.ref.key))
                     let batches = Set(hub.fleet.sessions.values.compactMap {
-                        $0.hasTrouble && $0.trouble.kind == .interrupted && !$0.trouble.batchID.isEmpty ? $0.trouble.batchID : nil
+                        $0.hostStatus != .paneUnverified && $0.hasTrouble && $0.trouble.kind == .interrupted && !$0.trouble.batchID.isEmpty ? $0.trouble.batchID : nil
                     })
                     return PushContent.shouldTidyTrouble(
                         d,

@@ -366,6 +366,7 @@ enum HomeLayoutRules {
         return fleet.sessions.values.contains { s in
             s.ref.machineID == machineId
                 && s.hostStatus != .notRunning
+                && s.hostStatus != .paneUnverified
                 && s.doneAtMs == 0
                 && !s.isFireKeeper
                 && (s.projectID == p.id || projectName(s) == p.name)
@@ -427,6 +428,7 @@ enum HomeLayoutRules {
         let sessions = fleet.sessions.values.filter { s in
             s.ref.machineID == machineId
                 && s.hostStatus != .notRunning
+                && s.hostStatus != .paneUnverified
                 && s.doneAtMs == 0
                 && !s.isFireKeeper
                 && (s.projectID == p.id || projectName(s) == p.name)

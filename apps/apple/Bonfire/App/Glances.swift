@@ -146,8 +146,12 @@ final class Glances {
     private func needsKeys() -> Set<String> {
         var keys = Set<String>()
         for h in hubs.hubs where !h.isStale {
-            for ix in h.fleet.pending { keys.insert("\(h.id)|i:\(ix.id)") }
-            for s in h.fleet.sessions.values where s.state == .needsYou { keys.insert("\(h.id)|s:\(s.ref.key)") }
+            for ix in h.fleet.pending where h.fleet.sessions[ix.session.key]?.hostStatus != .paneUnverified {
+                keys.insert("\(h.id)|i:\(ix.id)")
+            }
+            for s in h.fleet.sessions.values where s.hostStatus != .paneUnverified && s.state == .needsYou {
+                keys.insert("\(h.id)|s:\(s.ref.key)")
+            }
         }
         return keys
     }
@@ -367,7 +371,7 @@ extension Glance {
             // Each session's oldest card.
             var cards: [String: Interaction] = [:]
             for ix in f.pending where cards[ix.session.key] == nil { cards[ix.session.key] = ix }
-            for s in f.sessions.values {
+            for s in f.sessions.values where s.hostStatus != .paneUnverified {
                 var e = GlanceSession(hub: hub, session: s.ref.key, title: clip(s.displayTitle, 60),
                                       machine: f.machines[s.ref.machineID]?.name ?? "", agent: s.agent)
                 switch s.state {

@@ -648,5 +648,60 @@
         }
       }
     }
+  },
+  {
+    "name": "Hidden Leader falls back to its visible Worker asking",
+    "now": 1000,
+    "localMachineId": "local",
+    "fleet": {
+      "machines": [
+        {"machineId":"local","name":"local","online":true,"daemonBuild":9}
+      ],
+      "projects": [
+        {"id":"app","name":"app","locations":[{"machineId":"local","envId":"native","dir":"/a"}]}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"local","envId":"native","sessionId":"hidden-leader"},"role":"SESSION_ROLE_LEADER","projectId":"app","title":"Hidden Leader","hostStatus":"HOST_STATUS_PANE_UNVERIFIED","attention":"ATTENTION_RUNNING","updatedAtMs":"900"},
+        {"ref":{"machineId":"local","envId":"native","sessionId":"visible-worker"},"role":"SESSION_ROLE_WORKER","parent":{"machineId":"local","envId":"native","sessionId":"hidden-leader"},"projectId":"app","title":"Fix tests","hostStatus":"HOST_STATUS_IDLE","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":"900"}
+      ],
+      "interactions": [
+        {"id":"ix-worker-ask","session":{"machineId":"local","envId":"native","sessionId":"visible-worker"},"state":"INTERACTION_STATE_PENDING","createdAtMs":"850","permission":{"toolName":"Bash","input":"{\"command\":\"npm test\"}","summary":"npm test","scopes":["PERMISSION_SCOPE_ONCE"]}}
+      ]
+    },
+    "expected": {
+      "needYou": {
+        "visible": [
+          {"targetSessionId":"local/native/visible-worker","kind":"approval","since":850,"subtitle":"npm test","worker":{"id":"local/native/visible-worker","title":"Fix tests"},"interactionId":"ix-worker-ask","interactionSessionId":"local/native/visible-worker","canAllowOnce":true}
+        ],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 0,
+        "waiting": 1
+      },
+      "machines": [
+        {"id":"local","name":"local","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[{"id":"app","name":"app","pinned":false,"mark":"needs","keeperState":"none","runningLeaders":0}],"soloCount":0}
+      ],
+      "localOverview": {
+        "machineId": "local",
+        "groups": [
+          {
+            "projectId": "app",
+            "projectName": "app",
+            "sessions": [
+              {"id":"local/native/visible-worker","state":"needs"}
+            ]
+          }
+        ],
+        "health": {
+          "daemon": {
+            "online": true,
+            "build": 9
+          },
+          "herdr": [],
+          "runtime": []
+        }
+      }
+    }
   }
 ]

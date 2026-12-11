@@ -78,7 +78,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (given?.role === "super") return { kind: "fire-keeper" };
     if (given && initial?.page === "agents") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
-      if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
+      const givenParent = given.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+      if (givenParent && !givenParent.paneUnverified) return { kind: "session", id: givenParent.id };
       return { kind: "session", id: given.id };
     }
     if (initial?.openFireKeeper || initial?.page === "fire-keeper") return { kind: "fire-keeper" };
@@ -92,18 +93,21 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     return startProject ? { [startProject]: true } : {};
   });
 
-  const [openWorkers, setOpenWorkers] = useState<Record<string, string | undefined>>(() =>
-    given?.role === "worker" && given.parentId && initial?.page === "agents" ? { [given.parentId]: given.id } : {},
-  );
-  const [workerFocused, setWorkerFocused] = useState(() =>
-    Boolean(given?.role === "worker" && given.parentId && initial?.page === "agents"),
-  );
+  const [openWorkers, setOpenWorkers] = useState<Record<string, string | undefined>>(() => {
+    const givenParent = given?.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+    return givenParent && !givenParent.paneUnverified && initial?.page === "agents" ? { [givenParent.id]: given!.id } : {};
+  });
+  const [workerFocused, setWorkerFocused] = useState(() => {
+    const givenParent = given?.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+    return Boolean(givenParent && !givenParent.paneUnverified && initial?.page === "agents");
+  });
 
   const [lastTarget, setLastTarget] = useState<Extract<View, { kind: "local" | "project" | "session" }>>(() => {
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
     if (given && initial?.page === "agents" && given.role !== "super") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
-      if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
+      const givenParent = given.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+      if (givenParent && !givenParent.paneUnverified) return { kind: "session", id: givenParent.id };
       return { kind: "session", id: given.id };
     }
     return { kind: "local" };
@@ -192,16 +196,19 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       }
     }
     if (target.role === "worker" && target.parentId) {
-      const leaderId = target.parentId;
-      const repo = repoOfSession(hub, repos, leaderId);
-      if (repo && !repo.isSolo) ensureExpanded(repo.key);
-      setOpenWorkers((prev) => ({ ...prev, [leaderId]: target.id }));
-      setWorkerFocused(true);
-      setInspector(false);
-      const next: View = { kind: "session", id: leaderId };
-      setLastTarget(next);
-      setView(next);
-      return;
+      const parent = sessionById(hub, target.parentId);
+      if (parent && !parent.paneUnverified) {
+        const leaderId = parent.id;
+        const repo = repoOfSession(hub, repos, leaderId);
+        if (repo && !repo.isSolo) ensureExpanded(repo.key);
+        setOpenWorkers((prev) => ({ ...prev, [leaderId]: target.id }));
+        setWorkerFocused(true);
+        setInspector(false);
+        const next: View = { kind: "session", id: leaderId };
+        setLastTarget(next);
+        setView(next);
+        return;
+      }
     }
     const repo = target.role === "leader" ? repoOfSession(hub, repos, target.id) : undefined;
     if (repo && !repo.isSolo) ensureExpanded(repo.key);

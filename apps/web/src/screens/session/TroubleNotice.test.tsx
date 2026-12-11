@@ -23,7 +23,6 @@ import { AskPanel } from "../main/layoutH/AskPanel";
 import { LeaderRow, type AskControls } from "../main/layoutH/rows";
 import { RootList } from "../main/layoutH/RootList";
 import { useAsks } from "../main/layoutH/useAsks";
-import { NeedYouList } from "../main/NeedYouList";
 import { MachinePage } from "../main/MachinePage";
 import { LocalOverviewPage } from "../main/layoutI/LocalOverviewPage";
 import { SessionPane } from "../main/layoutI/Panes";
@@ -355,16 +354,12 @@ describe("TroubleNotice & trouble UI integration", () => {
 
   it("renders batch_size > 1 as one ordinary row with a single light 处理 button opening DecisionSheet at first member", async () => {
     const transport = makeTransport(troubleBatchInterruptedSnapshot);
-    const openedNeedYou: Array<string | undefined> = [];
     const openedRoot: Array<string | undefined> = [];
     const openedSidebar: Array<string | undefined> = [];
 
     await mountWith(
       transport,
       <div>
-        <div data-host-need-you="">
-          <NeedYouList onSelect={() => {}} onOpenDecision={(key) => openedNeedYou.push(key)} />
-        </div>
         <div data-host-root="">
           <RootList
             asks={EMPTY_ASKS}
@@ -386,7 +381,6 @@ describe("TroubleNotice & trouble UI integration", () => {
     );
 
     for (const [selector, opened] of [
-      ["[data-host-need-you]", openedNeedYou],
       ["[data-host-root]", openedRoot],
       ["[data-host-sidebar]", openedSidebar],
     ] as const) {
@@ -417,14 +411,14 @@ describe("TroubleNotice & trouble UI integration", () => {
 
     // Two remaining (even with stale batchSize: 3) -> counts actually listed 2 sessions.
     const twoLeftTransport = makeTransport(batchTwoLeftSnapshot);
-    await mountWith(twoLeftTransport, <NeedYouList onSelect={() => {}} />);
+    await mountWith(twoLeftTransport, <SidebarNeedYou onSelect={() => {}} />);
     expect(host.textContent).toContain("herdr 重启，2 个会话中断了");
     twoLeftTransport.dispose();
 
     // One remaining (even with stale batchSize: 3) -> normal single interrupted row with one light 处理 button.
     const oneLeftTransport = makeTransport(batchOneLeftSnapshot);
     const openedSingle: Array<string | undefined> = [];
-    await mountWith(oneLeftTransport, <NeedYouList onSelect={() => {}} onOpenDecision={(key) => openedSingle.push(key)} />);
+    await mountWith(oneLeftTransport, <SidebarNeedYou onSelect={() => {}} onOpenDecision={(key) => openedSingle.push(key)} />);
     expect(host.textContent).not.toContain("herdr 重启，");
     expect(host.querySelector("[data-batch-interrupted]")).toBeNull();
     expect(host.querySelector('[data-need-you="grok:s-research"]')).not.toBeNull();
@@ -510,7 +504,7 @@ describe("TroubleNotice & trouble UI integration", () => {
     await mountWith(
       transport,
       <div>
-        <NeedYouList onSelect={() => {}} />
+        <SidebarNeedYou onSelect={() => {}} />
         <SessionTroubleNotice session={legacyLeader} />
         <SessionStateLine session={legacyTold} />
       </div>,
@@ -527,7 +521,7 @@ describe("TroubleNotice & trouble UI integration", () => {
 
   it("shows stalled Worker at step 2 with parentTold=false in ask list and WorkerPane with 打断并继续, while parentTold=true has no ask", async () => {
     const toldTransport = makeTransport(troubleStalledSnapshot);
-    await mountWith(toldTransport, <NeedYouList onSelect={() => {}} />);
+    await mountWith(toldTransport, <SidebarNeedYou onSelect={() => {}} />);
     expect(host.querySelector('[data-need-you="claude:w-login-2"]')).toBeNull();
     toldTransport.dispose();
 
@@ -540,7 +534,7 @@ describe("TroubleNotice & trouble UI integration", () => {
       const ask = asks.askOf(worker);
       return (
         <div>
-          <NeedYouList onSelect={() => {}} />
+          <SidebarNeedYou onSelect={() => {}} />
           {ask ? <AskPanel ask={ask} onOpen={() => {}} onClose={() => {}} /> : null}
           <WorkerPane worker={worker} />
         </div>
@@ -571,7 +565,7 @@ describe("TroubleNotice & trouble UI integration", () => {
     await mountWith(
       transport,
       <div>
-        <NeedYouList onSelect={() => {}} />
+        <SidebarNeedYou onSelect={() => {}} />
         <SessionTroubleNotice session={keeper} />
       </div>,
     );

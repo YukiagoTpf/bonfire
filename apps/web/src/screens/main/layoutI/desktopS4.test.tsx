@@ -25,7 +25,7 @@ import { LocalOverviewPage } from "./LocalOverviewPage";
 import { SessionPane } from "./Panes";
 import { PcI } from "./PcI";
 import { RepoSidebar } from "./Sidebar";
-import { SidebarNeedYou } from "./SidebarNeedYou";
+import { SidebarNeedYou, decisionKeyForNeedItem } from "./SidebarNeedYou";
 
 function makeWaitingSnap(ids: string[]): HubSnapshot {
   const next = SCENARIOS.default.snapshot();
@@ -348,6 +348,108 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     expect(card?.textContent).toContain("都知道了");
     expect(card?.textContent).toContain("全部恢复");
     transport.dispose();
+  });
+
+  it("derives DecisionSheet keys from the home model (W7), opens DecisionSheet for overflow batch rows (W9a), and opens detached Workers directly (W4)", () => {
+    // W7: decisionKeyForNeedItem uses the home model's interaction key (ix:<id>) when a session has a pending interaction or re-targeted Worker ask.
+    const snap = SCENARIOS.default.snapshot();
+    const loginLeader = snap.sessions.find((s) => s.id === "claude:l-login")!;
+    const loginWorker = snap.sessions.find((s) => s.id === "codex:w-login-1")!;
+    const keyFromWorker = decisionKeyForNeedItem(
+      [
+        {
+          targetSessionId: loginLeader.id,
+          kind: "approval",
+          since: 100,
+          interactionId: "ix-worker-perm",
+          interactionSessionId: loginWorker.id,
+          worker: { id: loginWorker.id, title: loginWorker.title },
+          canAllowOnce: false,
+        },
+      ],
+      { session: loginWorker, worker: loginWorker, title: loginWorker.title, where: "acme-api · Worker", question: "要你允许" },
+    );
+    expect(keyFromWorker).toBe("ix:ix-worker-perm");
+
+    // W9a: when the first overflow entry in SidebarNeedYou is a batch interrupted group, clicking overflow opens DecisionSheet instead of onSelect.
+    const overflowBatchSnap = SCENARIOS.default.snapshot();
+    const older = overflowBatchSnap.now - 30 * 60_000;
+    const newer = overflowBatchSnap.now - 1 * 60_000;
+    overflowBatchSnap.boards = [];
+    overflowBatchSnap.details = {};
+    overflowBatchSnap.sessions = overflowBatchSnap.sessions.map((s) => {
+      // 3 older standalone troubles fill the 3 visible slots so the newer batch lands at overflow[0].
+      if (s.id === "claude:l-login" || s.id === "codex:k-shop" || s.id === "claude:s-plan") {
+        return {
+          ...s,
+          ended: true,
+          attention: "waiting" as const,
+          escalation: undefined,
+          trouble: { kind: "interrupted" as const, sinceMs: older, step: 0, parentTold: false },
+        };
+      }
+      if (s.id === "claude:k-acme" || s.id === "grok:s-research") {
+        return {
+          ...s,
+          ended: true,
+          attention: "waiting" as const,
+          escalation: undefined,
+          trouble: { kind: "interrupted" as const, sinceMs: newer, step: 0, parentTold: false, batchId: "b-over", batchSize: 2 },
+        };
+      }
+      return { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined };
+    });
+    const tOverflow = new FakeTransport({ title: "overflow-batch", snapshot: () => overflowBatchSnap });
+    const selectedItems: string[] = [];
+    const openedDecisions: Array<string | undefined> = [];
+    act(() => {
+      root.render(
+        <TransportProvider transport={tOverflow}>
+          <SidebarNeedYou
+            onSelect={(item) => selectedItems.push(item.session.id)}
+            onOpenDecision={(key) => openedDecisions.push(key)}
+          />
+        </TransportProvider>,
+      );
+    });
+    const overflowBtn = host.querySelector<HTMLButtonElement>("[data-needs-overflow]")!;
+    expect(overflowBtn).not.toBeNull();
+    act(() => {
+      overflowBtn.click();
+    });
+    expect(selectedItems).toEqual([]);
+    expect(openedDecisions).toEqual(["claude:k-acme:error"]);
+    tOverflow.dispose();
+
+    // W4: hidden Leader -> visible Worker asking appears in desktop sidebar and opens directly in PcI.
+    const hiddenLeaderSnap = SCENARIOS.default.snapshot();
+    hiddenLeaderSnap.sessions = hiddenLeaderSnap.sessions.map((s) =>
+      s.id === "claude:l-login" ? { ...s, paneUnverified: true } : s,
+    );
+    const tDetached = new FakeTransport({ title: "detached-worker", snapshot: () => hiddenLeaderSnap });
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <LiveRegionProvider>
+            <DispatchDraftProvider>
+              <LocalMachine value={{ spaceId: "s4-detached", machineId: "m-1", inDesktop: true }}>
+                <TransportProvider transport={tDetached}>
+                  <PcI />
+                </TransportProvider>
+              </LocalMachine>
+            </DispatchDraftProvider>
+          </LiveRegionProvider>
+        </TooltipProvider>,
+      );
+    });
+    const workerRow = host.querySelector<HTMLButtonElement>('[data-need-you="codex:w-login-1"]');
+    expect(workerRow).not.toBeNull();
+    act(() => {
+      workerRow!.click();
+    });
+    expect(host.querySelector('[data-pane][data-focused]')).not.toBeNull();
+    expect(host.textContent).toContain(loginWorker.title);
+    tDetached.dispose();
   });
 
   it("carries folder dir and WSL env from 「在这里开会话」 into StartPageSeed and startModel (rev1 #3)", () => {

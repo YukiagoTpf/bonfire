@@ -99,12 +99,20 @@ function lastTurnFailed(hub: HubSnapshot, s: Session): boolean {
   return Boolean(last?.blocks.some((b) => b.kind === "notice" && b.tone === "error"));
 }
 
+/** True when a visible Worker has no visible Leader (matching home.ts leaderOf fallback). */
+export function isDetachedWorker(hub: HubSnapshot, s: Session): boolean {
+  if (s.role !== "worker" || s.paneUnverified) return false;
+  const parent = s.parentId ? hub.sessions.find((x) => x.id === s.parentId) : undefined;
+  return !parent || Boolean(parent.paneUnverified) || parent.role !== "leader";
+}
+
 /** Waiting on the user: its own question, user-facing trouble, worktree ASK, or for a Leader one of its Workers'. */
 export function asks(hub: HubSnapshot, s: Session): boolean {
   if (s.paneUnverified) return false;
   if (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s)) return true;
   if (s.ended || s.role === "super") return false;
   if (s.attention === "waiting") return true;
+  if (s.role === "worker") return isDetachedWorker(hub, s) && pendingOf(hub, s.id).length > 0;
   return s.role === "leader" && workerAsks(hub, s).length > 0;
 }
 
@@ -115,12 +123,35 @@ export function asks(hub: HubSnapshot, s: Session): boolean {
  * not but whose Worker does, the Leader with that Worker's card as its
  * escalation, so the answer goes to the card where it lives (model/cards
  * answer()) and the red dot is on the Leader's row (Workers have no rows of
- * their own).
+ * their own). When a Worker's Leader is hidden (`paneUnverified`), falls back
+ * to the visible Worker itself, matching `buildHomeModel`.
  */
 export function askTarget(hub: HubSnapshot, s: Session): { session: Session; worker?: Session } | undefined {
   if (s.paneUnverified) return undefined;
   if (hasUserTrouble(hub, s) || hasWorktreeAsk(hub, s)) return { session: s };
-  if (s.ended || s.role === "super" || s.role === "worker") return undefined;
+  if (s.ended || s.role === "super") return undefined;
+  if (s.role === "worker") {
+    if (!isDetachedWorker(hub, s)) return undefined;
+    const firstCard = pendingOf(hub, s.id)[0];
+    if (firstCard) {
+      const turn = (hub.details[s.id]?.turns ?? []).find((t) =>
+        t.blocks.some((b) => b.kind === "interaction" && b.interaction.id === firstCard.id),
+      );
+      const since = turn?.startedAt ?? s.escalation?.at ?? s.updatedAt;
+      const text =
+        firstCard.kind === "permission"
+          ? (s.brief?.ask ?? "要你允许")
+          : firstCard.kind === "form"
+            ? (s.brief?.ask ?? (firstCard.title || "要你填写"))
+            : (s.brief?.ask ?? s.brief?.now ?? "要你回答");
+      return {
+        session: { ...s, attention: "waiting", escalation: { text, card: { sessionId: s.id, interactionId: firstCard.id }, at: since } },
+        worker: s,
+      };
+    }
+    if (s.attention === "waiting") return { session: s, worker: s };
+    return undefined;
+  }
   if (s.attention === "waiting") {
     const from = s.escalation?.card ? hub.sessions.find((x) => x.id === s.escalation?.card?.sessionId && x.role === "worker") : undefined;
     return { session: s, worker: from };
@@ -152,17 +183,27 @@ export function sessionState(hub: HubSnapshot, s: Session, own = false): IState 
 
 const repoSmiths = (repo: Repo): Session[] => (repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : []);
 
+function detachedProjectWorkers(hub: HubSnapshot, repo: Repo): Session[] {
+  return homeSessions(hub).filter((s) => {
+    if (!isDetachedWorker(hub, s) || s.ended) return false;
+    const parent = s.parentId ? hub.sessions.find((x) => x.id === s.parentId) : undefined;
+    const projectKey = sessionProjectKey(hub, s) || (parent ? sessionProjectKey(hub, parent) : "");
+    if (repo.projectId) return projectKey === repo.projectId;
+    return Boolean(repo.project && (s.project === repo.project || parent?.project === repo.project));
+  });
+}
+
 /** Everything in the repo rolled up: its Keeper(s), its Leaders and their Workers, its solo sessions: the most pressing state of them all (docs/layout.md 12.5). Unreviewed notes/evidence never raise a red dot (4.3). */
 export function repoState(hub: HubSnapshot, repo: Repo): IState {
   const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l)), ...repo.solo.filter((s) => isLiveOrUserTroubled(hub, s))];
-  const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
+  const workers = [...repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id)), ...detachedProjectWorkers(hub, repo)];
   return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
 }
 
 /** State inside a project's tree branch (Smiths, live/troubled Leaders, and their Workers; solo sessions live in 「独行」). */
 export function projectTreeState(hub: HubSnapshot, repo: Repo): IState {
   const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l))];
-  const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
+  const workers = [...repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id)), ...detachedProjectWorkers(hub, repo)];
   return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
 }
 
@@ -178,7 +219,8 @@ export function projectTreeAskCount(hub: HubSnapshot, repo: Repo): number {
     .filter((l) => !l.ended)
     .flatMap((l) => workersOf(hub, l.id))
     .filter((w) => hasUserTrouble(hub, w)).length;
-  return own + fromWorkers + workerTrouble;
+  const detached = detachedProjectWorkers(hub, repo).filter((w) => asks(hub, w)).length;
+  return own + fromWorkers + workerTrouble + detached;
 }
 
 /** A computer's 「独行」 row rolled up while folded (docs/layout.md 12.1): the most pressing state of its sessions and how many wait on the user. */
@@ -207,7 +249,8 @@ export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
     .filter((l) => !l.ended)
     .flatMap((l) => workersOf(hub, l.id))
     .filter((w) => hasUserTrouble(hub, w)).length;
-  return own + fromWorkers + workerTrouble;
+  const detached = detachedProjectWorkers(hub, repo).filter((w) => asks(hub, w)).length;
+  return own + fromWorkers + workerTrouble + detached;
 }
 
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);

@@ -163,17 +163,30 @@ export type NeedYouEntry =
   | { kind: "item"; item: NeedYouItem }
   | { kind: "batch"; group: BatchInterruptedGroup };
 
-/** Every conversation waiting on the user (Smiths, Leaders including Worker asks, solo sessions, and user-facing trouble). */
+/** Priority tier matching buildHomeModel (design-system 4.3): error & destructive first, then approvals/questions, then escalations/worktree. */
+function needItemPriority(hub: HubSnapshot, targetSession: Session, trouble: TroubleView | undefined, worktreeAsk: boolean): number {
+  if (trouble) return 0;
+  const permission = pendingPermission(hub, targetSession);
+  if (permission?.destructive) return 0;
+  if (worktreeAsk) return 2;
+  const card = escalationCard(hub, targetSession);
+  if (card && card.state === "pending") return 1;
+  if (targetSession.escalation && !targetSession.escalation.card) return 2;
+  return 1;
+}
+
+/** Every conversation waiting on the user (Smiths, Leaders including Worker asks, detached Workers, solo sessions, and user-facing trouble). */
 export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
-  const out: NeedYouItem[] = [];
+  const out: Array<{ item: NeedYouItem; priority: number; since: number }> = [];
   for (const s of homeSessions(hub)) {
     const target = askTarget(hub, s);
     if (!target) continue;
     const trouble = hasUserTrouble(hub, target.session) ? target.session.trouble : undefined;
     const worktreeAsk = !trouble && hasWorktreeAsk(hub, target.session);
-    const projectKey = sessionProjectKey(hub, s);
+    const parent = s.role === "worker" && s.parentId ? sessionById(hub, s.parentId) : undefined;
+    const projectKey = sessionProjectKey(hub, s) || (parent ? sessionProjectKey(hub, parent) : "");
     const hasProject = Boolean(projectKey && projectById(hub, projectKey));
-    const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? s.project;
+    const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? (s.project || parent?.project || "");
     const raw = askLine(askData(hub, target.session)).trim();
     const question = trouble
       ? troubleLineText(trouble, hub.now)
@@ -192,21 +205,24 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
           : s.role === "solo" || (hub.hub.caps.ledger && !hasProject)
             ? "独行"
             : projectName || "独行";
+    const priority = needItemPriority(hub, target.session, trouble, worktreeAsk);
+    const since = target.session.trouble?.sinceMs ?? target.session.escalation?.at ?? target.session.updatedAt;
     out.push({
-      session: s,
-      worker: target.worker,
-      title: nameOf(s),
-      where,
-      question,
-      ...(trouble ? { trouble } : {}),
+      item: {
+        session: s,
+        worker: target.worker,
+        title: nameOf(s),
+        where,
+        question,
+        ...(trouble ? { trouble } : {}),
+      },
+      priority,
+      since,
     });
   }
-  return out.sort(
-    (a, b) =>
-      Number(Boolean(b.trouble)) - Number(Boolean(a.trouble)) ||
-      (a.session.trouble?.sinceMs ?? a.session.escalation?.at ?? a.session.updatedAt) -
-      (b.session.trouble?.sinceMs ?? b.session.escalation?.at ?? b.session.updatedAt),
-  );
+  return out
+    .sort((a, b) => a.priority - b.priority || a.since - b.since)
+    .map((entry) => entry.item);
 }
 
 /**

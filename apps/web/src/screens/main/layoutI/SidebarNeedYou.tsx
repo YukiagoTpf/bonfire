@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { NeedRow } from "@/model/home";
+import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { hasSessionDraft } from "@/model/selectors";
 import { batchInterruptedTitle } from "@/model/trouble";
 import { boardEntryTitle } from "@/screens/board/boardState";
@@ -22,6 +25,18 @@ type SidebarNeedRow =
 
 function rowKeyOf(entry: NeedYouEntry): string {
   return entry.kind === "batch" ? `batch:${entry.group.key}` : `session:${entry.item.session.id}`;
+}
+
+/** Derives the DecisionSheet key using the same home-model rows so re-targeted or higher-priority items never fall back to queue[0]. */
+export function decisionKeyForNeedItem(homeRows: readonly NeedRow[], item: NeedYouItem): string {
+  const match =
+    homeRows.find((row) => row.kind !== "board" && row.targetSessionId === item.session.id)
+    ?? (item.worker
+      ? homeRows.find((row) => row.kind !== "board" && row.worker?.id === item.worker?.id)
+      : undefined)
+    ?? homeRows.find((row) => row.kind !== "board" && row.worker?.id === item.session.id);
+  if (match) return needRowKey(match);
+  return needRowKey({ targetSessionId: item.session.id, kind: item.trouble ? "error" : "question" });
 }
 
 /**
@@ -46,6 +61,11 @@ export function SidebarNeedYou({
   onOpenDecision?: (key?: string) => void;
 }) {
   const hub = useHub();
+  const localMachine = useLocalMachine()?.machineId;
+  const homeNeedRows = useMemo(() => {
+    const model = homeModelOf(hub, { localMachineId: localMachine });
+    return [...model.needYou.visible, ...model.needYou.overflow];
+  }, [hub, localMachine]);
   const items = needYouItems(hub);
   const entries = partitionNeedYou(items, hub);
   const waitingBoards = onSelectBoard ? hub.boards.filter((b) => b.waiting > 0) : [];
@@ -68,6 +88,7 @@ export function SidebarNeedYou({
   return (
     <SidebarNeedYouList
       liveRows={liveRows}
+      homeNeedRows={homeNeedRows}
       waitingCount={waitingCount}
       activeSessionId={activeSessionId}
       activeBoardId={activeBoardId}
@@ -80,6 +101,7 @@ export function SidebarNeedYou({
 
 function SidebarNeedYouList({
   liveRows,
+  homeNeedRows,
   waitingCount,
   activeSessionId,
   activeBoardId,
@@ -88,6 +110,7 @@ function SidebarNeedYouList({
   onOpenDecision,
 }: {
   liveRows: SidebarNeedRow[];
+  homeNeedRows: readonly NeedRow[];
   waitingCount: number;
   activeSessionId?: string;
   activeBoardId?: string;
@@ -165,7 +188,9 @@ function SidebarNeedYouList({
     }
     if (target.entry.kind === "batch") {
       const first = target.entry.group.items[0];
-      if (first) onSelect(first);
+      const firstKey = first ? decisionKeyForNeedItem(homeNeedRows, first) : undefined;
+      if (onOpenDecision && firstKey) onOpenDecision(firstKey);
+      else if (first) onSelect(first);
       return;
     }
     onSelect(target.entry.item);
@@ -224,9 +249,7 @@ function SidebarNeedYouList({
             const batchTitle = batchInterruptedTitle(group.count);
             const memberNames = group.items.map((member) => member.title).join("、");
             const firstMember = group.items[0];
-            const firstKey = firstMember
-              ? needRowKey({ targetSessionId: firstMember.session.id, kind: "error" })
-              : undefined;
+            const firstKey = firstMember ? decisionKeyForNeedItem(homeNeedRows, firstMember) : undefined;
             const active = group.items.some((member) => member.session.id === activeSessionId);
             const openBatch = () => {
               if (onOpenDecision && firstKey) onOpenDecision(firstKey);
@@ -275,7 +298,7 @@ function SidebarNeedYouList({
           const isError = Boolean(item.trouble);
           const isInterrupted = item.trouble?.kind === "interrupted";
           const openInterrupted = () => {
-            if (onOpenDecision) onOpenDecision(needRowKey({ targetSessionId: item.session.id, kind: "error" }));
+            if (onOpenDecision) onOpenDecision(decisionKeyForNeedItem(homeNeedRows, item));
             else onSelect(item);
           };
           if (isInterrupted && item.trouble) {

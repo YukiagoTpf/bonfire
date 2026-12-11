@@ -96,7 +96,7 @@ struct MachinePage: View {
         let mine = hubs.listed(hold.fleet).filter { $0.hubId == hub.id && $0.session.ref.machineID == m.machineID }
         let projects = Projects.recent(Projects.group(mine), limit: .max)
         let envs = fleet.envs(of: m.machineID)
-        let stale = hub.isStale
+        let stale = hub.demo ? hub.debugOffline : hub.isStale
         let hiddenSessions = HiddenPaneSessions.forMachine(m.machineID, in: fleet)
         return List {
             Section {
@@ -159,8 +159,8 @@ struct MachinePage: View {
                         Text(HiddenPaneSessions.summaryText(count: hiddenSessions.count))
                             .font(.dsSm)
                             .foregroundStyle(Color.textSecondary)
+                            .accessibilityIdentifier("machine.hiddenPaneSessions")
                     }
-                    .accessibilityIdentifier("machine.hiddenPaneSessions")
                 }
             }
             Section {
@@ -241,7 +241,8 @@ struct MachinePage: View {
     /// "在线 · macOS arm64 · home", "离线 · 3 小时前在线".
     private func status(_ hub: Hub, _ m: Bonfire_V1_Machine) -> String {
         var parts: [String] = []
-        if hub.isStale {
+        let stale = hub.demo ? hub.debugOffline : hub.isStale
+        if stale {
             parts.append(hubLine(hub))
         } else if m.online {
             parts.append("在线")

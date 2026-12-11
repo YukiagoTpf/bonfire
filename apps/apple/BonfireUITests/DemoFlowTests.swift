@@ -200,6 +200,111 @@ final class DemoFlowTests: XCTestCase {
         XCTAssertTrue(dock.exists, "Same card dock identity must remain mounted after keyboard opens")
     }
 
+    func testPhoneInterruptedFlowAndMachineHiddenSessions() throws {
+        let app = try launch(on: .phone)
+
+        // Pane-unverified demo sessions must never appear on Home.
+        XCTAssertFalse(app.staticTexts["排查 iOS 推送证书轮换"].exists, "Hidden pane-unverified session must not appear on Home")
+        XCTAssertFalse(app.staticTexts["优化 SQLite 批量索引脚本"].exists, "Hidden pane-unverified session must not appear on Home")
+
+        // 1) Tap light 「处理」 button on the interrupted Leader with an interrupted task (claude:l-int).
+        let handleLeader = element(app, "home.needAction.my-mac/native/claude:l-int|error|")
+        XCTAssertTrue(handleLeader.waitForExistence(timeout: timeout), "Single interrupted Leader row must have a light 处理 button")
+        XCTAssertEqual(handleLeader.label, "处理 补齐断线重连与任务恢复")
+        tap(handleLeader)
+
+        XCTAssertTrue(app.navigationBars["决定"].waitForExistence(timeout: timeout))
+        let abandon = app.buttons["decision.interrupted.abandon"]
+        let markDone = app.buttons["decision.interrupted.markDone"]
+        let resume = app.buttons["decision.interrupted.resume"]
+        XCTAssertTrue(abandon.waitForExistence(timeout: timeout), "Interrupted-task Leader must offer 放弃")
+        XCTAssertTrue(markDone.waitForExistence(timeout: timeout), "Interrupted-task Leader must offer 标为完成")
+        XCTAssertTrue(resume.waitForExistence(timeout: timeout), "Interrupted-task Leader must offer 恢复会话")
+        XCTAssertFalse(app.buttons["decision.interrupted.ack"].exists, "Interrupted-task Leader must not offer 知道了")
+        XCTAssertFalse(app.buttons["decision.interrupted.ackAll"].exists, "Single interrupted card must not show batch actions")
+
+        tap(markDone)
+        let receipt = element(app, "decision.receipt")
+        XCTAssertTrue(receipt.waitForExistence(timeout: 2), "Marking interrupted task done must show receipt")
+        XCTAssertEqual(receipt.label, "已标为完成")
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: timeout))
+
+        // 2) Queue advances to the solo interrupted session (claude:s-int): light 知道了 (left) + 恢复会话 (right).
+        let ack = app.buttons["decision.interrupted.ack"]
+        XCTAssertTrue(ack.waitForExistence(timeout: timeout), "Ordinary interrupted card must offer 知道了")
+        XCTAssertTrue(resume.waitForExistence(timeout: timeout), "Ordinary interrupted card must offer 恢复会话")
+        XCTAssertLessThan(ack.frame.midX, resume.frame.midX, "Dismiss (知道了) belongs on the left, resume (恢复会话) on the right")
+        tap(ack)
+        XCTAssertTrue(receipt.waitForExistence(timeout: 2), "Acknowledging interruption must show receipt")
+        XCTAssertEqual(receipt.label, "知道了")
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: timeout))
+
+        tap(app.navigationBars["决定"].buttons["关闭"])
+        XCTAssertTrue(element(app, "home.needs").waitForExistence(timeout: timeout))
+
+        // Open my-mac Machine page and expand the hidden pane-unverified sessions disclosure.
+        let list = app.collectionViews.firstMatch
+        let details = app.buttons["my-mac 的详情"]
+        reveal(details, in: list)
+        tap(details)
+        XCTAssertTrue(app.navigationBars["my-mac"].waitForExistence(timeout: timeout))
+
+        let machineList = app.collectionViews.firstMatch
+        let disclosure = element(app, "machine.hiddenPaneSessions")
+        reveal(disclosure, in: machineList)
+        XCTAssertTrue(disclosure.waitForExistence(timeout: timeout), "Machine page must show hidden pane-unverified disclosure")
+        XCTAssertEqual(disclosure.label, "2 个会话认不出窗格，已隐藏")
+        tap(disclosure)
+
+        let hiddenTitle1 = app.staticTexts["排查 iOS 推送证书轮换"]
+        reveal(hiddenTitle1, in: machineList)
+        XCTAssertTrue(hiddenTitle1.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.staticTexts["优化 SQLite 批量索引脚本"].exists)
+        XCTAssertTrue(app.staticTexts["在电脑上的 herdr 里打开它们；同一个文件夹里只开一个 Codex 就能认出来"].exists)
+    }
+
+    func testPhoneInterruptedBatchFlow() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Runs on iPhone only")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["BONFIRE_DEMO"] = "1"
+        app.launchEnvironment["BONFIRE_UI_TEST"] = "1"
+        app.launchEnvironment["BONFIRE_DEMO_TROUBLE"] = "batch"
+        app.launch()
+
+        let home = element(app, "home.needs")
+        XCTAssertTrue(home.waitForExistence(timeout: launchTimeout), "Demo home must appear in batch trouble mode")
+
+        let batchRow = element(app, "home.need.batch.demo-restart-1")
+        XCTAssertTrue(batchRow.waitForExistence(timeout: timeout), "Restart batch must render as one ordinary row")
+        XCTAssertTrue(batchRow.label.contains("herdr 重启，2 个会话中断了"), "Batch row must use F19 title, got: \(batchRow.label)")
+        XCTAssertTrue(batchRow.label.contains("清理过期文档缓存"), "Batch row subtitle must list member names")
+        XCTAssertTrue(batchRow.label.contains("排查每日对账脚本超时"), "Batch row subtitle must list member names")
+        XCTAssertFalse(app.buttons["全部恢复"].exists, "Boxed batch 全部恢复 button must be retired from Home")
+
+        let handleBatch = element(app, "home.needBatchAction.demo-restart-1")
+        XCTAssertTrue(handleBatch.waitForExistence(timeout: timeout), "Batch row must have one light 处理 button")
+        tap(handleBatch)
+
+        XCTAssertTrue(app.navigationBars["决定"].waitForExistence(timeout: timeout))
+        let ack = app.buttons["decision.interrupted.ack"]
+        let resume = app.buttons["decision.interrupted.resume"]
+        let ackAll = app.buttons["decision.interrupted.ackAll"]
+        let resumeAll = app.buttons["decision.interrupted.resumeAll"]
+        XCTAssertTrue(ack.waitForExistence(timeout: timeout))
+        XCTAssertTrue(resume.waitForExistence(timeout: timeout))
+        XCTAssertTrue(ackAll.waitForExistence(timeout: timeout), "Batch member card must show quiet 都知道了")
+        XCTAssertTrue(resumeAll.waitForExistence(timeout: timeout), "Batch member card must show quiet 全部恢复")
+
+        tap(ackAll)
+        let receipt = element(app, "decision.receipt")
+        XCTAssertTrue(receipt.waitForExistence(timeout: 2), "Batch 都知道了 must show receipt")
+        XCTAssertEqual(receipt.label, "都知道了")
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: timeout))
+        XCTAssertFalse(ackAll.exists, "Queue must advance past all batch members after 都知道了")
+    }
+
     func testPadSidebarAndProjectLink() throws {
         let app = try launch(on: .pad)
         let sidebar = app.collectionViews["Sidebar"]

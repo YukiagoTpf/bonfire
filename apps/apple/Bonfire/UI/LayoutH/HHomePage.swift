@@ -393,7 +393,7 @@ struct HHomePage: View {
                 .controlSize(.small)
                 .fixedSize()
                 .accessibilityLabel("\(actionLabel) \(info.title)")
-                .accessibilityIdentifier("home.need.action.\(row.decisionId)")
+                .accessibilityIdentifier("home.needAction.\(row.decisionId)")
             }
         }
     }
@@ -429,7 +429,7 @@ struct HHomePage: View {
             .controlSize(.small)
             .fixedSize()
             .accessibilityLabel("处理 \(batch.headline)")
-            .accessibilityIdentifier("home.need.batch.action.\(batch.batchId)")
+            .accessibilityIdentifier("home.needBatchAction.\(batch.batchId)")
         }
     }
 

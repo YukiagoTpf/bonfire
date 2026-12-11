@@ -605,7 +605,7 @@ final class SessionModel {
         return try await Files.shared.upload(link, session: ref.key, file: f.url, name: f.name, mime: f.mime) { f.progress = $0 }
     }
 
-    func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "", retryOf: String = "", sendAnyway: Bool = false) async -> SendOutcome {
+    func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "", retryOf: String = "", sendAnyway: Bool = false, delivery: String = "") async -> SendOutcome {
         #if DEBUG
         if demo {
             return await demoSendOutcome(text, msgID: msgID, retryOf: retryOf, sendAnyway: sendAnyway)
@@ -618,6 +618,7 @@ final class SessionModel {
                 $0.attachments = attachments
                 $0.clientMsgID = msgID
                 $0.clearDraft_p = clearDraft
+                if !delivery.isEmpty { $0.delivery = delivery }
                 if !retryOf.isEmpty { $0.retryOf = retryOf }
                 if sendAnyway { $0.sendAnyway = true }
             }
@@ -686,6 +687,7 @@ final class SessionModel {
         id: UUID,
         clearDraft: String = "",
         sendAnyway: Bool = false,
+        delivery: String = "",
         queuedTexts: @escaping () -> [String] = { [] },
         isWorking: (() -> Bool)? = nil,
         agent: @escaping () -> String = { "" },
@@ -695,7 +697,7 @@ final class SessionModel {
         onUnknown: @escaping () -> Void = {}
     ) async {
         guard let initial = outgoing.first(where: { $0.id == id }) else { return }
-        let outcome = await send(initial.text, attachments: initial.attachments, msgID: initial.latestMsgID, clearDraft: clearDraft, sendAnyway: sendAnyway)
+        let outcome = await send(initial.text, attachments: initial.attachments, msgID: initial.latestMsgID, clearDraft: clearDraft, sendAnyway: sendAnyway, delivery: delivery)
         cancelSendingTimer(for: id)
         applySendOutcome(
             outcome,

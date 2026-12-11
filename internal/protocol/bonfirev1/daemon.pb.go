@@ -1027,6 +1027,9 @@ type SessionsReport struct {
 	// Recently ended IDs that lost pane attribution or whose pane stayed
 	// open and changed sessions. These exits do not raise interruption trouble.
 	QuietEndSessionIds []string `protobuf:"bytes,5,rep,name=quiet_end_session_ids,json=quietEndSessionIds,proto3" json:"quiet_end_session_ids,omitempty"`
+	// Directories with unsettled default-mode Codex pane claims in this
+	// snapshot. Footer-mode and other agents never add directories here.
+	UnverifiedCodexFolders []string `protobuf:"bytes,6,rep,name=unverified_codex_folders,json=unverifiedCodexFolders,proto3" json:"unverified_codex_folders,omitempty"`
 	// Hub links only. A remote hub lists ended sessions too, as not running.
 	MachineId     string `protobuf:"bytes,50,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1094,6 +1097,13 @@ func (x *SessionsReport) GetHerdrInstanceId() string {
 func (x *SessionsReport) GetQuietEndSessionIds() []string {
 	if x != nil {
 		return x.QuietEndSessionIds
+	}
+	return nil
+}
+
+func (x *SessionsReport) GetUnverifiedCodexFolders() []string {
+	if x != nil {
+		return x.UnverifiedCodexFolders
 	}
 	return nil
 }
@@ -3385,13 +3395,14 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\bworktree\x18C \x01(\v2\x1b.bonfire.v1.SessionWorktreeR\bworktreeB\v\n" +
 	"\t_repo_keyB\f\n" +
 	"\n" +
-	"_repo_root\"\xf4\x01\n" +
+	"_repo_root\"\xae\x02\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
 	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x16\n" +
 	"\x06forget\x18\x03 \x03(\tR\x06forget\x12*\n" +
 	"\x11herdr_instance_id\x18\x04 \x01(\tR\x0fherdrInstanceId\x121\n" +
-	"\x15quiet_end_session_ids\x18\x05 \x03(\tR\x12quietEndSessionIds\x12\x1d\n" +
+	"\x15quiet_end_session_ids\x18\x05 \x03(\tR\x12quietEndSessionIds\x128\n" +
+	"\x18unverified_codex_folders\x18\x06 \x03(\tR\x16unverifiedCodexFolders\x12\x1d\n" +
 	"\n" +
 	"machine_id\x182 \x01(\tR\tmachineId\"\xf1\x02\n" +
 	"\vItemsReport\x12\x15\n" +

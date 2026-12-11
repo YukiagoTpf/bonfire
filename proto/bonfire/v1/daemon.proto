@@ -193,6 +193,9 @@ message SessionsReport {
   // Recently ended IDs that lost pane attribution or whose pane stayed
   // open and changed sessions. These exits do not raise interruption trouble.
   repeated string quiet_end_session_ids = 5;
+  // Directories with unsettled default-mode Codex pane claims in this
+  // snapshot. Footer-mode and other agents never add directories here.
+  repeated string unverified_codex_folders = 6;
   // Hub links only. A remote hub lists ended sessions too, as not running.
   string machine_id = 50;
 }

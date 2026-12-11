@@ -314,6 +314,12 @@ enum HiddenPaneSessions {
     /// Help sentence shown inside the Machine page disclosure (matches web copy).
     static let helpSentence = "在电脑上的 herdr 里打开它们；同一个文件夹里只开一个 Codex 就能认出来"
 
+    /// Quiet summary shown on the Fire Keeper row when the Fire Keeper is running but pane-unverified (F19).
+    static let fireKeeperHiddenSummary = "运行中 · 认不出窗格，已隐藏"
+
+    /// Description shown on the Fire Keeper page when the Fire Keeper is running but pane-unverified (F19).
+    static let fireKeeperHiddenDescription = "Fire Keeper 正在电脑上运行，但认不出窗格，已隐藏。"
+
     /// Display title for one hidden session inside the Machine page disclosure.
     static func title(for session: SessionSummary) -> String {
         session.brief.goal.trimmed.nonEmpty

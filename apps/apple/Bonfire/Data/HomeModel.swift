@@ -163,6 +163,12 @@ extension Fleet {
     var runningFireKeeper: SessionSummary? {
         sessions.values.first(where: \.hostingFireKeeper)
     }
+
+    /// A Fire Keeper that is still running on its host but hidden because its pane
+    /// cannot be verified (F19): never treated as ended, never offers starting another.
+    var hiddenFireKeeper: SessionSummary? {
+        sessions.values.first { $0.isFireKeeper && $0.hostStatus == .paneUnverified && $0.doneAtMs == 0 }
+    }
 }
 
 private func homeCommand(_ p: Bonfire_V1_PermissionRequest, via: Bonfire_V1_InteractionVia) -> String? {

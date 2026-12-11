@@ -388,12 +388,15 @@ enum HomeLayoutRules {
     }
 
     /// Live 1-line summary for the Fire Keeper row: 「3 个在跑 · 1 个等你」 (design-system 7.1).
-    static func fireKeeperSummary(_ fk: HomeModel.FireKeeper) -> String {
+    /// When the Fire Keeper is running but hidden (`paneUnverified`), never labels it 「未开启」 (F19).
+    static func fireKeeperSummary(_ fk: HomeModel.FireKeeper, fleet: Fleet? = nil) -> String {
         var parts: [String] = []
         if fk.working > 0 { parts.append("\(fk.working) 个在跑") }
         if fk.waiting > 0 { parts.append("\(fk.waiting) 个等你") }
         if !parts.isEmpty { return parts.joined(separator: " · ") }
-        return fk.sessionId == nil ? "未开启" : "空闲"
+        if fk.sessionId != nil { return "空闲" }
+        if fleet?.hiddenFireKeeper != nil { return HiddenPaneSessions.fireKeeperHiddenSummary }
+        return "未开启"
     }
 
     /// Hearth filament state for the Fire Keeper card (design-system 5.3):

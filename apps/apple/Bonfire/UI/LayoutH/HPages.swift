@@ -183,7 +183,8 @@ struct HFireKeeperPage: View {
         let hasLedger = hubs.hasLedger(in: activeSpaceId)
         let isOwner = hubs.canStartFireKeeper(in: activeSpaceId)
         let places = hubs.fireKeeperPlaces(in: activeSpaceId)
-        let ended = hubs.endedFireKeeper(in: activeSpaceId)
+        let hiddenFK = hubs.hiddenFireKeeper(in: activeSpaceId)
+        let ended = hiddenFK == nil ? hubs.endedFireKeeper(in: activeSpaceId) : nil
 
         VStack(spacing: 8) {
             if let hub = hubs.hub(activeSpaceId ?? "") {
@@ -206,7 +207,15 @@ struct HFireKeeperPage: View {
                 Text(HNames.fireKeeper).font(.title3.weight(.semibold))
             }
         } description: {
-            if !hasLedger {
+            if hiddenFK != nil {
+                VStack(spacing: Space.sm) {
+                    Text(HiddenPaneSessions.fireKeeperHiddenDescription)
+                    Text(HiddenPaneSessions.helpSentence)
+                        .font(.dsXs)
+                        .foregroundStyle(Color.textTertiary)
+                }
+                .accessibilityIdentifier("fireKeeper.hidden")
+            } else if !hasLedger {
                 Text("还没有 \(HNames.fireKeeper)。返回首页派活给各项目的 Keeper。")
             } else if !isOwner {
                 Text("还没有 \(HNames.fireKeeper)，需由 owner 设备开启。")
@@ -217,7 +226,7 @@ struct HFireKeeperPage: View {
             }
         } actions: {
             VStack(spacing: Space.md) {
-                if hasLedger && isOwner && !places.isEmpty && !swapBlocked {
+                if hiddenFK == nil && hasLedger && isOwner && !places.isEmpty && !swapBlocked {
                     Button { startSheet = true } label: {
                         Text("开一个 \(HNames.fireKeeper)").fixedSize()
                     }
@@ -328,6 +337,15 @@ extension Hubs {
         let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
         for h in targetHubs {
             if let s = h.fleet.runningFireKeeper { return (h, s.ref.key) }
+        }
+        return nil
+    }
+
+    /// A Fire Keeper that is running on its host but hidden because its pane cannot be verified (F19).
+    func hiddenFireKeeper(in hubId: String? = nil) -> (Hub, SessionSummary)? {
+        let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
+        for h in targetHubs {
+            if let s = h.fleet.hiddenFireKeeper { return (h, s) }
         }
         return nil
     }

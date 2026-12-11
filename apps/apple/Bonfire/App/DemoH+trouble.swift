@@ -172,6 +172,48 @@ extension DemoFleet {
                 }
             }
         }
+
+        // 5. Pane-unverified Codex sessions on my-mac (F19): hidden from Home, projects, solo and counts;
+        // surfaced only inside MachinePage's quiet disclosure row.
+        let unverified1Ref = Bonfire_V1_SessionRef.with {
+            $0.machineID = "my-mac"
+            $0.envID = "native"
+            $0.sessionID = "codex:pane-unverified-1"
+        }
+        f.sessions[unverified1Ref.key] = .with {
+            $0.ref = unverified1Ref
+            $0.agent = "codex"
+            $0.role = .unspecified
+            $0.state = .needsYou
+            $0.hostStatus = .paneUnverified
+            $0.attention = .waitingOnYou
+            $0.workspaceName = "bonfire"
+            $0.projectID = "proj-bonfire"
+            $0.cwd = "/home/me/bonfire"
+            $0.updatedAtMs = ts(3)
+            $0.brief = .with {
+                $0.goal = "排查 iOS 推送证书轮换"
+            }
+        }
+        let unverified2Ref = Bonfire_V1_SessionRef.with {
+            $0.machineID = "my-mac"
+            $0.envID = "native"
+            $0.sessionID = "codex:pane-unverified-2"
+        }
+        f.sessions[unverified2Ref.key] = .with {
+            $0.ref = unverified2Ref
+            $0.agent = "codex"
+            $0.role = .unspecified
+            $0.state = .working
+            $0.hostStatus = .paneUnverified
+            $0.attention = .running
+            $0.workspaceName = "docs-site"
+            $0.cwd = "/home/me/docs-site"
+            $0.updatedAtMs = ts(2)
+            $0.brief = .with {
+                $0.goal = "优化 SQLite 批量索引脚本"
+            }
+        }
     }
 
     static func troubleSessionTurns(_ key: String, now: Int64 = nowMs()) -> [Turn]? {

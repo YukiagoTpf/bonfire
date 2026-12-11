@@ -294,7 +294,7 @@ struct HPadShell: View {
                     ) {
                         FireKeeperAvatar(size: RowLeadingSlot.avatarCompact.width, hubId: spaceId, strict: true)
                     } subtitle: {
-                        Text(HomeLayoutRules.fireKeeperSummary(model.fireKeeper))
+                        Text(HomeLayoutRules.fireKeeperSummary(model.fireKeeper, fleet: fleet))
                             .monospacedDigit()
                             .lineLimit(1)
                     } trailing: {
@@ -304,7 +304,7 @@ struct HPadShell: View {
                         }
                     }
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(model.fireKeeper))")
+                    .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(model.fireKeeper, fleet: fleet))")
                     .modifier(sidebarRow(.fireKeeper))
                     .accessibilityIdentifier("home.keeper")
                 }

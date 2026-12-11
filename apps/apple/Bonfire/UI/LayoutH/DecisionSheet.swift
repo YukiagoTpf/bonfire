@@ -116,26 +116,35 @@ struct DecisionQueueState: Equatable {
 }
 
 /// Pure model for an interrupted-session card inside `DecisionSheet` (F19):
-/// two light actions (`知道了` left, `恢复会话` right), plus two quiet batch actions
-/// (`都知道了`, `全部恢复`) whenever >= 2 live rows share the same `batchID`.
-struct InterruptedDecisionSpec: Equatable {
+/// - Ordinary interrupted session: two light actions (`知道了` left, `恢复会话` right).
+/// - Leader whose ledger task was also interrupted: session-page actions (`放弃` with confirm,
+///   `标为完成`, `恢复会话`), never `知道了`, and excluded from batch `都知道了`.
+/// - Batch member (>= 2 live rows sharing `batchID`): two quiet batch actions (`都知道了`, `全部恢复`).
+struct InterruptedDecisionSpec {
     enum Action: Equatable {
         case acknowledge
+        case markDone
+        case abandon
         case resume
         case acknowledgeAll
         case resumeAll
     }
 
+    let interruptedTaskId: String?
     let canAcknowledge: Bool
+    let canMarkDone: Bool
+    let canAbandon: Bool
     let canResume: Bool
     let batchRows: [HomeModel.NeedRow]
     let batchSessions: [SessionSummary]
     let resumableBatchSessions: [SessionSummary]
+    let acknowledgeableBatchRows: [HomeModel.NeedRow]
+    let acknowledgeableBatchKeys: [String]
     let canAcknowledgeAll: Bool
     let canResumeAll: Bool
 
+    var hasInterruptedTask: Bool { interruptedTaskId != nil }
     var hasBatchActions: Bool { batchRows.count >= 2 }
-
     var batchKeys: [String] { batchSessions.map(\.ref.key) }
 
     static func build(
@@ -149,6 +158,8 @@ struct InterruptedDecisionSpec: Equatable {
     ) -> InterruptedDecisionSpec {
         let canAct = !stale && isOwner
         let canStart = fleet.caps(session).start
+        let task = session.role == .leader ? interruptedTask(for: session, in: fleet.tasks) : nil
+        let hasTask = task != nil
         let batchId = session.activeTrouble?.batchID ?? ""
         let matchingRows: [HomeModel.NeedRow]
         if !batchId.isEmpty {
@@ -170,13 +181,26 @@ struct InterruptedDecisionSpec: Equatable {
         let batchRows = isBatch ? matchingRows : []
         let batchSessions = batchRows.compactMap { fleet.sessions[$0.targetSessionId] }
         let resumable = batchSessions.filter { fleet.caps($0).start }
+        let ackRows = batchRows.filter { candidate in
+            guard let s = fleet.sessions[candidate.targetSessionId] else { return false }
+            if s.role == .leader && interruptedTask(for: s, in: fleet.tasks) != nil {
+                return false
+            }
+            return true
+        }
+        let ackKeys = ackRows.compactMap { fleet.sessions[$0.targetSessionId]?.ref.key }
         return InterruptedDecisionSpec(
-            canAcknowledge: canAct && hasTroubleCap,
+            interruptedTaskId: task?.id,
+            canAcknowledge: canAct && hasTroubleCap && !hasTask,
+            canMarkDone: canAct && hasTroubleCap && hasTask,
+            canAbandon: canAct && hasTroubleCap && hasTask,
             canResume: canAct && canStart,
             batchRows: batchRows,
             batchSessions: batchSessions,
             resumableBatchSessions: resumable,
-            canAcknowledgeAll: isBatch && canAct && hasTroubleCap && !batchSessions.isEmpty,
+            acknowledgeableBatchRows: ackRows,
+            acknowledgeableBatchKeys: ackKeys,
+            canAcknowledgeAll: isBatch && canAct && hasTroubleCap && !ackKeys.isEmpty,
             canResumeAll: isBatch && canAct && !resumable.isEmpty
         )
     }
@@ -193,10 +217,14 @@ struct InterruptedDecisionSpec: Equatable {
         switch action {
         case .acknowledge:
             return await hubs.resolveTrouble(hubId, key: session.ref.key, taskState: .unspecified)
+        case .markDone:
+            return await hubs.resolveTrouble(hubId, key: session.ref.key, taskState: .done)
+        case .abandon:
+            return await hubs.resolveTrouble(hubId, key: session.ref.key, taskState: .failed)
         case .resume:
             return await hubs.resumeSession(hubId, session: session)
         case .acknowledgeAll:
-            return await hubs.resolveTroubleBatch(hubId, keys: spec.batchKeys)
+            return await hubs.resolveTroubleBatch(hubId, keys: spec.acknowledgeableBatchKeys)
         case .resumeAll:
             return await hubs.resumeBatch(hubId, sessions: spec.resumableBatchSessions)
         }
@@ -228,6 +256,7 @@ struct DecisionSheet: View {
     @State private var worktreeError: String?
     @State private var troubleBusy: InterruptedDecisionSpec.Action?
     @State private var troubleError: String?
+    @State private var confirmAbandonTask: (hubId: String, session: SessionSummary, spec: InterruptedDecisionSpec, row: HomeModel.NeedRow, previousRows: [HomeModel.NeedRow])?
     @State private var confirmForceDelete: (hubId: String, session: SessionSummary, warning: String, row: HomeModel.NeedRow)?
     @State private var receiptPulse = 0
 
@@ -316,6 +345,30 @@ struct DecisionSheet: View {
             }
             .onChange(of: current?.decisionId) { _, _ in
                 troubleError = nil
+                confirmAbandonTask = nil
+            }
+            .confirmationDialog(
+                "放弃这个任务？",
+                isPresented: Binding(
+                    get: { confirmAbandonTask != nil },
+                    set: { if !$0 { confirmAbandonTask = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("放弃", role: .destructive) {
+                    if let pending = confirmAbandonTask {
+                        confirmAbandonTask = nil
+                        runInterrupted(
+                            .abandon,
+                            hubId: pending.hubId,
+                            session: pending.session,
+                            spec: pending.spec,
+                            row: pending.row,
+                            previousRows: pending.previousRows
+                        )
+                    }
+                }
+                Button("取消", role: .cancel) { confirmAbandonTask = nil }
             }
             .alert(
                 "仍然删掉 worktree？",
@@ -556,8 +609,36 @@ struct DecisionSheet: View {
                 .font(.dsSm)
             }
 
-            if spec.canAcknowledge || spec.canResume {
+            if spec.canAbandon || spec.canMarkDone || spec.canAcknowledge || spec.canResume {
                 HStack(spacing: Space.md) {
+                    if spec.canAbandon {
+                        Button {
+                            confirmAbandonTask = (hub.id, session, spec, row, rows)
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if troubleBusy == .abandon { ProgressView().controlSize(.small) }
+                                Text("放弃").lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        .accessibilityIdentifier("decision.interrupted.abandon")
+                    }
+                    if spec.canMarkDone {
+                        Button {
+                            runInterrupted(.markDone, hubId: hub.id, session: session, spec: spec, row: row, previousRows: rows)
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if troubleBusy == .markDone { ProgressView().controlSize(.small) }
+                                Text("标为完成").lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        .accessibilityIdentifier("decision.interrupted.markDone")
+                    }
                     if spec.canAcknowledge {
                         Button {
                             runInterrupted(.acknowledge, hubId: hub.id, session: session, spec: spec, row: row, previousRows: rows)
@@ -657,10 +738,14 @@ struct DecisionSheet: View {
             switch action {
             case .acknowledge:
                 showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "知道了", previousRows: previousRows)
+            case .markDone:
+                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "已标为完成", previousRows: previousRows)
+            case .abandon:
+                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "已放弃", previousRows: previousRows)
             case .resume:
                 showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "已恢复", previousRows: previousRows)
             case .acknowledgeAll:
-                showReceiptAndAdvance(rows: spec.batchRows, activeId: row.decisionId, text: "都知道了", previousRows: previousRows)
+                showReceiptAndAdvance(rows: spec.acknowledgeableBatchRows, activeId: row.decisionId, text: "都知道了", previousRows: previousRows)
             case .resumeAll:
                 showReceiptAndAdvance(rows: spec.batchRows, activeId: row.decisionId, text: "已全部恢复", previousRows: previousRows)
             }

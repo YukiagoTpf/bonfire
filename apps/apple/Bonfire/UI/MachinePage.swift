@@ -75,7 +75,13 @@ struct MachinePage: View {
     @State private var hold = FleetHold()
     @State private var updateNote: String?
     @State private var updating = false
-    @State private var hiddenExpanded = false
+    @State private var hiddenExpanded: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["BONFIRE_DEMO_MACHINE_EXPAND_HIDDEN"] == "1"
+        #else
+        return false
+        #endif
+    }()
 
     var body: some View {
         if let hub = hubs.hub(hubId), let m = hold.fleet(hub).machines[machineId] {

@@ -443,7 +443,7 @@ struct HHomePage: View {
                 BonfireRow(leadingSlot: .avatar, title: HNames.fireKeeper) {
                     FireKeeperAvatar(size: RowLeadingSlot.avatar.width, hubId: hubId, strict: true)
                 } subtitle: {
-                    Text(HomeLayoutRules.fireKeeperSummary(fk))
+                    Text(HomeLayoutRules.fireKeeperSummary(fk, fleet: fleet))
                         .monospacedDigit()
                 } trailing: {
                     if fk.working > 0 {
@@ -459,7 +459,7 @@ struct HHomePage: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(fk))")
+            .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(fk, fleet: fleet))")
             .accessibilityIdentifier("home.keeper")
         }
         .listRowBackground(

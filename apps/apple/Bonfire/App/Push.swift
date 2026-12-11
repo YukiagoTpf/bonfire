@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         hubs.onFleet = { [weak self] hub in
             self?.tidy(hub)
             self?.glances.changed()
+            self?.syncBadge()
         }
         hubs.onPairRequests = { [weak self] hub in
             self?.tidyPairRequests(hub)
@@ -80,6 +81,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         pushSettings.denied = await center.notificationSettings().authorizationStatus == .denied
         hubs.refreshPush()
+        syncBadge()
+    }
+
+    /// Keeps the app icon badge aligned with live non-hidden needs (excludes `.paneUnverified`, F19).
+    func syncBadge() {
+        #if DEBUG
+        if hubs.hubs.allSatisfy(\.demo) { return }
+        #endif
+        let count = Glance.appBadgeCount(hubs.hubs)
+        Task {
+            try? await UNUserNotificationCenter.current().setBadgeCount(count)
+        }
     }
 
     /// Tells a hub where this device gets pushes, or that it gets none: then
@@ -144,9 +157,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 guard targetHub == hub.id else { return false }
                 switch d["kind"] {
                 case "needs_you":
+                    let sessionKey = d["session"] ?? ""
+                    if !sessionKey.isEmpty, hub.fleet.sessions[sessionKey]?.hostStatus == .paneUnverified {
+                        return true
+                    }
                     return hub.fleet.interactions[d["ix"] ?? ""]?.state != .pending
                 case "turn_done":
                     guard let s = hub.fleet.sessions[d["session"] ?? ""] else { return false }
+                    if s.hostStatus == .paneUnverified { return true }
                     return s.lastTurnEndedAtMs > 0 && s.seenAtMs >= s.lastTurnEndedAtMs
                 case "trouble":
                     let known = Set(hub.fleet.sessions.keys)

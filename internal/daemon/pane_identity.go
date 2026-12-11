@@ -8,7 +8,17 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
 
-func (e *Env) unverifiedCodexPane(sessionID string) bool {
+func (e *Env) unverifiedPane(sessionID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.paneUnverifiedLocked(sessionID)
+}
+
+func (e *Env) paneUnverifiedLocked(sessionID string) bool {
+	return e.ambiguous[sessionID] || e.footerUnverified[sessionID]
+}
+
+func (e *Env) unverifiedFooter(sessionID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.footerUnverified[sessionID]

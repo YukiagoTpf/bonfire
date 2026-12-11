@@ -1891,6 +1891,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 - 带 `renamed_from` 的会话，是同一个会话换了 id（比如 Codex 第一轮开始前用的临时 id）。hub 删掉旧 id 的会话。
 - 带 `continued_by` 的，是这个窗格里换了一个会话接着干，hub 记进会话摘要。
+- 默认模式下，同一个会话 ID 同时归到多个窗格且无法确认归属时，daemon 仍以 `pane_unverified`（7）上报，保留历史，窗格、工作区和标签页留空。客户端只在机器页计数。只剩一个窗格报告该会话时自动恢复正常状态，所有窗格都不再报告时才按退出处理。归属未确认期间，远程写入回 `REFUSAL_PANE_UNVERIFIED`（82），`delivery = NONE`。
 - 启用线程 ID 页脚的 Codex 会话归属无法确认时，daemon 仍报告该会话，`host_status = pane_unverified`（7），窗格、工作区和标签页留空，已确认的队伍身份仍会上报。hub 保留对话和开放的轮次，清掉实时窗格片段。客户端提示归属待确认并暂停远程操作。daemon 拒绝向该会话写入或重复恢复，回 `REFUSAL_PANE_UNVERIFIED`（82），`delivery = NONE`。
 - 消失的会话，hub 标成 `not_running`。一条条目都没有的独行会话干净退出时删除，在工作中中断时保留提醒（第 5.10 节）。队伍成员保留位置。插件明确报 `forget` 时按第 11.11 节删除，Leader 的任务先按退出情况写流水。
 

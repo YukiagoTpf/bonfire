@@ -173,7 +173,7 @@ func (t *Terminals) Open(ctx context.Context, m *pb.TerminalOpen) (*pb.TerminalS
 	if failure != "" {
 		return nil, terminalStreamError(failure)
 	}
-	if t.env.unverifiedCodexPane(sid) {
+	if t.env.unverifiedPane(sid) {
 		t.drop(s)
 		return nil, paneUnverified()
 	}
@@ -609,9 +609,13 @@ type terminalBinding struct {
 	terminalID string
 	pid        int
 	footer     bool
+	ambiguous  bool
 }
 
 func (b terminalBinding) endReason(current terminalBinding) string {
+	if current.ambiguous {
+		return "pane_unverified"
+	}
 	if current.footer {
 		if b != current {
 			return "pane_unverified"
@@ -646,6 +650,11 @@ func (e *Env) publishTerminalBindingsLocked(observed map[string]*agent.Identity,
 			b.pid, b.footer = id.PID, true
 		}
 		bindings[s.id] = b
+	}
+	for sid := range e.ambiguous {
+		if !e.footerUnverified[sid] {
+			bindings[sid] = terminalBinding{ambiguous: true}
+		}
 	}
 	e.terminalBindings.Store(&terminalBindingSnapshot{bySession: bindings, codexFooter: footerMode})
 }

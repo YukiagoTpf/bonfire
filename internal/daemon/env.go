@@ -427,8 +427,12 @@ func (e *Env) reconcile(ctx context.Context) {
 	live := map[string]bool{}
 	ambiguous := map[string]bool{}
 	footerUnverified := map[string]bool{}
+	duplicate := func(id string) bool {
+		return owners[id] > 1 || owners[id] == 0 && panesOf[id] > 1
+	}
 	for pane, old := range e.byPane {
-		if owners[old.id] == 1 && ownerPane[old.id] != pane {
+		if owners[old.id] == 1 && ownerPane[old.id] != pane ||
+			duplicate(old.id) && !(footerMode && old.adapter.Kind() == "codex") {
 			delete(e.byPane, pane)
 		}
 	}
@@ -439,14 +443,16 @@ func (e *Env) reconcile(ctx context.Context) {
 		if !f.ident.PaneVerified && owners[sid] > 0 {
 			continue
 		}
-		duplicate := owners[sid] > 1 || owners[sid] == 0 && panesOf[sid] > 1
-		if duplicate || footer && !f.ident.PaneVerified && !f.ident.Provisional {
+		if duplicate(sid) || footer && !f.ident.PaneVerified && !f.ident.Provisional {
 			ambiguous[sid] = true
 			if footer {
 				footerUnverified[sid] = true
-				if s == nil {
-					s = e.newSessionLocked(sid, f.ad)
-					s.ident = f.ident
+			}
+			if s == nil {
+				s = e.newSessionLocked(sid, f.ad)
+				s.ident = f.ident
+				if !footer && s.synced && s.ident.Transcript != "" {
+					transcripts = append(transcripts, transcriptOpen{s, s.ident.Transcript, "", ""})
 				}
 			}
 			continue
@@ -457,7 +463,7 @@ func (e *Env) reconcile(ctx context.Context) {
 			footerUnverified[sid] = true
 		}
 		live[sid] = true
-		firstBinding := s == nil || footer && s.paneID == ""
+		firstBinding := s == nil || s.paneID == ""
 		if s == nil {
 			s = e.newSessionLocked(sid, f.ad)
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
@@ -573,19 +579,22 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.ambiguityLog[sid] = now
 		}
 	}
-	e.ambiguous = ambiguous
-	e.footerUnverified = footerUnverified
 	for id, s := range e.sessions {
-		if !live[id] && s.live {
+		wasUnbound := e.ambiguous[id] && !e.footerUnverified[id]
+		if !live[id] && (s.live || wasUnbound && !ambiguous[id]) {
+			// live tracks a usable binding. Keep reporting an ambiguous
+			// session until the last claim disappears.
 			s.live = false
 			s.approvalRev = ""
 			s.stall.endTurn()
 			s.updatedAt = now.UnixMilli()
-			if !footerUnverified[id] {
+			if !ambiguous[id] && !footerUnverified[id] {
 				e.log.Info("session ended", "session", id)
 			}
 		}
 	}
+	e.ambiguous = ambiguous
+	e.footerUnverified = footerUnverified
 	for pane, s := range e.byPane {
 		if !s.live || footerMode && s.ident.PaneVerified && pane != s.paneID {
 			delete(e.byPane, pane)
@@ -654,7 +663,7 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	r := &pb.SessionsReport{EnvId: e.ID}
 	ids := make([]string, 0, len(e.sessions))
 	for id, s := range e.sessions {
-		if s.live || e.footerUnverified[id] {
+		if s.live || e.paneUnverifiedLocked(id) {
 			ids = append(ids, id)
 		}
 	}
@@ -662,11 +671,12 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	for _, id := range ids {
 		s := e.sessions[id]
 		ds := s.proto()
-		if e.team != nil && !e.footerUnverified[id] {
+		unverified := e.paneUnverifiedLocked(id)
+		if e.team != nil && !unverified {
 			s.teamRole, s.teamParentPane = e.team.place(s.paneID)
 		}
 		ds.TeamRole, ds.TeamParentPane = s.teamRole, s.teamParentPane
-		if e.footerUnverified[id] {
+		if unverified {
 			ds.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
 			ds.PaneId, ds.WorkspaceName, ds.TabName = "", "", ""
 			ds.ContinuedBy, ds.RenamedFrom = "", ""
@@ -815,7 +825,7 @@ func (e *Env) tailAll(ctx context.Context) {
 	up := e.uplink
 	var todo []*session
 	for _, s := range e.sessions {
-		if s.tr != nil && s.synced && (s.live || s.status != "") {
+		if s.tr != nil && s.synced && (s.live || s.status != "" || e.ambiguous[s.id] && !e.footerUnverified[s.id]) {
 			todo = append(todo, s)
 		}
 	}
@@ -875,7 +885,7 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) (cleared bool) {
 			}
 		}
 		if len(b.Items) == 0 && !b.Reset && b.Cursor == s.prevCursor && b.Meta == nil {
-			if !s.live {
+			if !s.live && (!e.ambiguous[s.id] || e.footerUnverified[s.id]) {
 				s.status = "" // fully drained after the session ended
 			}
 			return

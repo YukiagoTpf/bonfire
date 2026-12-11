@@ -134,7 +134,7 @@ func (a *Actions) paneWithApproval(ctx context.Context, sessionID, approvalRev s
 // resolvePane only accepts a covered Codex footer for the specific
 // approval card or for an interactive terminal displaying that approval.
 func (a *Actions) resolvePane(ctx context.Context, sessionID, approvalRev string, terminal bool) (string, agent.Adapter, string, error) {
-	if a.env.unverifiedCodexPane(sessionID) {
+	if a.env.unverifiedPane(sessionID) {
 		return "", nil, "", paneUnverified()
 	}
 	paneID, ad, ident, live := a.env.lookup(sessionID)
@@ -508,7 +508,7 @@ func (a *Actions) Interrupt(ctx context.Context, m *pb.Interrupt) error {
 // ReadScreen returns the pane's screen.
 func (a *Actions) ReadScreen(ctx context.Context, m *pb.ReadScreen) (*pb.Screen, error) {
 	sid := m.GetSession().GetSessionId()
-	if a.env.unverifiedCodexPane(sid) {
+	if a.env.unverifiedPane(sid) {
 		return nil, paneUnverified()
 	}
 	paneID, _, _, live := a.env.lookup(sid)
@@ -656,7 +656,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 func (a *Actions) openAlready(ctx context.Context, sid string, m *pb.StartSession) (*pb.SessionSummary, error) {
 	// A fresh look: it may have been opened on the computer a moment ago.
 	a.env.refresh(ctx)
-	if a.env.unverifiedCodexPane(sid) {
+	if a.env.unverifiedFooter(sid) {
 		return nil, paneUnverified()
 	}
 	if a.env.ambiguousSession(sid) {

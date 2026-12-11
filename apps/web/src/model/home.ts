@@ -13,6 +13,11 @@ export function fireKeeperForList(hub: HubSnapshot) {
   return hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
 }
 
+/** A running Fire Keeper whose pane cannot be verified (hidden, NOT ended). */
+export function hiddenFireKeeperForList(hub: HubSnapshot) {
+  return hub.sessions.find((s) => s.role === "super" && s.paneUnverified && !s.ended && s.attention !== "archived");
+}
+
 export type HomeMark = "error" | "needs" | "working" | "unread" | "none";
 export type NeedKind = "error" | "destructive" | "approval" | "question" | "escalation" | "worktree" | "board";
 
@@ -108,7 +113,8 @@ const updated = (s: SessionSummary) => Number(s.updatedAtMs || s.lastTurnEndedAt
 const activityAt = (s: SessionSummary) => Math.max(updated(s), Number(s.lastTurnEndedAtMs), Number(s.turnStartedAtMs), Number(s.activitySinceMs));
 const archived = (s: SessionSummary) => s.attention === Attention.ARCHIVED
   || (s.attention === Attention.UNSPECIFIED && s.archivedAtMs > 0n);
-const running = (s: SessionSummary) => s.hostStatus !== HostStatus.NOT_RUNNING && s.doneAtMs === 0n;
+const hidden = (s: SessionSummary) => s.hostStatus === HostStatus.PANE_UNVERIFIED;
+const running = (s: SessionSummary) => !hidden(s) && s.hostStatus !== HostStatus.NOT_RUNNING && s.doneAtMs === 0n;
 const isFireKeeper = (s: SessionSummary) => s.role === SessionRole.FIRE_KEEPER || s.ref?.sessionId === "claude:fire-keeper";
 const isWorker = (s: SessionSummary) => s.role === SessionRole.WORKER;
 const isTeamProject = (s: SessionSummary) => s.role === SessionRole.LEADER || s.role === SessionRole.KEEPER;
@@ -207,12 +213,14 @@ function attention(
     const card = fleet.interactions.get(escalation.interactionId);
     if (card && !userCardIds.has(card.id)) continue;
     const id = sessionKey(card?.session ?? escalation.from ?? session.ref);
-    if (fleet.sessions.get(id)?.role === SessionRole.WORKER) escalatedWorkers.add(id);
+    const worker = fleet.sessions.get(id);
+    if (worker && !hidden(worker) && worker.role === SessionRole.WORKER) escalatedWorkers.add(id);
   }
   const mark = (id: string, value: HomeMark) => marks.set(id, rollup(marks.get(id) ?? "none", value));
   const leaderOf = (s: SessionSummary) => {
     const parentId = sessionKey(s.parent);
-    return isWorker(s) && fleet.sessions.get(parentId)?.role === SessionRole.LEADER ? parentId : undefined;
+    const parent = fleet.sessions.get(parentId);
+    return isWorker(s) && parent && !hidden(parent) && parent.role === SessionRole.LEADER ? parentId : undefined;
   };
   for (const session of sessions) {
     const id = sessionKey(session.ref);
@@ -267,7 +275,7 @@ function attention(
       offer({
         kind: "escalation", since: Number(escalation?.atMs) || updated(session),
         subtitle: singleLine(escalation?.text ?? "") ?? "请求协助", canAllowOnce: false,
-      }, from && isWorker(from) ? from : session);
+      }, from && !hidden(from) && isWorker(from) ? from : session);
     }
     if (worktree) offer({ kind: "worktree", since: updated(session), subtitle: WORKTREE_ASK_QUESTION, canAllowOnce: false });
     // WAITING alone does not distinguish a failure from a blocked host or a missing card.
@@ -295,7 +303,7 @@ function healthOf(envs: Env[], online: boolean | undefined, host: string): HostH
 /** Derive an active space's home from the same fleet used to build its app snapshot. */
 export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
   const { localMachineId, now } = options;
-  const sessions = [...fleet.sessions.values()].filter((s) => s.ref?.sessionId && s.ref.machineId && !archived(s));
+  const sessions = [...fleet.sessions.values()].filter((s) => s.ref?.sessionId && s.ref.machineId && !archived(s) && !hidden(s));
   const runningSessions = sessions.filter(running);
   const onBoard = (s: SessionSummary) => Boolean(fleet.envs.get(`${s.ref?.machineId}/${s.ref?.envId}`)?.board?.columns.length);
   const inHome = sessions.filter((s) => !onBoard(s));

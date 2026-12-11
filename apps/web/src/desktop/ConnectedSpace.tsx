@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore, type RefObject } from "react
 import { AccountContext } from "@/model/account";
 import { TransportProvider } from "@/model/hub";
 import { LocalMachine, runsOnMachine } from "@/model/localMachine";
+import type { HubSnapshot } from "@/model/types";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
 import NewSession from "@/screens/main/NewSessionForm";
@@ -79,6 +80,27 @@ export default function ConnectedSpace(props: Props) {
   return <SpaceScreen transport={transport} {...props} />;
 }
 
+/** Desktop tray / dock counts: excludes pane-unverified (hidden) sessions just like the sidebar and home model. */
+export function spaceAttentionCounts(
+  snapshot: HubSnapshot,
+  machineId?: string,
+): { waiting: number; localWorking: number | undefined; localWaiting: number | undefined } {
+  const waiting = snapshot.sessions.filter(
+    (entry) => !entry.paneUnverified && !entry.ended && entry.attention === "waiting",
+  ).length;
+  const localSessions =
+    machineId && snapshot.machines.some((machine) => machine.id === machineId && machine.online && !machine.chained)
+      ? snapshot.sessions.filter(
+          (entry) => !entry.paneUnverified && !entry.ended && !entry.sleeping && runsOnMachine(entry.id, machineId),
+        )
+      : undefined;
+  return {
+    waiting,
+    localWorking: localSessions?.filter((entry) => entry.attention === "working").length,
+    localWaiting: localSessions?.filter((entry) => entry.attention === "waiting").length,
+  };
+}
+
 function SpaceScreen({ transport, space, bridge, initialRoute, local, machineId, localIdentity, homeHub, localOpen, setLocalOpen, localRef }: Props & { transport: HubTransport }) {
   const snapshot = useSyncExternalStore(
     (listener) => transport.subscribe(listener),
@@ -88,12 +110,8 @@ function SpaceScreen({ transport, space, bridge, initialRoute, local, machineId,
   const [launching, setLaunching] = useState(false);
   const [launchEnv, setLaunchEnv] = useState<string>();
   useEffect(() => bridge.onRoute(setRoute), [bridge]);
-  const waiting = snapshot.sessions.filter((entry) => !entry.ended && entry.attention === "waiting").length;
+  const { waiting, localWorking, localWaiting } = spaceAttentionCounts(snapshot, machineId);
   const connected = snapshot.hub.connected;
-  const localSessions = machineId && snapshot.machines.some((machine) => machine.id === machineId && machine.online && !machine.chained)
-    ? snapshot.sessions.filter((entry) => !entry.ended && !entry.sleeping && runsOnMachine(entry.id, machineId)) : undefined;
-  const localWorking = localSessions?.filter((entry) => entry.attention === "working").length;
-  const localWaiting = localSessions?.filter((entry) => entry.attention === "waiting").length;
   useEffect(() => bridge.connection(connected, waiting, localWorking, localWaiting), [bridge, connected, waiting, localWorking, localWaiting]);
   const target = route && snapshot.sessions.some((entry) => entry.id === route) ? route : undefined;
   const canNewSession = connected && snapshot.hub.role === "owner" && snapshot.envs.length > 0;

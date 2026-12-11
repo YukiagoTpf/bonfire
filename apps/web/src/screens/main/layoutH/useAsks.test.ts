@@ -346,4 +346,161 @@ describe("trouble ask building", () => {
       ),
     ).toBe(false);
   });
+
+  it("falls back to a visible Worker asking when its Leader is hidden as pane_unverified (W4)", () => {
+    const snap = baseSnapshot();
+    // Hide Leader claude:l-login while keeping its Worker codex:w-login-1 (which has a pending permission card) visible.
+    snap.sessions = snap.sessions.map((s) =>
+      s.id === "claude:l-login" ? { ...s, paneUnverified: true } : s,
+    );
+    const hiddenLeader = snap.sessions.find((s) => s.id === "claude:l-login")!;
+    const visibleWorker = snap.sessions.find((s) => s.id === "codex:w-login-1")!;
+
+    expect(askTarget(snap, hiddenLeader)).toBeUndefined();
+    const target = askTarget(snap, visibleWorker);
+    expect(target?.session.id).toBe("codex:w-login-1");
+    expect(target?.worker?.id).toBe("codex:w-login-1");
+    expect(asking(snap).some((s) => s.id === "codex:w-login-1")).toBe(true);
+
+    const items = needYouItems(snap);
+    expect(items.some((i) => i.session.id === "claude:l-login")).toBe(false);
+    const workerItem = items.find((i) => i.session.id === "codex:w-login-1");
+    expect(workerItem).toBeDefined();
+    expect(workerItem?.where).toBe("acme-api · Worker");
+
+    const acmeRepo = treeReposOf(snap).find((r) => r.project === "acme-api")!;
+    expect(projectTreeAskCount(snap, acmeRepo)).toBeGreaterThanOrEqual(1);
+  });
+
+  it("ranks destructive permissions in the same top tier as trouble/error, ahead of older normal asks (W8)", () => {
+    const snap = baseSnapshot();
+    const olderNormalTime = minutesAgo(30);
+    const newerDestructiveTime = minutesAgo(2);
+    const olderTroubleTime = minutesAgo(5);
+    snap.sessions = snap.sessions.map((s) => {
+      if (s.id === "grok:l-ci") {
+        return { ...s, attention: "waiting" as const, updatedAt: olderNormalTime, escalation: { text: "用哪个镜像？", at: olderNormalTime }, trouble: undefined };
+      }
+      if (s.id === "claude:s-plan") {
+        return { ...s, attention: "waiting" as const, updatedAt: newerDestructiveTime, escalation: undefined, trouble: undefined };
+      }
+      if (s.id === "grok:s-research") {
+        return {
+          ...s,
+          ended: true,
+          attention: "waiting" as const,
+          updatedAt: olderTroubleTime,
+          escalation: undefined,
+          trouble: { kind: "interrupted" as const, sinceMs: olderTroubleTime, step: 0, parentTold: false },
+        };
+      }
+      return { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined };
+    });
+    snap.details = {
+      "claude:s-plan": {
+        queued: [],
+        background: [],
+        turns: [
+          {
+            id: "t-dest",
+            cause: "you",
+            prompt: "清理",
+            startedAt: newerDestructiveTime,
+            state: "running",
+            blocks: [
+              {
+                kind: "interaction",
+                id: "b-dest",
+                interaction: {
+                  id: "ix-dest",
+                  kind: "permission",
+                  state: "pending",
+                  tool: "shell",
+                  summary: "rm -rf build",
+                  scopes: ["once"],
+                  destructive: true,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    // Make claude:s-plan's escalation point to its destructive card (as mapping does).
+    snap.sessions = snap.sessions.map((s) =>
+      s.id === "claude:s-plan"
+        ? { ...s, escalation: { text: "要运行 rm -rf build", card: { sessionId: "claude:s-plan", interactionId: "ix-dest" }, at: newerDestructiveTime } }
+        : s,
+    );
+
+    const orderedIds = needYouItems(snap).map((i) => i.session.id);
+    // Trouble (5m ago) and destructive (2m ago) share tier 0 (sorted by age), both ahead of 30m-old normal ask.
+    expect(orderedIds).toEqual(["grok:s-research", "claude:s-plan", "grok:l-ci"]);
+  });
+
+  it("ranks a session by the highest-tier pending card even when an older ordinary question is its escalationCard (X2)", () => {
+    const snap = baseSnapshot();
+    const oldestNormalAsk = minutesAgo(30);
+    const olderQuestionOnMixed = minutesAgo(10);
+    snap.sessions = snap.sessions.map((s) => {
+      if (s.id === "grok:l-ci") {
+        return { ...s, attention: "waiting" as const, updatedAt: oldestNormalAsk, escalation: { text: "用哪个镜像？", at: oldestNormalAsk }, trouble: undefined };
+      }
+      if (s.id === "claude:s-plan") {
+        return {
+          ...s,
+          attention: "waiting" as const,
+          updatedAt: olderQuestionOnMixed,
+          // escalationCard points at the older ordinary question (tier 1), NOT the newer destructive permission (tier 0).
+          escalation: { text: "先改哪边？", card: { sessionId: "claude:s-plan", interactionId: "ix-old-q" }, at: olderQuestionOnMixed },
+          trouble: undefined,
+        };
+      }
+      return { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined };
+    });
+    snap.details = {
+      "claude:s-plan": {
+        queued: [],
+        background: [],
+        turns: [
+          {
+            id: "t-mixed-1",
+            cause: "you",
+            prompt: "重构",
+            startedAt: olderQuestionOnMixed,
+            state: "running",
+            blocks: [
+              {
+                kind: "interaction",
+                id: "b-old-q",
+                interaction: {
+                  id: "ix-old-q",
+                  kind: "question",
+                  state: "pending",
+                  questions: [{ header: "方向", question: "先改哪边？", multiSelect: false, options: [{ label: "前端" }, { label: "后端" }] }],
+                },
+              },
+              {
+                kind: "interaction",
+                id: "b-new-dest",
+                interaction: {
+                  id: "ix-new-dest",
+                  kind: "permission",
+                  state: "pending",
+                  tool: "shell",
+                  summary: "rm -rf dist",
+                  scopes: ["once"],
+                  destructive: true,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const orderedIds = needYouItems(snap).map((i) => i.session.id);
+    // claude:s-plan has a pending destructive permission alongside an older ordinary question -> tier 0, ahead of 30m-old grok:l-ci.
+    expect(orderedIds).toEqual(["claude:s-plan", "grok:l-ci"]);
+  });
 });

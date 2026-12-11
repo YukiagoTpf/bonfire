@@ -139,3 +139,54 @@ export function troubleLegacyHubSnapshot(): HubSnapshot {
   snap.hub.caps.trouble = false;
   return snap;
 }
+
+/** Machine with pane-unverified sessions hidden everywhere except the quiet machine-page disclosure. */
+export function hiddenPaneUnverifiedSnapshot(): HubSnapshot {
+  return cloneWith((snap) => {
+    const template = snap.sessions.find((s) => s.id === "codex:k-shop") ?? snap.sessions[0]!;
+    snap.sessions.push(
+      {
+        ...template,
+        id: "m-1/native/codex:unverified-1",
+        title: "整理迁移脚本",
+        titleByUser: true,
+        brief: undefined,
+        machine: "my-mac",
+        machineId: "m-1",
+        envId: "native",
+        role: "solo",
+        project: "acme-api",
+        projectId: "acme-api",
+        cwd: "/home/me/acme-api",
+        attention: "waiting",
+        working: false,
+        ended: false,
+        paneUnverified: true,
+        trouble: { kind: "interrupted", sinceMs: minutesAgo(6), step: 0, parentTold: false },
+        startedAt: minutesAgo(25),
+        updatedAt: minutesAgo(6),
+      },
+      {
+        ...template,
+        id: "m-1/native/codex:unverified-2",
+        title: "核对环境变量清单",
+        titleByUser: true,
+        brief: undefined,
+        machine: "my-mac",
+        machineId: "m-1",
+        envId: "native",
+        role: "solo",
+        project: "acme-api",
+        projectId: "acme-api",
+        cwd: "/home/me/acme-api",
+        attention: "working",
+        working: true,
+        ended: false,
+        paneUnverified: true,
+        trouble: undefined,
+        startedAt: minutesAgo(18),
+        updatedAt: minutesAgo(2),
+      },
+    );
+  });
+}

@@ -2,7 +2,7 @@ import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "reac
 
 import { homeSessions } from "@/model/boards";
 import { ago } from "@/model/format";
-import { fireKeeperForList, type HomeMachine, type HomeModel, type HomeProject, type NeedRow } from "@/model/home";
+import { fireKeeperForList, hiddenFireKeeperForList, type HomeMachine, type HomeModel, type HomeProject, type NeedRow } from "@/model/home";
 import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
@@ -10,7 +10,7 @@ import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, lastWords, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { failureText } from "@/model/transport";
-import { hasUserTrouble, isLiveOrUserTroubled, troubleLineText } from "@/model/trouble";
+import { batchInterruptedTitle, hasUserTrouble, interruptedBatchKey, isLiveOrUserTroubled, troubleLineText } from "@/model/trouble";
 import type { HubSnapshot, ProjectView, SessionView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { liveHubPluginApprovals } from "@/net/hubPluginData";
@@ -36,7 +36,7 @@ import { Notice } from "@/ui/Notice";
 import { boardEntryTitle } from "../../board/boardState";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "../../project/ProjectDialogs";
-import { BatchInterruptedNotice } from "../../session/TroubleNotice";
+import { TroubleText } from "../../session/TroubleNotice";
 import { DraftMark } from "../DraftMark";
 import { PairRequestCards } from "../PairRequests";
 import { soloBranchKey, treeReposOf, type Repo } from "../layoutI/model";
@@ -89,7 +89,7 @@ export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => vo
 
 type NeedDisplayEntry =
   | { kind: "row"; row: NeedRow; key: string }
-  | { kind: "batch"; group: BatchInterruptedGroup };
+  | { kind: "batch"; group: BatchInterruptedGroup; firstKey: string };
 
 const bySessionStart = (a: SessionView, b: SessionView) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 
@@ -154,18 +154,16 @@ function groupBatchInterrupted(hub: HubSnapshot, rows: readonly NeedRow[]): { en
   }
   const batchKeyOf = (row: NeedRow): string | undefined => {
     const session = sessionById(hub, row.targetSessionId);
-    const t = session?.trouble;
-    if (!t || t.kind !== "interrupted") return undefined;
-    if (t.batchId) return `batch:${t.batchId}`;
-    if ((t.batchSize ?? 0) > 1) return "batch:__unnamed__";
-    return undefined;
+    return interruptedBatchKey(session?.trouble);
   };
   const membersByBatch = new Map<string, NeedYouItem[]>();
+  const firstKeyByBatch = new Map<string, string>();
   for (const row of rows) {
     const key = batchKeyOf(row);
     if (!key) continue;
     const item = buildNeedItem(hub, row);
     if (!item) continue;
+    if (!firstKeyByBatch.has(key)) firstKeyByBatch.set(key, needRowKey(row));
     membersByBatch.set(key, [...(membersByBatch.get(key) ?? []), item]);
   }
   const emitted = new Set<string>();
@@ -179,7 +177,11 @@ function groupBatchInterrupted(hub: HubSnapshot, rows: readonly NeedRow[]): { en
     }
     if (emitted.has(key)) continue;
     emitted.add(key);
-    allEntries.push({ kind: "batch", group: { key, count: members.length, items: members } });
+    allEntries.push({
+      kind: "batch",
+      group: { key, count: members.length, items: members },
+      firstKey: firstKeyByBatch.get(key) ?? needRowKey(row),
+    });
   }
   return {
     entries: allEntries.slice(0, 3),
@@ -209,7 +211,9 @@ function fireKeeperSummaryText(
   hub: HubSnapshot,
   fk: { sessionId?: string; working: number; waiting: number },
   runningFk: SessionView | undefined,
+  hiddenFk: SessionView | undefined,
 ): string {
+  if (!runningFk && hiddenFk) return "在电脑上运行，认不出窗格";
   const parts: string[] = [];
   if (fk.working > 0) parts.push(`${fk.working} 个在跑`);
   if (fk.waiting > 0) parts.push(`${fk.waiting} 个等你`);
@@ -329,6 +333,7 @@ export function RootList({
   const totalNeeds = allNeeds.length;
 
   const runningFk = (model.fireKeeper.sessionId ? sessionById(hub, model.fireKeeper.sessionId) : undefined) ?? fireKeeperForList(hub);
+  const hiddenFk = runningFk ? undefined : hiddenFireKeeperForList(hub);
   const repos = useMemo(() => treeReposOf(hub, localMachine), [hub, localMachine]);
   const machineExpansion = useMachineExpansion(local?.spaceId ?? activeSpace?.id);
 
@@ -403,8 +408,8 @@ export function RootList({
       .filter((s): s is SessionView => Boolean(s))
       .sort(bySessionStart);
 
-  const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk);
-  const fkFilament = runningFk?.attention === "waiting" ? "needs" : model.fireKeeper.working > 0 ? "working" : "idle";
+  const fkSummary = fireKeeperSummaryText(hub, model.fireKeeper, runningFk, hiddenFk);
+  const fkFilament = runningFk?.attention === "waiting" ? "needs" : !hiddenFk && model.fireKeeper.working > 0 ? "working" : "idle";
   const hasAnyProjects = model.machines.some((m) => m.projects.length > 0);
   const hasAnySolo = model.machines.some((m) => m.soloCount > 0);
   const showEmptyHub = !hasAnyProjects && !hasAnySolo && totalNeeds === 0 && !runningFk;
@@ -748,13 +753,36 @@ export function RootList({
                   <ul aria-label="需要你列表" className="flex flex-col divide-y divide-border">
                     {needEntries.map((entry) => {
                       if (entry.kind === "batch") {
+                        const batchTitle = batchInterruptedTitle(entry.group.count);
+                        const memberNames = entry.group.items.map((member) => member.title).join("、");
+                        const firstMember = entry.group.items[0];
+                        const openBatchDecision = () => {
+                          if (onOpenDecision) onOpenDecision(entry.firstKey);
+                          else if (firstMember) onJumpAsk(firstMember);
+                        };
+                        const batchActive = entry.group.items.some((member) => member.session.id === selectedSessionId);
                         return (
-                          <li key={entry.group.key} data-row={entry.group.key} className="px-2 py-1.5">
-                            <BatchInterruptedNotice
-                              group={entry.group}
-                              variant="list"
-                              selectedSessionId={selectedSessionId}
-                              onSelect={onJumpAsk}
+                          <li key={entry.group.key} data-row={entry.group.key} data-batch-interrupted={entry.group.key}>
+                            <ListRow
+                              look="bleed"
+                              size="md"
+                              leadingSlot="mark"
+                              leading={<NeedMark kind="error" />}
+                              title={batchTitle}
+                              subtitle={memberNames}
+                              trailing={
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  aria-label={`处理 ${batchTitle}`}
+                                  onClick={openBatchDecision}
+                                >
+                                  处理
+                                </Button>
+                              }
+                              selected={batchActive}
+                              label={`${batchTitle}，${memberNames}`}
+                              onOpen={openBatchDecision}
                             />
                           </li>
                         );
@@ -790,11 +818,15 @@ export function RootList({
                       const session = item?.session;
                       const title = needRowTitle(hub, row, item);
                       const where = item?.where ?? "";
-                      const subText = row.worker && row.kind === "error"
-                        ? `${row.worker.title} 出错 · ${row.subtitle ?? "需要处理"}`
-                        : where && item?.question
-                          ? `${where} · ${item.question}`
-                          : item?.question ?? row.subtitle ?? "要你回答";
+                      const interruptedTrouble = session?.trouble?.kind === "interrupted" ? session.trouble : undefined;
+                      const subText = interruptedTrouble
+                        ? troubleLineText(interruptedTrouble, hub.now)
+                        : row.worker && row.kind === "error"
+                          ? `${row.worker.title} 出错 · ${row.subtitle ?? "需要处理"}`
+                          : where && item?.question
+                            ? `${where} · ${item.question}`
+                            : item?.question ?? row.subtitle ?? "要你回答";
+                      const subNode = interruptedTrouble ? <TroubleText trouble={interruptedTrouble} /> : subText;
                       const active = selectedSessionId === row.targetSessionId;
                       const hasDraft = Boolean(session && hasSessionDraft(session));
                       const quickState = allowState[key];
@@ -802,6 +834,7 @@ export function RootList({
                         if (onOpenDecision) onOpenDecision(key);
                         else if (item) onJumpAsk(item);
                       };
+                      const actionLabel = row.kind === "worktree" || row.kind === "error" ? "处理" : "回答";
                       const trailing = row.kind !== "destructive" && row.canAllowOnce && row.interactionId ? (
                         <Button
                           variant="outline"
@@ -813,16 +846,16 @@ export function RootList({
                         >
                           允许这一次
                         </Button>
-                      ) : row.kind !== "error" ? (
+                      ) : (
                         <Button
                           variant="secondary"
                           size="sm"
-                          aria-label={`${row.kind === "worktree" ? "处理" : "回答"} ${title}`}
+                          aria-label={`${actionLabel} ${title}`}
                           onClick={openDecisionForRow}
                         >
-                          {row.kind === "worktree" ? "处理" : "回答"}
+                          {actionLabel}
                         </Button>
-                      ) : undefined;
+                      );
                       return (
                         <li key={key} data-row={row.targetSessionId} data-need-you={row.targetSessionId}>
                           <ListRow
@@ -831,7 +864,7 @@ export function RootList({
                             leadingSlot="mark"
                             leading={<NeedMark kind={row.kind} />}
                             title={title}
-                            subtitle={subText}
+                            subtitle={subNode}
                             meta={hasDraft ? <DraftMark /> : undefined}
                             trailing={trailing}
                             chevron={!trailing}
@@ -881,7 +914,7 @@ export function RootList({
                 meta={
                   runningFk && hasSessionDraft(runningFk) ? (
                     <DraftMark />
-                  ) : model.fireKeeper.working > 0 ? (
+                  ) : !hiddenFk && model.fireKeeper.working > 0 ? (
                     <StatusMark state="working" slot={false} />
                   ) : undefined
                 }

@@ -12,13 +12,13 @@ import { TransportProvider } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
 import { MachinePage } from "@/screens/main/MachinePage";
 import { FoldH } from "@/screens/main/layoutH/FoldH";
-import { NeedYouList } from "@/screens/main/NeedYouList";
 import { RootList } from "@/screens/main/layoutH/RootList";
 import type { AskControls } from "@/screens/main/layoutH/rows";
 import { asking, needYouItems } from "@/screens/main/layoutH/useAsks";
 import { reposOf, soloSessionsOf, treeReposOf } from "@/screens/main/layoutI/model";
 import { PcI } from "@/screens/main/layoutI/PcI";
 import { RepoSidebar } from "@/screens/main/layoutI/Sidebar";
+import { SidebarNeedYou } from "@/screens/main/layoutI/SidebarNeedYou";
 import { spaceHasWaiting } from "@/spaces/waiting";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 
@@ -168,14 +168,14 @@ describe("Board state, entries, and interactions", () => {
     };
     const idleTreeHtml = renderToStaticMarkup(
       <TransportProvider transport={new FakeTransport({ title: "idle-board", snapshot: () => idleSnap })}>
-        <NeedYouList onSelect={noop} onSelectBoard={noop} />
+        <SidebarNeedYou onSelect={noop} onSelectBoard={noop} />
         <RepoSidebar view={{ kind: "fire-keeper" }} onView={noop} />
       </TransportProvider>,
     );
     expect(idleTreeHtml).toContain("Plaza：看板");
   });
 
-  it("counts waiting boards as one row per board across HomeModel, RootList, and NeedYouList even with multiple waiting cards", () => {
+  it("counts waiting boards as one row per board across HomeModel, RootList, and SidebarNeedYou even with multiple waiting cards", () => {
     const snap = SCENARIOS["android-parity"].snapshot();
     const board = snap.boards[0]!;
     const boardCard = snap.sessions.find((s) => isBoardSession(s.id) && s.attention === "waiting")!;
@@ -232,7 +232,7 @@ describe("Board state, entries, and interactions", () => {
 
     const sidebarHtml = renderToStaticMarkup(
       <TransportProvider transport={new FakeTransport({ title: "one-unit-sidebar", snapshot: () => multiSnap })}>
-        <NeedYouList onSelect={noop} onSelectBoard={noop} />
+        <SidebarNeedYou onSelect={noop} onSelectBoard={noop} />
       </TransportProvider>,
     );
     expect(sidebarHtml).toContain("Plaza：2 件等你");

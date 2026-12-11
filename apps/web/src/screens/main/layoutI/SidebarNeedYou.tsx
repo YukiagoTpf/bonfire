@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { NeedRow } from "@/model/home";
+import { homeModelOf } from "@/model/homeSnapshot";
 import { useHub } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { hasSessionDraft } from "@/model/selectors";
+import { batchInterruptedTitle } from "@/model/trouble";
 import { boardEntryTitle } from "@/screens/board/boardState";
 import { StatusMark } from "@/ui/agent";
+import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { BoardIcon, ForwardIcon } from "@/ui/icons";
 
-import { BatchInterruptedNotice, TroubleText } from "../../session/TroubleNotice";
+import { TroubleText } from "../../session/TroubleNotice";
 import { DraftMark } from "../DraftMark";
+import { needRowKey } from "../layoutH/RootList";
 import { needYouItems, partitionNeedYou, type NeedYouEntry, type NeedYouItem } from "../layoutH/useAsks";
 
 const MAX_SIDEBAR_NEEDS = 3;
@@ -19,6 +25,18 @@ type SidebarNeedRow =
 
 function rowKeyOf(entry: NeedYouEntry): string {
   return entry.kind === "batch" ? `batch:${entry.group.key}` : `session:${entry.item.session.id}`;
+}
+
+/** Derives the DecisionSheet key using the same home-model rows so re-targeted or higher-priority items never fall back to queue[0]. */
+export function decisionKeyForNeedItem(homeRows: readonly NeedRow[], item: NeedYouItem): string {
+  const match =
+    homeRows.find((row) => row.kind !== "board" && row.targetSessionId === item.session.id)
+    ?? (item.worker
+      ? homeRows.find((row) => row.kind !== "board" && row.worker?.id === item.worker?.id)
+      : undefined)
+    ?? homeRows.find((row) => row.kind !== "board" && row.worker?.id === item.session.id);
+  if (match) return needRowKey(match);
+  return needRowKey({ targetSessionId: item.session.id, kind: item.trouble ? "error" : "question" });
 }
 
 /**
@@ -34,13 +52,20 @@ export function SidebarNeedYou({
   activeBoardId,
   onSelect,
   onSelectBoard,
+  onOpenDecision,
 }: {
   activeSessionId?: string;
   activeBoardId?: string;
   onSelect: (item: NeedYouItem) => void;
   onSelectBoard?: (boardId: string) => void;
+  onOpenDecision?: (key?: string) => void;
 }) {
   const hub = useHub();
+  const localMachine = useLocalMachine()?.machineId;
+  const homeNeedRows = useMemo(() => {
+    const model = homeModelOf(hub, { localMachineId: localMachine });
+    return [...model.needYou.visible, ...model.needYou.overflow];
+  }, [hub, localMachine]);
   const items = needYouItems(hub);
   const entries = partitionNeedYou(items, hub);
   const waitingBoards = onSelectBoard ? hub.boards.filter((b) => b.waiting > 0) : [];
@@ -63,29 +88,35 @@ export function SidebarNeedYou({
   return (
     <SidebarNeedYouList
       liveRows={liveRows}
+      homeNeedRows={homeNeedRows}
       waitingCount={waitingCount}
       activeSessionId={activeSessionId}
       activeBoardId={activeBoardId}
       onSelect={onSelect}
       onSelectBoard={onSelectBoard}
+      onOpenDecision={onOpenDecision}
     />
   );
 }
 
 function SidebarNeedYouList({
   liveRows,
+  homeNeedRows,
   waitingCount,
   activeSessionId,
   activeBoardId,
   onSelect,
   onSelectBoard,
+  onOpenDecision,
 }: {
   liveRows: SidebarNeedRow[];
+  homeNeedRows: readonly NeedRow[];
   waitingCount: number;
   activeSessionId?: string;
   activeBoardId?: string;
   onSelect: (item: NeedYouItem) => void;
   onSelectBoard?: (boardId: string) => void;
+  onOpenDecision?: (key?: string) => void;
 }) {
   const [frozenKeys, setFrozenKeys] = useState<string[] | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
@@ -157,7 +188,9 @@ function SidebarNeedYouList({
     }
     if (target.entry.kind === "batch") {
       const first = target.entry.group.items[0];
-      if (first) onSelect(first);
+      const firstKey = first ? decisionKeyForNeedItem(homeNeedRows, first) : undefined;
+      if (onOpenDecision && firstKey) onOpenDecision(firstKey);
+      else if (first) onSelect(first);
       return;
     }
     onSelect(target.entry.item);
@@ -181,9 +214,6 @@ function SidebarNeedYouList({
             {waitingCount}
           </span>
         </div>
-        {frozenKeys ? (
-          <span className="text-2xs text-tertiary">已冻结</span>
-        ) : null}
       </div>
       <ul aria-label="需要你列表" className="flex flex-col gap-0.5">
         {visibleRows.map((row) => {
@@ -215,14 +245,50 @@ function SidebarNeedYouList({
           }
 
           if (row.entry.kind === "batch") {
+            const group = row.entry.group;
+            const batchTitle = batchInterruptedTitle(group.count);
+            const memberNames = group.items.map((member) => member.title).join("、");
+            const firstMember = group.items[0];
+            const firstKey = firstMember ? decisionKeyForNeedItem(homeNeedRows, firstMember) : undefined;
+            const active = group.items.some((member) => member.session.id === activeSessionId);
+            const openBatch = () => {
+              if (onOpenDecision && firstKey) onOpenDecision(firstKey);
+              else if (firstMember) onSelect(firstMember);
+            };
             return (
-              <li key={row.key} className="py-0.5">
-                <BatchInterruptedNotice
-                  group={row.entry.group}
-                  variant="tree"
-                  selectedSessionId={activeSessionId}
-                  onSelect={onSelect}
-                />
+              <li
+                key={row.key}
+                data-batch-interrupted={group.key}
+                className={cn(
+                  "mx-2 flex min-h-ctl-row items-center gap-1.5 rounded-md pr-1.5",
+                  active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                )}
+              >
+                <button
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  aria-label={`${batchTitle}，${memberNames}`}
+                  onClick={openBatch}
+                  className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-md py-1.5 pl-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                >
+                  <span className="mt-0.5 inline-flex shrink-0">
+                    <StatusMark state="error" leading />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span data-row-title="" className="truncate text-sm font-medium text-text">
+                      {batchTitle}
+                    </span>
+                    <span className="truncate text-xs text-secondary">{memberNames}</span>
+                  </span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`处理 ${batchTitle}`}
+                  onClick={openBatch}
+                >
+                  处理
+                </Button>
               </li>
             );
           }
@@ -230,6 +296,54 @@ function SidebarNeedYouList({
           const item = row.entry.item;
           const active = activeSessionId === item.session.id;
           const isError = Boolean(item.trouble);
+          const isInterrupted = item.trouble?.kind === "interrupted";
+          const openInterrupted = () => {
+            if (onOpenDecision) onOpenDecision(decisionKeyForNeedItem(homeNeedRows, item));
+            else onSelect(item);
+          };
+          if (isInterrupted && item.trouble) {
+            return (
+              <li
+                key={row.key}
+                className={cn(
+                  "mx-2 flex min-h-ctl-row items-center gap-1.5 rounded-md pr-1.5",
+                  active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                )}
+              >
+                <button
+                  type="button"
+                  data-need-you={item.session.id}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={`${item.title}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
+                  onClick={() => onSelect(item)}
+                  className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-md py-1.5 pl-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                >
+                  <span className="mt-0.5 inline-flex shrink-0">
+                    <StatusMark state="error" leading />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span data-row-title="" className="min-w-0 flex-1 truncate text-sm font-medium text-text">
+                        {item.title}
+                      </span>
+                      {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                    </span>
+                    <span className="truncate text-xs text-secondary">
+                      <TroubleText trouble={item.trouble} />
+                    </span>
+                  </span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`处理 ${item.title}`}
+                  onClick={openInterrupted}
+                >
+                  处理
+                </Button>
+              </li>
+            );
+          }
           return (
             <li key={row.key} className="flex">
               <button

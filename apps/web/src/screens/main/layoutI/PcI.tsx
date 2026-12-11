@@ -26,6 +26,7 @@ import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { SessionView } from "../../session/SessionView";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { AddProjectSheet } from "../AddProjectSheet";
+import { DecisionSheet } from "../layoutH/DecisionSheet";
 import { type AddedProjectRequest } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
@@ -77,7 +78,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (given?.role === "super") return { kind: "fire-keeper" };
     if (given && initial?.page === "agents") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
-      if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
+      const givenParent = given.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+      if (givenParent && !givenParent.paneUnverified) return { kind: "session", id: givenParent.id };
       return { kind: "session", id: given.id };
     }
     if (initial?.openFireKeeper || initial?.page === "fire-keeper") return { kind: "fire-keeper" };
@@ -91,18 +93,21 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     return startProject ? { [startProject]: true } : {};
   });
 
-  const [openWorkers, setOpenWorkers] = useState<Record<string, string | undefined>>(() =>
-    given?.role === "worker" && given.parentId && initial?.page === "agents" ? { [given.parentId]: given.id } : {},
-  );
-  const [workerFocused, setWorkerFocused] = useState(() =>
-    Boolean(given?.role === "worker" && given.parentId && initial?.page === "agents"),
-  );
+  const [openWorkers, setOpenWorkers] = useState<Record<string, string | undefined>>(() => {
+    const givenParent = given?.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+    return givenParent && !givenParent.paneUnverified && initial?.page === "agents" ? { [givenParent.id]: given!.id } : {};
+  });
+  const [workerFocused, setWorkerFocused] = useState(() => {
+    const givenParent = given?.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+    return Boolean(givenParent && !givenParent.paneUnverified && initial?.page === "agents");
+  });
 
   const [lastTarget, setLastTarget] = useState<Extract<View, { kind: "local" | "project" | "session" }>>(() => {
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
     if (given && initial?.page === "agents" && given.role !== "super") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
-      if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
+      const givenParent = given.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
+      if (givenParent && !givenParent.paneUnverified) return { kind: "session", id: givenParent.id };
       return { kind: "session", id: given.id };
     }
     return { kind: "local" };
@@ -117,6 +122,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [sidebar, setSidebar] = useState(true);
   const [palette, setPalette] = useState(false);
   const [webLocalDrawer, setWebLocalDrawer] = useState(false);
+  const [decision, setDecision] = useState<{ open: boolean; key?: string }>({ open: false });
   const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
   const [dispatchSheet, setDispatchSheet] = useState<{ mode?: DesktopDispatchMode; seed?: StartPageSeed } | null>(null);
   const [addedProject, setAddedProject] = useState<AddedProjectRequest>();
@@ -190,16 +196,19 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       }
     }
     if (target.role === "worker" && target.parentId) {
-      const leaderId = target.parentId;
-      const repo = repoOfSession(hub, repos, leaderId);
-      if (repo && !repo.isSolo) ensureExpanded(repo.key);
-      setOpenWorkers((prev) => ({ ...prev, [leaderId]: target.id }));
-      setWorkerFocused(true);
-      setInspector(false);
-      const next: View = { kind: "session", id: leaderId };
-      setLastTarget(next);
-      setView(next);
-      return;
+      const parent = sessionById(hub, target.parentId);
+      if (parent && !parent.paneUnverified) {
+        const leaderId = parent.id;
+        const repo = repoOfSession(hub, repos, leaderId);
+        if (repo && !repo.isSolo) ensureExpanded(repo.key);
+        setOpenWorkers((prev) => ({ ...prev, [leaderId]: target.id }));
+        setWorkerFocused(true);
+        setInspector(false);
+        const next: View = { kind: "session", id: leaderId };
+        setLastTarget(next);
+        setView(next);
+        return;
+      }
     }
     const repo = target.role === "leader" ? repoOfSession(hub, repos, target.id) : undefined;
     if (repo && !repo.isSolo) ensureExpanded(repo.key);
@@ -619,6 +628,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               onToggleProject={(key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))}
               onView={onView}
               onJumpAsk={(item) => jumpToQuestion(item.session.id)}
+              onOpenDecision={(key) => setDecision({ open: true, key })}
               onNewSession={canDispatch ? () => openDispatch(undefined, { projectId: activeRepo?.projectId ?? activeRepo?.key }) : undefined}
               onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
               onAddProject={canAdd ? () => setAddingProject(true) : undefined}
@@ -703,6 +713,13 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         seed={dispatchSheet?.seed}
         addedProject={addedProject}
         onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
+      />
+      <DecisionSheet
+        open={decision.open}
+        initialKey={decision.key}
+        onOpenChange={(next) => setDecision((prev) => ({ ...prev, open: next }))}
+        onOpenSession={(id) => jumpToQuestion(id)}
+        onOpenBoard={(id) => setView({ kind: "board", id })}
       />
       {!inElectronToolbar ? (
         <LocalStatusSheet open={webLocalDrawer} onOpenChange={setWebLocalDrawer} />

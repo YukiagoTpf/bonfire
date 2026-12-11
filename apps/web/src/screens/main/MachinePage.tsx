@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { homeSessions } from "@/model/boards";
 import { useHub, useTransport } from "@/model/hub";
-import { isListed } from "@/model/selectors";
+import { hiddenSessionsOnMachine, isListed } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import { failureText } from "@/model/transport";
 import type { SessionView as Session } from "@/model/types";
@@ -17,6 +17,7 @@ import { Notice, type NoticeTone } from "@/ui/Notice";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
+import { HiddenSessionsLine } from "./HiddenSessionsLine";
 import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./layoutH/rows";
 import type { OpenSession } from "./parts";
 import { SetupList, setupProblemsCount } from "./SetupList";
@@ -133,6 +134,7 @@ export function MachinePage({
   const here = homeSessions(hub)
     .filter((s) => s.machine === name && isLiveOrUserTroubled(hub, s) && s.role !== "worker" && s.role !== "super")
     .sort(bySessionStart);
+  const hiddenHere = hiddenSessionsOnMachine(hub, machine ?? { id: name, name });
   const boardsHere = machine ? hub.boards.filter((b) => b.machineId === machine.id) : [];
   const projectsHere = hub.projects.filter((p) => p.machines.includes(name));
   const shared = { asks, onOpen, dispatchTo, onDispatchTo: setDispatchTo };
@@ -252,6 +254,7 @@ export function MachinePage({
         <SessionGroup title="Keeper" sessions={here.filter((s) => s.role === "keeper")} {...shared} />
         <SessionGroup title="Leader" sessions={here.filter((s) => s.role === "leader")} {...shared} />
         <SessionGroup title="独行" sessions={here.filter((s) => s.role === "solo")} {...shared} />
+        <HiddenSessionsLine sessions={hiddenHere} />
       </div>
     </SubPage>
   );

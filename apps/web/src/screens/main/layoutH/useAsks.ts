@@ -6,14 +6,14 @@ import { useHub, useTransport } from "@/model/hub";
 import { DraftId } from "@/model/messageId";
 import { keeperWhere, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { MaybeDoneError } from "@/model/transport";
-import { hasUserTrouble, troubleLineText } from "@/model/trouble";
+import { hasUserTrouble, interruptedBatchKey, troubleLineText } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, SessionView as Session, TroubleView } from "@/model/types";
 import { hasWorktreeAsk, WORKTREE_ASK_QUESTION } from "@/model/worktree";
 import { NAMES } from "@/model/names";
 import { useAnnounce } from "@/ui/LiveRegion";
 
 import { useAnswer } from "../../session/useAnswer";
-import { askTarget, pendingOf } from "../layoutI/model";
+import { askTarget, pendingOf, workerAsks } from "../layoutI/model";
 import { nameOf } from "./names";
 
 /** An answer stays on its row, saying how it went, about this long before the row closes (5.11). */
@@ -163,17 +163,46 @@ export type NeedYouEntry =
   | { kind: "item"; item: NeedYouItem }
   | { kind: "batch"; group: BatchInterruptedGroup };
 
-/** Every conversation waiting on the user (Smiths, Leaders including Worker asks, solo sessions, and user-facing trouble). */
+/** Collects all pending cards belonging to `targetSession` (its escalation, own pending cards, and for Leaders its Workers' pending cards). */
+function pendingCardsFor(hub: HubSnapshot, targetSession: Session): InteractionView[] {
+  const seen = new Set<string>();
+  const cards: InteractionView[] = [];
+  const add = (card: InteractionView | undefined) => {
+    if (!card || card.state !== "pending" || seen.has(card.id)) return;
+    seen.add(card.id);
+    cards.push(card);
+  };
+  add(escalationCard(hub, targetSession));
+  for (const card of pendingOf(hub, targetSession.id)) add(card);
+  if (targetSession.role === "leader") {
+    for (const ask of workerAsks(hub, targetSession)) add(ask.interaction);
+  }
+  return cards;
+}
+
+/** Priority tier matching buildHomeModel (design-system 4.3): error & destructive first (highest tier across all pending cards), then approvals/questions, then escalations/worktree. */
+function needItemPriority(hub: HubSnapshot, targetSession: Session, trouble: TroubleView | undefined, worktreeAsk: boolean): number {
+  if (trouble) return 0;
+  const cards = pendingCardsFor(hub, targetSession);
+  if (cards.some((card) => card.kind === "permission" && card.destructive)) return 0;
+  if (cards.length > 0) return 1;
+  if (worktreeAsk) return 2;
+  if (targetSession.escalation && !targetSession.escalation.card) return 2;
+  return 1;
+}
+
+/** Every conversation waiting on the user (Smiths, Leaders including Worker asks, detached Workers, solo sessions, and user-facing trouble). */
 export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
-  const out: NeedYouItem[] = [];
+  const out: Array<{ item: NeedYouItem; priority: number; since: number }> = [];
   for (const s of homeSessions(hub)) {
     const target = askTarget(hub, s);
     if (!target) continue;
     const trouble = hasUserTrouble(hub, target.session) ? target.session.trouble : undefined;
     const worktreeAsk = !trouble && hasWorktreeAsk(hub, target.session);
-    const projectKey = sessionProjectKey(hub, s);
+    const parent = s.role === "worker" && s.parentId ? sessionById(hub, s.parentId) : undefined;
+    const projectKey = sessionProjectKey(hub, s) || (parent ? sessionProjectKey(hub, parent) : "");
     const hasProject = Boolean(projectKey && projectById(hub, projectKey));
-    const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? s.project;
+    const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? (s.project || parent?.project || "");
     const raw = askLine(askData(hub, target.session)).trim();
     const question = trouble
       ? troubleLineText(trouble, hub.now)
@@ -192,20 +221,24 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
           : s.role === "solo" || (hub.hub.caps.ledger && !hasProject)
             ? "独行"
             : projectName || "独行";
+    const priority = needItemPriority(hub, target.session, trouble, worktreeAsk);
+    const since = target.session.trouble?.sinceMs ?? target.session.escalation?.at ?? target.session.updatedAt;
     out.push({
-      session: s,
-      worker: target.worker,
-      title: nameOf(s),
-      where,
-      question,
-      ...(trouble ? { trouble } : {}),
+      item: {
+        session: s,
+        worker: target.worker,
+        title: nameOf(s),
+        where,
+        question,
+        ...(trouble ? { trouble } : {}),
+      },
+      priority,
+      since,
     });
   }
-  return out.sort(
-    (a, b) =>
-      (a.session.trouble?.sinceMs ?? a.session.escalation?.at ?? a.session.updatedAt) -
-      (b.session.trouble?.sinceMs ?? b.session.escalation?.at ?? b.session.updatedAt),
-  );
+  return out
+    .sort((a, b) => a.priority - b.priority || a.since - b.since)
+    .map((entry) => entry.item);
 }
 
 /**
@@ -215,23 +248,16 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
  */
 export function partitionNeedYou(items: readonly NeedYouItem[], hub: Pick<HubSnapshot, "hub">): NeedYouEntry[] {
   if (!hub.hub.caps.trouble) return items.map((item) => ({ kind: "item", item }));
-  const batchKey = (item: NeedYouItem): string | undefined => {
-    const t = item.trouble;
-    if (!t || t.kind !== "interrupted") return undefined;
-    if (t.batchId) return `batch:${t.batchId}`;
-    if ((t.batchSize ?? 0) > 1) return "batch:__unnamed__";
-    return undefined;
-  };
   const grouped = new Map<string, NeedYouItem[]>();
   for (const item of items) {
-    const key = batchKey(item);
+    const key = interruptedBatchKey(item.trouble);
     if (!key) continue;
     grouped.set(key, [...(grouped.get(key) ?? []), item]);
   }
   const emitted = new Set<string>();
   const out: NeedYouEntry[] = [];
   for (const item of items) {
-    const key = batchKey(item);
+    const key = interruptedBatchKey(item.trouble);
     const members = key ? grouped.get(key) : undefined;
     if (!key || !members || members.length <= 1) {
       out.push({ kind: "item", item });

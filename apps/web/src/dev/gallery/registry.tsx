@@ -518,6 +518,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
           <MachinePage name="dev-box" short={false} onBack={() => undefined} />
         </Demo>
       )),
+      "hidden-sessions": showcase("电脑页：认不出窗格的已隐藏会话", () => (
+        <Demo scenario={SCENARIOS["hidden-sessions"]}>
+          <MachinePage name="my-mac" short={false} onBack={() => undefined} onOpenBoard={() => undefined} />
+        </Demo>
+      )),
       "joined-setup": showcase("添加电脑：连上后的就绪检查", () => {
         const devBox = SCENARIOS["android-parity"].snapshot().machines[1]!;
         return (

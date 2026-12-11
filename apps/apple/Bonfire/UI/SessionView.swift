@@ -406,8 +406,14 @@ struct SessionView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(cards: cards, dockItems: dockItems, needsUser: waiting) }
         }
         .safeAreaBar(edge: .top) { header }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            if h > 100, abs(viewportHeight - h) > 1 { viewportHeight = h }
+        // Measure viewport height ignoring keyboard safe area (N1) so opening the keyboard
+        // does not shrink the dock cap under a focused card TextField while rotation/split still updates it.
+        .background {
+            Color.clear
+                .ignoresSafeArea(.keyboard)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                    if h > 100, abs(viewportHeight - h) > 1 { viewportHeight = h }
+                }
         }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         // The title for the back button's history; the bar shows the face.
@@ -829,6 +835,26 @@ struct SessionView: View {
         let hideResume = item?.session.hasUserFacingTrouble == true && item?.session.isInterruptedTrouble == true
         VStack(spacing: Space.md) {
             troubleBarIfNeeded()
+            // Keep a single card dock mounted above the bottom bar across paneUnverified / readOnlyWorker / composer (N2, N3):
+            // a Leader whose own pane cannot be verified still receives Worker escalations and worktree asks.
+            if SessionComposerRules.canShowCardDock(session: summary) {
+                SessionCardDockView(
+                    hubs: hubs,
+                    hub: hub,
+                    session: summary,
+                    rawItems: dockItems,
+                    maxHeight: max(240, viewportHeight * 0.5),
+                    canOpenTerminal: canOpenTerminal,
+                    worktreeBusy: worktreeBusy,
+                    worktreeError: worktreeError,
+                    controller: dockController,
+                    onOpenWorker: { onDown($0) },
+                    onOpenTerminal: { terminal = true },
+                    onKeepWorktree: { keepWorktree() },
+                    onDeleteWorktree: { deleteWorktree(force: false) },
+                    onDismissWorktreeError: { worktreeError = nil }
+                )
+            }
             switch SessionComposerRules.bottomBarKind(session: summary, isReadOnlyWorker: isReadOnlyWorker) {
             case .paneUnverifiedWarning:
                 NoticeLine(kind: .warning, text: SessionComposerRules.paneUnverifiedWarning)
@@ -839,40 +865,8 @@ struct SessionView: View {
                     .frame(maxWidth: readableWidth)
                     .frame(maxWidth: .infinity)
             case .readOnlyWorker:
-                SessionCardDockView(
-                    hubs: hubs,
-                    hub: hub,
-                    session: summary,
-                    rawItems: dockItems,
-                    maxHeight: max(240, viewportHeight * 0.5),
-                    canOpenTerminal: canOpenTerminal,
-                    worktreeBusy: worktreeBusy,
-                    worktreeError: worktreeError,
-                    controller: dockController,
-                    onOpenWorker: { onDown($0) },
-                    onOpenTerminal: { terminal = true },
-                    onKeepWorktree: { keepWorktree() },
-                    onDeleteWorktree: { deleteWorktree(force: false) },
-                    onDismissWorktreeError: { worktreeError = nil }
-                )
                 readOnlyBottomBar(cards: cards)
             case .composer:
-                SessionCardDockView(
-                    hubs: hubs,
-                    hub: hub,
-                    session: summary,
-                    rawItems: dockItems,
-                    maxHeight: max(240, viewportHeight * 0.5),
-                    canOpenTerminal: canOpenTerminal,
-                    worktreeBusy: worktreeBusy,
-                    worktreeError: worktreeError,
-                    controller: dockController,
-                    onOpenWorker: { onDown($0) },
-                    onOpenTerminal: { terminal = true },
-                    onKeepWorktree: { keepWorktree() },
-                    onDeleteWorktree: { deleteWorktree(force: false) },
-                    onDismissWorktreeError: { worktreeError = nil }
-                )
                 Composer(
                     model: model,
                     fleet: hub.fleet,

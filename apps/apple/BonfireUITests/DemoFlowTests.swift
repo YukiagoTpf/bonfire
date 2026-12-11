@@ -164,6 +164,41 @@ final class DemoFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["拒绝这个操作"].isHittable)
     }
 
+    func testPhoneQuestionOtherAnswerKeepsFocusAndDockIdentity() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Runs on iPhone only")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["BONFIRE_DEMO"] = "1"
+        app.launchEnvironment["BONFIRE_UI_TEST"] = "1"
+        app.launchEnvironment["BONFIRE_DEMO_OPEN_SESSION"] = "my-mac/native/claude:l22"
+        app.launch()
+
+        let dock = element(app, "session.cardDock")
+        XCTAssertTrue(dock.waitForExistence(timeout: timeout), "Question card dock must exist before tapping")
+
+        let otherButton = app.buttons["其他回答…"]
+        if !otherButton.isHittable {
+            dock.swipeUp()
+        }
+        tap(otherButton)
+
+        let answerField = element(dock, "question.otherField")
+        XCTAssertTrue(answerField.waitForExistence(timeout: timeout), "Other-answer text field must appear")
+        if !answerField.isHittable {
+            dock.swipeUp()
+        }
+        answerField.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: timeout), "Keyboard must open for card field")
+
+        let sample = "JP only"
+        answerField.typeText(sample)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "Keyboard must stay up while typing in the card dock")
+        let value = try XCTUnwrap(answerField.value as? String)
+        XCTAssertTrue(value.contains(sample), "Card text field must keep typed text, got: \(value)")
+        XCTAssertTrue(dock.exists, "Same card dock identity must remain mounted after keyboard opens")
+    }
+
     func testPadSidebarAndProjectLink() throws {
         let app = try launch(on: .pad)
         let sidebar = app.collectionViews["Sidebar"]

@@ -289,6 +289,7 @@ struct InteractionPanel: View {
                     request: p,
                     via: ix.via,
                     busy: busy,
+                    embeddedInDock: embeddedInDock,
                     externalDraft: permissionDraft,
                     submit: answer
                 )
@@ -879,6 +880,7 @@ private struct QuestionsForm: View {
                     .padding(.horizontal, Space.lg)
                     .padding(.vertical, Space.lg)
                     .frame(minHeight: 44)
+                    .accessibilityIdentifier("question.otherField")
             } else {
                 Button { Motion.animate(Motion.snappy) { formBinding.wrappedValue.writing[i] = true } } label: {
                     Text(form.noteRowLabel(for: i))
@@ -977,6 +979,7 @@ private struct PermissionForm: View {
     let request: Bonfire_V1_PermissionRequest
     var via: Bonfire_V1_InteractionVia = .unspecified
     let busy: Bool
+    var embeddedInDock: Bool = false
     var externalDraft: Binding<PermissionCardDraft>? = nil
     let submit: (Resolution) -> Void
 
@@ -1009,10 +1012,11 @@ private struct PermissionForm: View {
                         .font(.dsXsMedium)
                         .foregroundStyle(Color.textSecondary)
                 }
-                // Full command visibility (ui-guidelines 6.4, R3): short commands render in full;
+                // Full command visibility (ui-guidelines 6.4, R3, N5): short commands render in full;
                 // commands past 6 lines / 240 chars offer an explicit expand toggle.
+                // When embedded in the dock, expanded text renders directly so the dock's single ScrollView scrolls (no nested scroll).
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    if display.isSubjectLong && draftBinding.wrappedValue.expandedCommand {
+                    if display.isSubjectLong && draftBinding.wrappedValue.expandedCommand && !embeddedInDock {
                         ScrollView(.vertical) {
                             Text(display.subject)
                                 .font(.mono)
@@ -1026,7 +1030,7 @@ private struct PermissionForm: View {
                         Text(display.subject)
                             .font(.mono)
                             .foregroundStyle(Color.textPrimary)
-                            .lineLimit(display.isSubjectLong ? PermissionDisplayModel.collapsedLineCap : nil)
+                            .lineLimit((display.isSubjectLong && !draftBinding.wrappedValue.expandedCommand) ? PermissionDisplayModel.collapsedLineCap : nil)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1046,13 +1050,13 @@ private struct PermissionForm: View {
                 .padding(Space.lg)
                 .bonfireSunken(cornerRadius: Radius.control)
 
-                // Full tool input when it differs from the summary (ACP / headless Edit/Write; ui-guidelines 6.4, R3).
+                // Full tool input when it differs from the summary (ACP / headless Edit/Write; ui-guidelines 6.4, R3, N5).
                 if let extra = display.extraInput {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Text("详细输入")
                             .font(.ds2xsMedium)
                             .foregroundStyle(Color.textTertiary)
-                        if display.isExtraInputLong && draftBinding.wrappedValue.expandedInput {
+                        if display.isExtraInputLong && draftBinding.wrappedValue.expandedInput && !embeddedInDock {
                             ScrollView(.vertical) {
                                 Text(extra)
                                     .font(.mono)
@@ -1066,7 +1070,7 @@ private struct PermissionForm: View {
                             Text(extra)
                                 .font(.mono)
                                 .foregroundStyle(Color.textSecondary)
-                                .lineLimit(display.isExtraInputLong ? PermissionDisplayModel.collapsedLineCap : nil)
+                                .lineLimit((display.isExtraInputLong && !draftBinding.wrappedValue.expandedInput) ? PermissionDisplayModel.collapsedLineCap : nil)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)

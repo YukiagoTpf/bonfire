@@ -330,6 +330,7 @@ struct SessionS8Tests {
         #expect(SessionComposerRules.bottomBarKind(session: unverified, isReadOnlyWorker: false) == .paneUnverifiedWarning)
         #expect(SessionComposerRules.bottomBarKind(session: unverified, isReadOnlyWorker: true) == .paneUnverifiedWarning)
         #expect(!SessionComposerRules.canShowComposer(session: unverified, isReadOnlyWorker: false))
+        #expect(SessionComposerRules.canShowCardDock(session: unverified))
         #expect(!SessionComposerRules.isRunningForToolbar(unverified))
         #expect(!SessionComposerRules.canOpenTerminal(session: unverified, caps: .all))
         #expect(!SessionComposerRules.canRetry(session: unverified, caps: .all, state: .idle, canWrite: true))
@@ -355,15 +356,63 @@ struct SessionS8Tests {
         makePermission(id: id, sessionKey: sessionKey)
     }
 
-    // MARK: - Review fixes (V2, R1, R2, R3, R4, R5, R8, R9)
+    /// Deterministic manual sleeper for controller timer tests (T1: zero wall-clock races on slow CI).
+    @MainActor
+    private final class ManualSleeper {
+        private var pending: [(id: UUID, duration: Duration, continuation: CheckedContinuation<Void, Never>)] = []
+
+        func sleep(_ duration: Duration) async {
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    if Task.isCancelled {
+                        cont.resume()
+                    } else {
+                        pending.append((id: id, duration: duration, continuation: cont))
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor in
+                    if let idx = self.pending.firstIndex(where: { $0.id == id }) {
+                        let entry = self.pending.remove(at: idx)
+                        entry.continuation.resume()
+                    }
+                }
+            }
+        }
+
+        /// Yields until a sleeper with `matching` duration is registered, then resumes it and lets its task run.
+        func fire(duration: Duration) async {
+            for _ in 0..<20 {
+                if let idx = pending.firstIndex(where: { $0.duration == duration }) {
+                    let entry = pending.remove(at: idx)
+                    entry.continuation.resume()
+                    await Task.yield()
+                    await Task.yield()
+                    return
+                }
+                await Task.yield()
+            }
+        }
+
+        func hasPending(duration: Duration) -> Bool {
+            pending.contains { $0.duration == duration }
+        }
+    }
+
+    // MARK: - Review fixes (V2, R1, R2, R3, R4, R5, R8, R9, N2, N3, T1)
 
     @Test func staleCheckTimerReadsLatestItemsAndDoesNotPullUserFromNewCard() async {
         var now = Date(timeIntervalSince1970: 5_000)
         var announcements: [String] = []
+        let sleeper = ManualSleeper()
+        let holdDuration: Duration = .milliseconds(900)
+        let staleDuration: Duration = .seconds(5)
         let controller = SessionCardDockController(
-            receiptHoldDuration: .milliseconds(20),
-            staleCheckInterval: .milliseconds(25),
+            receiptHoldDuration: holdDuration,
+            staleCheckInterval: staleDuration,
             nowProvider: { now },
+            sleep: { await sleeper.sleep($0) },
             onAnnounce: { announcements.append($0) }
         )
         defer { controller.cancelTasks() }
@@ -375,8 +424,8 @@ struct SessionS8Tests {
         controller.updateRawItems([a], agent: "claude")
         controller.startReceiptHold(for: a, receiptText: "已允许这一次")
 
-        // Wait for receipt hold to clear; A stays hidden in answeredIds.
-        try? await Task.sleep(for: .milliseconds(50))
+        // Finish receipt hold deterministically; A stays hidden in answeredIds.
+        await sleeper.fire(duration: holdDuration)
         #expect(controller.state.receipt == nil)
         #expect(controller.state.answeredIds["a"] != nil)
 
@@ -385,14 +434,15 @@ struct SessionS8Tests {
         #expect(controller.state.activeKey == b.key)
         announcements.removeAll()
 
-        // Let the 25 ms stale-check timer fire multiple times: must see live [a, b], not stale [a].
-        try? await Task.sleep(for: .milliseconds(90))
+        // Fire the 5 s stale-check timer twice: must see live [a, b], not stale [a].
+        await sleeper.fire(duration: staleDuration)
+        await sleeper.fire(duration: staleDuration)
         #expect(controller.state.activeKey == b.key)
         #expect(!announcements.contains(where: { $0.contains("当前卡片已处理") }))
 
-        // Advance clock past 30 s: stale-check timer unhides A with slowConfirm, but keeps user on B.
+        // Advance clock past 30 s and fire the stale-check timer: unhides A with slowConfirm, keeps user on B.
         now = now.addingTimeInterval(SessionCardDockState.staleAnswerTimeout + 2)
-        try? await Task.sleep(for: .milliseconds(60))
+        await sleeper.fire(duration: staleDuration)
         #expect(controller.state.answeredIds["a"] == nil)
         #expect(controller.state.isSlowConfirm(a))
         #expect(controller.state.activeKey == b.key)
@@ -400,9 +450,12 @@ struct SessionS8Tests {
 
     @Test func receiptHoldTimerReadsLatestItemsForNewArrivalsAndSingleCardDrop() async {
         var announcements: [String] = []
+        let sleeper1 = ManualSleeper()
+        let holdDuration: Duration = .milliseconds(900)
         let controller = SessionCardDockController(
-            receiptHoldDuration: .milliseconds(45),
-            staleCheckInterval: .seconds(60),
+            receiptHoldDuration: holdDuration,
+            staleCheckInterval: .seconds(5),
+            sleep: { await sleeper1.sleep($0) },
             onAnnounce: { announcements.append($0) }
         )
         defer { controller.cancelTasks() }
@@ -419,15 +472,17 @@ struct SessionS8Tests {
 
         controller.updateRawItems([a, x, b, c], agent: "claude")
         #expect(controller.state.activeKey == c.key)
-        try? await Task.sleep(for: .milliseconds(90))
+        await sleeper1.fire(duration: holdDuration)
         #expect(controller.state.receipt == nil)
         #expect(controller.state.activeKey == c.key)
 
         // Scenario 2: single card [X], answer X, hub drops X during hold; timer must clear activeKey
         // so next arrival Y does not falsely announce "当前卡片已处理".
+        let sleeper2 = ManualSleeper()
         let single = SessionCardDockController(
-            receiptHoldDuration: .milliseconds(40),
-            staleCheckInterval: .seconds(60),
+            receiptHoldDuration: holdDuration,
+            staleCheckInterval: .seconds(5),
+            sleep: { await sleeper2.sleep($0) },
             onAnnounce: { announcements.append($0) }
         )
         defer { single.cancelTasks() }
@@ -436,7 +491,7 @@ struct SessionS8Tests {
         single.updateRawItems([x], agent: "claude")
         single.startReceiptHold(for: x, receiptText: "已允许这一次")
         single.updateRawItems([], agent: "claude")
-        try? await Task.sleep(for: .milliseconds(80))
+        await sleeper2.fire(duration: holdDuration)
         #expect(single.state.activeKey == nil)
 
         announcements.removeAll()
@@ -444,6 +499,38 @@ struct SessionS8Tests {
         single.updateRawItems([y], agent: "claude")
         #expect(single.state.activeKey == y.key)
         #expect(!announcements.contains(where: { $0.contains("当前卡片已处理") }))
+    }
+
+    @Test func cancelTasksFinishesStrandedReceiptAndRestartsStaleCheckOnReturn() async {
+        var now = Date(timeIntervalSince1970: 8_000)
+        let sleeper = ManualSleeper()
+        let controller = SessionCardDockController(
+            receiptHoldDuration: .milliseconds(900),
+            staleCheckInterval: .seconds(5),
+            nowProvider: { now },
+            sleep: { await sleeper.sleep($0) }
+        )
+        defer { controller.cancelTasks() }
+
+        let a = SessionDockItem.own(makeInteraction("a"))
+        let b = SessionDockItem.own(makeInteraction("b"))
+        controller.updateRawItems([a, b], agent: "claude")
+        controller.startReceiptHold(for: a, receiptText: "已允许这一次")
+        #expect(controller.state.receipt != nil)
+        #expect(controller.state.visibleItems(from: [a, b]).isEmpty)
+
+        // Leaving mid-receipt (e.g. tapping 「去 Worker 里看」) cancels tasks and settles the receipt immediately.
+        controller.cancelTasks()
+        #expect(controller.state.receipt == nil)
+        #expect(controller.state.activeKey == b.key)
+        #expect(controller.state.visibleItems(from: [a, b]).map(\.key) == [b.key])
+
+        // Returning to the session resumes reconciling and restarts the stale-check loop for still-pending A.
+        controller.updateRawItems([a, b], agent: "claude")
+        now = now.addingTimeInterval(SessionCardDockState.staleAnswerTimeout + 1)
+        await sleeper.fire(duration: .seconds(5))
+        #expect(controller.state.isSlowConfirm(a))
+        #expect(controller.state.activeKey == b.key)
     }
 
     @Test func permissionDisplayModelExpandsLongCommandAndShowsDistinctInput() {

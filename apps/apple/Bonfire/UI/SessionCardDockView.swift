@@ -60,32 +60,31 @@ struct SessionCardDockView: View {
                                     locked: dockState.isSendingAny || escalationBusy
                                 )
                             }
-                            if overflows {
-                                ScrollView(.vertical) {
-                                    measuredCardContent(for: item)
-                                }
-                                .scrollIndicators(.hidden)
-                                .scrollBounceBehavior(.basedOnSize)
-                                .onScrollGeometryChange(for: Bool.self) { g in
-                                    g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 8
-                                } action: { _, atEnd in
-                                    scrolledToBottom = atEnd
-                                }
-                                .frame(height: maxScrollHeight)
-                                .overlay(alignment: .bottom) {
-                                    if !scrolledToBottom {
-                                        LinearGradient(
-                                            colors: [Color.raised.opacity(0), Color.raised],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                        .frame(height: 28)
-                                        .allowsHitTesting(false)
-                                    }
-                                }
-                            } else {
-                                // Hugs content directly with zero extra height or bottom fade (V1, V3).
+                            // Always keep a single ScrollView identity around the card (N1):
+                            // switching branches on `overflows` would destroy TextField focus and local @State.
+                            ScrollView(.vertical) {
                                 measuredCardContent(for: item)
+                            }
+                            .scrollIndicators(.hidden)
+                            .scrollBounceBehavior(.basedOnSize)
+                            .scrollDisabled(!overflows)
+                            .onScrollGeometryChange(for: Bool.self) { g in
+                                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 8
+                            } action: { _, atEnd in
+                                scrolledToBottom = atEnd
+                            }
+                            .frame(height: measuredHeight.map { min($0, maxScrollHeight) })
+                            .frame(maxHeight: maxScrollHeight)
+                            .overlay(alignment: .bottom) {
+                                if overflows && !scrolledToBottom {
+                                    LinearGradient(
+                                        colors: [Color.raised.opacity(0), Color.raised],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .frame(height: 28)
+                                    .allowsHitTesting(false)
+                                }
                             }
                         }
                         .padding(Space.lg)

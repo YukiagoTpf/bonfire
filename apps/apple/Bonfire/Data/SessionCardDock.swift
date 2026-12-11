@@ -484,6 +484,7 @@ final class SessionCardDockController {
     @ObservationIgnored var receiptHoldDuration: Duration
     @ObservationIgnored var staleCheckInterval: Duration
     @ObservationIgnored var nowProvider: () -> Date
+    @ObservationIgnored var sleep: (Duration) async -> Void
     @ObservationIgnored var onAnnounce: (String) -> Void
     @ObservationIgnored private var receiptTask: Task<Void, Never>?
     @ObservationIgnored private var staleCheckTask: Task<Void, Never>?
@@ -492,11 +493,13 @@ final class SessionCardDockController {
         receiptHoldDuration: Duration = .milliseconds(Int((SessionCardDockState.receiptHoldSeconds * 1000).rounded())),
         staleCheckInterval: Duration = .seconds(5),
         nowProvider: @escaping () -> Date = { .now },
+        sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         onAnnounce: @escaping (String) -> Void = { _ in }
     ) {
         self.receiptHoldDuration = receiptHoldDuration
         self.staleCheckInterval = staleCheckInterval
         self.nowProvider = nowProvider
+        self.sleep = sleep
         self.onAnnounce = onAnnounce
     }
 
@@ -524,7 +527,7 @@ final class SessionCardDockController {
 
         let hold = receiptHoldDuration
         receiptTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: hold)
+            await self?.sleep(hold)
             guard !Task.isCancelled, let self else { return }
             // Read the *latest* hub items at fire time (R2), without focusing the composer.
             let currentItems = self.latestRawItems
@@ -570,6 +573,10 @@ final class SessionCardDockController {
         receiptTask = nil
         staleCheckTask?.cancel()
         staleCheckTask = nil
+        // Settle any in-flight receipt so leaving/returning mid-hold never hangs with hidden known cards (N3).
+        if state.receipt != nil {
+            state.finishReceipt(rawItems: latestRawItems)
+        }
     }
 
     private func syncStaleCheckLoop() {
@@ -582,7 +589,7 @@ final class SessionCardDockController {
         let interval = staleCheckInterval
         staleCheckTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: interval)
+                await self?.sleep(interval)
                 guard !Task.isCancelled, let self else { return }
                 if self.state.answeredIds.isEmpty { break }
                 // Always reconcile against `self.latestRawItems`, never a captured copy (R1).

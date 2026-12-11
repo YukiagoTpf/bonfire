@@ -89,6 +89,12 @@ enum SessionComposerRules {
         bottomBarKind(session: session, isReadOnlyWorker: isReadOnlyWorker) == .composer
     }
 
+    /// Card dock remains visible even when the session's own pane is unverified (N2):
+    /// a Leader whose pane cannot be verified still receives Worker escalations and worktree asks.
+    static func canShowCardDock(session: SessionSummary?) -> Bool {
+        session != nil
+    }
+
     /// Running-only toolbar actions (terminal, focus, end/stopTeam) are suppressed when pane ownership is unverified.
     static func isRunningForToolbar(_ session: SessionSummary?) -> Bool {
         !isPaneUnverified(session) && session?.hostStatus != .notRunning

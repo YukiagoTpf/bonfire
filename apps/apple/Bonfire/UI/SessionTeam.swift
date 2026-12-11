@@ -229,6 +229,8 @@ struct ClearLine: View {
 struct BriefHeader: View {
     let item: HubSession
     let card: Interaction?
+    /// Whether to show the inline 「要你定」 row; false when the bottom card zone already presents it.
+    var showAsk: Bool = true
     /// Scrolls to the card on the page; nil when it is not on it.
     var toCard: (() -> Void)?
     let onAnswer: (Resolution) async -> String?
@@ -237,30 +239,41 @@ struct BriefHeader: View {
     @ScaledMetric(relativeTo: .subheadline) private var dot: CGFloat = 8
     /// The page's own: its hub, for the files the question came with.
     @Environment(\.blobSource) private var page
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(item.goal).font(.headline).lineLimit(2)
+        let hairline = 1 / max(displayScale, 1)
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(item.goal)
+                .font(.dsBaseMedium)
+                .foregroundStyle(Color.textPrimary)
+                .lineLimit(2)
             if !item.nowLine.isEmpty {
-                Text(item.nowLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                Text(item.nowLine)
+                    .font(.dsSm)
+                    .foregroundStyle(Color.textSecondary)
+                    .lineLimit(3)
             }
             let outcome = item.session.brief.outcome.trimmingCharacters(in: .whitespacesAndNewlines)
             if !outcome.isEmpty {
-                Text(outcome).font(.subheadline).lineLimit(3)
+                Text(outcome)
+                    .font(.dsSm)
+                    .foregroundStyle(Color.textPrimary)
+                    .lineLimit(3)
             }
-            if let ask {
-                HStack(alignment: .center, spacing: 8) {
+            if showAsk, let ask {
+                HStack(alignment: .center, spacing: Space.md) {
                     Circle().fill(StateTone.needsYou.dot).frame(width: dot, height: dot)
                         .accessibilityHidden(true)
-                    Text(ask).font(.subheadline).lineLimit(3)
+                    Text(ask).font(.dsBase).foregroundStyle(Color.textPrimary).lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let toCard {
                         Button(action: toCard) {
-                            HStack(spacing: 2) {
+                            HStack(spacing: Space.xxs) {
                                 Text("见下方")
                                 Image(systemName: "arrow.down")
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.dsSm).foregroundStyle(Color.textSecondary)
                             .frame(minHeight: 44).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -269,15 +282,19 @@ struct BriefHeader: View {
                         CardAnswer(card: card, onAnswer: onAnswer, onOpen: onOpen)
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, Space.xxs)
                 if let page, let key = item.session.escalationFilesKey {
                     EscalationFiles(files: item.session.escalation.attachments)
                         .environment(\.blobSource, BlobSource(link: page.link, session: key))
-                        .padding(.top, 4)
+                        .padding(.top, Space.xs)
                 }
             }
         }
+        .padding(.bottom, Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) {
+            Color.line.frame(height: hairline)
+        }
     }
 
     /// "要你定：…", unless what is asked says it already.
@@ -372,7 +389,8 @@ struct WorkerCard: View {
 }
 
 /// On top of a worker's page: one slim pinned bar with its read-only state,
-/// a way back to its leader, and a compact take-over control (ui-guidelines 9.2).
+/// a way back to its leader, and a confirmed protocol `TakeOver` button
+/// (docs/design-system.md 7.2, ui-guidelines 6.1, 9.2).
 struct WorkerBar: View {
     let item: HubSession
     let leader: HubSession?
@@ -381,28 +399,30 @@ struct WorkerBar: View {
     let onTakeOver: () async -> Void
 
     @State private var busy = false
+    @State private var confirmTakeOver = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.displayScale) private var displayScale
 
     private var statusText: String {
-        let host = leader?.goal ?? "Leader"
-        return item.session.takenOver ? "\(host) 的 Worker · 已接管" : "\(host) 的 Worker · 只读"
+        WorkerTakeOverRules.statusText(session: item.session, leaderTitle: leader?.goal)
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        let hairline = 1 / max(displayScale, 1)
+        HStack(spacing: Space.md) {
             Button(action: onLeader) {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.sm) {
                     Image(systemName: "chevron.backward")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.dsXsMedium)
+                        .foregroundStyle(Color.textSecondary)
                     if !item.session.takenOver {
                         Image(systemName: "eye")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textSecondary)
                     }
                     Text(statusText)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
+                        .font(.dsSmMedium)
+                        .foregroundStyle(Color.textPrimary)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -415,10 +435,10 @@ struct WorkerBar: View {
 
             if !item.session.takenOver && canTakeOver {
                 Button {
-                    busy = true
-                    Task { await onTakeOver(); busy = false }
+                    confirmTakeOver = true
                 } label: {
-                    Text("接管")
+                    Text(WorkerTakeOverRules.confirmButton)
+                        .font(.dsSmMedium)
                         .lineLimit(1)
                         .fixedSize()
                         .opacity(busy ? 0 : 1)
@@ -429,12 +449,28 @@ struct WorkerBar: View {
                 .controlSize(.small)
                 .disabled(busy)
                 .accessibilityLabel("接管这个 Worker")
+                .confirmationDialog(
+                    WorkerTakeOverRules.confirmTitle,
+                    isPresented: $confirmTakeOver,
+                    titleVisibility: .visible
+                ) {
+                    Button(WorkerTakeOverRules.confirmButton) {
+                        busy = true
+                        Task { await onTakeOver(); busy = false }
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text(WorkerTakeOverRules.confirmMessage)
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.xs)
         .frame(minHeight: 44)
-        .hGlass(.capsule)
+        .background(Color.surface, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Color.line, lineWidth: hairline)
+        }
     }
 }
 

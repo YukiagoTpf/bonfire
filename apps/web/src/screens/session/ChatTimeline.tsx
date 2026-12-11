@@ -58,6 +58,8 @@ export function ChatTimeline({
   onOpenTerminal?: () => void;
 }) {
   const items = chatItems(turns, now, handoffs);
+  // One live line per chat: only the newest running turn says what the agent does (design-system 6).
+  const liveTurnId = live ? turns.findLast((t) => t.state === "running")?.id : undefined;
   return (
     <SessionCwdProvider cwd={cwd}>
       <ol aria-label="对话" className="@container flex flex-col gap-6">
@@ -67,7 +69,7 @@ export function ChatTimeline({
               item={item}
               turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined}
               session={session}
-              live={live}
+              live={item.kind === "reply" && item.turnId === liveTurnId}
               readOnly={readOnly}
               now={now}
               onRespond={onRespond}

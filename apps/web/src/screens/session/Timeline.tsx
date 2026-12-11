@@ -89,6 +89,8 @@ export function Timeline({
   onRetryOutgoing?: (localId: string) => void;
   onOpenTerminal?: () => void;
 }) {
+  // One live line per timeline: only the newest running turn says what the agent does (design-system 6).
+  const liveTurnId = live ? turns.findLast((t) => t.state === "running")?.id : undefined;
   return (
     <SessionCwdProvider cwd={cwd}>
       <ol className="flex flex-col gap-6">
@@ -98,7 +100,7 @@ export function Timeline({
               turn={turn}
               session={session}
               appear
-              live={live}
+              live={turn.id === liveTurnId}
               now={now}
               onRespond={onRespond}
               onOpenSession={onOpenSession}

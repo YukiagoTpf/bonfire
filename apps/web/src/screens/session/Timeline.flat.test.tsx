@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TurnView } from "@/model/types";
 
+import { ChatTimeline } from "./ChatTimeline";
 import { Timeline } from "./Timeline";
 
 const tools = (id: string) => ({
@@ -81,5 +82,34 @@ describe("Timeline shows every turn", () => {
     expect(html.match(/已处理/gu)?.length).toBe(1);
     expect(html).toContain("r 中间的话");
     expect(html).toContain("r 的回答");
+  });
+});
+
+const stale = () => turn("old", "you", { state: "running", endedAt: undefined });
+const fresh = () => turn("new", "you", { state: "running", endedAt: undefined, startedAt: 50_000 });
+
+// design-system 6: one live line per conversation, at the newest running turn, even when an older turn never got its end.
+describe("only the newest running turn is live", () => {
+  it("Timeline draws one live line, in the last running turn", () => {
+    const doc = visible([stale(), fresh()], true);
+    const lines = doc.querySelectorAll('[data-thinking-line="live"]');
+    expect(lines).toHaveLength(1);
+    const articles = [...doc.querySelectorAll("article")];
+    expect(articles.at(-1)?.querySelector('[data-thinking-line="live"]')).not.toBeNull();
+  });
+
+  it("ChatTimeline draws one live line, in the last running turn", () => {
+    const html = renderToStaticMarkup(
+      <ChatTimeline turns={[stale(), fresh()]} live now={100_000} onRespond={async () => {}} />,
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    expect(doc.querySelectorAll('[data-thinking-line="live"]')).toHaveLength(1);
+    const items = [...doc.querySelectorAll("li")];
+    expect(items.at(-1)?.querySelector('[data-thinking-line="live"]')).not.toBeNull();
+  });
+
+  it("no live line when the agent is not working", () => {
+    const doc = visible([stale(), fresh()], false);
+    expect(doc.querySelectorAll('[data-thinking-line="live"]')).toHaveLength(0);
   });
 });

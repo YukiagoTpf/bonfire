@@ -796,11 +796,11 @@ struct F19Tests {
     @Test func resumeAllMarksOnlySucceededResumableMembersAndKeepsNonStartableOrFailedVisible() async throws {
         let now: Int64 = 1_700_000_000_000
         var f = makeBaseFleet(now: now)
-        // Add an environment on my-mac that cannot start sessions (`caps.start == false`).
+        // Add a plugin environment on my-mac that cannot start sessions (`caps.start == false`).
         f.envs["my-mac/readonly"] = .with {
             $0.machineID = "my-mac"
             $0.envID = "readonly"
-            $0.hostKind = "herdr"
+            $0.hostKind = "plugin"
             $0.status = .online
             $0.caps = ["end"]
         }

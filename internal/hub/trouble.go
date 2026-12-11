@@ -49,13 +49,17 @@ func userTrouble(s *pb.SessionSummary) bool {
 
 // Inspect the last live state before replacing it with NOT_RUNNING. A
 // transport disconnect alone says nothing about the agent's current turn.
-func (h *Hub) interruptedLocked(s *session) bool {
+func (h *Hub) interruptedLocked(s *session, batch *interruptBatch, at time.Time) bool {
 	sum := s.sum
-	if !running(sum) || sum.HostStatus == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
+	status := sum.HostStatus
+	if s.preDiscoveryStatus != pb.HostStatus_HOST_STATUS_UNSPECIFIED && batch.includesCandidate(sum.Ref.SessionId, at) {
+		status = s.preDiscoveryStatus
+	}
+	if !running(sum) || sum.Agent == "codex" && status == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
 		(sum.Role == pb.SessionRole_SESSION_ROLE_LEADER && sum.DoneAtMs != 0) {
 		return false
 	}
-	if sum.HostStatus == pb.HostStatus_HOST_STATUS_WORKING || sum.HostStatus == pb.HostStatus_HOST_STATUS_BLOCKED ||
+	if status == pb.HostStatus_HOST_STATUS_WORKING || status == pb.HostStatus_HOST_STATUS_BLOCKED ||
 		sum.TurnStartedAtMs != 0 || sum.PendingInteractions != 0 {
 		return true
 	}
@@ -281,9 +285,11 @@ func (h *Hub) herdrBatchLocked(d *daemonConn, env, instance string, at time.Time
 	b.Members, b.Candidates = make(map[string]bool), make(map[string]bool)
 	var recent []string
 	for _, key := range h.sessionsOfLocked(env + "/") {
-		sum := h.sessions[key].sum
+		s := h.sessions[key]
+		sum := s.sum
 		switch {
-		case running(sum) && sum.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED:
+		case running(sum) && (sum.Agent != "codex" || sum.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
+			s.preDiscoveryStatus != pb.HostStatus_HOST_STATUS_UNSPECIFIED):
 			b.Candidates[sum.Ref.SessionId] = true
 		case sum.Trouble.GetKind() == interruptedTrouble && sum.Trouble.BatchId == "":
 			age := at.Sub(time.UnixMilli(sum.Trouble.SinceMs))
@@ -296,15 +302,19 @@ func (h *Hub) herdrBatchLocked(d *daemonConn, env, instance string, at time.Time
 	return b, true, recent
 }
 
-func (h *Hub) batchInterruptionsLocked(b *interruptBatch, keys, interrupted []string, at time.Time) []proto.Message {
+func (b *interruptBatch) includesCandidate(id string, at time.Time) bool {
 	age := at.Sub(time.UnixMilli(b.StartMs))
-	if len(interrupted) == 0 || b.ID == "" || b.Members == nil || age < 0 || age >= interruptWindow {
+	return b.ID != "" && b.Members != nil && age >= 0 && age < interruptWindow && b.Candidates[id]
+}
+
+func (h *Hub) batchInterruptionsLocked(b *interruptBatch, keys, interrupted []string, at time.Time) []proto.Message {
+	if len(interrupted) == 0 || b.ID == "" {
 		return nil
 	}
 	assigned := false
 	for _, k := range interrupted {
 		s := h.sessions[k]
-		if s != nil && s.sum.Trouble.GetKind() == interruptedTrouble && b.Candidates[s.sum.Ref.SessionId] {
+		if s != nil && s.sum.Trouble.GetKind() == interruptedTrouble && b.includesCandidate(s.sum.Ref.SessionId, at) {
 			if !assigned {
 				// The connection caches the committed batch.
 				b.Members = maps.Clone(b.Members)

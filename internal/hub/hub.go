@@ -185,6 +185,8 @@ type session struct {
 	// waits there, not stalled, until it writes or works again.
 	handedBack bool
 	trouble    troubleHistory
+	// Real host status before the hub hid a missing default-mode Codex session.
+	preDiscoveryStatus pb.HostStatus
 }
 
 type interaction struct {

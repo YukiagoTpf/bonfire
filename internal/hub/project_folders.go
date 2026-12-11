@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/folders"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -23,20 +24,7 @@ func directoryPath(dir string) string {
 	if !validProjectRoot(dir) {
 		return ""
 	}
-	if windowsDrive(dir) {
-		slash := strings.ToLower(strings.ReplaceAll(dir, `\`, "/"))
-		return slash[:2] + strings.TrimSuffix(path.Clean(slash[2:]), "/")
-	}
-	if uncPath(dir) {
-		slash := strings.ToLower(strings.ReplaceAll(dir[2:], `\`, "/"))
-		server, rest, _ := strings.Cut(slash, "/")
-		share, tail, _ := strings.Cut(rest, "/")
-		if server == "" || share == "" {
-			return ""
-		}
-		return "//" + server + "/" + share + strings.TrimSuffix(path.Clean("/"+tail), "/")
-	}
-	return path.Clean(dir)
+	return folders.ComparisonPath(dir, windowsDrive(dir) || uncPath(dir))
 }
 
 func containsDir(root, dir string) bool {

@@ -652,7 +652,7 @@ func (e *Env) publishTerminalBindingsLocked(observed map[string]*agent.Identity,
 		bindings[s.id] = b
 	}
 	for sid := range e.ambiguous {
-		if !e.footerUnverified[sid] {
+		if e.unboundCodexLocked(sid) {
 			bindings[sid] = terminalBinding{ambiguous: true}
 		}
 	}

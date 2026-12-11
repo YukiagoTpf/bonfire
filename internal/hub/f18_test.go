@@ -48,6 +48,35 @@ func TestF18HealthyInterruptionsStandAlone(t *testing.T) {
 	}
 }
 
+func TestF18Rev3DiscoveryMatchesWindowsDirectory(t *testing.T) {
+	h := newTestHub(t)
+	connect := func() *fakeDaemon {
+		return h.connectWith(t, func(hello *pb.DaemonHello) {
+			for _, env := range hello.Envs {
+				if env.EnvId == "native" {
+					env.Os = "windows"
+				}
+			}
+		})
+	}
+	d := connect()
+	old := troubleRow("codex:old", pb.HostStatus_HOST_STATUS_WORKING)
+	old.Agent, old.Cwd, old.PaneId = "codex", `C:\work\repo\.\`, "p1"
+	troubleReport(h, old)
+	d.disconnect()
+	d = connect()
+	newClaim := troubleRow("codex:new", pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED)
+	newClaim.Agent, newClaim.Cwd = "codex", "C:/work/repo"
+	ev := sessionsReport(newClaim)
+	ev.GetSessionsReport().UnverifiedCodexFolders = []string{"c:/work/repo"}
+	d.send(t, ev)
+	waitFor(t, "new daemon report", func() bool { return h.fleet.session(h.keyOf(newClaim.SessionId)) != nil })
+	s := h.fleet.session(h.keyOf(old.SessionId))
+	if s.GetHostStatus() != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || s.GetPaneId() != "" || s.GetTrouble() != nil {
+		t.Fatalf("matching Windows directory did not hold the old session: %v", s)
+	}
+}
+
 func TestF18HerdrRestartMakesItsOwnBatch(t *testing.T) {
 	h := newTestHub(t)
 	h.connect(t)

@@ -136,6 +136,11 @@ func (r *rev1Rig) flush(t *testing.T) {
 
 func (r *rev1Rig) summary(t *testing.T, id string) *pb.SessionSummary {
 	t.Helper()
+	return r.summaryByID(t, "codex:"+id)
+}
+
+func (r *rev1Rig) summaryByID(t *testing.T, id string) *pb.SessionSummary {
+	t.Helper()
 	rows, err := r.store.Load("session")
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +150,7 @@ func (r *rev1Rig) summary(t *testing.T, id string) *pb.SessionSummary {
 		if err := proto.Unmarshal(row.Data, &sum); err != nil {
 			t.Fatal(err)
 		}
-		if sum.GetRef().GetSessionId() == "codex:"+id {
+		if sum.GetRef().GetSessionId() == id {
 			return &sum
 		}
 	}
@@ -174,6 +179,7 @@ func TestF18Rev1FlappingClaims(t *testing.T) {
 	}
 	const hidden = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
 	const working = pb.HostStatus_HOST_STATUS_WORKING
+	r.step(t, "x")
 	r.step(t, "x", "y")
 	require("x", working)
 	require("y", working)
@@ -241,6 +247,7 @@ func TestF18Rev1ReplacementWithUnverifiedSuccessor(t *testing.T) {
 func TestF18Rev1FastHerdrRestart(t *testing.T) {
 	r := newRev1Rig(t, nil)
 	r.host.instance("server-a")
+	r.step(t, "x")
 	r.host.claims("x", "y")
 	runEnv(t, r.env)
 	waitFor(t, "both sessions running", func() bool {
@@ -271,6 +278,7 @@ func TestF18Rev1FastHerdrRestart(t *testing.T) {
 func TestF18Rev1SnapshotTimeoutIsNotRestart(t *testing.T) {
 	r := newRev1Rig(t, nil)
 	r.host.instance("same-server")
+	r.step(t, "x")
 	r.step(t, "x", "y")
 	r.host.fail = true
 	r.env.reconcile(t.Context())

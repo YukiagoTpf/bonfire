@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
@@ -15,7 +16,11 @@ func (e *Env) unverifiedPane(sessionID string) bool {
 }
 
 func (e *Env) paneUnverifiedLocked(sessionID string) bool {
-	return e.ambiguous[sessionID] || e.footerUnverified[sessionID]
+	return e.unboundCodexLocked(sessionID) || e.footerUnverified[sessionID]
+}
+
+func (e *Env) unboundCodexLocked(sessionID string) bool {
+	return e.defaultCodex && strings.HasPrefix(sessionID, "codex:") && e.ambiguous[sessionID] && !e.footerUnverified[sessionID]
 }
 
 func (e *Env) unverifiedFooter(sessionID string) bool {

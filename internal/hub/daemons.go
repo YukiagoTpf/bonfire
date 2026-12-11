@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/folders"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/version"
@@ -457,11 +458,11 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	var writeBatch bool
 	var interrupted []string
 	quietEnd := map[string]bool{}
-	isHerdr := d.link == nil && h.envs[envKey].GetHostKind() == herdrHostKind
+	env := h.envs[envKey]
+	isHerdr := d.link == nil && env.GetHostKind() == herdrHostKind
+	windows := env.GetOs() == "windows"
 	prevDiscovery := d.herdrDiscovery[r.EnvId]
 	var discovery map[string]bool
-	type folder struct{ agent, cwd string }
-	var unverifiedFolders map[folder]bool
 	if isHerdr {
 		discovery = make(map[string]bool)
 		batch, writeBatch, interrupted = h.herdrBatchLocked(d, envKey, r.HerdrInstanceId, at)
@@ -473,15 +474,17 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	}
 	// After a restart, a pane ID in the new server may name another pane.
 	restarted := writeBatch && batch.ID != ""
+	unverifiedFolders := map[string]bool{}
+	if isHerdr && !restarted {
+		for _, dir := range r.UnverifiedCodexFolders {
+			if dir = folders.ComparisonPath(dir, windows); dir != "" {
+				unverifiedFolders[dir] = true
+			}
+		}
+	}
 	for _, ds := range r.Sessions {
 		if !validID(ds.SessionId) {
 			continue
-		}
-		if isHerdr && !restarted && ds.HostStatus == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED && ds.Agent != "" && ds.Cwd != "" {
-			if unverifiedFolders == nil {
-				unverifiedFolders = make(map[folder]bool)
-			}
-			unverifiedFolders[folder{ds.Agent, ds.Cwd}] = true
 		}
 		if ds.PaneId != "" && ds.HostStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING {
 			byPane[ds.PaneId] = ds
@@ -552,7 +555,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			previous = s
 		}
 		if d.link == nil && ds.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
-			if !quietEnd[ds.SessionId] && h.interruptedLocked(previous) {
+			quietExit := ds.Agent == "codex" && quietEnd[ds.SessionId]
+			if !quietExit && h.interruptedLocked(previous, &batch, at) {
 				s.markInterrupted(at)
 				interrupted = append(interrupted, skey)
 			}
@@ -570,6 +574,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedTitle(sum, ds, d.link != nil)
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
+		if ds.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || !batch.includesCandidate(ds.SessionId, at) {
+			s.preDiscoveryStatus = pb.HostStatus_HOST_STATUS_UNSPECIFIED
+		}
 		applyWorktreeReport(sum, ds.Worktree)
 		if swap := h.ledger.fireSwap; d.link == nil && ds.TeamRole == fireKeeperRole &&
 			h.swapEnvironmentLocked(m, r.EnvId) && matchesFireKeeperSwap(sum, swap) {
@@ -659,10 +666,13 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			continue
 		}
 		id := s.sum.Ref.SessionId
-		if (prevDiscovery == nil || prevDiscovery[id]) && !forget[skey] && !quietEnd[id] &&
-			running(s.sum) && unverifiedFolders[folder{s.sum.Agent, s.sum.Cwd}] {
+		isCodex := s.sum.Agent == "codex"
+		quietExit := isCodex && quietEnd[id]
+		if (prevDiscovery == nil || prevDiscovery[id]) && isCodex && !forget[skey] && !quietExit &&
+			running(s.sum) && unverifiedFolders[folders.ComparisonPath(s.sum.Cwd, windows)] {
 			discovery[id] = true
 			if prev := s.sum.HostStatus; prev != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED {
+				s.preDiscoveryStatus = prev
 				s.sum.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
 				s.sum.PaneId, s.sum.WorkspaceName, s.sum.TabName = "", "", ""
 				s.sum.Trouble = nil
@@ -675,8 +685,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			continue
 		}
 		next := byPane[s.sum.PaneId]
-		sameAgent := !restarted && next != nil && next.Agent == s.sum.Agent
-		if d.link == nil && !quietEnd[id] && !sameAgent && h.interruptedLocked(s) {
+		continued := next != nil && (!restarted || !isCodex)
+		if d.link == nil && !quietExit && h.interruptedLocked(s, &batch, at) {
 			s.markInterrupted(at)
 			interrupted = append(interrupted, skey)
 		} else if s.sum.Trouble != nil && (s.sum.Trouble.Kind == stalledTrouble || d.link != nil) {
@@ -685,6 +695,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 				changed = append(changed, s.sum)
 			}
 		}
+		s.preDiscoveryStatus = pb.HostStatus_HOST_STATUS_UNSPECIFIED
 		// Gone for good: settle the task before dropping the row and stream.
 		keepMove := moveInProgress(s.sum.HeadlessMove) || s.sum.GetHeadlessMove().GetPhase() == moveSucceeded
 		if forget[skey] && !keepMove {
@@ -719,7 +730,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		h.clearLiveLocked(s)
 		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs, s.sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		// The pane now runs another session (e.g. after /clear).
-		if sameAgent {
+		if continued {
 			s.sum.ContinuedBy = next.SessionId
 		}
 		s.sum.State = h.stateLocked(s.sum)

@@ -1,35 +1,35 @@
 package daemon
 
 import (
-	"path/filepath"
+	"runtime"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/folders"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 )
 
 const (
 	// A missed ID is common during the bursts of shared-service reports.
-	paneAmbiguityGrace = 2 * time.Minute
+	paneAmbiguityGrace   = 2 * time.Minute
+	paneAmbiguityMaxHold = 3 * paneAmbiguityGrace
 	// If several panes remain, require a consistent claim beyond the
 	// observed 10–40 second flaps before allowing input again.
 	paneClaimStability = 45 * time.Second
 )
 
-type paneFolder struct{ agent, cwd string }
-
-func folderOfPane(p herdr.Pane) paneFolder {
+func codexPaneFolder(p herdr.Pane) string {
+	if p.Agent != "codex" {
+		return ""
+	}
 	dir := p.ForegroundCwd
 	if dir == "" {
 		dir = p.Cwd
 	}
-	if dir != "" {
-		dir = filepath.Clean(dir)
-	}
-	return paneFolder{p.Agent, dir}
+	return folders.ComparisonPath(dir, runtime.GOOS == "windows")
 }
 
 type paneClaim struct {
-	folder         paneFolder
+	folder         string
 	folderPanes    int
 	lastSeen       time.Time
 	lastConflict   time.Time
@@ -38,20 +38,20 @@ type paneClaim struct {
 	requireStable  bool
 }
 
-func (c *paneClaim) observe(p herdr.Pane, counts map[paneFolder]int, now time.Time, conflict, wasUnverified, verified bool) bool {
+func (c *paneClaim) observe(paneID, folder string, count int, now time.Time, conflict, wasUnverified bool) bool {
 	if now.Sub(c.lastSeen) > 2*snapshotEvery {
 		c.candidate = ""
 	}
-	c.folder = folderOfPane(p)
-	c.folderPanes = counts[c.folder]
+	c.folder = folder
+	c.folderPanes = count
 	c.lastSeen = now
 	if conflict {
 		c.lastConflict, c.candidate = now, ""
 		return true
 	}
-	if !verified && (c.requireStable || wasUnverified && c.folderPanes > 1) {
-		if p.PaneID != c.candidate {
-			c.candidate, c.candidateSince = p.PaneID, now
+	if c.requireStable || wasUnverified && c.folderPanes > 1 {
+		if paneID != c.candidate {
+			c.candidate, c.candidateSince = paneID, now
 		}
 		if now.Sub(c.candidateSince) < paneClaimStability {
 			return true
@@ -67,6 +67,9 @@ func (c *paneClaim) observe(p herdr.Pane, counts map[paneFolder]int, now time.Ti
 
 func (c *paneClaim) holdMissing(now time.Time, wasUnverified, folderConflict, folderUnstable bool) bool {
 	c.candidate = ""
+	if now.Sub(c.lastSeen) >= paneAmbiguityMaxHold {
+		return false
+	}
 	if folderConflict {
 		c.lastConflict = now
 		return true

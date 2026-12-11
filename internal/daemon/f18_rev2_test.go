@@ -74,6 +74,7 @@ func TestF18Rev2NewClaimWaitsForStability(t *testing.T) {
 func TestF18Rev2RestartDuringFlap(t *testing.T) {
 	r := newRev1Rig(t, nil)
 	r.host.instance("same-server")
+	r.step(t, "z")
 	r.step(t, "z", "y")
 	if s := r.summary(t, "z"); s.GetHostStatus() != pb.HostStatus_HOST_STATUS_WORKING {
 		t.Fatalf("session was not bound before restart: %v", s)
@@ -115,6 +116,7 @@ func TestF18Rev2IncompleteSnapshotKeepsOldClaims(t *testing.T) {
 	now := time.Unix(1800000000, 0)
 	r.env.now = func() time.Time { return now }
 	act := NewActions(r.env, &Config{}, []agent.Adapter{r.env.adapters["codex"]}, "", "", nil)
+	r.step(t, "x")
 	r.step(t, "x", "y")
 	r.host.processUnavailable = "w1:p2"
 	r.step(t, "y", "y")

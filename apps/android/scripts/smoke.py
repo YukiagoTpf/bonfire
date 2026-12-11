@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[3]
 ANDROID = ROOT / "apps/android"
 PHONE = "432x896"
 FOLD = "816x896"
+DISPATCH = "派活"
 LIGHT = (241, 240, 236)
 DARK = (13, 13, 12)
 STAGES = (
@@ -313,22 +314,22 @@ class Smoke:
                     "-d", self.fixture["invite"], "-p", self.package)
         nodes = self.expect(self.fixture["address"], "配对")
         self.tap("配对", nodes)
-        self.expect("Bonfire", "派活给一个 Keeper", timeout=30)
+        self.expect("Bonfire", DISPATCH, timeout=30)
         self.tap("管理")
         self.expect(self.fixture["name"] + "（当前空间）")
         self.shell("input", "keyevent", "KEYCODE_BACK")
-        self.expect("Bonfire", "派活给一个 Keeper")
+        self.expect("Bonfire", DISPATCH)
 
     def back(self):
-        self.tap("派活给一个 Keeper")
+        self.tap(DISPATCH)
         self.expect("关闭派活")
         self.shell("input", "keyevent", "KEYCODE_BACK")
-        self.expect("Bonfire", "派活给一个 Keeper", missing=("关闭派活",))
+        self.expect("Bonfire", DISPATCH, missing=("关闭派活",))
         require(self.resumed(), "First Back backgrounded the app")
         self.shell("input", "keyevent", "KEYCODE_BACK")
         wait_for("second Back to background the app", lambda: not self.resumed())
         self.launch("-n", self.component)
-        self.expect("Bonfire", "派活给一个 Keeper")
+        self.expect("Bonfire", DISPATCH)
 
     def route(self, source):
         hub = self.fixture["hub"]

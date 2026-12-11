@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -15,6 +16,9 @@ const (
 	stalledTrouble     = pb.SessionTroubleKind_SESSION_TROUBLE_KIND_STALLED
 	interruptedTrouble = pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED
 	interruptWindow    = 10 * time.Second
+	// A pane exit can reach the hub just before herdr stops. Only fold in
+	// recent exits, well before their individual push timers can fire.
+	restartLookback = 5 * time.Second
 )
 
 // Input-box notifications and TeamWait each report an incident once.
@@ -45,12 +49,17 @@ func userTrouble(s *pb.SessionSummary) bool {
 
 // Inspect the last live state before replacing it with NOT_RUNNING. A
 // transport disconnect alone says nothing about the agent's current turn.
-func (h *Hub) interruptedLocked(s *session) bool {
+func (h *Hub) interruptedLocked(s *session, batch *interruptBatch, at time.Time) bool {
 	sum := s.sum
-	if !running(sum) || (sum.Role == pb.SessionRole_SESSION_ROLE_LEADER && sum.DoneAtMs != 0) {
+	status := sum.HostStatus
+	if s.preDiscoveryStatus != pb.HostStatus_HOST_STATUS_UNSPECIFIED && !s.discoveryExpired(at) && batch.includesCandidate(sum.Ref.SessionId, at) {
+		status = s.preDiscoveryStatus
+	}
+	if !running(sum) || s.defaultCodexPaneAttribution && status == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
+		(sum.Role == pb.SessionRole_SESSION_ROLE_LEADER && sum.DoneAtMs != 0) {
 		return false
 	}
-	if sum.HostStatus == pb.HostStatus_HOST_STATUS_WORKING || sum.HostStatus == pb.HostStatus_HOST_STATUS_BLOCKED ||
+	if status == pb.HostStatus_HOST_STATUS_WORKING || status == pb.HostStatus_HOST_STATUS_BLOCKED ||
 		sum.TurnStartedAtMs != 0 || sum.PendingInteractions != 0 {
 		return true
 	}
@@ -215,38 +224,108 @@ func (h *Hub) claimTroubleNotice(key string, since int64) bool {
 // One persisted window per environment keeps its identity and membership
 // across a hub restart, even if an earlier member already resumed.
 type interruptBatch struct {
-	StartMs int64
-	ID      string
-	Members map[string]bool
+	StartMs    int64
+	Instance   string
+	ID         string
+	Candidates map[string]bool
+	Members    map[string]bool
 }
 
-func (h *Hub) batchInterruptionsLocked(env string, keys []string, at time.Time) ([]proto.Message, func(*sql.Tx) error) {
-	var added []*pb.SessionSummary
-	for _, k := range keys {
-		s := h.sessions[k]
-		if s != nil && s.sum.Trouble.GetKind() == interruptedTrouble && s.sum.Trouble.BatchId == "" {
-			added = append(added, s.sum)
-		}
+func (d *daemonConn) keepHerdrBatch(env string, b interruptBatch) {
+	if d.herdrBatches == nil {
+		d.herdrBatches = make(map[string]interruptBatch)
 	}
-	if len(added) == 0 {
-		return nil, nil
-	}
-	key := "interrupt_batch:" + env
+	d.herdrBatches[env] = b
+}
+
+func (h *Hub) loadHerdrBatchLocked(env string) (interruptBatch, bool) {
 	var b interruptBatch
-	data, err := h.store.Meta(key)
+	data, err := h.store.Meta("interrupt_batch:" + env)
 	if err == nil && data != "" {
 		err = json.Unmarshal([]byte(data), &b)
 	}
 	if err != nil {
 		h.log.Error("reading interruption batch failed", "err", err)
+		return interruptBatch{}, false
 	}
+	if b.Instance == "" {
+		// The last known instance remains useful after the old batch is pruned.
+		b.Instance, err = h.store.Meta("herdr_instance:" + env)
+		if err != nil {
+			h.log.Error("reading herdr instance failed", "err", err)
+			return interruptBatch{}, false
+		}
+	}
+	return b, true
+}
+
+// Read the instance from the same report as the recovered sessions. The
+// first known instance establishes a baseline, even if the fleet is empty.
+func (h *Hub) herdrBatchLocked(d *daemonConn, env, instance string, at time.Time) (interruptBatch, bool, []string) {
+	if !validID(instance) {
+		return interruptBatch{}, false, nil
+	}
+	b, ok := d.herdrBatches[env]
+	if !ok {
+		b, ok = h.loadHerdrBatchLocked(env)
+		if !ok {
+			return interruptBatch{}, false, nil
+		}
+		d.keepHerdrBatch(env, b)
+	}
+	if b.Instance == instance {
+		return b, false, nil
+	}
+	previous := b.Instance
+	b = interruptBatch{StartMs: at.UnixMilli(), Instance: instance}
+	if previous == "" {
+		return b, true, nil
+	}
+	b.ID = ledgerID()
+	b.Members, b.Candidates = make(map[string]bool), make(map[string]bool)
+	var recent []string
+	for _, key := range h.sessionsOfLocked(env + "/") {
+		s := h.sessions[key]
+		sum := s.sum
+		switch {
+		case running(sum) && (!s.defaultCodexPaneAttribution || sum.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
+			s.preDiscoveryStatus != pb.HostStatus_HOST_STATUS_UNSPECIFIED):
+			b.Candidates[sum.Ref.SessionId] = true
+		case sum.Trouble.GetKind() == interruptedTrouble && sum.Trouble.BatchId == "":
+			age := at.Sub(time.UnixMilli(sum.Trouble.SinceMs))
+			if age >= 0 && age < restartLookback {
+				b.Candidates[sum.Ref.SessionId] = true
+				recent = append(recent, key)
+			}
+		}
+	}
+	return b, true, recent
+}
+
+func (b *interruptBatch) includesCandidate(id string, at time.Time) bool {
 	age := at.Sub(time.UnixMilli(b.StartMs))
-	if err != nil || b.Members == nil || age < 0 || age >= interruptWindow {
-		b = interruptBatch{StartMs: at.UnixMilli(), ID: ledgerID(), Members: make(map[string]bool, len(added))}
+	return b.ID != "" && b.Members != nil && age >= 0 && age < interruptWindow && b.Candidates[id]
+}
+
+func (h *Hub) batchInterruptionsLocked(b *interruptBatch, keys, interrupted []string, at time.Time) []proto.Message {
+	if len(interrupted) == 0 || b.ID == "" {
+		return nil
 	}
-	for _, s := range added {
-		b.Members[s.Ref.SessionId] = true
-		s.Trouble.BatchId = b.ID
+	assigned := false
+	for _, k := range interrupted {
+		s := h.sessions[k]
+		if s != nil && s.sum.Trouble.GetKind() == interruptedTrouble && b.includesCandidate(s.sum.Ref.SessionId, at) {
+			if !assigned {
+				// The connection caches the committed batch.
+				b.Members = maps.Clone(b.Members)
+			}
+			b.Members[s.sum.Ref.SessionId] = true
+			s.sum.Trouble.BatchId = b.ID
+			assigned = true
+		}
+	}
+	if !assigned {
+		return nil
 	}
 	var changed []proto.Message
 	for _, k := range keys {
@@ -260,11 +339,17 @@ func (h *Hub) batchInterruptionsLocked(env string, keys []string, at time.Time) 
 			changed = append(changed, s.sum)
 		}
 	}
-	return changed, func(tx *sql.Tx) error {
-		data, err := json.Marshal(b)
-		if err == nil {
-			_, err = tx.Exec("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", key, string(data))
-		}
+	return changed
+}
+
+func (b interruptBatch) save(tx *sql.Tx, env string) error {
+	data, err := json.Marshal(b)
+	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", "interrupt_batch:"+env, string(data)); err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", "herdr_instance:"+env, b.Instance)
+	return err
 }

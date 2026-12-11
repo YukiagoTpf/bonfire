@@ -138,6 +138,12 @@ func TestSnapshotDecodes(t *testing.T) {
 	if s.Protocol != 22 || len(s.Panes) != 1 || s.Panes[0].AgentSession.Value != "3f2a" || s.Agents[0].StateChangeSeq != 7 {
 		t.Fatalf("unexpected snapshot %+v", s)
 	}
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		again, err := c.Snapshot(context.Background())
+		if err != nil || s.ServerIdentity == "" || again.ServerIdentity != s.ServerIdentity {
+			t.Fatalf("server identity was unavailable or changed between snapshots: %v", err)
+		}
+	}
 }
 
 func TestErrorReply(t *testing.T) {

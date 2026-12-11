@@ -119,6 +119,7 @@ type Layout struct {
 }
 
 type Snapshot struct {
+	ServerIdentity     string      `json:"-"` // observed on the snapshot connection
 	Version            string      `json:"version"`
 	Protocol           int         `json:"protocol"`
 	FocusedWorkspaceID string      `json:"focused_workspace_id"`

@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -246,46 +248,101 @@ func TestCodexDefaultResumesInNewPane(t *testing.T) {
 	}
 }
 
-func TestCodexDefaultDuplicateClaimsRefuseAsOffline(t *testing.T) {
+func TestF18CodexDefaultDuplicateClaims(t *testing.T) {
 	const paneA, paneB, cwd, id = "w1:p1", "w1:p2", "/home/me/project", "legacy-id"
+	const sid = "codex:" + id
 	host := newFakeHost()
 	panes := []herdr.Pane{
-		{PaneID: paneA, Agent: "codex", Cwd: cwd, AgentSession: codexSessionHint(id)},
-		{PaneID: paneB, Agent: "codex", Cwd: cwd, AgentSession: codexSessionHint(id)},
+		{PaneID: paneA, Agent: "codex", AgentStatus: herdr.StatusWorking, Cwd: cwd, AgentSession: codexSessionHint(id)},
+		{PaneID: paneB, Agent: "codex", AgentStatus: herdr.StatusWorking, Cwd: cwd, AgentSession: codexSessionHint(id)},
 	}
 	for i, pane := range panes {
 		host.procs[pane.PaneID] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 1100 + i, Argv0: "codex"}}}
 	}
 	ad := []agent.Adapter{&codex.Adapter{Home: defaultCodexRollouts(t, cwd, id, "different-id")}}
-	env := NewEnv("native", host, ad, nil)
+	var log bytes.Buffer
+	env := NewEnv("native", host, ad, slog.New(slog.NewTextHandler(&log, nil)))
+	now := time.Now()
+	env.now = func() time.Time { return now }
 	act := NewActions(env, &Config{}, ad, "", "", nil)
+	up := &fakeUplink{}
+	env.uplink = up
+	reported := func() *pb.DaemonSession {
+		events := up.snapshot()
+		for i := len(events) - 1; i >= 0; i-- {
+			if report := events[i].GetSessionsReport(); report != nil {
+				for _, s := range report.GetSessions() {
+					if s.SessionId == sid {
+						return s
+					}
+				}
+				return nil
+			}
+		}
+		return nil
+	}
 	host.snap.Panes = panes[:1]
 	env.reconcile(t.Context())
+	env.tailAll(t.Context())
+	if err := env.reportSessions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	history := reported().GetHistory()
+	if history == "" || reported().GetHostStatus() != pb.HostStatus_HOST_STATUS_WORKING {
+		t.Fatalf("initial session report: %v", reported())
+	}
+	binding := env.terminalBinding(sid)
 	host.snap.Panes = panes
 	env.reconcile(t.Context())
-	if !env.ambiguousSession("codex:"+id) || env.unverifiedCodexPane("codex:"+id) {
-		t.Fatal("default duplicate must use the original ambiguous state")
+	if s := reported(); s.GetHostStatus() != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || s.GetPaneId() != "" || s.GetHistory() != history {
+		t.Fatalf("duplicate claim report: %v", s)
 	}
-	env.mu.Lock()
-	report := env.sessionsReportLocked().GetSessionsReport()
-	env.mu.Unlock()
-	if len(report.GetSessions()) != 0 {
-		t.Fatalf("duplicate claims still reported: %v", report)
+	if strings.Contains(log.String(), "session ended") {
+		t.Fatalf("ambiguity logged an end: %s", &log)
 	}
-	if err := sendTestCodexKey(t, act, id); refusalOf(err) != pb.Refusal_REFUSAL_SESSION_OFFLINE {
-		t.Fatalf("duplicate claim accepted or refused differently: %v", err)
+	if err := sendTestCodexKey(t, act, id); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED || !typedNothing(err) {
+		t.Fatalf("duplicate claim did not refuse the key: %v", err)
+	}
+	if reason := binding.endReason(env.terminalBinding(sid)); reason != "pane_unverified" {
+		t.Fatalf("existing control binding ended with %q", reason)
+	}
+	host.snap.Panes = panes[1:]
+	env.reconcile(t.Context())
+	if s := reported(); s.GetHostStatus() != pb.HostStatus_HOST_STATUS_WORKING || s.GetPaneId() != paneB || s.GetHistory() != history {
+		t.Fatalf("sole surviving claim: %v", s)
 	}
 
 	// Distinct default claims can coexist in the same directory.
-	panes[1].AgentSession = codexSessionHint("different-id")
+	host.snap.Panes = panes
+	panes[0].AgentSession = codexSessionHint("different-id")
 	env.reconcile(t.Context())
+	if err := sendTestCodexKey(t, act, "different-id"); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {
+		t.Fatalf("new claim in the recently conflicted directory: %v", err)
+	}
+	for _, d := range []time.Duration{20 * time.Second, 20 * time.Second, 5 * time.Second} {
+		now = now.Add(d)
+		env.reconcile(t.Context())
+	}
 	for _, id := range []string{id, "different-id"} {
 		if err := sendTestCodexKey(t, act, id); err != nil {
 			t.Fatalf("distinct claim %s: %v", id, err)
 		}
 	}
-	if got := strings.Join(host.sentLog(), ";"); got != "keys "+paneA+" esc;keys "+paneB+" esc" {
+	if got := strings.Join(host.sentLog(), ";"); got != "keys "+paneB+" esc;keys "+paneA+" esc" {
 		t.Fatalf("keys = %q", got)
+	}
+
+	panes[0].AgentSession = codexSessionHint(id)
+	env.reconcile(t.Context())
+	host.snap.Panes = nil
+	env.reconcile(t.Context())
+	if s := reported(); s.GetHostStatus() != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED {
+		t.Fatalf("a last claim within the grace period was lost: %v", s)
+	}
+	now = now.Add(paneAmbiguityGrace)
+	env.reconcile(t.Context())
+	if s := reported(); s != nil || strings.Count(log.String(), "msg=\"session ended\" env=native session="+sid+"\n") != 1 {
+		t.Fatalf("lost all claims: report=%v, log=%s", s, &log)
 	}
 }
 
@@ -361,7 +418,7 @@ func TestCodexApprovalKeepsVerifiedPane(t *testing.T) {
 	// approval on screen keeps the card usable while the user decides.
 	now = now.Add(time.Minute)
 	env.reconcile(t.Context())
-	if env.unverifiedCodexPane(sid) {
+	if env.unverifiedPane(sid) {
 		t.Fatal("the unchanged approval lost its verified pane")
 	}
 	if _, _, err := action.pane(t.Context(), sid); refusalOf(err) != pb.Refusal_REFUSAL_PANE_UNVERIFIED {

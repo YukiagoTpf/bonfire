@@ -54,7 +54,14 @@ func troubleReport(p sessionPlaces, rows ...*pb.DaemonSession) {
 		byEnv[env] = append(byEnv[env], row)
 	}
 	for _, env := range []string{"native", "runtime"} {
-		d.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: env, Sessions: byEnv[env]}}})
+		report := &pb.SessionsReport{EnvId: env, Sessions: byEnv[env]}
+		if env == "native" {
+			report.HerdrInstanceId = h.herdrInstance
+			if report.HerdrInstanceId == "" {
+				report.HerdrInstanceId = "initial-herdr"
+			}
+		}
+		d.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: report}})
 	}
 }
 
@@ -62,7 +69,7 @@ func restartTroubleHub(t *testing.T, h *testHub) *testHub {
 	t.Helper()
 	loaded := reloadHub(t, h.store)
 	loaded.now = h.clock.now
-	next := &testHub{Hub: loaded, store: loaded.store, dev: h.dev, fleet: newMirror(), clock: h.clock}
+	next := &testHub{Hub: loaded, store: loaded.store, dev: h.dev, fleet: newMirror(), clock: h.clock, herdrInstance: h.herdrInstance}
 	if err := loaded.subscribeFleet(next.fleet, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -270,6 +277,7 @@ func TestTroubleRestartBatch(t *testing.T) {
 				}
 				rows[3].TeamRole = pb.SessionRole_SESSION_ROLE_WORKER
 				troubleReport(r, rows...)
+				restartTestHerdr(r.testHub, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 				if split {
 					// The parent handles the batch's first interruption.
 					troubleReport(r, rows[:3]...)
@@ -659,9 +667,11 @@ func TestTroubleKeepsOnlyTheCurrentBatch(t *testing.T) {
 	h.connect(t)
 	a, b := troubleRow("a", pb.HostStatus_HOST_STATUS_WORKING), troubleRow("b", pb.HostStatus_HOST_STATUS_WORKING)
 	troubleReport(h, a, b)
+	restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 	troubleReport(h, b)
 	first := h.fleet.session(h.skey("a")).GetTrouble().GetBatchId()
 	h.clock.add(11 * time.Second)
+	restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_STARTING)
 	troubleReport(h)
 	second := h.fleet.session(h.skey("b")).GetTrouble()
 	if first == "" || second.GetBatchId() == first || second.GetBatchSize() != 1 {
@@ -685,6 +695,7 @@ func TestTroubleRestartRecovery(t *testing.T) {
 	if rep, err := h.client(t, ledgerOwner).call(t, resolveRequest(splitKey(h.skey("stuck")), 0)); err != nil || rep.GetOk() == nil {
 		t.Fatal(rep, err)
 	}
+	restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 	troubleReport(h, b, stalled)
 	first := h.fleet.session(h.skey("a")).GetTrouble()
 	if first == nil || h.fleet.session(h.skey("stuck")).GetTrouble() != nil {

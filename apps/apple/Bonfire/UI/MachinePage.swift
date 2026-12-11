@@ -133,16 +133,6 @@ struct MachinePage: View {
                     Button("在这台电脑上新建会话", systemImage: "plus") { new(seed) }
                 }
             }
-            if !projects.isEmpty {
-                Section("项目") {
-                    ForEach(projects) { p in
-                        NavigationLink(value: Route.project(p.name, at: KeeperPlace(hubId: hub.id, machineId: m.machineID))) {
-                            ProjectRow(project: p, subtitle: p.running.isEmpty ? "已结束 \(p.ended.count) 个" : "\(p.running.count) 个会话")
-                        }
-                        .contextMenu { ProjectMenu(project: p) }
-                    }
-                }
-            }
             if !stale && !hiddenSessions.isEmpty {
                 Section {
                     DisclosureGroup(isExpanded: $hiddenExpanded) {
@@ -160,6 +150,16 @@ struct MachinePage: View {
                             .font(.dsSm)
                             .foregroundStyle(Color.textSecondary)
                             .accessibilityIdentifier("machine.hiddenPaneSessions")
+                    }
+                }
+            }
+            if !projects.isEmpty {
+                Section("项目") {
+                    ForEach(projects) { p in
+                        NavigationLink(value: Route.project(p.name, at: KeeperPlace(hubId: hub.id, machineId: m.machineID))) {
+                            ProjectRow(project: p, subtitle: p.running.isEmpty ? "已结束 \(p.ended.count) 个" : "\(p.running.count) 个会话")
+                        }
+                        .contextMenu { ProjectMenu(project: p) }
                     }
                 }
             }

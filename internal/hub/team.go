@@ -234,7 +234,7 @@ func (h *Hub) teamCountsLocked(pk string) *pb.TeamCounts {
 	for _, k := range h.childrenLocked(pk) {
 		s := h.sessions[k]
 		sum := s.sum
-		if !running(sum) {
+		if !running(sum) || paneUnverified(sum) {
 			continue
 		}
 		switch sum.Role {

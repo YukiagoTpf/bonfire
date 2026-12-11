@@ -303,11 +303,13 @@ func (a *liveActivities) apply(u *pb.FleetUpdate) change {
 	g := glanceOf(a.h.ID, a.sessions, a.ixs, a.machines)
 	body, _ := json.Marshal(g)
 	urgent := map[string]bool{}
-	for id := range a.ixs {
-		urgent["i:"+id] = true
+	for id, ix := range a.ixs {
+		if !paneUnverified(a.sessions[sessionKey(ix.GetSession())]) {
+			urgent["i:"+id] = true
+		}
 	}
 	for k, s := range a.sessions {
-		if s.State == pb.SessionState_SESSION_STATE_NEEDS_YOU {
+		if !paneUnverified(s) && s.State == pb.SessionState_SESSION_STATE_NEEDS_YOU {
 			urgent["s:"+k] = true
 		}
 	}

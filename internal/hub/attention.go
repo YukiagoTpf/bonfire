@@ -168,6 +168,15 @@ func (h *Hub) keepLocked(skey string, at int64) {
 
 // --- attention
 
+func paneUnverified(s *pb.SessionSummary) bool {
+	return s.GetHostStatus() == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
+}
+
+func (h *Hub) paneUnverifiedLocked(key string) bool {
+	s := h.sessions[key]
+	return s != nil && paneUnverified(s.sum)
+}
+
 // attentionLocked works out where a session belongs (docs/protocol.md
 // §5.7), in order: waiting on the user, in a team, archived, working, new,
 // quiet; muted ones only show when they wait on the user.
@@ -199,7 +208,11 @@ func (h *Hub) attentionLocked(skey string, s *pb.SessionSummary) pb.Attention {
 // waitsOnUserLocked includes user cards, escalations, trouble, worktree
 // cleanup, failed turns, and hosts blocked without a card.
 func (h *Hub) waitsOnUserLocked(skey string, s *pb.SessionSummary) bool {
-	if s.Escalation != nil || userTrouble(s) || s.GetWorktree().GetState() == worktreeAsk {
+	if paneUnverified(s) {
+		return false
+	}
+	if s.Escalation != nil && !h.paneUnverifiedLocked(sessionKey(s.Escalation.From)) ||
+		userTrouble(s) || s.GetWorktree().GetState() == worktreeAsk {
 		return true
 	}
 	if s.State == pb.SessionState_SESSION_STATE_OFFLINE {
@@ -365,7 +378,7 @@ func (h *Hub) reattendLocked(skey string) {
 // sessions, docs/protocol.md §11.11), only pushes when it waits on the user.
 func pushesTurnDone(s *pb.SessionSummary, onBoard bool) bool {
 	switch {
-	case s.Attention == pb.Attention_ATTENTION_TEAM:
+	case paneUnverified(s), s.Attention == pb.Attention_ATTENTION_TEAM:
 		return false
 	case s.Muted || onBoard:
 		return s.Attention == pb.Attention_ATTENTION_WAITING_ON_YOU
@@ -376,7 +389,7 @@ func pushesTurnDone(s *pb.SessionSummary, onBoard bool) bool {
 // pushesCard: a card its leader handles is not the user's yet, nor one
 // in a worker the team looks after.
 func pushesCard(s *pb.SessionSummary, ix *pb.Interaction) bool {
-	return ix.GetHandledBy() == nil && s.GetAttention() != pb.Attention_ATTENTION_TEAM
+	return !paneUnverified(s) && ix.GetHandledBy() == nil && s.GetAttention() != pb.Attention_ATTENTION_TEAM
 }
 
 // --- requests

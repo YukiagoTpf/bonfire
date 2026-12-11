@@ -299,7 +299,9 @@ func (h *Hub) load() error {
 		}
 	}
 	for _, s := range h.sessions {
-		if st := h.stateLocked(s.sum); st != s.sum.State {
+		// Recompute a hidden member's parent's counts even when the stored
+		// status already reflects that the hub is offline.
+		if st := h.stateLocked(s.sum); st != s.sum.State || paneUnverified(s.sum) && s.sum.GetParent() != nil {
 			s.sum.State = st
 			changed = append(changed, s.sum)
 		}

@@ -708,7 +708,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `brief` | 简报：`goal` 目标（一行）、`now` 现在、`outcome` 结果、`ask` 要用户定的、`kind` 类型（开发 / 排查 / 运维 / 调研 / 闲聊 / 测试）、`source` 谁写的 |
 | `attention` | 首页放哪：等你 / 新进展 / 工作中 / 安静 / 归档 / 队伍里（Worker，不上首页）。hub 算，两端、推送、Telegram 用同一份 |
 | `archived_at_ms`、`muted` | 归档（不是结束）、静音（只有等你时才出来） |
-| `role`、`parent`、`team` | 队伍：角色、上级、Keeper 和 Leader 上的下级数目 |
+| `role`、`parent`、`team` | 队伍：角色、上级、Keeper 和 Leader 上的下级数目。归属待确认的下级不计数 |
 | `done_at_ms` | Leader 熄火的时间 |
 | `escalation` | 求助：问题、谁先问的、转上来的卡片、带的文件（`attachments`，在 `files_from` 那个会话的电脑上，用 `GET /v1/blobs/{id}?session=<files_from>` 取，第 3.4 节） |
 | `taken_over` | 用户接管了这个 Worker |
@@ -2068,7 +2068,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 远端空间 |
-| `waiting` | 等用户的会话数：待处理且没交给别的会话的卡片，并上 `attention = waiting_on_you` 的会话，按会话去重 |
+| `waiting` | 等用户的会话数：待处理且没交给别的会话的卡片，并上 `attention = waiting_on_you` 的会话，按会话去重。归属待确认的会话及其卡片不计数，包括转给用户的求助 |
 
 远端在数目变化时发（防抖约 500 ms），包括变成 0。个人 hub：
 
@@ -2428,6 +2428,8 @@ daemon 启动 agent 时：
 
 ### 13.2 什么时候推
 
+会话归属待确认（`host_status = pane_unverified`）时，hub 暂停该会话及其卡片的通知。已经推到手机的待答通知用原卡片 id 发 `dismiss`，卡片仍保持待处理。归属恢复后，仍待答的卡片重新走通知判断。
+
 | `kind` | 什么时候 |
 | --- | --- |
 | `needs_you` | 卡片变成待处理时立即推。一个会话在手机上只挂一条：这个会话已经有一条推出去、还没撤的，新卡片不再推。<br>有一台能回答的设备正在前台开着这个会话的页面时先不推：人已经看到了。没人开着这一页满 60 秒、卡片还在等，再推（`ui-research.md` R5）。<br>hub 还定不了谁管的卡片（队伍里的，第 11.12 节）等 60 秒再定 |
@@ -2480,6 +2482,7 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 
 - App 在 `PushPrefs.summary` 里要。hub 配了 FCM 才发，握手时在 `Welcome` 里报能力 `summary_push`。只发 FCM。
 - 内容是整个 hub 的摘要（`FleetSummary`，`internal/hub/summary.go`）：
+  - 归属待确认的会话及其卡片不进计数和列表。
   - 三个数：需要你、工作中、完成未看；
   - 最急的最多 5 个会话：需要你（等得最久的在前）→ 工作中（跑得最久的在前）→ 完成未看（最新的在前）。和首页的排序不同：这里跟的是正在发生的事。
   - iPhone 的实时活动用的是另一份（`Glance`，`internal/hub/glance.go`，第 13.5 节）。
@@ -2514,6 +2517,7 @@ FCM data 消息的字段，值都是字符串：
 锁屏和灵动岛上的实时活动（Live Activity），2026-11-03 加（`m4.md`）。
 
 - **整台手机一个活动**，不是每个会话一个（`ui-research.md` R22）。内容是三种状态各有几个会话，加上最急的几个会话。
+- 归属待确认的会话及其卡片不进计数和列表，也不触发紧急更新。
 - App 在前台时自己更新，内容来自所有 hub 的 fleet。App 在后台时由 hub 用 APNs 推。
 - 只有能推 APNs 的 hub 才做：握手时 `Welcome.capabilities` 里带 `live_activity`。
 

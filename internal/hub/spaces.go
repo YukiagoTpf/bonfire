@@ -24,11 +24,22 @@ func (h *Hub) waitingCountLocked() uint32 {
 			continue
 		}
 		if ref := ix.GetSession(); ref != nil {
-			seen[sessionKey(ref)] = struct{}{}
+			key := sessionKey(ref)
+			if !h.paneUnverifiedLocked(key) {
+				seen[key] = struct{}{}
+			}
 		}
 	}
 	for skey, s := range h.sessions {
-		if s.sum.GetAttention() == pb.Attention_ATTENTION_WAITING_ON_YOU {
+		if paneUnverified(s.sum) {
+			continue
+		}
+		waiting := s.sum.GetAttention() == pb.Attention_ATTENTION_WAITING_ON_YOU
+		if s.sum.Escalation != nil {
+			// The originating session can change without this row changing.
+			waiting = h.waitsOnUserLocked(skey, s.sum)
+		}
+		if waiting {
 			seen[skey] = struct{}{}
 		}
 	}

@@ -28,7 +28,7 @@ struct SessionCardDockView: View {
     @State private var escalationBusy = false
     @State private var escalationError: String?
     @State private var receiptPulse = 0
-    @State private var contentHeight: CGFloat = 0
+    @State private var contentHeights: [String: CGFloat] = [:]
     @Environment(\.blobSource) private var pageBlobSource
 
     var body: some View {
@@ -46,7 +46,7 @@ struct SessionCardDockView: View {
 
                     if let item = activeItem {
                         let maxScrollHeight = max(240, maxHeight - (displayItems.count > 1 ? 64 : 32))
-                        let measuredHeight = contentHeight > 0 ? min(contentHeight, maxScrollHeight) : nil
+                        let measuredHeight = contentHeights[item.key].map { min($0, maxScrollHeight) }
                         VStack(alignment: .leading, spacing: Space.md) {
                             if displayItems.count > 1 {
                                 pagerBar(index: activeIdx, total: displayItems.count, items: displayItems)
@@ -55,7 +55,8 @@ struct SessionCardDockView: View {
                                 cardContent(for: item)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                                        if h > 0, abs(contentHeight - h) > 0.5 { contentHeight = h }
+                                        let prev = contentHeights[item.key] ?? 0
+                                        if h > 0, abs(prev - h) > 0.5 { contentHeights[item.key] = h }
                                     }
                             }
                             .scrollIndicators(.hidden)
@@ -79,9 +80,6 @@ struct SessionCardDockView: View {
         .motion(Motion.bouncy, value: dockState.receipt != nil)
         .onChange(of: rawItems.map(\.key), initial: true) { _, _ in
             reconcileNow()
-        }
-        .onChange(of: activeItem?.key) { _, _ in
-            contentHeight = 0
         }
         .onChange(of: dockState.answeredIds.count) { _, count in
             scheduleStaleCheckIfNeeded(hasAnswered: count > 0)

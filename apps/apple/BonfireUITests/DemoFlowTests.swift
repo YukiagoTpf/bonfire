@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 final class DemoFlowTests: XCTestCase {
     private let timeout: TimeInterval = 5
+    private let launchTimeout: TimeInterval = 30
 
     func testPhoneHome() throws {
         let app = try launch(on: .phone)
@@ -246,6 +247,21 @@ final class DemoFlowTests: XCTestCase {
         app.launchEnvironment["BONFIRE_DEMO"] = "1"
         app.launchEnvironment["BONFIRE_UI_TEST"] = "1"
         app.launch()
+        // A cold simulator can take well over `timeout` to show the demo home on the first launch;
+        // wait for it once here so the steps below keep their short timeouts.
+        let home = element(app, "home.needs")
+        if !home.waitForExistence(timeout: launchTimeout) {
+            // Keep what was on screen so a failure here can be diagnosed from the result bundle.
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "launch-without-home"
+            shot.lifetime = .keepAlways
+            add(shot)
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "launch-without-home-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            XCTFail("Demo home must appear after launch")
+        }
         return app
     }
 

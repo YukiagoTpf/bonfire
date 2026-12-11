@@ -806,6 +806,17 @@ final class Hubs {
         return firstError
     }
 
+    /// Clears the trouble flag on each session in an interrupted batch once (no automatic retry, ui-guidelines 5.7).
+    func resolveTroubleBatch(_ hubId: String, keys: [String]) async -> String? {
+        var firstError: String?
+        for key in keys {
+            if let err = await resolveTrouble(hubId, key: key, taskState: .unspecified), firstError == nil {
+                firstError = err
+            }
+        }
+        return firstError
+    }
+
     /// Tells every connected hub about this device's pushes again.
     func refreshPush() {
         guard let r = registerPush else { return }

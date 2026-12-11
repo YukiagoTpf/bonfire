@@ -46,21 +46,39 @@ struct DecisionQueueState: Equatable {
         externalAnswered: Set<String> = [],
         previousRows: [HomeModel.NeedRow]? = nil
     ) {
+        advance(after: [resolved], in: rawRows, externalAnswered: externalAnswered, previousRows: previousRows)
+    }
+
+    /// Marks one or more resolved rows answered (e.g. an interrupted restart batch), clears their
+    /// drafts, and advances `currentId` to the next live card.
+    mutating func advance(
+        after resolvedRows: [HomeModel.NeedRow],
+        in rawRows: [HomeModel.NeedRow],
+        externalAnswered: Set<String> = [],
+        previousRows: [HomeModel.NeedRow]? = nil
+    ) {
+        guard !resolvedRows.isEmpty else { return }
         let priorLive = previousRows ?? liveRows(from: rawRows, externalAnswered: externalAnswered)
-        let oldIdx = priorLive.firstIndex(where: { $0.decisionId == resolved.decisionId })
+        let resolvedIds = Set(resolvedRows.map(\.decisionId))
+        let lastOldIdx = priorLive.lastIndex(where: { resolvedIds.contains($0.decisionId) })
+        let firstOldIdx = priorLive.firstIndex(where: { resolvedIds.contains($0.decisionId) })
         receipt = nil
-        drafts[resolved.decisionId] = nil
-        answered.insert(resolved.answeredKey)
+        for r in resolvedRows {
+            drafts[r.decisionId] = nil
+            answered.insert(r.answeredKey)
+        }
         let remaining = liveRows(from: rawRows, externalAnswered: externalAnswered)
         guard !remaining.isEmpty else {
             currentId = nil
             return
         }
-        if let oldIdx {
-            let remainingIDs = Set(remaining.map(\.decisionId))
-            let next = priorLive.dropFirst(oldIdx + 1).first { remainingIDs.contains($0.decisionId) }
-            let previous = priorLive.prefix(oldIdx).last { remainingIDs.contains($0.decisionId) }
-            currentId = (next ?? previous ?? remaining[0]).decisionId
+        let remainingIDs = Set(remaining.map(\.decisionId))
+        if let lastOldIdx,
+           let next = priorLive.dropFirst(lastOldIdx + 1).first(where: { remainingIDs.contains($0.decisionId) }) {
+            currentId = next.decisionId
+        } else if let firstOldIdx,
+                  let previous = priorLive.prefix(firstOldIdx).last(where: { remainingIDs.contains($0.decisionId) }) {
+            currentId = previous.decisionId
         } else {
             currentId = remaining[0].decisionId
         }
@@ -97,6 +115,94 @@ struct DecisionQueueState: Equatable {
     }
 }
 
+/// Pure model for an interrupted-session card inside `DecisionSheet` (F19):
+/// two light actions (`知道了` left, `恢复会话` right), plus two quiet batch actions
+/// (`都知道了`, `全部恢复`) whenever >= 2 live rows share the same `batchID`.
+struct InterruptedDecisionSpec: Equatable {
+    enum Action: Equatable {
+        case acknowledge
+        case resume
+        case acknowledgeAll
+        case resumeAll
+    }
+
+    let canAcknowledge: Bool
+    let canResume: Bool
+    let batchRows: [HomeModel.NeedRow]
+    let batchSessions: [SessionSummary]
+    let resumableBatchSessions: [SessionSummary]
+    let canAcknowledgeAll: Bool
+    let canResumeAll: Bool
+
+    var hasBatchActions: Bool { batchRows.count >= 2 }
+
+    var batchKeys: [String] { batchSessions.map(\.ref.key) }
+
+    static func build(
+        row: HomeModel.NeedRow,
+        session: SessionSummary,
+        liveRows: [HomeModel.NeedRow],
+        fleet: Fleet,
+        hasTroubleCap: Bool,
+        isOwner: Bool,
+        stale: Bool
+    ) -> InterruptedDecisionSpec {
+        let canAct = !stale && isOwner
+        let canStart = fleet.caps(session).start
+        let batchId = session.activeTrouble?.batchID ?? ""
+        let matchingRows: [HomeModel.NeedRow]
+        if !batchId.isEmpty {
+            matchingRows = liveRows.filter { candidate in
+                guard candidate.kind == .error,
+                      candidate.worker == nil,
+                      let s = fleet.sessions[candidate.targetSessionId],
+                      let t = s.activeTrouble,
+                      t.kind == .interrupted,
+                      !t.parentTold,
+                      t.batchID == batchId
+                else { return false }
+                return true
+            }
+        } else {
+            matchingRows = []
+        }
+        let isBatch = matchingRows.count >= 2
+        let batchRows = isBatch ? matchingRows : []
+        let batchSessions = batchRows.compactMap { fleet.sessions[$0.targetSessionId] }
+        let resumable = batchSessions.filter { fleet.caps($0).start }
+        return InterruptedDecisionSpec(
+            canAcknowledge: canAct && hasTroubleCap,
+            canResume: canAct && canStart,
+            batchRows: batchRows,
+            batchSessions: batchSessions,
+            resumableBatchSessions: resumable,
+            canAcknowledgeAll: isBatch && canAct && hasTroubleCap && !batchSessions.isEmpty,
+            canResumeAll: isBatch && canAct && !resumable.isEmpty
+        )
+    }
+
+    /// Executes the chosen interrupted-card action through `Hubs` using the same calls as the session page.
+    @MainActor
+    static func perform(
+        _ action: Action,
+        hubs: Hubs,
+        hubId: String,
+        session: SessionSummary,
+        spec: InterruptedDecisionSpec
+    ) async -> String? {
+        switch action {
+        case .acknowledge:
+            return await hubs.resolveTrouble(hubId, key: session.ref.key, taskState: .unspecified)
+        case .resume:
+            return await hubs.resumeSession(hubId, session: session)
+        case .acknowledgeAll:
+            return await hubs.resolveTroubleBatch(hubId, keys: spec.batchKeys)
+        case .resumeAll:
+            return await hubs.resumeBatch(hubId, sessions: spec.resumableBatchSessions)
+        }
+    }
+}
+
 /// Decision sheet (docs/design-system.md 7.3): one pending card at a time with 1/N
 /// navigation, reusing `InteractionPanel`, `WorktreeCardView`, `TroubleActionsPanel`,
 /// and escalation reply + `EscalationFiles`.
@@ -120,6 +226,8 @@ struct DecisionSheet: View {
     @State private var replyError: String?
     @State private var worktreeBusy: Bonfire_V1_WorktreeAction?
     @State private var worktreeError: String?
+    @State private var troubleBusy: InterruptedDecisionSpec.Action?
+    @State private var troubleError: String?
     @State private var confirmForceDelete: (hubId: String, session: SessionSummary, warning: String, row: HomeModel.NeedRow)?
     @State private var receiptPulse = 0
 
@@ -205,6 +313,9 @@ struct DecisionSheet: View {
             .onChange(of: rawKeys) { _, _ in
                 queue.prune(against: raw)
                 answeredStore?.prune(against: raw)
+            }
+            .onChange(of: current?.decisionId) { _, _ in
+                troubleError = nil
             }
             .alert(
                 "仍然删掉 worktree？",
@@ -359,6 +470,9 @@ struct DecisionSheet: View {
                         onDismissError: { worktreeError = nil }
                     )
                     .id(row.decisionId)
+                } else if row.kind == .error, let session = targetSession, session.isInterruptedTrouble, session.hasUserFacingTrouble {
+                    interruptedCard(row: row, hub: hub, fleet: fleet, session: session, rows: rows)
+                        .id(row.decisionId)
                 } else if row.kind == .error, let session = targetSession, session.hasUserFacingTrouble {
                     let hubItem = HubSession(
                         hubId: hub.id,
@@ -399,6 +513,158 @@ struct DecisionSheet: View {
             .padding(Space.xl)
         }
         .id(row.decisionId)
+    }
+
+    private func interruptedCard(
+        row: HomeModel.NeedRow,
+        hub: Hub,
+        fleet: Fleet,
+        session: SessionSummary,
+        rows: [HomeModel.NeedRow]
+    ) -> some View {
+        let stale = hub.demo ? hub.debugOffline : hub.isStale
+        let spec = InterruptedDecisionSpec.build(
+            row: row,
+            session: session,
+            liveRows: rows,
+            fleet: fleet,
+            hasTroubleCap: hub.hasTrouble,
+            isOwner: hub.account.role == "owner",
+            stale: stale
+        )
+        let busy = troubleBusy != nil
+
+        return VStack(alignment: .leading, spacing: Space.lg) {
+            if let trouble = session.activeTrouble {
+                TroubleHeadlineText(trouble: trouble)
+                    .font(.dsBase)
+                    .foregroundStyle(Color.textPrimary)
+            }
+
+            if spec.hasBatchActions {
+                Text("同批共 \(spec.batchRows.count) 个会话中断")
+                    .font(.dsXs)
+                    .foregroundStyle(Color.textSecondary)
+            }
+
+            if let troubleError {
+                NoticeLine(
+                    kind: .error,
+                    text: troubleError,
+                    action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.troubleError = nil }
+                )
+                .font(.dsSm)
+            }
+
+            if spec.canAcknowledge || spec.canResume {
+                HStack(spacing: Space.md) {
+                    if spec.canAcknowledge {
+                        Button {
+                            runInterrupted(.acknowledge, hubId: hub.id, session: session, spec: spec, row: row, previousRows: rows)
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if troubleBusy == .acknowledge { ProgressView().controlSize(.small) }
+                                Text("知道了").lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        .accessibilityIdentifier("decision.interrupted.ack")
+                    }
+                    if spec.canResume {
+                        Button {
+                            runInterrupted(.resume, hubId: hub.id, session: session, spec: spec, row: row, previousRows: rows)
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if troubleBusy == .resume { ProgressView().controlSize(.small) }
+                                Text("恢复会话").lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
+                        .accessibilityIdentifier("decision.interrupted.resume")
+                    }
+                }
+            }
+
+            if spec.canAcknowledgeAll || spec.canResumeAll {
+                Divider()
+                HStack(spacing: Space.lg) {
+                    if spec.canAcknowledgeAll {
+                        Button {
+                            runInterrupted(.acknowledgeAll, hubId: hub.id, session: session, spec: spec, row: row, previousRows: rows)
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if troubleBusy == .acknowledgeAll { ProgressView().controlSize(.small) }
+                                Text("都知道了").lineLimit(1)
+                            }
+                            .font(.dsSm)
+                            .foregroundStyle(Color.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .accessibilityIdentifier("decision.interrupted.ackAll")
+                    }
+                    Spacer(minLength: 0)
+                    if spec.canResumeAll {
+                        Button {
+                            runInterrupted(.resumeAll, hubId: hub.id, session: session, spec: spec, row: row, previousRows: rows)
+                        } label: {
+                            HStack(spacing: Space.xs) {
+                                if troubleBusy == .resumeAll { ProgressView().controlSize(.small) }
+                                Text("全部恢复").lineLimit(1)
+                            }
+                            .font(.dsSmMedium)
+                            .foregroundStyle(Color.textPrimary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .accessibilityIdentifier("decision.interrupted.resumeAll")
+                    }
+                }
+            }
+        }
+        .padding(Space.xl)
+        .bonfireCard(cornerRadius: Radius.sheet)
+    }
+
+    private func runInterrupted(
+        _ action: InterruptedDecisionSpec.Action,
+        hubId: String,
+        session: SessionSummary,
+        spec: InterruptedDecisionSpec,
+        row: HomeModel.NeedRow,
+        previousRows: [HomeModel.NeedRow]
+    ) {
+        guard troubleBusy == nil else { return }
+        troubleBusy = action
+        troubleError = nil
+        Task {
+            let err = await InterruptedDecisionSpec.perform(
+                action,
+                hubs: hubs,
+                hubId: hubId,
+                session: session,
+                spec: spec
+            )
+            troubleBusy = nil
+            if let err {
+                troubleError = err
+                return
+            }
+            switch action {
+            case .acknowledge:
+                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "知道了", previousRows: previousRows)
+            case .resume:
+                showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: "已恢复", previousRows: previousRows)
+            case .acknowledgeAll:
+                showReceiptAndAdvance(rows: spec.batchRows, activeId: row.decisionId, text: "都知道了", previousRows: previousRows)
+            case .resumeAll:
+                showReceiptAndAdvance(rows: spec.batchRows, activeId: row.decisionId, text: "已全部恢复", previousRows: previousRows)
+            }
+        }
     }
 
     private func escalationCard(
@@ -541,10 +807,21 @@ struct DecisionSheet: View {
     }
 
     private func showReceiptAndAdvance(row: HomeModel.NeedRow, text: String, previousRows: [HomeModel.NeedRow]) {
-        answeredStore?.markAnswered(row)
+        showReceiptAndAdvance(rows: [row], activeId: row.decisionId, text: text, previousRows: previousRows)
+    }
+
+    private func showReceiptAndAdvance(
+        rows resolvedRows: [HomeModel.NeedRow],
+        activeId: String,
+        text: String,
+        previousRows: [HomeModel.NeedRow]
+    ) {
+        for r in resolvedRows {
+            answeredStore?.markAnswered(r)
+        }
         AccessibilityNotification.Announcement(text).post()
         Motion.animate(Motion.bouncy) {
-            queue.receipt = DecisionQueueState.Receipt(cardId: row.decisionId, text: text)
+            queue.receipt = DecisionQueueState.Receipt(cardId: activeId, text: text)
             receiptPulse += 1
         }
         Task {
@@ -552,8 +829,8 @@ struct DecisionSheet: View {
             let rawNow = rawRows(for: activeHub)
             let external = answeredStore?.keys ?? []
             Motion.animate(Motion.sheet) {
-                // The snapshot can already have removed the answered card.
-                queue.advance(after: row, in: rawNow, externalAnswered: external, previousRows: previousRows)
+                // The snapshot can already have removed the answered card(s).
+                queue.advance(after: resolvedRows, in: rawNow, externalAnswered: external, previousRows: previousRows)
             }
             if queue.liveRows(from: rawNow, externalAnswered: external).isEmpty {
                 dismiss()

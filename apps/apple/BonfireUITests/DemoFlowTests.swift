@@ -74,27 +74,40 @@ final class DemoFlowTests: XCTestCase {
         let send = app.buttons["dispatch.send"]
         XCTAssertTrue(send.waitForExistence(timeout: timeout))
         XCTAssertFalse(send.isEnabled, "Empty dispatch cannot be sent")
-        expandSheet(in: app)
+        assertDispatchSwitchBelowNavBar(in: app, context: "medium keeper")
 
         let keeperPrompt = element(app, "dispatch.prompt")
         let draft = "Check build \(UUID().uuidString.prefix(6))"
         tap(keeperPrompt)
         keeperPrompt.typeText(draft)
         XCTAssertTrue(send.isEnabled)
+        assertDispatchSwitchBelowNavBar(in: app, context: "medium keeper with draft")
 
         tap(app.buttons["dispatch.target"])
         let picker = app.navigationBars["选择 Keeper"]
         XCTAssertTrue(picker.waitForExistence(timeout: timeout))
         XCTAssertTrue(app.buttons.containing(.staticText, identifier: "bonfire").firstMatch.exists)
         tap(picker.buttons["关闭"])
+        assertDispatchSwitchBelowNavBar(in: app, context: "medium keeper after target picker")
 
         tap(app.buttons["自己开"])
         let manualPrompt = app.textFields.firstMatch
         XCTAssertTrue(manualPrompt.waitForExistence(timeout: timeout))
         XCTAssertEqual(manualPrompt.value as? String, draft)
+        assertDispatchSwitchBelowNavBar(in: app, context: "medium manual")
+
         tap(app.buttons["给 Keeper"])
         XCTAssertTrue(keeperPrompt.waitForExistence(timeout: timeout))
         XCTAssertEqual(keeperPrompt.value as? String, draft)
+        assertDispatchSwitchBelowNavBar(in: app, context: "medium keeper after return")
+
+        expandSheet(in: app)
+        tap(app.buttons["自己开"])
+        XCTAssertTrue(manualPrompt.waitForExistence(timeout: timeout))
+        assertDispatchSwitchBelowNavBar(in: app, context: "large manual")
+        tap(app.buttons["给 Keeper"])
+        XCTAssertTrue(keeperPrompt.waitForExistence(timeout: timeout))
+        assertDispatchSwitchBelowNavBar(in: app, context: "large keeper")
     }
 
     func testPhoneSession() throws {
@@ -140,6 +153,32 @@ final class DemoFlowTests: XCTestCase {
         app.open(try XCTUnwrap(URL(string: "bonfire://project/demo/proj-quiz")))
         XCTAssertTrue(app.navigationBars["quiz-plugin"].waitForExistence(timeout: timeout), "Project URL opens the target detail")
         XCTAssertTrue(keeper.isHittable)
+    }
+
+    func testPadDispatchSheet() throws {
+        let app = try launch(on: .pad)
+        tap(app.buttons["派活"])
+        let send = app.buttons["dispatch.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: timeout))
+        XCTAssertFalse(send.isEnabled, "Empty dispatch cannot be sent")
+        assertDispatchSwitchBelowNavBar(in: app, context: "pad keeper")
+
+        let keeperPrompt = element(app, "dispatch.prompt")
+        let draft = "Check pad \(UUID().uuidString.prefix(6))"
+        tap(keeperPrompt)
+        keeperPrompt.typeText(draft)
+        XCTAssertTrue(send.isEnabled)
+
+        tap(app.buttons["自己开"])
+        let manualPrompt = app.textFields.firstMatch
+        XCTAssertTrue(manualPrompt.waitForExistence(timeout: timeout))
+        XCTAssertEqual(manualPrompt.value as? String, draft)
+        assertDispatchSwitchBelowNavBar(in: app, context: "pad manual")
+
+        tap(app.buttons["给 Keeper"])
+        XCTAssertTrue(keeperPrompt.waitForExistence(timeout: timeout))
+        XCTAssertEqual(keeperPrompt.value as? String, draft)
+        assertDispatchSwitchBelowNavBar(in: app, context: "pad keeper after return")
     }
 
     private func launch(on idiom: UIUserInterfaceIdiom) throws -> XCUIApplication {
@@ -204,6 +243,27 @@ final class DemoFlowTests: XCTestCase {
 
     private func element(_ root: XCUIElement, _ id: String) -> XCUIElement {
         root.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func assertDispatchSwitchBelowNavBar(in app: XCUIApplication, context: String) {
+        let navBar = app.navigationBars["派活"]
+        let keeperButton = app.buttons["给 Keeper"]
+        let manualButton = app.buttons["自己开"]
+        XCTAssertTrue(navBar.waitForExistence(timeout: timeout), "\(context): missing dispatch navigation bar")
+        XCTAssertTrue(keeperButton.waitForExistence(timeout: timeout), "\(context): missing Keeper segment")
+        XCTAssertTrue(manualButton.waitForExistence(timeout: timeout), "\(context): missing manual segment")
+        XCTAssertGreaterThanOrEqual(
+            keeperButton.frame.minY,
+            navBar.frame.maxY,
+            "\(context): mode switch overlaps navigation bar (switch minY \(keeperButton.frame.minY) < nav maxY \(navBar.frame.maxY))"
+        )
+        XCTAssertGreaterThanOrEqual(
+            manualButton.frame.minY,
+            navBar.frame.maxY,
+            "\(context): mode switch overlaps navigation bar (switch minY \(manualButton.frame.minY) < nav maxY \(navBar.frame.maxY))"
+        )
+        XCTAssertTrue(keeperButton.isHittable, "\(context): Keeper segment must be hittable")
+        XCTAssertTrue(manualButton.isHittable, "\(context): manual segment must be hittable")
     }
 
     private func expandSheet(in app: XCUIApplication) {

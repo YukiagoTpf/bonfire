@@ -237,5 +237,5 @@ extension View {
     }
 }
 
-/// The readable width of a conversation on a wide screen.
-let readableWidth: CGFloat = 760
+/// The readable width of a conversation on a wide screen (design-system 7.4).
+let readableWidth: CGFloat = 736

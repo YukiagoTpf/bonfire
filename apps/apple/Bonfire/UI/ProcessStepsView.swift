@@ -65,7 +65,8 @@ struct ProcessRunCommand: Equatable {
     }
 }
 
-/// Single page-level progress line when an agent is working (docs/ui-guidelines.md 9.7).
+/// Single page-level thinking/activity line when an agent is working (docs/design-system.md 5.3, 6;
+/// docs/ui-guidelines.md 9.7): signature 3×3×3 orbit dot matrix + rolling stage text + tabular timer.
 struct ProcessActivityLine: View {
     let activity: ProcessActivity
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,21 +76,31 @@ struct ProcessActivityLine: View {
             let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
             let line = activity.line(at: now)
             let total = activity.totalLabel(at: now)
-            HStack(spacing: 6) {
-                if reduceMotion {
-                    Image(systemName: "ellipsis.circle")
-                        .foregroundStyle(StateTone.working.dot)
-                        .accessibilityHidden(true)
-                } else {
-                    ProgressView().controlSize(.mini)
+            HStack(spacing: Space.md) {
+                OrbitSpinner(size: 16, active: !reduceMotion)
+                ZStack(alignment: .leading) {
+                    Text(line)
+                        .id(line)
+                        .lineLimit(1)
+                        .monospacedDigit()
+                        .motionTransition(
+                            .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .move(edge: .top).combined(with: .opacity)
+                            )
+                        )
                 }
-                Text(line).lineLimit(1).monospacedDigit()
+                .clipped()
+                .motion(Motion.easeOut(Motion.base), value: line)
                 if let total {
-                    Text(total).foregroundStyle(.tertiary).monospacedDigit()
+                    Text(total)
+                        .foregroundStyle(Color.textTertiary)
+                        .monospacedDigit()
+                        .fixedSize()
                 }
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .font(.dsSm)
+            .foregroundStyle(Color.textSecondary)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(total.map { "\(line)，\($0)" } ?? line)
         }
@@ -134,10 +145,14 @@ struct ProcessFoldView<B: View>: View {
         self.bubble = bubble
     }
 
+    private var foldFileEdits: [ProcessFileEdit] {
+        ProcessChanges(blocks: fold.blocks, cwd: cwd).files
+    }
+
     var body: some View {
         let key = "fold:\(fold.id)"
         let expanded = ProcessToggleState.isOpen(key, defaultOpen: fold.opensByDefault, in: open)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.md) {
             Button {
                 Motion.animate(Motion.snappy) {
                     ProcessToggleState.toggle(key, defaultOpen: fold.opensByDefault, in: &open)
@@ -146,12 +161,18 @@ struct ProcessFoldView<B: View>: View {
                     onEnsureLoaded()
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.sm) {
+                    Image(systemName: "chevron.right")
+                        .font(.ds2xsMedium)
+                        .foregroundStyle(Color.textTertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 12)
                     Text(fold.summary.line)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .monospacedDigit()
                     if fold.summary.failed > 0, let err = fold.summary.errorLabel {
-                        HStack(spacing: 3) {
+                        HStack(spacing: Space.xs) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(Color.danger)
                             Text(err)
@@ -159,15 +180,11 @@ struct ProcessFoldView<B: View>: View {
                         }
                         .fixedSize()
                     }
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
                     Spacer(minLength: 0)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 32)
+                .font(.dsSmMedium)
+                .foregroundStyle(Color.textSecondary)
+                .frame(minHeight: 36)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -179,8 +196,7 @@ struct ProcessFoldView<B: View>: View {
             }
 
             if expanded {
-                HStack(alignment: .top, spacing: 10) {
-                    Capsule().fill(.separator).frame(width: 2)
+                VStack(alignment: .leading, spacing: Space.md) {
                     ProcessBlocksView(
                         blocks: fold.blocks,
                         turnID: turnID,
@@ -199,9 +215,40 @@ struct ProcessFoldView<B: View>: View {
                         onRetry: onRetry,
                         bubble: bubble
                     )
+                    let fileChips = foldFileEdits
+                    if !fileChips.isEmpty {
+                        Divider().overlay(Color.line)
+                        FlowLayout(spacing: Space.sm) {
+                            ForEach(fileChips.prefix(6)) { file in
+                                HStack(spacing: Space.xs) {
+                                    Text(fileName(file.path))
+                                        .font(.mono)
+                                        .foregroundStyle(Color.textPrimary)
+                                        .lineLimit(1)
+                                    if file.added > 0 || file.removed > 0 {
+                                        DiffCountsLabel(added: file.added, removed: file.removed)
+                                    }
+                                }
+                                .padding(.horizontal, Space.md)
+                                .padding(.vertical, Space.xs)
+                                .background(Color.sunken, in: .rect(cornerRadius: Radius.chip))
+                            }
+                            if fileChips.count > 6 {
+                                Text("+\(fileChips.count - 6) 个")
+                                    .font(.rowMeta)
+                                    .foregroundStyle(Color.textSecondary)
+                                    .padding(.horizontal, Space.md)
+                                    .padding(.vertical, Space.xs)
+                                    .background(Color.sunken, in: .rect(cornerRadius: Radius.chip))
+                            }
+                        }
+                    }
                 }
-                .padding(.leading, 4)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .padding(Space.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .bonfireCard(cornerRadius: Radius.card)
+                .bonfireTray()
+                .motionTransition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
@@ -432,72 +479,76 @@ private struct ProcessCallRow: View {
 
     var body: some View {
         let key = "call:\(call.id)"
-        let expanded = hasDetails && ProcessToggleState.isOpen(key, defaultOpen: false, in: open)
+        // design-system 6: failed tool rows auto-open with capped output.
+        let defaultOpen = call.failed
+        let expanded = hasDetails && ProcessToggleState.isOpen(key, defaultOpen: defaultOpen, in: open)
         let subject = call.subject(relativeTo: cwd)
         let usesMiddleTruncation = call.kind == .read || call.kind == .edit
 
-        VStack(alignment: .leading, spacing: 4) {
-            rowHeader(subject: subject, usesMiddleTruncation: usesMiddleTruncation, expanded: expanded, key: key)
+        VStack(alignment: .leading, spacing: Space.xs) {
+            rowHeader(subject: subject, usesMiddleTruncation: usesMiddleTruncation, expanded: expanded, defaultOpen: defaultOpen, key: key)
             if expanded {
                 detailBox
                     .padding(.leading, 22)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .motionTransition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
 
     @ViewBuilder
-    private func rowHeader(subject: String, usesMiddleTruncation: Bool, expanded: Bool, key: String) -> some View {
-        let label = HStack(spacing: 6) {
+    private func rowHeader(subject: String, usesMiddleTruncation: Bool, expanded: Bool, defaultOpen: Bool, key: String) -> some View {
+        let label = HStack(spacing: Space.sm) {
             Image(systemName: toolSymbol(call.kind))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .frame(width: 16, alignment: .center)
+                .font(.dsXs)
+                .foregroundStyle(call.failed ? Color.danger : Color.textTertiary)
+                .frame(width: HStateMark.slotSize, alignment: .center)
                 .accessibilityHidden(true)
             Text(call.verb)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.dsSm)
+                .foregroundStyle(Color.textSecondary)
                 .fixedSize()
             if !subject.isEmpty {
                 Text(subject)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(.primary)
+                    .font(.mono)
+                    .foregroundStyle(Color.textPrimary)
                     .lineLimit(1)
                     .truncationMode(usesMiddleTruncation ? .middle : .tail)
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xxs)
+                    .background(Color.sunken, in: .rect(cornerRadius: Radius.chip))
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: Space.sm)
             if call.kind == .edit && !call.failed && (call.added > 0 || call.removed > 0) {
                 DiffCountsLabel(added: call.added, removed: call.removed)
             }
             if call.failed {
-                HStack(spacing: 3) {
+                HStack(spacing: Space.xs) {
                     Image(systemName: "exclamationmark.triangle.fill")
                     Text("出错")
                 }
-                .font(.caption)
+                .font(.dsXs)
                 .foregroundStyle(Color.danger)
             } else if call.running {
                 RunningElapsedLabel(startedAtMs: call.startedAtMs)
             } else if !call.time.isEmpty {
                 Text(call.time)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
+                    .font(.rowMeta)
+                    .foregroundStyle(Color.textTertiary)
             }
             if hasDetails {
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .font(.ds2xsMedium)
+                    .foregroundStyle(Color.textTertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
             }
         }
-        .frame(minHeight: 28)
+        .frame(minHeight: 32)
         .contentShape(.rect)
 
         if hasDetails {
             Button {
                 Motion.animate(Motion.snappy) {
-                    ProcessToggleState.toggle(key, defaultOpen: false, in: &open)
+                    ProcessToggleState.toggle(key, defaultOpen: defaultOpen, in: &open)
                 }
             } label: {
                 label
@@ -512,16 +563,16 @@ private struct ProcessCallRow: View {
 
     @ViewBuilder private var detailBox: some View {
         if call.kind == .edit && !call.diff.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 DiffView(diff: call.diff)
                 if call.failed && !call.output.trimmed.isEmpty {
-                    ProcessOutputBox(command: nil, output: call.output, running: false, failed: true, maxHeight: 160)
+                    ProcessOutputBox(command: nil, output: call.output, running: false, failed: true, maxHeight: 220)
                 }
             }
         } else if let cmd = runCommand {
-            ProcessOutputBox(command: cmd, output: call.output, running: call.running, failed: call.failed, maxHeight: 240)
+            ProcessOutputBox(command: cmd, output: call.output, running: call.running, failed: call.failed, maxHeight: 220)
         } else if !call.output.trimmed.isEmpty {
-            ProcessOutputBox(command: nil, output: call.output, running: call.running, failed: call.failed, maxHeight: 160)
+            ProcessOutputBox(command: nil, output: call.output, running: call.running, failed: call.failed, maxHeight: 220)
         }
     }
 }
@@ -594,13 +645,24 @@ private struct ProcessOutputBox: View {
             }
             .defaultScrollAnchor(running ? .bottom : .top)
             .frame(maxHeight: maxHeight)
+            .overlay(alignment: .bottom) {
+                if trimmedOutput.count > 240 {
+                    LinearGradient(
+                        colors: [Color.sunken.opacity(0), Color.sunken],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 28)
+                    .allowsHitTesting(false)
+                }
+            }
 
             if failed || copyText != nil {
-                Rectangle().fill(Color(uiColor: .separator).opacity(0.35)).frame(height: 0.5)
-                HStack(spacing: 8) {
+                Rectangle().fill(Color.line).frame(height: 0.5)
+                HStack(spacing: Space.md) {
                     if failed {
                         Label("出错", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
+                            .font(.dsXs)
                             .foregroundStyle(Color.danger)
                     }
                     Spacer(minLength: 0)
@@ -616,18 +678,22 @@ private struct ProcessOutputBox: View {
                         .labelStyle(.iconOnly)
                         .contentTransition(.symbolEffect(.replace))
                         .buttonStyle(.borderless)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.dsXs)
+                        .foregroundStyle(Color.textSecondary)
                         .frame(width: 44, height: 40)
                         .contentShape(.rect)
                         .sensoryFeedback(.success, trigger: copied) { _, new in new > 0 }
                     }
                 }
-                .padding(.leading, 12)
+                .padding(.leading, Space.lg)
             }
         }
-        .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 8))
-        .clipShape(.rect(cornerRadius: 8))
+        .background(failed ? Color.danger.opacity(0.06) : Color.sunken, in: .rect(cornerRadius: Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.control)
+                .strokeBorder(failed ? Color.danger.opacity(0.25) : Color.line, lineWidth: 0.5)
+        }
+        .clipShape(.rect(cornerRadius: Radius.control))
         .motion(Motion.snappy, value: copied)
     }
 
@@ -700,21 +766,21 @@ private struct ThinkingStepRow: View {
             return "思考"
         }()
 
-        VStack(alignment: .leading, spacing: 4) {
-            let label = HStack(spacing: 6) {
-                Image(systemName: "lightbulb")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 16, alignment: .center)
-                    .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: Space.xs) {
+            let label = HStack(spacing: Space.sm) {
+                if streaming {
+                    OrbitSpinner(size: 14, active: false)
+                } else {
+                    HStateMark(kind: .ended, size: 9)
+                }
                 Text(title)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.dsSm)
+                    .foregroundStyle(Color.textSecondary)
                     .monospacedDigit()
                 if hasBody && !streaming {
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        .font(.ds2xsMedium)
+                        .foregroundStyle(Color.textTertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 Spacer(minLength: 0)
@@ -954,9 +1020,10 @@ struct TurnChangesCard: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(12)
+        .padding(Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 12))
+        .bonfireCard(cornerRadius: Radius.card)
+        .bonfireTray()
     }
 
     @ViewBuilder private func fileRow(_ file: ProcessFileEdit) -> some View {

@@ -185,8 +185,11 @@ type session struct {
 	// waits there, not stalled, until it writes or works again.
 	handedBack bool
 	trouble    troubleHistory
+	// The attribution mode when the session was last reported or held.
+	defaultCodexPaneAttribution bool
 	// Real host status before the hub hid a missing default-mode Codex session.
 	preDiscoveryStatus pb.HostStatus
+	discoverySince     time.Time
 }
 
 type interaction struct {
@@ -422,7 +425,7 @@ func (h *Hub) Drain(d time.Duration) {
 	}
 }
 
-// sweep expires cards nobody can answer any more and forgets old ones.
+// sweep expires cards nobody can answer, forgets old ones and ends stale holds.
 func (h *Hub) sweep() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -459,7 +462,28 @@ func (h *Hub) sweep() {
 			delete(h.offline, id)
 		}
 	}
-	h.publishLocked(changed, dels)
+	var endedHolds []*pb.SessionSummary
+	for skey, s := range h.sessions {
+		if !s.discoveryExpired(now) {
+			continue
+		}
+		updated, deleted := h.endMissingSessionLocked(skey, s, now, "")
+		if deleted != nil {
+			dels = append(dels, deleted)
+			continue
+		}
+		if h.refreshHeadlessOfferLocked(s) || updated {
+			changed = append(changed, s.sum)
+		}
+		endedHolds = append(endedHolds, s.sum)
+	}
+	if err := h.publishWithLocked(changed, dels, nil); err != nil {
+		h.log.Error("writing fleet changes failed", "err", err)
+	} else {
+		for _, sum := range endedHolds {
+			h.taskAfterReportLocked(sum)
+		}
+	}
 	if err := h.store.PruneTombstones(tombstoneRevs); err != nil {
 		h.log.Warn("pruning tombstones failed", "err", err)
 	}

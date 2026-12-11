@@ -119,21 +119,27 @@ func TestF18UnverifiedSessionDisappearsWithoutInterruption(t *testing.T) {
 			d := h.connect(t)
 			row := troubleRow("codex:a", pb.HostStatus_HOST_STATUS_WORKING)
 			row.Agent = "codex"
-			troubleReport(h, row)
+			report := func(rows ...*pb.DaemonSession) {
+				applyPaneReport(h, &pb.SessionsReport{
+					EnvId: "native", Sessions: rows, HerdrInstanceId: h.herdrInstance, DefaultCodexPaneAttribution: true,
+				})
+			}
+			h.herdrInstance = "initial-herdr"
+			report(row)
 			reportItems(d, t, row.SessionId, "", "1", []*pb.Item{{
 				TurnStart: true, Role: pb.Role_ROLE_USER, Kind: pb.ItemKind_ITEM_KIND_TEXT, Text: "Check the logs.",
 			}})
 			row.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
-			troubleReport(h, row)
+			report(row)
 			if s := liveSummary(t, h, row.SessionId); s.GetTrouble() != nil || s.HostStatus != row.HostStatus {
 				t.Fatalf("unverified session: %v", s)
 			}
 			restartTestHerdr(h, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 			if explicit {
 				row.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
-				troubleReport(h, row)
+				report(row)
 			} else {
-				troubleReport(h)
+				report()
 			}
 			s := liveSummary(t, h, row.SessionId)
 			if s.HostStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.GetTrouble() != nil {

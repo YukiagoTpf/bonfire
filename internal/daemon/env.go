@@ -64,6 +64,7 @@ type Env struct {
 	hostUp                 bool
 	hostStarting           bool
 	herdrInstance          string
+	lastHerdrInstance      string // last nonempty snapshot identity
 	reported               []byte // last SessionsReport, to skip duplicates
 	watched                []string
 	expected               map[string]string // session id or "pane:<id>" -> launcher, for our launches
@@ -136,6 +137,7 @@ type session struct {
 	lastPaneProof  time.Time
 	claim          paneClaim
 	quietEndUntil  time.Time
+	restartLost    bool // the old binding ended on a confirmed restart
 	approvalRev    string
 	teamRole       pb.SessionRole
 	teamParentPane string
@@ -444,8 +446,11 @@ func (e *Env) reconcile(ctx context.Context) {
 	e.workspaceDirs = workspaceDirs
 	now := e.now()
 	sameServer := e.herdrInstance == snap.ServerIdentity
-	serverChanged := !sameServer && snap.ServerIdentity != "" && e.herdrInstance != ""
+	serverChanged := snap.ServerIdentity != "" && e.lastHerdrInstance != "" && e.lastHerdrInstance != snap.ServerIdentity
 	e.herdrInstance = snap.ServerIdentity
+	if snap.ServerIdentity != "" {
+		e.lastHerdrInstance = snap.ServerIdentity
+	}
 	live := map[string]bool{}
 	ambiguous := map[string]bool{}
 	footerUnverified := map[string]bool{}
@@ -533,6 +538,11 @@ func (e *Env) reconcile(ctx context.Context) {
 			}
 		}
 		if doubt || footer && !f.ident.PaneVerified && !f.ident.Provisional {
+			if track && s != nil && (s.restartLost || serverChanged && s.live) {
+				// A doubtful claim on the new server cannot preserve the
+				// old binding. Let its exit reach the restart batch.
+				continue
+			}
 			if track && s == nil && f.ident.Provisional {
 				continue
 			}
@@ -566,6 +576,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		if track {
 			s.claim = claim
 			s.quietEndUntil = time.Time{}
+			s.restartLost = false
 		}
 		if firstBinding {
 			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
@@ -684,7 +695,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	for id, s := range e.sessions {
 		track := defaultCodex && s.adapter.Kind() == "codex"
 		wasUnbound := track && e.unboundCodexLocked(id)
-		if track && !live[id] && !ambiguous[id] && (s.live || wasUnbound) {
+		if track && !live[id] && !ambiguous[id] && (s.live || wasUnbound) && !(serverChanged && s.live) {
 			folder := s.claim.folder
 			seen := observed[s.paneID]
 			p, exists := inSnapshot[s.paneID]
@@ -702,6 +713,9 @@ func (e *Env) reconcile(ctx context.Context) {
 		if !live[id] && (s.live || wasUnbound && !ambiguous[id]) {
 			// live tracks a usable binding. Keep reporting an ambiguous
 			// session until the last claim disappears.
+			if track && serverChanged && s.live {
+				s.restartLost = true
+			}
 			s.live = false
 			s.approvalRev = ""
 			s.stall.endTurn()
@@ -792,7 +806,10 @@ func (e *Env) reportSessions(ctx context.Context) error {
 // sessionsReportLocked returns a SessionsReport if it differs from the last
 // one sent.
 func (e *Env) sessionsReportLocked() *pb.Envelope {
-	r := &pb.SessionsReport{EnvId: e.ID, HerdrInstanceId: e.herdrInstance, UnverifiedCodexFolders: e.unverifiedCodexFolders}
+	r := &pb.SessionsReport{
+		EnvId: e.ID, HerdrInstanceId: e.herdrInstance, DefaultCodexPaneAttribution: e.defaultCodex,
+		UnverifiedCodexFolders: e.unverifiedCodexFolders,
+	}
 	now := e.now()
 	ids := make([]string, 0, len(e.sessions))
 	for id, s := range e.sessions {

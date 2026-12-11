@@ -52,10 +52,10 @@ func userTrouble(s *pb.SessionSummary) bool {
 func (h *Hub) interruptedLocked(s *session, batch *interruptBatch, at time.Time) bool {
 	sum := s.sum
 	status := sum.HostStatus
-	if s.preDiscoveryStatus != pb.HostStatus_HOST_STATUS_UNSPECIFIED && batch.includesCandidate(sum.Ref.SessionId, at) {
+	if s.preDiscoveryStatus != pb.HostStatus_HOST_STATUS_UNSPECIFIED && !s.discoveryExpired(at) && batch.includesCandidate(sum.Ref.SessionId, at) {
 		status = s.preDiscoveryStatus
 	}
-	if !running(sum) || sum.Agent == "codex" && status == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
+	if !running(sum) || s.defaultCodexPaneAttribution && status == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
 		(sum.Role == pb.SessionRole_SESSION_ROLE_LEADER && sum.DoneAtMs != 0) {
 		return false
 	}
@@ -288,7 +288,7 @@ func (h *Hub) herdrBatchLocked(d *daemonConn, env, instance string, at time.Time
 		s := h.sessions[key]
 		sum := s.sum
 		switch {
-		case running(sum) && (sum.Agent != "codex" || sum.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
+		case running(sum) && (!s.defaultCodexPaneAttribution || sum.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED ||
 			s.preDiscoveryStatus != pb.HostStatus_HOST_STATUS_UNSPECIFIED):
 			b.Candidates[sum.Ref.SessionId] = true
 		case sum.Trouble.GetKind() == interruptedTrouble && sum.Trouble.BatchId == "":

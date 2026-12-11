@@ -460,6 +460,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	quietEnd := map[string]bool{}
 	env := h.envs[envKey]
 	isHerdr := d.link == nil && env.GetHostKind() == herdrHostKind
+	defaultCodex := isHerdr && r.DefaultCodexPaneAttribution
 	windows := env.GetOs() == "windows"
 	prevDiscovery := d.herdrDiscovery[r.EnvId]
 	var discovery map[string]bool
@@ -510,7 +511,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			okey := sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: old})
 			if o, ok := h.sessions[okey]; ok {
 				previous = o
-				if moveInProgress(o.sum.HeadlessMove) || o.sum.GetHeadlessMove().GetPhase() == moveSucceeded {
+				if keepHeadlessMoveSession(o.sum) {
 					o.sum.ContinuedBy = ds.SessionId
 					changed = append(changed, o.sum)
 				} else {
@@ -574,6 +575,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedTitle(sum, ds, d.link != nil)
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
+		s.defaultCodexPaneAttribution = defaultCodex && ds.Agent == "codex"
+		s.discoverySince = time.Time{}
 		if ds.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || !batch.includesCandidate(ds.SessionId, at) {
 			s.preDiscoveryStatus = pb.HostStatus_HOST_STATUS_UNSPECIFIED
 		}
@@ -669,8 +672,12 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		isCodex := s.sum.Agent == "codex"
 		quietExit := isCodex && quietEnd[id]
 		if (prevDiscovery == nil || prevDiscovery[id]) && isCodex && !forget[skey] && !quietExit &&
-			running(s.sum) && unverifiedFolders[folders.ComparisonPath(s.sum.Cwd, windows)] {
+			running(s.sum) && !s.discoveryExpired(at) && unverifiedFolders[folders.ComparisonPath(s.sum.Cwd, windows)] {
 			discovery[id] = true
+			s.defaultCodexPaneAttribution = true
+			if s.discoverySince.IsZero() {
+				s.discoverySince = at
+			}
 			if prev := s.sum.HostStatus; prev != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED {
 				s.preDiscoveryStatus = prev
 				s.sum.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
@@ -684,8 +691,10 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			}
 			continue
 		}
-		next := byPane[s.sum.PaneId]
-		continued := next != nil && (!restarted || !isCodex)
+		var continuedBy string
+		if next := byPane[s.sum.PaneId]; next != nil && !(restarted && defaultCodex && isCodex) {
+			continuedBy = next.SessionId
+		}
 		if d.link == nil && !quietExit && h.interruptedLocked(s, &batch, at) {
 			s.markInterrupted(at)
 			interrupted = append(interrupted, skey)
@@ -695,10 +704,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 				changed = append(changed, s.sum)
 			}
 		}
-		s.preDiscoveryStatus = pb.HostStatus_HOST_STATUS_UNSPECIFIED
 		// Gone for good: settle the task before dropping the row and stream.
-		keepMove := moveInProgress(s.sum.HeadlessMove) || s.sum.GetHeadlessMove().GetPhase() == moveSucceeded
-		if forget[skey] && !keepMove {
+		if forget[skey] && !keepHeadlessMoveSession(s.sum) {
 			if err := h.finishTaskLocked(s.sum); err != nil {
 				h.log.Error("settling forgotten session's task failed", "err", err)
 				continue
@@ -706,35 +713,12 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			dels = append(dels, h.forgetLocked(skey)...)
 			continue
 		}
-		prevStatus := s.sum.HostStatus
-		s.sum.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
-		worktreeChanged := applyWorktreeReport(s.sum, nil)
-		closedTurn := h.closeGoneTurnLocked(skey, s, prevStatus, at)
-		// An ended session without a single item (e.g. one that never got
-		// past its first dialog) has nothing to show. A team member's place
-		// in its team does. Leave cold, already-ended streams on disk.
-		if !keepMove && s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil && s.sum.Worktree == nil &&
-			(prevStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.loaded) && h.emptyLocked(skey, s) {
-			delete(h.sessions, skey)
-			dels = append(dels, &pb.Deleted{Kind: kindSession, Key: skey})
-			continue
+		updated, deleted := h.endMissingSessionLocked(skey, s, at, continuedBy)
+		if deleted != nil {
+			dels = append(dels, deleted)
+		} else if updated {
+			changed = append(changed, s.sum)
 		}
-		if prevStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
-			if closedTurn || worktreeChanged {
-				changed = append(changed, s.sum)
-			}
-			continue
-		}
-		s.sum.UpdatedAtMs = now
-		s.sum.Queued, s.sum.TeamQueued = nil, nil
-		h.clearLiveLocked(s)
-		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs, s.sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
-		// The pane now runs another session (e.g. after /clear).
-		if continued {
-			s.sum.ContinuedBy = next.SessionId
-		}
-		s.sum.State = h.stateLocked(s.sum)
-		changed = append(changed, s.sum)
 	}
 	// The predecessor and successor need not arrive in the same report.
 	for _, key := range keys {
@@ -798,6 +782,46 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			}
 		}
 	}
+}
+
+// Use the same ceiling as the daemon's paneAmbiguityMaxHold.
+const discoveryHoldMax = 6 * time.Minute
+
+func (s *session) discoveryExpired(at time.Time) bool {
+	return !s.discoverySince.IsZero() && at.Sub(s.discoverySince) >= discoveryHoldMax
+}
+
+func keepHeadlessMoveSession(sum *pb.SessionSummary) bool {
+	return moveInProgress(sum.HeadlessMove) || sum.GetHeadlessMove().GetPhase() == moveSucceeded
+}
+
+// End a missing session after the caller has decided whether to raise trouble.
+func (h *Hub) endMissingSessionLocked(skey string, s *session, at time.Time, continuedBy string) (bool, *pb.Deleted) {
+	s.discoverySince = time.Time{}
+	s.preDiscoveryStatus = pb.HostStatus_HOST_STATUS_UNSPECIFIED
+	sum := s.sum
+	prevStatus := sum.HostStatus
+	sum.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+	worktreeChanged := applyWorktreeReport(sum, nil)
+	closedTurn := h.closeGoneTurnLocked(skey, s, prevStatus, at)
+	// Keep team members and cold streams, even when they have no items.
+	if !keepHeadlessMoveSession(sum) && sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && sum.Trouble == nil && sum.Worktree == nil &&
+		(prevStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.loaded) && h.emptyLocked(skey, s) {
+		delete(h.sessions, skey)
+		return false, &pb.Deleted{Kind: kindSession, Key: skey}
+	}
+	if prevStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+		return closedTurn || worktreeChanged, nil
+	}
+	sum.UpdatedAtMs = at.UnixMilli()
+	sum.Queued, sum.TeamQueued = nil, nil
+	h.clearLiveLocked(s)
+	sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
+	if continuedBy != "" {
+		sum.ContinuedBy = continuedBy
+	}
+	sum.State = h.stateLocked(sum)
+	return true, nil
 }
 
 // emptyLocked reports whether the hub holds no items for a session.

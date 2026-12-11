@@ -639,6 +639,10 @@ public nonisolated struct Bonfire_V1_SessionsReport: Sendable {
   /// snapshot. Footer-mode and other agents never add directories here.
   public var unverifiedCodexFolders: [String] = []
 
+  /// Native herdr Codex uses default pane attribution in this snapshot.
+  /// Omitted by footer mode and older daemons.
+  public var defaultCodexPaneAttribution: Bool = false
+
   /// Hub links only. A remote hub lists ended sessions too, as not running.
   public var machineID: String = String()
 
@@ -2246,7 +2250,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionsReport"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}sessions\0\u{1}forget\0\u{3}herdr_instance_id\0\u{3}quiet_end_session_ids\0\u{3}unverified_codex_folders\0\u{4},machine_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}sessions\0\u{1}forget\0\u{3}herdr_instance_id\0\u{3}quiet_end_session_ids\0\u{3}unverified_codex_folders\0\u{3}default_codex_pane_attribution\0\u{4}+machine_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2260,6 +2264,7 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
       case 4: try { try decoder.decodeSingularStringField(value: &self.herdrInstanceID) }()
       case 5: try { try decoder.decodeRepeatedStringField(value: &self.quietEndSessionIds) }()
       case 6: try { try decoder.decodeRepeatedStringField(value: &self.unverifiedCodexFolders) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.defaultCodexPaneAttribution) }()
       case 50: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
       default: break
       }
@@ -2285,6 +2290,9 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
     if !self.unverifiedCodexFolders.isEmpty {
       try visitor.visitRepeatedStringField(value: self.unverifiedCodexFolders, fieldNumber: 6)
     }
+    if self.defaultCodexPaneAttribution != false {
+      try visitor.visitSingularBoolField(value: self.defaultCodexPaneAttribution, fieldNumber: 7)
+    }
     if !self.machineID.isEmpty {
       try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 50)
     }
@@ -2298,6 +2306,7 @@ nonisolated extension Bonfire_V1_SessionsReport: SwiftProtobuf.Message, SwiftPro
     if lhs.herdrInstanceID != rhs.herdrInstanceID {return false}
     if lhs.quietEndSessionIds != rhs.quietEndSessionIds {return false}
     if lhs.unverifiedCodexFolders != rhs.unverifiedCodexFolders {return false}
+    if lhs.defaultCodexPaneAttribution != rhs.defaultCodexPaneAttribution {return false}
     if lhs.machineID != rhs.machineID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

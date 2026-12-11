@@ -85,31 +85,86 @@ func TestF18bHubWaitingCounts(t *testing.T) {
 }
 
 func TestF18bPendingCardVisibility(t *testing.T) {
-	r := newPushRig(t, nil)
-	report := func(st pb.HostStatus) {
-		troubleReport(r.testHub, &pb.DaemonSession{SessionId: "claude:a", Agent: "claude", HostStatus: st})
-	}
-	openQuestion(r.d, t, "q1")
-	waitFor(t, "card notification", func() bool { return len(r.fs.kinds()) == 1 })
-	report(pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED)
-	waitFor(t, "dismiss on hide", func() bool { return len(r.fs.kinds()) == 2 })
-	if m := r.fs.last(); m.Data["kind"] != "dismiss" || m.Data["ix"] != "q1" || m.CollapseKey != "i:q1" {
-		t.Fatalf("hide dismissal: %+v", m)
-	}
-	if r.fleet.ix("q1").GetState() != pb.InteractionState_INTERACTION_STATE_PENDING {
-		t.Fatal("hiding the session closed its pending card")
-	}
-	openQuestion(r.d, t, "q2")
-	waitFor(t, "card while hidden", func() bool { return r.fleet.ix("q2") != nil })
-	// Close the second card while hidden. It was never eligible for a push.
-	r.d.send(t, closedLocally("q2"))
-	waitFor(t, "second card closed", func() bool {
-		return r.fleet.ix("q2").GetState() != pb.InteractionState_INTERACTION_STATE_PENDING
+	synctest.Test(t, func(t *testing.T) {
+		r := newPushRig(t, nil)
+		report := func(st pb.HostStatus) {
+			troubleReport(r.testHub, &pb.DaemonSession{SessionId: "claude:a", Agent: "claude", HostStatus: st})
+			synctest.Wait()
+		}
+		openQuestion(r.d, t, "q1")
+		synctest.Wait()
+		if got := r.fs.kinds(); !slices.Equal(got, []string{"needs_you"}) {
+			t.Fatalf("first card pushes = %v", got)
+		}
+		report(pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED)
+		if m := r.fs.last(); m.Data["kind"] != "dismiss" || m.Data["ix"] != "q1" || m.CollapseKey != "i:q1" {
+			t.Fatalf("hide dismissal: %+v", m)
+		}
+		if r.fleet.ix("q1").GetState() != pb.InteractionState_INTERACTION_STATE_PENDING {
+			t.Fatal("hiding the session closed its pending card")
+		}
+		openQuestion(r.d, t, "q2")
+		r.d.send(t, closedLocally("q2"))
+		synctest.Wait()
+		report(pb.HostStatus_HOST_STATUS_WORKING)
+		report(pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED)
+		report(pb.HostStatus_HOST_STATUS_WORKING)
+		if got := r.fs.kinds(); !slices.Equal(got, []string{"needs_you", "dismiss"}) {
+			t.Fatalf("pushes after two hide and restore cycles = %v", got)
+		}
+
+		// A new card opened while hidden can still ring when first shown,
+		// even if the older, already notified card is still pending.
+		report(pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED)
+		r.clock.add(time.Second)
+		openQuestion(r.d, t, "q3")
+		synctest.Wait()
+		report(pb.HostStatus_HOST_STATUS_WORKING)
+		if got := r.fs.kinds(); !slices.Equal(got, []string{"needs_you", "dismiss", "needs_you"}) || r.fs.last().Data["ix"] != "q3" {
+			t.Fatalf("first push for new card = %v, last = %+v", got, r.fs.last())
+		}
 	})
-	report(pb.HostStatus_HOST_STATUS_WORKING)
-	waitFor(t, "restored notification", func() bool { return len(r.fs.kinds()) >= 3 })
-	if got := r.fs.kinds(); !slices.Equal(got, []string{"needs_you", "dismiss", "needs_you"}) || r.fs.last().Data["ix"] != "q1" {
-		t.Fatalf("pushes across visibility changes = %v, last = %+v", got, r.fs.last())
+}
+
+func TestF18bRestoreIsNotUrgent(t *testing.T) {
+	h := newTestHub(t)
+	a := &liveActivities{h: h.Hub, machines: map[string]string{}}
+	p := &summaryPusher{h: h.Hub, mirror: newFleetMirror()}
+	visible := &pb.SessionSummary{
+		Ref:        &pb.SessionRef{MachineId: h.dev.ID, EnvId: "native", SessionId: "codex:a"},
+		State:      pb.SessionState_SESSION_STATE_NEEDS_YOU,
+		HostStatus: pb.HostStatus_HOST_STATUS_BLOCKED,
+	}
+	hidden := proto.CloneOf(visible)
+	hidden.State, hidden.HostStatus = pb.SessionState_SESSION_STATE_UNKNOWN, pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
+	card := &pb.Interaction{Id: "q1", Session: visible.Ref, State: pb.InteractionState_INTERACTION_STATE_PENDING}
+	first := &pb.FleetUpdate{Full: true, Sessions: []*pb.SessionSummary{visible}, Interactions: []*pb.Interaction{card}}
+	a.apply(first)
+	p.mirror.apply(first)
+	p.lastNeeds = p.mirror.needing()
+	for range 2 {
+		hide := &pb.FleetUpdate{Sessions: []*pb.SessionSummary{hidden}}
+		a.apply(hide)
+		p.mirror.apply(hide)
+		p.send(p.mirror.summary(summaryTop), "", false)
+		restore := &pb.FleetUpdate{Sessions: []*pb.SessionSummary{visible}}
+		if c := a.apply(restore); c != changeSome || a.glance.NeedsYou != 1 {
+			t.Errorf("Live Activity restore = %v, needs you = %d", c, a.glance.NeedsYou)
+		}
+		p.mirror.apply(restore)
+		if p.newNeeds() {
+			t.Error("Android summary treated restored session as newly waiting")
+		}
+		p.send(p.mirror.summary(summaryTop), "", false)
+	}
+	a.apply(&pb.FleetUpdate{Sessions: []*pb.SessionSummary{hidden}})
+	newCard := proto.CloneOf(card)
+	newCard.Id = "q2"
+	if c := a.apply(&pb.FleetUpdate{Interactions: []*pb.Interaction{newCard}}); c != changeNone {
+		t.Errorf("hidden new card produced update %v", c)
+	}
+	if c := a.apply(&pb.FleetUpdate{Sessions: []*pb.SessionSummary{visible}}); c != changeUrgent {
+		t.Errorf("first visible new card produced update %v, want urgent", c)
 	}
 }
 

@@ -152,6 +152,9 @@ type pusher struct {
 	cards map[string]map[string]bool
 	shown map[string]shownCard
 	held  map[string]*heldDismiss
+	// Pending cards already notified before their pane became unverified.
+	// Keep these IDs until the cards close, across any number of restores.
+	withdrawn map[string]bool
 	// Per session: cards held back while someone has it open
 	// (push_watched.go).
 	watched map[string]*watchedHold
@@ -188,7 +191,8 @@ func (h *Hub) runPusher(ctx context.Context) {
 	p := &pusher{h: h, in: make(chan *pb.FleetUpdate, pushQueue), ixs: map[string]*pb.Interaction{},
 		sessions: map[string]*pb.SessionSummary{}, machines: map[string]string{}, timers: map[string]*time.Timer{},
 		cards: map[string]map[string]bool{}, shown: map[string]shownCard{}, held: map[string]*heldDismiss{},
-		watched: map[string]*watchedHold{}, teamHeld: map[string]*teamHold{}, troubleBatches: map[string]*pendingTroublePush{}}
+		withdrawn: map[string]bool{}, watched: map[string]*watchedHold{}, teamHeld: map[string]*teamHold{},
+		troubleBatches: map[string]*pendingTroublePush{}}
 	if err := h.subscribeFleet(p, 0); err != nil {
 		h.log.Error("push: following the fleet failed", "err", err)
 		return
@@ -228,6 +232,7 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 		p.ixs = map[string]*pb.Interaction{}
 		p.sessions = map[string]*pb.SessionSummary{}
 		p.cards, p.shown = map[string]map[string]bool{}, map[string]shownCard{}
+		clear(p.withdrawn)
 		p.stopWatchedLocked()
 		p.stopTeamHeldLocked()
 	}
@@ -286,6 +291,11 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 		case was && !pending:
 			p.cardClosed(ix)
 		}
+		if ix.State != pb.InteractionState_INTERACTION_STATE_PENDING {
+			p.mu.Lock()
+			delete(p.withdrawn, ix.Id)
+			p.mu.Unlock()
+		}
 	}
 	for _, d := range u.Deleted {
 		if d.Kind != kindInteraction {
@@ -295,6 +305,9 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 			p.cardClosed(prev)
 		}
 		delete(p.ixs, d.Key)
+		p.mu.Lock()
+		delete(p.withdrawn, d.Key)
+		p.mu.Unlock()
 	}
 	for _, key := range restored {
 		p.mu.Lock()
@@ -327,6 +340,9 @@ func (p *pusher) hideSessionLocked(key string, ref *pb.SessionRef) *pb.Interacti
 	}
 	shown := p.shown[key]
 	delete(p.shown, key)
+	if p.ixs[shown.id].GetState() == pb.InteractionState_INTERACTION_STATE_PENDING {
+		p.withdrawn[shown.id] = true
+	}
 	if shown.route != noticePhone {
 		return nil
 	}
@@ -336,6 +352,9 @@ func (p *pusher) hideSessionLocked(key string, ref *pb.SessionRef) *pb.Interacti
 func (p *pusher) oldestCardLocked(key string) *pb.Interaction {
 	var next *pb.Interaction
 	for id := range p.cards[key] {
+		if p.withdrawn[id] {
+			continue
+		}
 		if c := p.ixs[id]; c != nil && (next == nil || c.CreatedAtMs < next.CreatedAtMs ||
 			c.CreatedAtMs == next.CreatedAtMs && c.Id < next.Id) {
 			next = c
@@ -357,7 +376,7 @@ func (p *pusher) cardOpened(ix *pb.Interaction, push bool) {
 		d.t.Stop()
 		delete(p.held, key)
 	}
-	push = push && !paneUnverified(p.sessions[key]) && p.shown[key].id == ""
+	push = push && !p.withdrawn[ix.Id] && !paneUnverified(p.sessions[key]) && p.shown[key].id == ""
 	p.mu.Unlock()
 	if !push {
 		return
@@ -387,6 +406,7 @@ func (p *pusher) cardClosed(ix *pb.Interaction) {
 	delete(p.cards[key], ix.Id)
 	shown := p.shown[key]
 	hidden := paneUnverified(p.sessions[key])
+	withdrawn := p.withdrawn[ix.Id]
 	// Held until the hub knew whose it was, and never pushed.
 	held := p.teamHeld[ix.Id] != nil
 	if held {
@@ -396,16 +416,15 @@ func (p *pusher) cardClosed(ix *pb.Interaction) {
 	if left := p.cards[key]; len(left) > 0 {
 		// Still needs you. A card answered away from the computer takes
 		// its notification along, and the next card gets one.
-		var next *pb.Interaction
-		if shown.id == ix.Id && !local {
-			next = p.oldestCardLocked(key)
+		if shown.id != ix.Id || local {
+			p.mu.Unlock()
+			return
 		}
-		if next != nil {
-			delete(p.shown, key)
-		}
+		next := p.oldestCardLocked(key)
+		delete(p.shown, key)
 		p.mu.Unlock()
+		p.dismiss(ix, shown, false)
 		if next != nil {
-			p.dismiss(ix, shown, false)
 			p.showCard(key, next)
 		}
 		return
@@ -420,7 +439,7 @@ func (p *pusher) cardClosed(ix *pb.Interaction) {
 	}
 	delete(p.shown, key)
 	p.mu.Unlock()
-	if hidden || held && shown.id == "" {
+	if hidden || shown.id == "" && (held || withdrawn) {
 		return
 	}
 	p.dismiss(ix, shown, false)
@@ -548,7 +567,7 @@ type pushOption struct {
 func (p *pusher) showCard(key string, ix *pb.Interaction) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.cards[key][ix.Id] || p.shown[key].id != "" {
+	if !p.cards[key][ix.Id] || p.withdrawn[ix.Id] || p.shown[key].id != "" {
 		return
 	}
 	if route := p.needsYou(ix); route != noticeNone {

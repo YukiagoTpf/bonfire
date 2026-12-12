@@ -150,17 +150,24 @@ export function MenuChoices<T extends string>({
   value,
   options,
   onChange,
+  disabled = false,
+  note,
 }: {
   label?: string;
   value: T;
   options: ReadonlyArray<{ value: T; label: string; detail?: string; warning?: boolean }>;
   onChange: (value: T) => void;
+  /** Shown but not pickable now (the agent works): the choices stay readable (1.11). */
+  disabled?: boolean;
+  /** One quiet line under the label: why the choices are greyed. */
+  note?: string;
 }) {
   return (
-    <Base.RadioGroup value={value} onValueChange={(next) => onChange(next as T)}>
+    <Base.RadioGroup value={value} disabled={disabled} onValueChange={(next) => onChange(next as T)}>
       {label ? <Base.GroupLabel className="relative z-10 px-2 pt-1.5 pb-1 text-xs font-medium text-tertiary">{label}</Base.GroupLabel> : null}
+      {note ? <div className="relative z-10 px-2 pb-1 text-xs text-tertiary">{note}</div> : null}
       {options.map((option) => (
-        <Base.RadioItem key={option.value} value={option.value} className={item({ tone: "default" })}>
+        <Base.RadioItem key={option.value} value={option.value} disabled={disabled} className={item({ tone: "default" })}>
           <span
             aria-hidden
             className="hidden size-4 shrink-0 group-has-[[data-menu-icon]]/menu:inline-flex"

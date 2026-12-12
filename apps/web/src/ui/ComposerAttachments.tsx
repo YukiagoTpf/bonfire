@@ -28,10 +28,11 @@ export const composerShellLine = "flex flex-col rounded-xl border bg-surface tra
 export const composerField =
   "block min-h-14 w-full min-w-0 resize-none bg-transparent px-4 pt-4 pb-2 text-md text-text outline-none placeholder:text-tertiary";
 export const composerFieldLine = "block min-h-ctl-md min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-base pointer-coarse:text-md text-text outline-none placeholder:text-tertiary";
+/** One line is exactly a control tall, so the text shares the controls' centre line (design-system 3.5). */
 export const composerFieldRow =
-  "block min-h-ctl-md min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-md text-text outline-none placeholder:text-placeholder";
+  "block min-h-ctl-md min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1 pointer-coarse:py-2 text-md text-text outline-none placeholder:text-placeholder";
 export const composerActions = "flex min-w-0 items-center gap-1.5 px-3 pt-1 pb-3";
-export const composerRow = "flex min-w-0 items-end gap-1.5 px-2 py-1.5";
+export const composerRow = "@container flex min-w-0 items-end gap-1.5 px-2 py-1.5";
 
 export function AttachmentStrip({
   attachments,

@@ -356,8 +356,8 @@ struct ProcessBlockView<B: View>: View {
             }
         case .toolSummary(let steps):
             ProcessSummaryRows(steps: steps)
-        case .subagent(let call, let children):
-            SubagentStepRow(call: call, children: children, cwd: cwd, open: $open)
+        case .subagent(let agent):
+            SubagentStepRow(id: block.id, agent: agent, cwd: cwd, open: $open)
         case .notice(let step, let tone):
             ProcessNoticeView(
                 step: step,
@@ -827,95 +827,134 @@ private struct ThinkingStepRow: View {
     }
 }
 
-/// Subagent invocation row: displays task, child step count, status, and expandable child steps.
-private struct SubagentStepRow: View {
-    let call: ProcessCall
-    let children: [ProcessCall]
+/// Pinned row for a subagent, with its own progress and report (design-system 6).
+struct SubagentStepRow: View {
+    let id: String
+    let agent: ProcessSubagent
     let cwd: String
     @Binding var open: Set<String>
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let hasBody = !children.isEmpty || !call.output.trimmed.isEmpty
-        let key = "sub:\(call.id)"
-        let defaultOpen = call.failed || call.running
-        let expanded = hasBody && ProcessToggleState.isOpen(key, defaultOpen: defaultOpen, in: open)
-        let title = call.summary.trimmed.isEmpty ? "子 agent" : "子 agent：\(call.summary.trimmed)"
+        let key = "sub:\(id)"
+        let defaultOpen = agent.state == .failed
+        let expanded = agent.canExpand && ProcessToggleState.isOpen(key, defaultOpen: defaultOpen, in: open)
 
-        VStack(alignment: .leading, spacing: 4) {
-            let row = HStack(spacing: 6) {
-                Image(systemName: "person.2")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 16, alignment: .center)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if !children.isEmpty {
-                    Text("\(children.count) 步")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                }
-                Spacer(minLength: 6)
-                if call.failed {
-                    HStack(spacing: 3) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                        Text("出错")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(Color.danger)
-                } else if call.running {
-                    RunningElapsedLabel(startedAtMs: call.startedAtMs)
-                } else if !call.time.isEmpty {
-                    Text(call.time)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                }
-                if hasBody {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                }
-            }
-            .frame(minHeight: 28)
-            .contentShape(.rect)
-
-            if hasBody {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            if agent.canExpand {
                 Button {
                     Motion.animate(Motion.snappy) {
                         ProcessToggleState.toggle(key, defaultOpen: defaultOpen, in: &open)
                     }
                 } label: {
-                    row
+                    row(expanded: expanded)
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint(expanded ? "收起子 agent 详情" : "展开查看子 agent 详情")
             } else {
-                row
+                row(expanded: false)
             }
 
             if expanded {
-                HStack(alignment: .top, spacing: 8) {
-                    Capsule().fill(.separator).frame(width: 2)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(children) { child in
-                            ProcessCallRow(call: child, cwd: cwd, open: $open)
-                        }
-                        if !call.output.trimmed.isEmpty {
-                            Text(call.output.trimmed)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                VStack(alignment: .leading, spacing: Space.md) {
+                    ForEach(agent.children) { child in
+                        ProcessCallRow(call: child, cwd: cwd, open: $open)
+                    }
+                    if !agent.report.trimmed.isEmpty {
+                        Markdown(text: agent.report, messageID: id + "-report")
+                            .foregroundStyle(Color.textSecondary)
+                            .textSelection(.enabled)
                     }
                 }
-                .padding(.leading, 7)
+                .padding(.leading, Space.md)
+                .overlay(alignment: .leading) { Capsule().fill(Color.line).frame(width: 2) }
+                .padding(.leading, Space.sm)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
+        }
+    }
+
+    private func row(expanded: Bool) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
+            : AnyLayout(HStackLayout(spacing: Space.sm))
+
+        return HStack(alignment: .top, spacing: Space.sm) {
+            Image(systemName: "chevron.right")
+                .font(.ds2xsMedium)
+                .foregroundStyle(Color.textTertiary)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .opacity(agent.canExpand ? 1 : 0)
+                .accessibilityHidden(true)
+            Image(systemName: toolSymbol(.agent))
+                .font(.dsSm)
+                .foregroundStyle(Color.textTertiary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                layout {
+                    HStack(spacing: Space.sm) {
+                        Text(agent.kind)
+                            .font(.dsSmMedium)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        if !agent.task.isEmpty {
+                            Text(agent.task)
+                                .font(.dsSm)
+                                .foregroundStyle(Color.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    HStack(spacing: Space.sm) {
+                        if agent.background {
+                            Text("后台")
+                                .font(.ds2xs)
+                                .foregroundStyle(Color.textSecondary)
+                                .padding(.horizontal, Space.xs)
+                                .background(Color.sunken, in: .rect(cornerRadius: Radius.chip))
+                        }
+                        status
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                if agent.state == .running {
+                    let detail = [
+                        agent.progress,
+                        agent.toolUses > 0 ? "\(agent.toolUses) 次工具" : "",
+                        agent.totalTokens > 0 ? "\(tokens(agent.totalTokens)) token" : "",
+                    ].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.dsXs)
+                            .foregroundStyle(Color.textTertiary)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, Space.xs)
+        .frame(minHeight: agent.canExpand ? 44 : 28)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var status: some View {
+        switch agent.state {
+        case .running:
+            RunningElapsedLabel(startedAtMs: agent.startedAtMs)
+        case .done:
+            Text(agent.time.isEmpty ? "完成" : "完成 · \(agent.time)")
+                .font(.rowMeta)
+                .foregroundStyle(Color.textTertiary)
+        case .failed:
+            HStack(spacing: Space.xs) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .accessibilityHidden(true)
+                Text("出错")
+            }
+            .font(.dsXs)
+            .foregroundStyle(Color.danger)
         }
     }
 }

@@ -135,7 +135,7 @@ struct OutputProcessTests {
         ]
         let children = [ProcessCall(id: "child", kind: .edit, filePath: "/outside/c", diff: "+child", added: 1),
                         ProcessCall(id: "bad-child", kind: .run, failed: true, startedAtMs: 0, endedAtMs: 9000)]
-        let agent = block("agent", .subagent(.init(id: "parent", kind: .agent, failed: true), children: children))
+        let agent = block("agent", .subagent(.init(call: .init(id: "parent", kind: .agent, failed: true), children: children)))
         let blocks = [block("edits", .tools(edits)), agent]
         let changes = ProcessChanges(blocks: blocks, cwd: "/repo")
         #expect(changes.header == "改了 4 个文件 +8 −3")
@@ -148,7 +148,7 @@ struct OutputProcessTests {
         let summary = ProcessSummary(blocks: blocks)
         #expect(summary.parts == ["修改 5 个文件 +16 −12", "子 agent 1 个"])
         #expect(summary.failed == 2 && summary.durationMs == 0)
-        let successfulAgent = block("agent", .subagent(.init(id: "parent", kind: .agent), children: children))
+        let successfulAgent = block("agent", .subagent(.init(call: .init(id: "parent", kind: .agent), children: children)))
         #expect(ProcessSummary(blocks: [successfulAgent]).failed == 1)
         #expect(ProcessChanges(blocks: [successfulAgent], cwd: "/repo").moreLabel == nil)
     }
@@ -261,14 +261,13 @@ struct OutputProcessTests {
             .with { $0.seq = 4; $0.kind = .toolResult; $0.toolUseID = "parent"; $0.text = "Done" },
         ]
         let model = TurnProcess(turn: turn, items: items(transcript))
-        let fold = try #require(model.finished?.pieces.compactMap(folded).first)
-        #expect(fold.summary.parts == ["子 agent 1 个"] && fold.opensByDefault)
-        #expect(model.chatFold?.opensByDefault == true)
+        #expect(model.finished?.pieces.compactMap(folded).isEmpty == true)
+        #expect(model.chatFold == nil)
         #expect(model.changes?.files.first?.diffs.map(\.id) == ["child"])
-        guard case .subagent(let parent, let children) = try #require(fold.blocks.first).content else {
+        guard case .subagent(let row) = try #require(model.blocks.first).content else {
             Issue.record("Expected a subagent with child calls"); return
         }
-        #expect(parent.output == "Done" && children.map(\.id) == ["child"])
+        #expect(row.report == "Done" && row.children.map(\.id) == ["child"])
     }
 
     private func block(_ id: String, _ content: ProcessBlock.Content) -> ProcessBlock { ProcessBlock(id: id, content: content) }

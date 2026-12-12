@@ -36,7 +36,8 @@ struct ProcessChanges: Equatable {
         for block in blocks {
             let calls: [ProcessCall]
             switch block.content {
-            case .tools(let tools), .subagent(_, let tools): calls = tools
+            case .tools(let tools): calls = tools
+            case .subagent(let row): calls = row.children
             default: continue
             }
             for call in calls where call.kind == .edit && !call.failed {

@@ -144,7 +144,7 @@ struct ProcessBlock: Equatable, Identifiable {
         case tools([ProcessCall])
         /// Hub steps still waiting for their raw transcript. Keep their aggregates intact.
         case toolSummary([Step])
-        case subagent(ProcessCall, children: [ProcessCall])
+        case subagent(ProcessSubagent)
         case notice(Step, tone: ProcessNoticeTone)
         case interaction(Interaction)
         case interjection(String, attachments: [Attachment], fromTeam: Bool)
@@ -160,7 +160,7 @@ struct ProcessBlock: Equatable, Identifiable {
 
     fileprivate var isProcess: Bool {
         switch content {
-        case .thinking, .tools, .toolSummary, .subagent: true
+        case .thinking, .tools, .toolSummary: true
         default: false
         }
     }
@@ -175,6 +175,7 @@ struct ProcessBlock: Equatable, Identifiable {
 
     fileprivate var staysOutside: Bool {
         switch content {
+        case .subagent: true
         case .interaction(let card): card.state == .pending
         case .notice(_, let tone): tone == .warning || tone == .error
         default: false
@@ -270,9 +271,9 @@ struct ProcessSummary: Equatable {
                     }
                     ms = addProcessDuration(ms, step.processDurationMs)
                 }
-            case .subagent(let call, let children):
+            case .subagent(let row):
                 count(.agent)
-                failures += call.failed ? 1 : children.count(where: \.failed)
+                failures += row.state == .failed ? 1 : row.children.count(where: \.failed)
             default:
                 break
             }

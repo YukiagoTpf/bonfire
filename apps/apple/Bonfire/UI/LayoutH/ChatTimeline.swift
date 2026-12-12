@@ -41,9 +41,11 @@ struct ChatTimeline: View {
     private var readOnly: Bool { hub.fleet.sessions[key]?.hostStatus == .notRunning }
 
     var body: some View {
-        let protoHandoffs = (hub.fleet.sessions[key]?.handoffs ?? []).map { ProtocolHandoff($0, projects: hub.fleet.projects) }
+        let session = hub.fleet.sessions[key]
+        let protoHandoffs = (session?.handoffs ?? []).map { ProtocolHandoff($0, projects: hub.fleet.projects) }
         let drafts = readOnly ? [] : (store.drafts[key] ?? []).map(ChatItem.handoff)
-        let built = ChatItems.build(turns, live: live, items: items, sent: store.sent, handoffs: protoHandoffs, waiting: waiting) + drafts
+        let built = ChatItems.build(turns, live: live, items: items, sent: store.sent, handoffs: protoHandoffs,
+                                    waiting: waiting, background: session?.background ?? []) + drafts
         let runningActivity = turns.last(where: { $0.state == .running }).flatMap {
             TurnProcess(turn: $0, items: items, live: live, waiting: waiting).activity
         }
@@ -82,6 +84,7 @@ struct ChatTimeline: View {
         if case .bubble = a, case .process = b { return 6 }
         if case .bubble = a, case .notice = b { return 6 }
         if case .process = a, case .notice = b { return 6 }
+        if case .subagent = a, case .subagent = b { return Space.xs }
         if case .bubble = a, case .interrupted = b { return 6 }
         return 16
     }
@@ -111,6 +114,9 @@ struct ChatTimeline: View {
                 }
             )
             .padding(.leading, ChatBubbleRow.inset)
+        case .subagent(let id, let agent):
+            SubagentStepRow(id: id, agent: agent, cwd: hub.fleet.sessions[key]?.cwd ?? "", open: $openProcess)
+                .padding(.leading, ChatBubbleRow.inset)
         case .notice(_, let label, let text, let tone):
             ProcessNoticeView(
                 step: .with { $0.kind = .notice; $0.label = label; $0.text = text },

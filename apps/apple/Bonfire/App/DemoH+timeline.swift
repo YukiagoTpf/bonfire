@@ -63,7 +63,7 @@ extension DemoFleet {
         return [Turn.with {
             $0.turnID = "tl-finished"
             $0.seqFrom = 200
-            $0.seqTo = 226
+            $0.seqTo = 229
             $0.prompt = "按新渲染规范整理 iOS 时间线和改动汇总"
             $0.state = .done
             $0.startedAtMs = now - 25 * min
@@ -364,6 +364,41 @@ extension DemoFleet {
         ) + [
             Item.with {
                 $0.seq = 226
+                $0.kind = .toolUse
+                $0.toolName = "Agent"
+                $0.toolKind = .agent
+                $0.toolUseID = "timeline-explore"
+                $0.toolInput = #"{"description":"核对分页测试覆盖"}"#
+                $0.tsMs = t0 + 28_000
+                $0.backgroundTask = .with {
+                    $0.kind = "agent"; $0.toolUseID = "timeline-explore"; $0.agentType = "Explore"
+                    $0.state = "running"; $0.startedAtMs = t0 + 28_000
+                    $0.progress = "正在读分页测试"; $0.toolUses = 13; $0.totalTokens = 90_230
+                }
+            },
+            Item.with {
+                $0.seq = 227
+                $0.kind = .toolUse
+                $0.toolName = "Agent"
+                $0.toolKind = .agent
+                $0.toolUseID = "timeline-review"
+                $0.toolInput = #"{"description":"复核时间线布局"}"#
+                $0.tsMs = t0 + 30_000
+                $0.backgroundTask = .with {
+                    $0.kind = "agent"; $0.toolUseID = "timeline-review"; $0.agentType = "Review"
+                    $0.state = "completed"; $0.foreground = true
+                    $0.startedAtMs = t0 + 30_000; $0.endedAtMs = t0 + 128_000
+                }
+            },
+            Item.with {
+                $0.seq = 228
+                $0.kind = .toolResult
+                $0.toolUseID = "timeline-review"
+                $0.text = "**复核完成**\n\n- 最终回答和附件留在原位。\n- 展开的改动保留逐行差异。"
+                $0.tsMs = t0 + 128_000
+            },
+            Item.with {
+                $0.seq = 229
                 $0.kind = .text
                 $0.role = .assistant
                 $0.text = """

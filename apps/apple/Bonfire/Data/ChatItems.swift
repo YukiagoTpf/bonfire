@@ -108,6 +108,7 @@ enum ChatItem: Identifiable, Equatable {
     case bubble(ChatBubble)
     /// The process steps of a finished turn, folded under its replies via `TurnProcess.chatFold`.
     case process(id: String, ProcessFold, range: ClosedRange<UInt64>?)
+    case subagent(id: String, ProcessSubagent)
     /// A warning or error notice that stays outside the fold in place.
     case notice(id: String, label: String, text: String, tone: ProcessNoticeTone)
     case handoff(ChatHandoff)
@@ -120,7 +121,7 @@ enum ChatItem: Identifiable, Equatable {
 
     var id: String {
         switch self {
-        case .separator(let id, _), .process(let id, _, _), .notice(let id, _, _, _),
+        case .separator(let id, _), .process(let id, _, _), .subagent(let id, _), .notice(let id, _, _, _),
              .streaming(let id, _, _), .interrupted(let id, _):
             id
         case .bubble(let b): b.id
@@ -132,7 +133,7 @@ enum ChatItem: Identifiable, Equatable {
     var side: ChatSide? {
         switch self {
         case .bubble(let b): b.side
-        case .process, .notice, .handoff, .protocolHandoff, .streaming, .interrupted: .keeper
+        case .process, .subagent, .notice, .handoff, .protocolHandoff, .streaming, .interrupted: .keeper
         case .separator: nil
         }
     }
@@ -170,7 +171,7 @@ enum ChatItems {
     /// by `createdAtMs`. `waiting`: the session waits on the user, so no
     /// streaming spinner shows (ui-guidelines 9.7).
     static func build(_ turns: [Turn], live: String = "", items: [UInt64: Item] = [:], sent: [String: Int64] = [:],
-                      handoffs: [ProtocolHandoff] = [], waiting: Bool = false,
+                      handoffs: [ProtocolHandoff] = [], waiting: Bool = false, background: [BackgroundTask] = [],
                       now: Int64 = nowMs(), calendar: Calendar = .current) -> [ChatItem] {
         var out: [ChatItem] = []
         var lastAt: Int64 = 0
@@ -211,7 +212,12 @@ enum ChatItems {
                     out.append(.bubble(ChatBubble(id: t.turnID + "-me\(i)", side: .me, text: w.trimmed, at: at, attachments: files)))
                 }
             }
-            let process = TurnProcess(turn: t, items: items, live: live, waiting: waiting)
+            let process = TurnProcess(turn: t, items: items, live: live, waiting: waiting, background: background)
+            for block in process.blocks {
+                if case .subagent(let row) = block.content {
+                    out.append(.subagent(id: block.id, row))
+                }
+            }
             var words: [String] = []
             for (i, s) in t.steps.enumerated() {
                 switch s.kind {

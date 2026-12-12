@@ -190,9 +190,9 @@ export function Composer({
         <AttachmentStrip attachments={attachments} onRemove={remove} onRetry={onRetryAttachment} />
         {singleRow ? (
           <div data-composer-row="" className={composerRow}>
-            {leadingControl ? <div className="flex shrink-0 items-center">{leadingControl}</div> : null}
+            {leadingControl ? <div className="flex h-ctl-md shrink-0 items-center">{leadingControl}</div> : null}
             {textareaNode}
-            {toolbar ? <div className="flex shrink-0 items-center gap-1.5">{toolbar}</div> : null}
+            {toolbar ? <div className="flex h-ctl-md shrink-0 items-center gap-1.5">{toolbar}</div> : null}
             {sendSlot}
           </div>
         ) : (

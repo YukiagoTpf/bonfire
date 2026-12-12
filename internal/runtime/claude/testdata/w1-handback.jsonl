@@ -1,0 +1,8 @@
+{"type":"assistant","uuid":"launch","message":{"role":"assistant","content":[{"type":"tool_use","id":"agent-call","name":"Agent","input":{"description":"Inspect the project","subagent_type":"Explore","run_in_background":true}}]}}
+{"type":"system","subtype":"task_started","task_id":"child-task","tool_use_id":"agent-call","task_type":"local_agent","description":"Inspect the project","subagent_type":"Explore","is_backgrounded":true}
+{"type":"user","uuid":"receipt","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"agent-call","content":"Async agent launched successfully"}]},"tool_use_result":{"status":"async_launched","agentId":"child-task","isAsync":true}}
+{"type":"system","subtype":"task_progress","task_id":"child-task","tool_use_id":"agent-call","description":"Running Read","usage":{"total_tokens":101,"tool_uses":2,"duration_ms":2300},"output_file":"/home/me/project/agent.output"}
+{"type":"result","subtype":"success","result":"Started the inspection."}
+{"type":"user","uuid":"handback","isReplay":true,"isSynthetic":true,"origin":{"kind":"peer","from":"child-task","senderTaskId":"child-task","name":"Explore","handback":true,"handbackReportText":"The project has one test."},"message":{"role":"user","content":"<agent-message from=\"child-task\">[Subagent hand-back]\nThe report follows: The project has one test.</agent-message>"}}
+{"type":"system","subtype":"task_notification","task_id":"child-task","status":"completed","handback":"sent","handback_report":{"text":"The project has one test."}}
+{"type":"system","subtype":"task_notification","task_id":"child-task","status":"completed","handback_report":{"text":"The project has one test."}}

@@ -217,7 +217,7 @@ func TestR6FinishedBgChildNotificationKept(t *testing.T) {
 	evs := until[runtime.CheckpointEvent](t, ctx, r, func(c runtime.CheckpointEvent) bool { return c.State.LastSeq >= seq })
 	ok := false
 	for _, b := range find[runtime.BackgroundTaskEvent](evs) {
-		ok = ok || b.Task.TaskID == "ty" && b.NotifyInConversation && b.Task.Summary == "y done"
+		ok = ok || b.Task.TaskID == "ty" && b.Task.State == "completed" && b.Task.Summary == "y done"
 	}
 	if !ok {
 		t.Error("background child's own notification not reported")

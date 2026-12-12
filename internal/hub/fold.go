@@ -71,7 +71,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		}
 	}
 	for _, it := range items {
-		if queueMarker(it) || backgroundMarker(it) {
+		if queueMarker(it) || backgroundMarker(it) || (it.BackgroundTask != nil && it.Kind == pb.ItemKind_ITEM_KIND_MARKER) {
 			// The queue and background tasks live on the session summary
 			// (applyQueue, applyBackground).
 			if f.cur != nil {

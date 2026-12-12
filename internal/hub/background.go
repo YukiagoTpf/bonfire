@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
 // Background tasks (docs/protocol.md §6.7): a tool call that starts one
@@ -150,24 +151,78 @@ func backgroundMarker(it *pb.Item) bool {
 	return it.Kind == pb.ItemKind_ITEM_KIND_MARKER && it.NoticeKind == "background_start"
 }
 
+func withReportPreview(task *pb.BackgroundTask) *pb.BackgroundTask {
+	if report := runtime.SubagentReportPreview(task.GetReport()); report != task.GetReport() {
+		task = proto.CloneOf(task)
+		task.Report = report
+	}
+	return task
+}
+
 // applyBackground adds the tasks started and ends the ones whose
 // notification or stop result came, keeping the latest few (running ones first).
 func applyBackground(tasks, started, stopped []*pb.BackgroundTask, items []*pb.Item) []*pb.BackgroundTask {
 	out := slices.Clone(tasks)
+	for i, task := range out {
+		out[i] = withReportPreview(task)
+	}
 	find := func(toolUseID, taskID string) int {
-		return slices.IndexFunc(out, func(t *pb.BackgroundTask) bool {
-			if toolUseID != "" && t.ToolUseId == toolUseID {
-				return true
+		if taskID != "" {
+			if i := slices.IndexFunc(out, func(t *pb.BackgroundTask) bool { return t.TaskId == taskID }); i >= 0 {
+				return i
 			}
-			return taskID != "" && t.TaskId == taskID
+		}
+		return slices.IndexFunc(out, func(t *pb.BackgroundTask) bool {
+			return toolUseID != "" && t.ToolUseId == toolUseID && (taskID == "" || t.TaskId == "")
 		})
+	}
+	merge := func(t *pb.BackgroundTask, structured bool) {
+		t = withReportPreview(t)
+		i := find(t.ToolUseId, t.TaskId)
+		if i < 0 {
+			out = append(out, t)
+			return
+		}
+		old := out[i]
+		if t.ToolUseId != "" && t.TaskId != "" && old.TaskId == t.TaskId {
+			// The child can report before we learn which provisional call launched it.
+			if j := slices.IndexFunc(out, func(other *pb.BackgroundTask) bool {
+				return other.ToolUseId == t.ToolUseId && other.TaskId == ""
+			}); j >= 0 {
+				merged := proto.Clone(out[j]).(*pb.BackgroundTask)
+				proto.Merge(merged, old)
+				old = merged
+				out = slices.Delete(out, j, j+1)
+				if j < i {
+					i--
+				}
+			}
+		}
+		if !structured && old.State != "running" {
+			return
+		}
+		merged := proto.Clone(old).(*pb.BackgroundTask)
+		proto.Merge(merged, t)
+		if old.StartedAtMs != 0 && (t.StartedAtMs == 0 || old.StartedAtMs < t.StartedAtMs) {
+			merged.StartedAtMs = old.StartedAtMs
+		}
+		if structured {
+			merged.Foreground = t.Foreground
+			if len(t.WorkflowProgress) > 0 {
+				merged.WorkflowProgress = t.WorkflowProgress
+			}
+			if t.State == "running" {
+				merged.EndedAtMs = 0
+			}
+		}
+		out[i] = merged
 	}
 	calls := map[string]*pb.Item{}
 	for _, it := range items {
 		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && it.ToolUseId != "" {
 			calls[it.ToolUseId] = it
 		}
-		if backgroundMarker(it) && it.ToolUseId != "" {
+		if it.BackgroundTask == nil && backgroundMarker(it) && it.ToolUseId != "" {
 			started = append(started, &pb.BackgroundTask{
 				ToolUseId: it.ToolUseId, TaskId: it.TaskId, Kind: cmp.Or(it.ToolName, "shell"),
 				Description: it.Text, StartedAtMs: it.TsMs, State: "running",
@@ -175,17 +230,7 @@ func applyBackground(tasks, started, stopped []*pb.BackgroundTask, items []*pb.I
 		}
 	}
 	for _, t := range started {
-		if i := find(t.ToolUseId, t.TaskId); i >= 0 {
-			if t.TaskId == "" {
-				t.TaskId = out[i].TaskId
-			}
-			if t.ToolUseId == "" {
-				t.ToolUseId = out[i].ToolUseId
-			}
-			out[i] = t
-		} else {
-			out = append(out, t)
-		}
+		merge(t, false)
 	}
 	end := func(i int, state string, ts int64, summary string) {
 		if i < 0 {
@@ -204,6 +249,10 @@ func applyBackground(tasks, started, stopped []*pb.BackgroundTask, items []*pb.I
 			if st := backgroundStop(call, it); st != nil {
 				end(find("", st.TaskId), st.State, st.EndedAtMs, st.Summary)
 			}
+			continue
+		}
+		if t := it.BackgroundTask; t != nil && (t.ToolUseId != "" || t.TaskId != "") {
+			merge(t, true)
 			continue
 		}
 		if it.NoticeKind != "task_notification" {

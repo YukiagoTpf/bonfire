@@ -335,8 +335,8 @@ message SessionSummary {
   // sent yet, so another device goes on with it (docs/architecture.md
   // §8.6). Unset: none was ever saved.
   Draft draft = 35;
-  // What the agent runs in the background: shell commands, subagents,
-  // monitors; the latest 20, running ones first kept (docs/protocol.md
+  // Agent tasks, including foreground subagents: the latest 20,
+  // running ones first kept (docs/protocol.md
   // §6.7).
   repeated BackgroundTask background = 36;
   // The session's task emoji: what it is about and how tense, e.g. 🚨 for
@@ -763,6 +763,20 @@ message BackgroundTask {
   repeated WorkflowStep workflow_progress = 9;
   // Native session/thread id of a subagent task when exposed.
   string child_session_id = 10;
+  string agent_type = 11;
+  string agent_name = 12;
+  string agent_path = 13;
+  // Latest progress line and cumulative usage, when the provider reports them.
+  string progress = 14;
+  uint32 tool_uses = 15;
+  uint64 total_tokens = 16;
+  // Preview of the subagent report: first paragraph, at most 600 Unicode
+  // characters. The report text is on a TOOL_RESULT item.
+  string report = 17;
+  // A subagent the parent turn is waiting on synchronously.
+  bool foreground = 18;
+  // Provider-specific child state, when available.
+  string native_state = 19;
 }
 
 // A message being written on a device (docs/protocol.md §8.4). Empty text:
@@ -940,6 +954,8 @@ message Item {
   // a terminal monitor event such as expiry). False for intermediate monitor
   // events, which must not close the running task.
   bool task_ended = 32;
+  // Structured task update on a background_start or task_notification item.
+  BackgroundTask background_task = 33;
 }
 
 // A file on its way between a phone and an agent (docs/features.md §4).

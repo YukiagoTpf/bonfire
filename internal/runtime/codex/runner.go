@@ -135,6 +135,8 @@ type runner struct {
 	turnUsage      map[string]*runtime.TurnUsage
 	usageOrder     []string // turn ids, oldest first; snapshot keeps the newest
 	turnDone       map[string]struct{}
+	childThread    bool
+	childTools     []string
 	bgTasks        map[string]runtime.BackgroundTask
 	mcpOrder       []string
 	mcpStatus      map[string]runtime.McpServerStatus
@@ -434,9 +436,6 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 	}
 	var tasks []runtime.BackgroundTask
 	for _, t := range r.bgTasks {
-		if t.State == "completed" {
-			continue
-		}
 		tasks = append(tasks, t)
 	}
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].StartedAt.Before(tasks[j].StartedAt) })
@@ -444,6 +443,8 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 		tasks = tasks[len(tasks)-16:]
 	}
 	st.Tasks = tasks
+	st.ChildThread = r.childThread
+	st.ChildTools = slices.Clone(r.childTools)
 	for _, name := range r.mcpOrder {
 		s := r.mcpStatus[name]
 		s.Error = prefixText(s.Error, 256)
@@ -524,8 +525,9 @@ func (r *runner) handshake(ctx context.Context, req runtime.OpenReq) error {
 func (r *runner) applyThread(raw json.RawMessage, resumeID string) {
 	var body struct {
 		Thread struct {
-			ID   string `json:"id"`
-			Path string `json:"path"`
+			ID     string       `json:"id"`
+			Path   string       `json:"path"`
+			Source threadSource `json:"source"`
 		} `json:"thread"`
 		Model           string          `json:"model"`
 		ReasoningEffort string          `json:"reasoningEffort"`
@@ -541,6 +543,7 @@ func (r *runner) applyThread(raw json.RawMessage, resumeID string) {
 	}
 	r.mu.Lock()
 	r.ref = runtime.SessionRef{Agent: runtime.KindCodex, NativeID: id}
+	r.childThread = body.Thread.Source.isChild()
 	if body.Model != "" {
 		r.model = body.Model
 		r.options.Model = body.Model
@@ -1362,7 +1365,9 @@ func (r *runner) BackgroundTasks(context.Context) ([]runtime.BackgroundTask, err
 	defer r.mu.Unlock()
 	out := make([]runtime.BackgroundTask, 0, len(r.bgTasks))
 	for _, t := range r.bgTasks {
-		out = append(out, t)
+		if t.State == "running" {
+			out = append(out, t)
+		}
 	}
 	return out, nil
 }

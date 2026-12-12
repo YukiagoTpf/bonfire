@@ -1,15 +1,18 @@
 package codex
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	agentcodex "github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -210,10 +213,11 @@ const (
 )
 
 type historyTurn struct {
-	ID     string            `json:"id"`
-	Status string            `json:"status"`
-	Items  []json.RawMessage `json:"items"`
-	Error  *turnError        `json:"error"`
+	childThread bool
+	ID          string            `json:"id"`
+	Status      string            `json:"status"`
+	Items       []json.RawMessage `json:"items"`
+	Error       *turnError        `json:"error"`
 }
 
 type turnError struct {
@@ -252,6 +256,7 @@ type historyReader struct {
 	threadID string
 	resumed  bool
 	empty    bool
+	child    bool
 }
 
 func (h *historyReader) page(ctx context.Context, cursor string) ([]historyTurn, string, error) {
@@ -263,10 +268,11 @@ func (h *historyReader) page(ctx context.Context, cursor string) ([]historyTurn,
 		return turns, next, err
 	}
 	h.resumed = true
-	if _, err := h.c.call(ctx, "thread/resume", map[string]any{
+	raw, err := h.c.call(ctx, "thread/resume", map[string]any{
 		"threadId":     h.threadID,
 		"excludeTurns": true,
-	}); err != nil {
+	})
+	if err != nil {
 		switch {
 		case serverSays(err, "no rollout found for thread id "):
 			h.empty = true
@@ -276,6 +282,13 @@ func (h *historyReader) page(ctx context.Context, cursor string) ([]historyTurn,
 		}
 		return nil, "", err
 	}
+	var resumed struct {
+		Thread struct {
+			Source threadSource `json:"source"`
+		} `json:"thread"`
+	}
+	_ = json.Unmarshal(raw, &resumed)
+	h.child = h.child || resumed.Thread.Source.isChild()
 	return listTurnsPage(ctx, h.c, h.threadID, cursor)
 }
 
@@ -327,12 +340,24 @@ func readHistoryExec(ctx context.Context, host runtime.Host, threadID, afterCurs
 	defer c.Close()
 	h := &historyReader{c: c, threadID: threadID}
 	now := host.Now()
+	root := sessionsDir(hostEnv(host, nil))
+	if root != "" {
+		h.child = childRollout(root, threadID)
+	}
+	batchFor := func(turns []historyTurn, next, prev string) *runtime.HistoryBatch {
+		if h.child {
+			for i := range turns {
+				turns[i].childThread = true
+			}
+		}
+		return historyBatch(threadID, turns, next, prev, now)
+	}
 	if anchor == "" {
 		turns, next, err := h.page(ctx, serverCursor)
 		if err != nil {
 			return nil, err
 		}
-		return historyBatch(threadID, turns, next, afterCursor, now), nil
+		return batchFor(turns, next, afterCursor), nil
 	}
 	cursor := ""
 	for page := 0; page < maxHistoryPages; page++ {
@@ -351,7 +376,7 @@ func readHistoryExec(ctx context.Context, host runtime.Host, threadID, afterCurs
 					return nil, err
 				}
 			}
-			return historyBatch(threadID, rest, next, afterCursor, now), nil
+			return batchFor(rest, next, afterCursor), nil
 		}
 		if next == "" || next == cursor {
 			break
@@ -363,9 +388,34 @@ func readHistoryExec(ctx context.Context, host runtime.Host, threadID, afterCurs
 	if err != nil {
 		return nil, err
 	}
-	batch := historyBatch(threadID, turns, next, "", now)
+	batch := batchFor(turns, next, "")
 	batch.Reset = true
 	return batch, nil
+}
+
+// childRollout reads only session metadata. The items still come from
+// app-server, which may have reconstructed the thread from several files.
+func childRollout(sessions, threadID string) bool {
+	path, err := agentcodex.FindTranscript(filepath.Dir(sessions), threadID)
+	if err != nil {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 32<<10), 4<<20)
+	var record struct {
+		Type    string `json:"type"`
+		Payload struct {
+			ID     string       `json:"id"`
+			Source threadSource `json:"source"`
+		} `json:"payload"`
+	}
+	return scanner.Scan() && json.Unmarshal(scanner.Bytes(), &record) == nil &&
+		record.Type == "session_meta" && record.Payload.ID == threadID && record.Payload.Source.isChild()
 }
 
 // historyBatch turns one page into a batch. Turns are read up to the first one
@@ -375,12 +425,13 @@ func historyBatch(threadID string, turns []historyTurn, next, prev string, at ti
 	batch := &runtime.HistoryBatch{HistoryID: threadID}
 	last := ""
 	running := false
+	tasks := map[string]runtime.BackgroundTask{}
 	for _, turn := range turns {
 		if turn.Status == "inProgress" {
 			running = true
 			break
 		}
-		batch.Events = append(batch.Events, historyTurnEvents(turn, at)...)
+		batch.Events = append(batch.Events, historyTurnWithAgents(turn, at, tasks)...)
 		last = turn.ID
 	}
 	switch {
@@ -398,6 +449,10 @@ func historyBatch(threadID string, turns []historyTurn, next, prev string, at ti
 // its TurnStarted and TurnEnded. Codex's turn id is the TurnID, live and in
 // history alike, and it is the turn's NativeAnchor (Rewind, Fork).
 func historyTurnEvents(turn historyTurn, at time.Time) []runtime.Event {
+	return historyTurnWithAgents(turn, at, map[string]runtime.BackgroundTask{})
+}
+
+func historyTurnWithAgents(turn historyTurn, at time.Time, tasks map[string]runtime.BackgroundTask) []runtime.Event {
 	meta := runtime.EventMeta{At: at, TurnID: turn.ID}
 	start := runtime.TurnStartedEvent{
 		EventMeta:      meta,
@@ -410,7 +465,7 @@ func historyTurnEvents(turn historyTurn, at time.Time) []runtime.Event {
 		if !ok {
 			continue
 		}
-		if item.Type == "userMessage" {
+		if item.humanInput(turn.childThread) {
 			start.Trigger, start.AgentInitiated = runtime.TriggerUser, false
 			start.Prompt = userText(item.Content)
 			start.ClientMsgID = item.ClientID
@@ -425,11 +480,15 @@ func historyTurnEvents(turn historyTurn, at time.Time) []runtime.Event {
 	status, apiErr := turnOutcome(turn.Status, turn.Error)
 	end := runtime.TurnEndedEvent{EventMeta: meta, Status: status, Error: apiErr, NativeAnchor: turn.ID}
 	out := []runtime.Event{start}
-	out = append(out, historyEvents(turn.ID, turn.Items, at)...)
+	out = append(out, historyEventsWithAgents(turn.ID, turn.Items, at, tasks, turn.childThread)...)
 	return append(out, end)
 }
 
 func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runtime.Event {
+	return historyEventsWithAgents(turnID, items, at, map[string]runtime.BackgroundTask{}, false)
+}
+
+func historyEventsWithAgents(turnID string, items []json.RawMessage, at time.Time, tasks map[string]runtime.BackgroundTask, child bool) []runtime.Event {
 	meta := runtime.EventMeta{At: at, TurnID: turnID}
 	var out []runtime.Event
 	users := 0
@@ -440,6 +499,9 @@ func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runti
 		}
 		switch item.Type {
 		case "userMessage":
+			if !item.humanInput(child) {
+				continue
+			}
 			out = append(out, runtime.MessageEvent{
 				EventMeta:    meta,
 				ItemID:       item.ID,
@@ -472,8 +534,12 @@ func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runti
 				continue
 			}
 			out = append(out, runtime.ThinkingEvent{EventMeta: meta, ItemID: item.ID, Text: text})
-		case "subAgentActivity", "contextCompaction":
-			// Live lifecycle items are not tool calls.
+		case "subAgentActivity":
+			for _, ev := range subagentEvents(tasks, meta, item, true) {
+				out = append(out, ev)
+			}
+		case "contextCompaction":
+			// Compaction is represented by the turn trigger.
 		default:
 			if item.ID == "" {
 				continue
@@ -481,6 +547,9 @@ func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runti
 			output := toolOutput(item)
 			for _, row := range toolRows(meta, item, raw) {
 				out = append(out, row, toolResult(row, item, output))
+			}
+			for _, ev := range subagentEvents(tasks, meta, item, true) {
+				out = append(out, ev)
 			}
 		}
 	}

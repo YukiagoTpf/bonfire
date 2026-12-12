@@ -4741,11 +4741,13 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 	case runtime.BackgroundTaskEvent:
 		e.flushEarlyEcho(ctx, s, now)
 		e.mu.Lock()
-		id := ev.Task.ToolUseID
+		id := ev.Task.TaskID
 		if id == "" {
-			id = ev.Task.TaskID
+			id = ev.Task.ToolUseID
+		} else if ev.Task.ToolUseID != "" && ev.Task.ToolUseID != id {
+			delete(s.bgTasks, ev.Task.ToolUseID) // replace a provisional tool-only entry
 		}
-		if ev.Task.State == "running" {
+		if ev.Task.State == "running" && !ev.Task.Foreground {
 			s.bgTasks[id] = ev.Task
 		} else {
 			delete(s.bgTasks, id)

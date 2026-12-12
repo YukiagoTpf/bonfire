@@ -444,8 +444,9 @@ func TestForegroundSubagentCard(t *testing.T) {
 	tr.PushStdoutLine(`{"type":"control_request","request_id":"cr-2","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"toolu_fgsub","agent_id":"f1"}}`)
 	evs := until[runtime.InteractionOpenedEvent](t, ctx, r, nil)
 	op := find[runtime.InteractionOpenedEvent](evs)[0]
-	if op.SurvivesTurnEnd || len(find[runtime.BackgroundTaskEvent](evs)) != 0 {
-		t.Errorf("foreground subagent treated as background work: %+v", op)
+	tasks := find[runtime.BackgroundTaskEvent](evs)
+	if op.SurvivesTurnEnd || len(tasks) == 0 || !tasks[0].Task.Foreground || tasks[0].Task.State != "running" {
+		t.Errorf("foreground subagent card = %+v, task updates = %+v", op, tasks)
 	}
 	tr.PushStdoutLine(`{"type":"system","subtype":"task_notification","task_id":"f1","status":"completed","summary":"done"}`)
 	cl := find[runtime.InteractionClosedEvent](until[runtime.InteractionClosedEvent](t, ctx, r, nil))

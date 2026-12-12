@@ -1,0 +1,16 @@
+{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"parent-turn"}}}
+{"method":"item/completed","params":{"threadId":"thr-1","turnId":"parent-turn","item":{"type":"userMessage","id":"peer-input","senderThreadId":"parent","content":[{"type":"text","text":"Inspect the project"}]}}}
+{"method":"item/completed","params":{"threadId":"thr-1","turnId":"parent-turn","item":{"type":"userMessage","id":"user-input","content":[{"type":"text","text":"Inspect the project"}]}}}
+{"method":"item/started","params":{"threadId":"thr-1","turnId":"parent-turn","item":{"type":"collabAgentToolCall","id":"spawn","tool":"spawnAgent","status":"inProgress","receiverThreadIds":["child"],"prompt":"Inspect the project"}}}
+{"method":"item/completed","params":{"threadId":"thr-1","turnId":"parent-turn","item":{"type":"subAgentActivity","id":"activity-start","kind":"started","agentThreadId":"child","agentPath":"/root/check","agentNickname":"Check","startedAtMs":1000,"completedAtMs":1010}}}
+{"method":"turn/started","params":{"threadId":"child","turn":{"id":"child-turn"}}}
+{"method":"item/completed","params":{"threadId":"child","turnId":"child-turn","item":{"type":"userMessage","id":"child-input","content":[{"type":"text","text":"Inspect the project"}]}}}
+{"method":"item/started","params":{"threadId":"child","turnId":"child-turn","item":{"type":"commandExecution","id":"read","command":"ls"}}}
+{"method":"item/completed","params":{"threadId":"child","turnId":"child-turn","item":{"type":"commandExecution","id":"read","command":"ls","status":"completed","exitCode":0}}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"child","turnId":"child-turn","tokenUsage":{"total":{"totalTokens":101}}}}
+{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"parent-turn","status":"completed"}}}
+{"method":"item/completed","params":{"threadId":"thr-1","turnId":"parent-turn","item":{"type":"subAgentActivity","id":"activity-end","kind":"completed","agentThreadId":"child","agentPath":"/root/check","agentNickname":"Check","completedAtMs":4000}}}
+{"method":"item/completed","params":{"threadId":"child","turnId":"child-turn","item":{"type":"agentMessage","id":"answer","phase":"final_answer","text":"The project has one test."}}}
+{"method":"item/completed","params":{"threadId":"child","turnId":"child-turn","item":{"type":"agentMessage","id":"answer","phase":"final_answer","text":"The project has one test."}}}
+{"method":"item/completed","params":{"threadId":"thr-1","turnId":"parent-turn","item":{"type":"subAgentActivity","id":"activity-end","kind":"completed","agentThreadId":"child","agentPath":"/root/check","agentNickname":"Check","completedAtMs":4000}}}
+{"method":"item/completed","params":{"threadId":"thr-1","turnId":"parent-turn","item":{"type":"agentMessage","id":"barrier","text":"Barrier"}}}

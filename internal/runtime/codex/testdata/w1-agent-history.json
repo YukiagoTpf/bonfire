@@ -1,0 +1,6 @@
+[
+  {"type":"userMessage","id":"child-input","senderThreadId":"parent","content":[{"type":"text","text":"Inspect the project"}]},
+  {"type":"collabAgentToolCall","id":"spawn","tool":"spawnAgent","status":"completed","receiverThreadIds":["child"],"agentsStates":{"child":{"status":"running","message":null}},"prompt":"Inspect the project"},
+  {"type":"subAgentActivity","id":"activity-start","kind":"started","agentThreadId":"child","agentPath":"/root/check","agentNickname":"Check"},
+  {"type":"subAgentActivity","id":"activity-end","kind":"completed","agentThreadId":"child","agentPath":"/root/check","agentNickname":"Check"}
+]

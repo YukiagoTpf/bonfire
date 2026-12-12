@@ -324,6 +324,7 @@ func (r *runner) restore(st storedState) {
 			r.openTools[tool.ID] = open
 		}
 	}
+	r.childThread, r.childTools = st.ChildThread, st.ChildTools
 	for _, task := range st.Tasks {
 		if task.TaskID != "" {
 			r.bgTasks[task.TaskID] = task
@@ -538,13 +539,15 @@ func walkJSON(v any, found map[string]string) {
 
 // storedState is everything Attach needs besides RunnerState's own fields.
 type storedState struct {
-	NextEventSeq   uint64 `json:"next_event_seq"`
-	NextRPC        int    `json:"next_rpc"`
-	PlanPending    bool   `json:"plan_pending"`
-	Model          string `json:"model,omitempty"`
-	Effort         string `json:"effort,omitempty"`
-	QuestionsLive  bool   `json:"questions_live"`
-	ExplicitCollab string `json:"explicit_collab,omitempty"`
+	ChildThread    bool     `json:"child_thread,omitempty"`
+	ChildTools     []string `json:"child_tools,omitempty"`
+	NextEventSeq   uint64   `json:"next_event_seq"`
+	NextRPC        int      `json:"next_rpc"`
+	PlanPending    bool     `json:"plan_pending"`
+	Model          string   `json:"model,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	QuestionsLive  bool     `json:"questions_live"`
+	ExplicitCollab string   `json:"explicit_collab,omitempty"`
 	// Granular is the {"granular":{...}} approval policy the session reported.
 	Granular json.RawMessage `json:"granular,omitempty"`
 	// Sandboxes holds, per sandbox mode, the last policy the session reported.

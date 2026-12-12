@@ -23,7 +23,17 @@ var Leader string
 //go:embed fire_keeper.md
 var FireKeeper string
 
-// Older transcripts can contain the pre-ledger guides as exact prefixes.
+// Older transcripts can contain the previous guides as exact prefixes.
+
+//go:embed legacy/before-tool-manuals/keeper.md
+var previousKeeper string
+
+//go:embed legacy/before-tool-manuals/leader.md
+var previousLeader string
+
+//go:embed legacy/before-tool-manuals/fire_keeper.md
+var previousFireKeeper string
+
 //
 //go:embed legacy/keeper.md
 var legacyKeeper string
@@ -39,7 +49,11 @@ var priorLeader string
 
 // StripGuide removes an entire leading guide followed by the prompt separator.
 func StripGuide(text, separator string) string {
-	for _, guide := range [...]string{Keeper, Leader, FireKeeper, priorKeeper, priorLeader, legacyKeeper, legacyLeader} {
+	for _, guide := range [...]string{
+		Keeper, Leader, FireKeeper,
+		previousKeeper, previousLeader, previousFireKeeper,
+		priorKeeper, priorLeader, legacyKeeper, legacyLeader,
+	} {
 		if tail, ok := strings.CutPrefix(text, guide); ok {
 			if prompt, ok := strings.CutPrefix(tail, separator); ok {
 				return prompt

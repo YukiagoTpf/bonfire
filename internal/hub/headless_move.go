@@ -27,7 +27,7 @@ const (
 	moveByNote = pb.HeadlessMoveMethod_HEADLESS_MOVE_METHOD_HANDOFF
 
 	moveWritePrompt = "这个会话要从终端切到无头运行时。请在当前工作目录的 handoff.md 里写下你正在做的事、未完的线索和需要记住的事（不要提交进 git，只写到本地，不发送给项目或第三方）。写好后回复「交接写好了」。"
-	moveReadPrompt  = "你接替了这个会话里之前在终端跑的 agent，现在在无头运行时里。请先读当前工作目录里的 handoff.md，再简短告诉我你从中了解到什么，然后接着做。"
+	moveReadPrompt  = "终端会话的交接资料：当前工作目录中的 handoff.md。可用文件读取工具查看。"
 	moveStartPrefix = "headless_start:"
 )
 

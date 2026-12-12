@@ -369,10 +369,7 @@ func (f *Files) Read(m *pb.ReadBlob) (*pb.BlobPart, error) {
 
 // The note that names the files sent with a message, as the agent and the
 // user at the computer see it (docs/features.md §4.2).
-const (
-	noteHead  = "附件："
-	videoHint = "视频已保存在电脑上，请用你的工具查看；看不了视频就按需要抽帧或转写，并说明用的方法。"
-)
+const noteHead = "附件："
 
 type sentFile struct {
 	path string
@@ -386,13 +383,8 @@ func note(files []sentFile) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n\n" + noteHead)
-	video := false
 	for _, s := range files {
 		fmt.Fprintf(&b, "\n- %s（%s，%s）", s.path, s.a.GetMime(), humanSize(s.a.GetSize()))
-		video = video || strings.HasPrefix(s.a.GetMime(), "video/")
-	}
-	if video {
-		b.WriteString("\n" + videoHint)
 	}
 	return b.String()
 }
@@ -485,7 +477,7 @@ func (f *Files) sharedIn(text string) []*pb.Attachment {
 	return out
 }
 
-// ShareFile puts a file where the hub can fetch it for a phone,
+// ShareFile puts a file where the hub can fetch it for a session,
 // <home>/shared/<blob id>/<name>, and describes it. Small files are
 // copied; large ones are linked when they can be, as copying a video
 // takes a while.
@@ -568,7 +560,7 @@ func copyFile(src, dst string) error {
 // ShareLine is what `bonfire share` prints for a file: for the agent, and
 // with the mark the daemon looks for.
 func ShareLine(a *pb.Attachment) string {
-	return fmt.Sprintf("已发到手机上的对话里：%s（%s，%s）%s%s/%s", a.GetName(), a.GetMime(), humanSize(a.GetSize()), shareMark, a.GetBlobId(), a.GetName())
+	return fmt.Sprintf("已添加到会话附件：%s（%s，%s）%s%s/%s", a.GetName(), a.GetMime(), humanSize(a.GetSize()), shareMark, a.GetBlobId(), a.GetName())
 }
 
 // fetchable tells the files an answer names that a phone may fetch:

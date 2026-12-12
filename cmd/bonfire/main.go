@@ -33,7 +33,7 @@ const usage = `usage:
   bonfire release dist <dir>                      publish bonfire for machines to update to (owner)
   bonfire update                                  update this machine's bonfire from its hub now
   bonfire version
-  bonfire share <file>...                         send files to the phone (run by agents)
+  bonfire share <file>...                         attach files to the current Bonfire session
   bonfire warp [session]                          show a session used on the phone in herdr here
   bonfire team <command> ...                      manage an agent team (see below)
   bonfire project|task|handoff ...               use the project ledger as an agent

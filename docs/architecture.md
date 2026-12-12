@@ -534,12 +534,12 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
 - 队伍里的位置不轻易丢（`protocol.md` 第 11.12 节「队伍里的位置」）：刚开的会话等 daemon 报上来，结束的成员不删，`/clear` 后新会话接着当，hub 丢了的从 daemon 记的 `team.json` 补回。hub 还定不了谁管的卡片先等 60 秒再推，免得 Worker 的卡片直接到「等你」。
 
-**角色指南**：
+**工具手册**
 
-- Bonfire 内嵌 Keeper、Leader 和 Fire Keeper 的指南（`integrations/team/`）。新会话启动时，daemon 按适配器能力追加系统提示，或者加到首条消息前。运行时展示用户文字时去掉指南前缀。
-- Keeper 用项目账本做长期记忆。参考运行时提供的启动简报和每轮增量，按需读写沉淀和流水。账本命令不可用时用 `.bonfire/keeper.md`。
-- Leader 用 `bonfire task` 更新任务状态和验收，记录验证工具和证据。Keeper 和 Leader 的指南仍说明怎么拆工作、验收、等下级和求助。
-- Fire Keeper 的指南说明如何在工作目录保存个人笔记、读取本 hub 的项目状态，以及按用户的明确请求起草转交。用户确认卡片才投递，派活由目标项目的 Keeper 负责。
+- Bonfire 注入给会话 agent 的说明只描述工具的用途、参数、返回值、副作用和结果显示的位置。用户原话「不要乱加提示词影响模型效果，只准备工具和使用说明书」。
+- `integrations/team/` 内嵌 Keeper、Leader 和 Fire Keeper 的工具手册，涵盖队伍、账本、任务和转交命令。角色手册说明了 `done` 结束 Worker、`brief` 更新首页简报、`handoff` 创建待确认的转交草稿等副作用。
+- 无头会话提供 `bonfire share` 手册，适用的角色也带角色手册。daemon 按适配器能力追加系统提示，或放在第一条普通消息前。运行时从实时和历史记录的用户文字中去掉这些前缀，旧版角色指南也识别。
+- 项目启动简报和流水增量标为参考资料。切换会话时，旧会话的交接确认用固定回执，新会话收到交接文件的位置和读取方式。
 
 **简报**（`SessionSummary.brief`，`protocol.md` 第 5.7 节）：目标、现在、结果、要你定的，App 的简报卡就画这几行。Keeper、Leader 自己用 `bonfire team brief` 写；没写的，daemon 每轮结束后让电脑上的 Claude 写（第 5.4 节）。
 
@@ -574,7 +574,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 - **Agy ACP 模型列表**优先读取 `configOptions` 中的模型选项，展开分组并随配置通知刷新。旧会话仍可用 `models` 列表。
 - **Grok 上报项目内的编辑路径时**，实时事件和历史重放都用解析过符号链接的工作目录。同一个文件的多次编辑按同一路径汇总。
 - **健康检查**：`bonfire doctor` 通过各适配器的 `Adapter.Probe` 被动检查安装情况与最低版本要求，不启动 holder、不触发登录或 hook；运行时环境的探测结果独立上报到自身的 `SetupCheck` 与 `AgentInfo.version`，不混入 herdr 环境的 `SetupCheck`。
-- **终端切到无头**：运行时环境声明 `headless_move`（`protocol.md` 第 5.11 节）。预检通过启动和发送策略、工作目录和选项，再按所选启动配置查 agent 的本地记录。Claude 查工作目录对应的对话记录，Codex 按原生 id 查 rollout 文件。预检只读文件，不启动进程。恢复 Keeper 或 Leader 时，和新开队伍会话一样提供角色指南与项目简报。
+- **终端切到无头**：运行时环境声明 `headless_move`（`protocol.md` 第 5.11 节）。预检通过启动和发送策略、工作目录和选项，再按所选启动配置查 agent 的本地记录。Claude 查工作目录对应的对话记录，Codex 按原生 id 查 rollout 文件。预检只读文件，不启动进程。恢复 Keeper 或 Leader 时，和新开队伍会话一样提供角色工具手册与项目简报。
 - 开始页通过运行时环境的 `worktrees` 能力建 worktree（`protocol.md` 第 5.12 节）。daemon 在主检出下建 worktree，agent 从新检出中的对应子目录启动，默认工作区名取自主检出。会话记录保存工作树归属，结束后保留一份精简记录，供重启后恢复或删除。删除前校验 Git 登记与归属标记，检查未提交文件和未合入基准的提交。基准已消失时，统计其他本地分支与远端跟踪分支都没有的提交。已记录的目录名保留给原会话，避免迟到的删除重试命中新工作树。
 - **事件映射与顺序**：规范 `runtime.Event` 映射为现有 `bonfire.v1` 消息（`ItemsReport`、`SessionsReport`、`LiveTail`、`InteractionOpened`/`InteractionClosed`）。一轮结束时严格**先发 `ItemsReport`（带 `turn_end`）再发 `SessionsReport` 切状态**，防止 hub 误判卡死。可见的原始事件用 `raw:<type>` 提示，正文取事件摘要，JSON 放在 `raw_json`。
 - **兼容老 App**：`EnvInfo.caps` 不声明 `terminal` 与 `focus`；`DaemonSession.workspace_name` 填仓库根名或目录名；`AgentInfo` 同时填结构化 `caps`（`AgentCaps`）与老 `actions`；权限交互同时填动态 `options` 与老 `scopes`/`grants` 并在 `runtimeenv` 维护反查表；交互统一标 `INTERACTION_VIA_RUNTIME`，拒绝 `HandBack`。
@@ -606,7 +606,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
   - 先向运行时预检（`StartSession.validate_headless_move`，不启动）：启动配置、目录、选项；Claude、Codex 还查 agent 自己的记录里有没有这段对话。
   - 等这一轮结束（或按用户选的先中断），最多 5 分钟；等不到就不动它。
   - 能恢复的：结束终端里的会话（agent 自己退出、记录写完、窗格关掉），确认它停了，再在运行时里 `resume` 同一个原生 id，上下文都在。同一段对话从不两边同时跑。
-  - 不能恢复的：先请空闲的 agent 在工作目录写 `handoff.md`（5 分钟），确认写好再结束它，运行时里开新会话，同目录、同 agent、模型、强度、权限模式，第一句话让它先读 `handoff.md`；Keeper、Leader 的角色指南和项目简报照常给。
+  - 不能恢复的：先请空闲的 agent 在工作目录写 `handoff.md`（5 分钟），确认写好再结束它。运行时里开新会话，复用目录、agent、模型、强度和权限模式。第一条消息提供 `handoff.md` 的位置和读取方式，照常提供工具手册和适用的项目简报。
   - 新会话接过身份：项目、队伍角色、上级、下级、在处理的卡片、Leader 的任务、用户起的名字和 emoji。旧会话留着、已结束，指向新会话。
   - 任何一步失败，旧会话照旧在跑；运行时启动明确失败时，hub 在原来的 herdr 环境里恢复旧对话。
   - Fire Keeper 不走这个，它有自己的换 agent（`ledger.md` 第 6 节）。
@@ -731,7 +731,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
    - 启动配置只能从**这台机器本地配置的列表**里选（比如「Claude 默认」「Claude 走某个网关」「Codex」），hub 不能让 daemon 执行任意命令。
    - agent 适配器生成命令行、环境变量、只给这个进程用的 hook 配置，还有预先指定的会话 id。
    - 选了模型、强度、权限的，变成启动参数，只作用于这个进程（`protocol.md` 第 8.3 节）；daemon 只认不带空白的短词。
-   - Keeper、Leader 带上队伍的说明（第 5.8 节）；没指定启动配置时用 Claude 的第一个。
+   - Keeper、Leader 带上角色工具手册（第 5.8 节）。没指定启动配置时用 Claude 的第一个。
 4. 用 herdr 新开一个 tab（`Actions.openTab`）：
    - 按名字找 workspace：名字是 App 指定的 workspace，没指定就用目录名。找到就放进去，没有就新建一个。所以两个同名目录会进同一个 workspace。
    - 队伍的会话不走这一步，按第 5.8 节开页签、分屏。
@@ -1332,7 +1332,7 @@ daemon 按入队顺序转发输入、调整尺寸及滚动。队列按需分配�
 | 每轮的摘要 | `~/.bonfire/digest.json`（第 5.4 节）；调 Claude 用的临时目录 `~/.bonfire/run/digest/`、`~/.bonfire/run/emoji/` |
 | 插件的工作目录 | `~/.bonfire/plugins/<名字>/`（第 5.7 节） |
 | 跟随的 WSL 发行版 | `~/.bonfire/wsl.json`（只在 Windows 上，第 12.2 节） |
-| 文件 | `~/.bonfire/inbox/`（手机发来的）、`~/.bonfire/blobs/`（对话记录里的图、仓库头像）、`~/.bonfire/shared/`（`bonfire share` 和发给手机的文件） |
+| 文件 | `~/.bonfire/inbox/`（用户发送的附件）、`~/.bonfire/blobs/`（对话记录里的图、仓库头像）、`~/.bonfire/shared/`（`bonfire share` 和 `FetchFile` 提供的会话文件） |
 | 任务 emoji、仓库头像找到的 | `~/.bonfire/emoji.json`、`~/.bonfire/repo-faces.json`（`protocol.md` 第 5.2、5.4 节） |
 | 日志 | macOS、Windows：`~/.bonfire/daemon.log`；Linux：`journalctl --user -u bonfire` |
 
@@ -1442,7 +1442,7 @@ internal/sysproc/             子进程不弹黑框（Windows）
 internal/version/             版本号和 build 号
 deploy/firelink/              systemd 单元、配置示例
 examples/echo-plugin/         插件的示例（第 5.7 节）
-integrations/team/            给 Keeper、Leader 的说明（第 5.8 节），打进 bonfire 程序
+integrations/team/            Keeper、Leader、Fire Keeper 的工具手册（第 5.8 节），打进 bonfire 程序
 apps/android/                 Android 原生外壳和系统功能
 apps/web/                     React 界面（网页、桌面、Android）
 apps/apple/                   SwiftUI（iOS、iPadOS），用 XcodeGen 生成工程

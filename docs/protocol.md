@@ -887,9 +887,9 @@ hub 在会话报告、环境更新（同一台电脑的所有环境）和 daemon
 | 阶段 | hub 做什么 | 失败时（`FAILED`，`problem`） |
 | --- | --- | --- |
 | `WAITING` | 向运行时发 `StartSession{validate_headless_move: true}` 预检（策略、目录、启动配置、选项；带 `resume_agent_session_id` 时还查 agent 自己的记录里有没有这段对话）。预检回 `not_found` 改用 `HANDOFF` 再检一次。然后等这一轮结束：空闲、没有待答卡片、没有排队、不在压缩；`interrupt` 时先发 `Interrupt`。最多等 5 分钟 | 预检失败 `target_unavailable`（`detail` 是电脑的原话）；等超时 `old_busy`；会话自己没了 `old_changed`。旧会话都照旧在跑 |
-| `HANDOFF` | 只有 `HANDOFF`：用 `now_if_idle` 请旧 agent 在工作目录写 `handoff.md`，回「交接写好了」；从对话确认这一轮结束，最多 5 分钟 | `handoff_failed`，旧会话照旧在跑 |
+| `HANDOFF` | 只有 `HANDOFF`：用 `now_if_idle` 请旧 agent 在工作目录写 `handoff.md`。hub 等这轮结束并在回答中找到「交接写好了」，最多 5 分钟 | `handoff_failed`，旧会话照旧在跑 |
 | `ENDING` | 发 `EndSession{close_pane: true}`（不强制：agent 自己退出，记录写完），等会话报 `not_running`，最多 30 秒 | `end_failed`、`end_unconfirmed`；`old_running` 说旧的还在不在 |
-| `STARTING` | 确认旧的停了才向运行时发 `StartSession`：同目录，同 agent（`launcher` 是原来的名字，那边没有时按 `agent` 取第一个），同模型、强度、权限模式，队伍角色和任务名。`RESUME` 带 `resume_agent_session_id`；`HANDOFF` 带第一句话：先读 `handoff.md` | 明确失败：hub 用原来的启动配置在原来的 herdr 环境里恢复旧对话，成功则 `old_running`；`start_failed`，`detail` 是原话。应答丢了：`UNKNOWN`（`start_unknown`），不再发第二次启动 |
+| `STARTING` | 确认旧的停了才向运行时发 `StartSession`：同目录，同 agent（`launcher` 是原来的名字，那边没有时按 `agent` 取第一个），同模型、强度、权限模式，队伍角色和任务名。`RESUME` 带 `resume_agent_session_id`。`HANDOFF` 的首条消息提供 `handoff.md` 的位置和读取方式 | 明确失败：hub 用原来的启动配置在原来的 herdr 环境里恢复旧对话，成功则 `old_running`；`start_failed`，`detail` 是原话。应答丢了：`UNKNOWN`（`start_unknown`），不再发第二次启动 |
 | `SUCCEEDED` | 新会话接过身份（下面），旧会话的 `replacement` 指向它，新会话的 `moved_from` 指向旧的 | |
 
 - 同一段对话不会两边同时跑：先看到旧会话 `not_running`，才发启动。
@@ -962,7 +962,7 @@ Leader 自己的卡片本来就直接给用户，不变。
 
 ### 6.1 三种数据
 
-运行时把对话转换成 `Item` 时，实时和历史记录都从用户文字开头去掉 daemon 附加的项目流水、角色指南和简报。重读原生历史时也识别旧版 Smith 和 Leader 指南。队列交付核对仍使用实际送给 agent 的文字。
+运行时把对话转换成 `Item` 时，实时和历史记录都从用户文字开头去掉 daemon 附加的工具手册、项目流水和项目简报。重读原生历史时也识别旧版角色指南。队列交付核对仍使用实际送给 agent 的文字。
 
 | 类型 | 说明 | 存在哪 |
 | --- | --- | --- |
@@ -989,7 +989,7 @@ Leader 自己的卡片本来就直接给用户，不变。
 | `api_error` | `api_error` 提示上的结构化原因（第 6.8 节） |
 | `source` | 在 agent 对话记录里的位置，排查问题用 |
 | `image` | `kind` 是 `image` 时：类型、大小、尺寸、`blob_id`。daemon 读得到图的内容时才有 `blob_id`，用 `GET /v1/blobs/{id}` 取（第 3.4 节） |
-| `attachments` | 用户的话带的文件（第 8.1 节）：`blob_id`、文件名、类型、大小。agent 收到的是路径和一段说明，daemon 认出来以后把说明从 `text` 里去掉。工具结果上则是 agent 用 `bonfire share` 发给手机的文件（`features.md` 第 4.4 节） |
+| `attachments` | 用户的话带的文件（第 8.1 节）：`blob_id`、文件名、类型、大小。窗格会话收到文件路径、类型和大小，daemon 识别后从 `text` 去掉这段元数据。工具结果上的附件来自 `bonfire share` 的 `bonfire-share:<blob id>/<文件名>` 标记（`features.md` 第 4.4 节） |
 | `parent_tool_use_id`、`child_session_id` | 子 agent 产出的条目归属：启动它的上级工具调用 id，以及子 agent 自己的会话/线程 id（agent 暴露时） |
 | `raw_type`、`raw_json` | 无界面运行时透传未识别事件时的原始事件类型与 JSON 负载。`notice_kind` 填 `raw:<type>`，`text` 填事件摘要，可以为空 |
 | `client_msg_id` | 回显发消息时的 `SendMessage.client_msg_id`，方便客户端去重 |
@@ -1030,7 +1030,7 @@ ACP 的 `refusal`、`max_tokens`、`max_turn_requests` 结束原因为失败，�
 | `interjection_attachments` | 插话带的图片、文件，每个的 `seq` 是它那条插话的（2026-11-04）。daemon 把它们放在插话条目的 `attachments` 上，不另报图片条目，所以不算过程里的图 |
 | `prompt_attachments` | 用户这句话带的文件和图 |
 | `images` | 这一轮里出现的图（agent 截的屏、读过的图），最多 20 张。App 把它们显示在各自那一步里，不另外列出 |
-| `shared` | 这一轮 agent 用 `bonfire share` 发给手机的文件，最多 20 个。每个带 `seq`：是哪一条工具结果带来的，App 据此把它放在那段过程后面 |
+| `shared` | 这一轮 agent 用 `bonfire share` 添加的会话附件，最多 20 个。每个带工具结果的 `seq`，客户端据此把附件显示在对应过程后面 |
 | `started_at_ms`、`ended_at_ms` | 这一轮开始、结束的时间 |
 | `abandoned` | 对话回到了这一轮之前，它不再算进对话，客户端不显示（第 6.6 节）。`source_from` 是 hub 自己用的：这一轮从对话记录哪里开始 |
 | `digest` | 这一轮一行的简报，小模型写的（第 5.7 节）；还没有是空的 |
@@ -2097,7 +2097,7 @@ hub 发给 daemon 的请求：
 | 消息 | 应答 | 说明 |
 | --- | --- | --- |
 | `PutFile{session, file, offset, data, last}` | `FileState{have}` | 手机传上来的文件，按顺序一块块给。daemon 放进 inbox：`~/.bonfire/inbox/<agent>-<会话 id 前 8 位>/<blob id>/<文件名>`。第一块到时机器上已经有完整的这个文件，就回 `have`，hub 不再传 |
-| `ReadBlob{session, blob_id, offset, limit}` | `BlobPart{data, size, mime, name}` | hub 要取机器上的文件：对话记录里的图（daemon 读对话记录时存一份到 `~/.bonfire/blobs/`；仓库头像也放这里，第 5.4 节），inbox 里的文件，或者发给手机的文件（`~/.bonfire/shared/`，`bonfire share` 和 `FetchFile` 放的）。只认这三处、只认 blob id，别的路径一概不给 |
+| `ReadBlob{session, blob_id, offset, limit}` | `BlobPart{data, size, mime, name}` | hub 按 blob id 取机器上的文件。可取对话记录的图及仓库头像（`~/.bonfire/blobs/`）、用户附件（`inbox/`）和 `bonfire share` 或 `FetchFile` 提供的会话文件（`~/.bonfire/shared/`）。只读取这三处 |
 
 daemon 上的 inbox、图片缓存和 `shared/` 7 天后删。
 
@@ -2287,7 +2287,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 **队伍自己的话**（2026-11-06，用户：「你们内部通信就行了，不要给我看到」）：
 
 - hub 往成员输入框送的话都算：上面的「Worker … 问」「… 求助」「用户接管了…」、`send`、`spawn` 给 Leader、Worker 的任务（第一条消息）。用户经 App、`AskKeeper` 发的不算。
-- hub 送的时候在这个会话名下记下这句话（只在内存里，10 分钟后丢掉）。折轮次时（`internal/hub/fold.go`），提问和记下的某句对上（去掉首尾空白后相等，或者以它开头、结尾：后面可能跟着附件路径，Codex、Pi 的首条消息前面带着队伍说明；排队消息截到 500 字，截过的也算），这一轮 `Turn.from_team = true`，那句就不再记着；插话对上的，下标进 `Turn.team_interjections`；还在排队的进 `SessionSummary.team_queued`。`spawn` 开的会话，第一轮总算。
+- hub 送的时候在这个会话名下记下这句话（只在内存里，10 分钟后丢掉）。折轮次时（`internal/hub/fold.go`），提问和记下的某句对上（去掉首尾空白后相等，或以它开头、结尾。消息可能带工具手册前缀或附件路径。排队消息截到 500 字，截过的也算），这一轮 `Turn.from_team = true`，那句就不再记着。插话对上的下标进 `Turn.team_interjections`，还在排队的进 `SessionSummary.team_queued`。`spawn` 开的会话，第一轮总算。
 - 标记跟着轮次存，hub 重启不丢；重启前送进去、还没折成轮的，算成用户的。对话记录被改写（`ItemsReport.rewritten`）、重新折轮时，hub 先把旧轮次里队伍的话重新记上，新轮次照样标出来。
 - `from_team` 的轮：做完不推送，不算新进展（`attention` 不因它变成 `NEW`，`seen` 照旧：之前看过，`seen_at_ms` 跟到这一轮结束；之前有没看的，仍是 `NEW`）。`last_turn_ended_at_ms` 照常往前走，`TeamWait` 靠它。例外：Leader 调了 `done` 的那一轮照常推、算新进展，那是这件事的结果。
 - 用户要定的事还是走 `escalate`，到首页「等你」。

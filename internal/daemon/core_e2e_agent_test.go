@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/acp"
@@ -58,6 +59,8 @@ type scenarioPrompt struct {
 	text   string
 	cardID json.RawMessage
 }
+
+var scenarioSharePrefix = agent.ShareHint("bonfire share") + "\n\n---\n\n"
 
 type scenarioAgent struct {
 	id        string
@@ -170,7 +173,8 @@ func (p *scenarioAgent) receive(data []byte, _ *runtimetest.ReplayTransport) {
 	case "session/new":
 		p.reply(rpc.ID, map[string]string{"sessionId": p.id})
 	case "session/prompt":
-		p.active = scenarioPrompt{id: rpc.ID, text: scenarioPromptText(rpc.Params)}
+		text := strings.TrimPrefix(scenarioPromptText(rpc.Params), scenarioSharePrefix)
+		p.active = scenarioPrompt{id: rpc.ID, text: text}
 		switch {
 		case p.active.text == "hold first turn", p.active.text == "hold for interrupt":
 			// The test controls completion via release or session/cancel.

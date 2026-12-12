@@ -8,8 +8,8 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
 )
 
-// shareCmd sends files to the phone (docs/features.md §4.4). An agent runs
-// it in its pane: each file is put where the hub can fetch it, and the line
+// shareCmd adds session attachments (docs/features.md §4.4). An agent runs
+// it in its session: each file is put where the hub can fetch it, and the line
 // printed for it goes into the agent's transcript, where the daemon finds
 // it and shows the file in the conversation.
 func shareCmd(args []string) error {

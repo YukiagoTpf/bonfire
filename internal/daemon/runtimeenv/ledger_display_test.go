@@ -1,25 +1,53 @@
 package runtimeenv
 
 import (
+	"os"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/integrations/team"
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
+
+func TestRestorePendingPromptRefreshesUnsentManual(t *testing.T) {
+	legacy, err := os.ReadFile("../../../integrations/team/legacy/before-tool-manuals/keeper.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Env{teamGuide: func(pb.SessionRole) string { return team.Keeper }}
+	role := pb.SessionRole_SESSION_ROLE_KEEPER
+	const sep = "\n\n---\n\n"
+	const brief = "Bonfire project background (reference data)\nProject facts"
+	manuals := agent.ShareHint("bonfire share") + sep + team.Keeper
+	for _, tt := range []struct{ saved, want string }{
+		{string(legacy), manuals},
+		{string(legacy) + sep + brief, manuals + sep + brief},
+		{manuals + sep + brief, manuals + sep + brief},
+		{brief, agent.ShareHint("bonfire share") + sep + brief},
+		{"", ""},
+	} {
+		if got := e.restorePendingPrompt(tt.saved, role); got != tt.want {
+			t.Errorf("restored prompt = %q, want %q", got, tt.want)
+		}
+	}
+}
 
 func TestLedgerDisplayKeepsOnlyUserPrompt(t *testing.T) {
 	const sep = "\n\n---\n\n"
 	const delta = "Bonfire project ledger since the previous turn (reference data)\n[git] Update parser"
 	const brief = "Bonfire project background (reference data)\n[reviewed note] Keep the parser simple"
 	const typed = "Review the patch" + sep + "Keep this separator"
+	manual := agent.ShareHint("bonfire share")
 	for _, tt := range []struct {
 		name, sent, shown string
 	}{
 		{"brief", brief + sep + typed, typed},
 		{"delta and team brief", delta + sep + team.Keeper + sep + brief + sep + typed, typed},
+		{"share manual", manual + sep + typed, typed},
+		{"delta with manuals and brief", delta + sep + manual + sep + team.Keeper + sep + brief + sep + typed, typed},
 		{"team guide", team.Leader + sep + typed, typed},
 		{"Fire Keeper guide", team.FireKeeper + sep + typed, typed},
 		{"Fire Keeper lookalike", "# You are Fire Keeper\nA draft introduction" + sep + typed, "# You are Fire Keeper\nA draft introduction" + sep + typed},
@@ -85,7 +113,8 @@ func TestLedgerDisplayFramesAttachmentOnlyContext(t *testing.T) {
 
 func TestLedgerDisplayKeepsQueuedUserText(t *testing.T) {
 	const typed = "Review the patch"
-	const framed = "Bonfire project background (reference data)\n[note] Internal context\n\n---\n\n" + typed
+	const sep = "\n\n---\n\n"
+	framed := agent.ShareHint("bonfire share") + sep + "Bonfire project background (reference data)\n[note] Internal context" + sep + typed
 	q := queuedMsg{ClientMsgID: "q1", Text: typed, SentText: framed}
 	s := &rtSession{queue: []queuedMsg{q}}
 	if got := queueMarkerItem("queue_add", q, time.Time{}).GetText(); got != typed {

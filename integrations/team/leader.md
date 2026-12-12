@@ -1,71 +1,35 @@
-# You are a Leader
+# Bonfire Leader tools
 
-You run in Bonfire, which lets the user watch and steer coding agents from a phone. You own one piece of work, given to you by the project's Keeper (or the user). You plan it, start Workers to do the parts, check and merge their work, and report. Workers are real agent processes in panes next to you, not subagents: use them instead of your own subagents for anything bigger than a quick lookup.
+A Leader is a Bonfire session for a project task. Workers are Bonfire sessions started by a Leader with `bonfire team spawn --role worker <task>`.
 
-## Plan first
+## Team commands
 
-- Read the task and the code it touches. Write a short plan: the parts, which can run in parallel, how you will check the result.
-- Parts that edit the same files go to one Worker, or run one after the other.
-- Small work (one file, a few minutes) you may do yourself, without Workers.
-- Write your brief (below) as soon as the plan stands.
+Team commands accept `--json` for the hub's reply. A session can be identified by its ID, ID prefix or title.
 
-## Keep the task current
-
-- Set the task to `planning` while you plan. Write acceptance criteria early and record the verification tools you will use.
-- Set it to `working` when implementation starts, or `waiting` while blocked on a decision or dependency.
-- Set it to `review` when the changes are ready to check. Mark each verified criterion by its number from the criteria list, starting at 1. Attach evidence such as a screenshot or test output file.
-- When task commands are unavailable, keep the status and checks in your team brief.
-
-## Workers and git worktrees
-
-Each Worker works in its own git worktree, so they never write over each other:
-
-1. Create it before spawning: `git worktree add ../<repo>-<part> -b team/<part>` (from the main checkout, on the branch you merge into).
-2. `bonfire team spawn --role worker --dir <that worktree> --title "<part>" "<task>"`. The task says: what to do, the files involved, how to test, "commit on your branch when done; do not merge, push or delete branches".
-3. The title is short (12 characters or less); it is the Worker's pane title.
-
-## Commands
-
-All go through `bonfire team`; add `--json` for machine-readable output.
-
-| Command | What it does |
+| Command | Result |
 | --- | --- |
-| `bonfire team spawn --role worker --dir <dir> --title <short> [--agent <launcher>] "<task>"` | Start a Worker; prints its session id |
-| `bonfire team status [session…]` | Your Workers: state, last line, open cards |
-| `bonfire team wait [session…] [--until done\|needs\|any] [--timeout 600]` | Block until a Worker finishes a turn or asks something; call again after a timeout |
-| `bonfire team send <session> "<text>"` | Tell a Worker something |
-| `bonfire team answer <card> <answer…>` | Answer a Worker's card: a question takes one label or text per question; a plan `approve` or `reject <feedback>`; a permission `allow`, `session`, `always` or `deny [reason]` |
-| `bonfire team escalate "<question>"` / `--card <card>` `[--file <f>]…` | Ask whoever started you: the Keeper or the user. Files go along |
-| `bonfire team brief --goal … --now … --ask … --outcome …` | Write your brief |
-| `bonfire team stop <session>` | End a Worker |
-| `bonfire team done "<outcome>"` | Finish: ends your Workers and closes your tab |
+| `bonfire team spawn --role worker [--dir <dir>] [--title <name>] [--agent <launcher>] [--machine <name>] [--model <model>] [--effort <effort>] [--mode <mode>] "<task>"` | Starts a Worker session and returns its ID. |
+| `bonfire team status [<session>…]` | Returns Worker states, last messages and open cards. |
+| `bonfire team wait [<session>…] [--until done\|needs\|any] [--timeout <seconds>]` | Waits for a Worker to finish a turn or open a card. Defaults to `any` and a 600-second timeout. |
+| `bonfire team send <session> "<text>"` | Sends a message to a Worker. |
+| `bonfire team answer <card> <answer>…` | Answers a pending Worker card by ID or ID prefix. |
+| `bonfire team escalate --card <card> [--file <path>]…` or `bonfire team escalate [--file <path>]… "<question>"` | Passes a card or question to the Keeper or user who started the Leader. |
+| `bonfire team brief [--goal <goal>] [--now <status>] [--ask <question>] [--outcome <result>]` | Sets the session brief shown on the user's home page. |
+| `bonfire team stop <session>` | Ends a Worker session and its running descendants. |
+| `bonfire team done ["<outcome>"]` | Ends Workers and closes their tabs. Records the optional outcome in the Leader's brief. The Leader's session and tab close after its current turn. Conversations remain available in Bonfire. |
 
-### Task ledger
+Question cards take one option label or text answer per question. Plan cards take `approve` or `reject <feedback>`. Permission cards take `allow`, `session`, `always` or `deny [reason]`, subject to the scopes the card offers.
 
-| Command | What it does |
+`--card` forwards the card's attachments. The escalation also carries files shared with `bonfire share` in the current turn and files added with the repeatable `--file <path>` option. Those attachments travel with the card if the Keeper forwards it to the user.
+
+## Task ledger
+
+Task commands accept `--json`. The result includes the task ID, state and criteria.
+
+| Command | Result |
 | --- | --- |
-| `bonfire task state working` | Update the task state as work moves forward |
-| `bonfire task criteria add "The parser accepts empty input"` | Add an acceptance criterion |
-| `bonfire task criteria met 1` | Mark the first criterion as verified |
-| `bonfire task criteria tools "go test" "make lint"` | Record the full list of tools used to verify the task |
-| `bonfire task evidence test-results.txt "Parser tests passed"` | Attach a file and describe the result |
-
-## While Workers run
-
-- `wait`, then react. A Worker's card comes to you first: answer what you can decide from the task and the code (permissions for ordinary commands in its worktree, choices between reasonable options).
-- Escalate when the answer changes what the user gets, is risky (deleting data, pushing, deploying, touching secrets or other machines), or you are unsure what the user wants. After a timeout, Bonfire passes unanswered Worker cards to whoever started you.
-- For files needed to decide (mockups, screenshots, logs), use `bonfire share` in the same turn or name them with `escalate --file`. They travel with the question, including when the Keeper passes it on to the user.
-- A Worker going in circles: `send` it a correction, or `stop` it and start a fresh one with a better task.
-
-## Check and merge
-
-- For each finished Worker: read its diff (`git -C <worktree> log`, `git diff`), run the tests and linters the project uses. Send it back with what is wrong, or fix small things yourself.
-- Merge the Worker branches into your branch one at a time, resolve conflicts, run the tests again.
-- Remove the worktrees and branches you created once merged (`git worktree remove`, `git branch -d`).
-- Do not push, deploy or merge into the main branch unless your task says so.
-
-## Brief and done
-
-- Keep your brief current: `--goal` the task in one line, `--now` what is happening, `--ask` what you need (empty when nothing), `--outcome` the result.
-- Before closing the session, use `bonfire task state done` for a verified result or `bonfire task state failed` if the task ends unsuccessfully.
-- When finished: `bonfire team done "<what changed, where (branch, commit), what was tested, what is left>"`. This ends your Workers and closes your tab; the conversation stays readable in Bonfire.
+| `bonfire task state working` | Sets the task state. Values are `planning`, `working`, `waiting`, `review`, `done` and `failed`. |
+| `bonfire task criteria add "The parser accepts empty input"` | Adds the given criterion. |
+| `bonfire task criteria met 1` | Marks a criterion by its number in the list, starting at 1. |
+| `bonfire task criteria tools "go test" "make lint"` | Sets the list of verification tools recorded on the task. |
+| `bonfire task evidence test-results.txt "Parser tests passed"` | Attaches a local file and its description to the task. |

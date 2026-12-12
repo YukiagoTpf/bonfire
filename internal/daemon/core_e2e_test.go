@@ -423,7 +423,7 @@ func TestCoreE2EMachineRouting(t *testing.T) {
 		return app.completed("follow-up on chosen machine")
 	})
 
-	if got := targetMachine.onlyAgent(t).prompts(); !slices.Equal(got, []string{"start on chosen machine", "follow-up on chosen machine"}) {
+	if got := targetMachine.onlyAgent(t).prompts(); !slices.Equal(got, []string{scenarioSharePrefix + "start on chosen machine", "follow-up on chosen machine"}) {
 		t.Fatalf("chosen machine prompts = %q", got)
 	}
 	if got := len(defaultMachine.holder.agents()); got != 0 {
@@ -491,7 +491,7 @@ func TestCoreE2EQueueReconnectInterrupt(t *testing.T) {
 	app.wait("both prompts queued in order with their client IDs", func() bool {
 		return slices.Equal(app.summary().GetQueued(), queued) && app.queueMarked(second) && app.queueMarked(third)
 	})
-	if got := peer.prompts(); !slices.Equal(got, []string{first}) {
+	if got := peer.prompts(); !slices.Equal(got, []string{scenarioSharePrefix + first}) {
 		t.Fatalf("agent received queued prompts before release: %q", got)
 	}
 	if app.cursor() == 0 {
@@ -518,7 +518,7 @@ func TestCoreE2EQueueReconnectInterrupt(t *testing.T) {
 	if history == "" || app.history != history || app.snapshot.GetRewritten() {
 		t.Fatalf("history changed across reconnect: %q -> %q", history, app.history)
 	}
-	if got := peer.prompts(); !slices.Equal(got, []string{first, second.text, third.text}) {
+	if got := peer.prompts(); !slices.Equal(got, []string{scenarioSharePrefix + first, second.text, third.text}) {
 		t.Fatalf("agent prompts after queue drain = %q", got)
 	}
 
@@ -554,7 +554,7 @@ func TestCoreE2EQueueReconnectInterrupt(t *testing.T) {
 	if count := len(app.turns); count != 4 || !app.completed(first) || !app.completed(second.text) || !app.completed(third.text) {
 		t.Fatalf("previous replies changed after interrupt; %s", app.state())
 	}
-	if got := peer.prompts(); !slices.Equal(got, []string{first, second.text, third.text, stop.text}) {
+	if got := peer.prompts(); !slices.Equal(got, []string{scenarioSharePrefix + first, second.text, third.text, stop.text}) {
 		t.Fatalf("agent prompts after interrupt = %q", got)
 	}
 }

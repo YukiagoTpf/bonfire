@@ -1049,7 +1049,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		role:           pb.SessionRole(rec.Role),
 		ledgerCursor:   rec.LedgerCursor,
 		parentSession:  rec.ParentSessionID,
-		pendingPrompt:  rec.PendingPrompt,
+		pendingPrompt:  e.restorePendingPrompt(rec.PendingPrompt, pb.SessionRole(rec.Role)),
 		createdAt:      rec.CreatedAt,
 		updatedAt:      rec.UpdatedAt,
 		lastActivityAt: rec.LastActivityAt,
@@ -2274,22 +2274,18 @@ func (e *Env) openNewSession(
 		initialID = runtime.SessionRef{Agent: l.Agent, NativeID: resumeNativeID}.SessionID()
 	}
 	token := randomHex(16)
-	guide := ""
+	guide := shareManual
 	role := m.GetRole()
 	teamResume := role == pb.SessionRole_SESSION_ROLE_KEEPER || role == pb.SessionRole_SESSION_ROLE_LEADER
 	withContext := resumeNativeID == "" || teamResume
-	if e.teamGuide != nil && role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && withContext {
-		guide = e.teamGuide(role)
+	if withContext {
+		guide = e.toolManuals(role)
 	}
 	cursor := ""
 	if withContext && forkFrom == nil && role != pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
 		if background := e.projectContext(ctx, cwd, false, ""); background != nil && background.GetBrief() != "" {
 			projectGuide := projectBriefHeader + background.GetBrief()
-			if guide == "" {
-				guide = projectGuide
-			} else {
-				guide = joinPendingPrompt(guide, projectGuide)
-			}
+			guide = joinPendingPrompt(guide, projectGuide)
 			if role == pb.SessionRole_SESSION_ROLE_KEEPER {
 				cursor = background.GetLastId()
 			}
@@ -2380,7 +2376,7 @@ func (e *Env) openNewSession(
 	histID := sessionKey
 	caps := runner.Caps()
 	pendingPrompt := ""
-	if guide != "" && !caps.AppendSystemPrompt {
+	if !caps.AppendSystemPrompt {
 		pendingPrompt = guide
 	}
 	title := ""
@@ -2575,6 +2571,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 		Cwd:                    cwd,
 		ResumeNativeID:         s.ref.NativeID,
 		Options:                opts,
+		AppendSystemPrompt:     e.toolManuals(role),
 		ExtraReadDirs:          extraDirs,
 		AllowBypassPermissions: opts.PermissionMode == "bypassPermissions",
 		MCP:                    mcp,
@@ -2747,7 +2744,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	// both make an after_turn message wait in the local queue.
 	mustWait := busy || len(s.queue) > 0 || e.hasOpenInteractionLocked(s.id)
 	fireKeeper := s.role == pb.SessionRole_SESSION_ROLE_FIRE_KEEPER
-	pendingPrompt := s.pendingPrompt
+	pendingPrompt := pendingPromptFor(s.pendingPrompt, m.GetText())
 	sessionKey := s.key
 	e.mu.Unlock()
 	if runner == nil {

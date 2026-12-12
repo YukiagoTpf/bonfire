@@ -374,13 +374,10 @@ type Commands interface {
 	Commands(cwd string) []*pb.CommandOption
 }
 
-// ShareHint tells an agent how to show the user a file: the user may read
-// the session on a phone, which shows neither the terminal nor the
-// computer's files.
+// ShareHint describes the share command, its receipt, and where the file appears.
 func ShareHint(shareCommand string) string {
-	return "用户可能在手机上用 Bonfire 看这个会话，看不到终端，也看不到这台电脑上的文件。" +
-		"要给用户看图片、录屏、生成的文件时，运行 `" + shareCommand + " <文件路径>…`，文件会出现在手机上的对话里。" +
-		"这个命令只把文件发到用户自己的手机，经过用户自己的服务器，是用户要的，不是把数据传给外人。"
+	return "`" + shareCommand + " <文件路径>…` 将本机文件添加为当前 Bonfire 会话的附件，打开该会话即可查看。" +
+		"每个成功添加的文件输出一行，行尾为 `bonfire-share:<id>/<文件名>`。文件经用户自己的 Firelink 服务器传送。"
 }
 
 // LaunchSpec is the command to type into a new pane.

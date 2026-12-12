@@ -1,6 +1,9 @@
 package team
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestStripGuideKeepsUserText(t *testing.T) {
 	const sep = "\n\n---\n\n"
@@ -12,5 +15,21 @@ func TestStripGuideKeepsUserText(t *testing.T) {
 		if got := StripGuide(guide, sep); got != guide {
 			t.Error("stripped text with no separator")
 		}
+	}
+}
+
+func TestStripGuideBeforeToolManuals(t *testing.T) {
+	const sep = "\n\n---\n\n"
+	const prompt = "Check the parser"
+	for _, name := range []string{"keeper", "leader", "fire_keeper"} {
+		t.Run(name, func(t *testing.T) {
+			guide, err := os.ReadFile("legacy/before-tool-manuals/" + name + ".md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := StripGuide(string(guide)+sep+prompt, sep); got != prompt {
+				t.Error("old guide leaked into the user prompt")
+			}
+		})
 	}
 }

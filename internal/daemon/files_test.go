@@ -85,7 +85,8 @@ func TestFilesNote(t *testing.T) {
 		{path: filepath.Join(root, "claude-s1", id2, "clip.mp4"), a: &pb.Attachment{BlobId: id2, Mime: "video/mp4", Size: 3 << 20}},
 	}
 	text := "看看这两个" + note(files)
-	if !strings.Contains(text, "\n- "+files[0].path+"（text/plain，2 KB）") || !strings.HasSuffix(text, videoHint) {
+	want := "看看这两个\n\n附件：\n- " + files[0].path + "（text/plain，2 KB）\n- " + files[1].path + "（video/mp4，3.0 MB）"
+	if text != want {
 		t.Fatalf("note:\n%s", text)
 	}
 	items := []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text}}
@@ -190,7 +191,7 @@ func TestShareFile(t *testing.T) {
 		t.Fatalf("share: %v %v", a, err)
 	}
 	line := ShareLine(a)
-	if !strings.HasSuffix(line, shareMark+a.BlobId+"/report_final.pdf") {
+	if line != "已添加到会话附件：report_final.pdf（application/pdf，11 B）bonfire-share:"+a.BlobId+"/report_final.pdf" {
 		t.Fatalf("line %q", line)
 	}
 	// The line, in the agent's tool output, puts the file in the conversation.

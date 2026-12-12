@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/integrations/team"
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -168,6 +170,62 @@ func TestShareManualWaitsForNonSlashMessage(t *testing.T) {
 		if strings.Contains(sent, "bonfire share") != (i == 0) || !strings.HasSuffix(sent, "do work") {
 			t.Errorf("message %d = %q", i+1, sent)
 		}
+	}
+}
+
+func TestWakeSessionRestoresToolManuals(t *testing.T) {
+	const keeper = pb.SessionRole_SESSION_ROLE_KEEPER
+	const ordinary = pb.SessionRole_SESSION_ROLE_UNSPECIFIED
+	const wakeText = "continue working"
+	share := agent.ShareHint("bonfire share")
+	keeperManuals := share + "\n\n---\n\n" + team.Keeper
+	for _, tc := range []struct {
+		name   string
+		role   pb.SessionRole
+		append bool
+		want   string
+	}{
+		{"keeper", keeper, true, keeperManuals},
+		{"ordinary", ordinary, true, share},
+		{"first message fallback", keeper, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ad := newFakeAdapter(runtime.KindClaude)
+			ad.caps.AppendSystemPrompt = tc.append
+			home := t.TempDir()
+			e := startLedgerEnv(t, runtimeenv.Config{
+				HomeDir: home, Holders: newFakeHolderManager(), Adapters: []runtime.Adapter{ad},
+				TeamGuide: func(role pb.SessionRole) string {
+					if role == keeper {
+						return team.Keeper
+					}
+					return ""
+				},
+			}, nil)
+			s := startLedgerSession(t, e, &pb.StartSession{Launcher: "claude", Cwd: home, Role: tc.role, Prompt: "start working"})
+			ref := s.GetRef()
+			if _, err := e.HandleRequest(t.Context(), &pb.Envelope{
+				Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}},
+			}); err != nil {
+				t.Fatalf("release: %v", err)
+			}
+			if _, err := e.HandleRequest(t.Context(), &pb.Envelope{
+				Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{Session: ref, Text: wakeText}},
+			}); err != nil {
+				t.Fatalf("wake: %v", err)
+			}
+			ad.mu.Lock()
+			defer ad.mu.Unlock()
+			if ad.openCount != 2 || ad.lastOpenReq.ResumeNativeID == "" {
+				t.Fatalf("wake must reopen the session with a native ID, opened %d times", ad.openCount)
+			}
+			if tc.append && ad.lastOpenReq.AppendSystemPrompt != tc.want {
+				t.Errorf("wake received the wrong manuals for %v: %q", tc.role, ad.lastOpenReq.AppendSystemPrompt)
+			}
+			if ad.lastSendInput.Text != wakeText {
+				t.Errorf("wake sent %q, want %q", ad.lastSendInput.Text, wakeText)
+			}
+		})
 	}
 }
 

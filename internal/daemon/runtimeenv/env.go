@@ -2571,7 +2571,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 		Cwd:                    cwd,
 		ResumeNativeID:         s.ref.NativeID,
 		Options:                opts,
-		AppendSystemPrompt:     shareManual,
+		AppendSystemPrompt:     e.toolManuals(role),
 		ExtraReadDirs:          extraDirs,
 		AllowBypassPermissions: opts.PermissionMode == "bypassPermissions",
 		MCP:                    mcp,

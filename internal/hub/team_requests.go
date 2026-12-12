@@ -58,7 +58,7 @@ func (h *Hub) teamWait(ctx context.Context, caller string, op *pb.TeamWait) (*pb
 			return nil, ctx.Err()
 		case <-timer.C:
 			h.mu.Lock()
-			r := &pb.TeamReply{TimedOut: true, Message: "still waiting; run wait again to wait on"}
+			r := &pb.TeamReply{TimedOut: true, Message: "wait timed out"}
 			for _, k := range keys {
 				if s := h.sessions[k]; s != nil {
 					r.Members = append(r.Members, h.memberLocked(s))

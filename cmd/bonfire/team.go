@@ -350,9 +350,8 @@ func printTeamReply(r *pb.TeamReply, asJSON bool) {
 	}
 	if r.GetMessage() != "" {
 		fmt.Println(r.GetMessage())
-	}
-	if r.GetTimedOut() {
-		fmt.Println("timed out; run bonfire team wait again to keep waiting")
+	} else if r.GetTimedOut() {
+		fmt.Println("timed out")
 	}
 	for _, m := range r.GetMembers() {
 		fmt.Println(memberLine(m))

@@ -30,7 +30,7 @@ const (
 	swapHandoffTimeout = 5 * time.Minute
 	swapEndTimeout     = 30 * time.Second
 	swapHandoffPrompt  = "请在当前工作目录的 handoff.md 里写下你正在做的事、未完的线索和需要记住的事。只写到本地，不发送给项目或第三方。写好后回复「交接写好了」。"
-	swapFirstPrompt    = "你接替了上一个 Fire Keeper。请先读当前工作目录里已有的笔记和 handoff.md（如果存在），再简短告诉我你从中了解到什么。"
+	swapFirstPrompt    = "Fire Keeper 交接资料：当前工作目录中的本地笔记和 handoff.md（如存在）。可用文件读取工具查看。"
 )
 
 func swapActive(s *pb.FireKeeperSwapStatus) bool {

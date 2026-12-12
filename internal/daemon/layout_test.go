@@ -401,7 +401,7 @@ func TestTeamLayout(t *testing.T) {
 	for i := range 5 {
 		workers = append(workers, r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: leader, TaskTitle: fmt.Sprintf("part %d", i+1)}))
 	}
-	if typed := lastTyped(r.host.sentLog()); strings.Contains(typed, "You are a Leader") {
+	if typed := lastTyped(r.host.sentLog()); strings.Contains(typed, "Bonfire Leader tools") {
 		t.Fatalf("workers get no team guide: %q", typed)
 	}
 	tab := r.host.tabOf(leader)
@@ -605,7 +605,7 @@ func TestTeamResume(t *testing.T) {
 		t.Fatalf("resumed keeper has no guide: %q", typed)
 	}
 	leader2, typed := resumed(&pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "parser"}, "l1")
-	if !strings.Contains(typed, "You are a Leader") {
+	if !strings.Contains(typed, "Bonfire Leader tools") {
 		t.Fatalf("resumed leader has no guide: %q", typed)
 	}
 	if got := r.host.tabOrder("w1"); !slices.Equal(got, []string{"Keeper", "a", "parser", "mine"}) {

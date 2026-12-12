@@ -20,12 +20,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/codex"
 	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
 )
+
+var j10SharePrefix = agent.ShareHint("bonfire share") + "\n\n---\n\n"
 
 type j10turn struct {
 	id, user, answer, status string
@@ -137,12 +140,13 @@ func (s *j10srv) handle(id json.RawMessage, method string, params json.RawMessag
 		if len(p.Input) > 0 {
 			text = p.Input[0].Text
 		}
+		request := strings.TrimPrefix(text, j10SharePrefix)
 		s.mu.Lock()
 		s.n++
-		tu := &j10turn{id: fmt.Sprintf("turn-%02d", s.n), user: text, answer: "A:" + text}
+		tu := &j10turn{id: fmt.Sprintf("turn-%02d", s.n), user: text, answer: "A:" + request}
 		s.run = tu
 		s.starts = append(s.starts, text)
-		fin := s.autoFinish(text)
+		fin := s.autoFinish(request)
 		s.mu.Unlock()
 		s.reply(id, map[string]any{"turn": turnObj(tu, "inProgress")})
 		s.push(map[string]any{"method": "thread/status/changed", "params": map[string]any{"threadId": s.thread, "status": map[string]any{"type": "active", "activeFlags": []any{}}}})
@@ -391,11 +395,11 @@ func (r *j10rig) turnIDOf(text string) string {
 	r.srv.mu.Lock()
 	defer r.srv.mu.Unlock()
 	for _, tu := range r.srv.turns {
-		if tu.user == text {
+		if strings.TrimPrefix(tu.user, j10SharePrefix) == text {
 			return tu.id
 		}
 	}
-	if r.srv.run != nil && r.srv.run.user == text {
+	if r.srv.run != nil && strings.TrimPrefix(r.srv.run.user, j10SharePrefix) == text {
 		return r.srv.run.id
 	}
 	return ""
@@ -444,6 +448,9 @@ func TestJ10CodexRigSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.mustUntil("q1 done", func() bool { return r.status() == pb.HostStatus_HOST_STATUS_DONE && r.countText("A:q1") >= 1 })
+	if got := r.srv.startsSnapshot(); len(got) != 1 || got[0] != j10SharePrefix+"q1" {
+		t.Fatalf("first prompt did not carry the share manual: %q", got)
+	}
 	t.Logf("prompts %v methods %v", prompts(r.up.snapshot(), r.sid(), false), r.srv.methods)
 }
 

@@ -573,7 +573,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		}
 		e.mu.Lock()
 		runner := s.runner
-		pendingPrompt := s.pendingPrompt
+		pendingPrompt := pendingPromptFor(s.pendingPrompt, head.Text)
 		ends := s.turnEnds
 		e.mu.Unlock()
 		if runner == nil {
@@ -712,6 +712,14 @@ func userMessage(err error) string {
 
 func joinPendingPrompt(pending, text string) string {
 	return pending + promptSeparator + text
+}
+
+// Keep the manual pending when a slash command must reach the adapter unchanged.
+func pendingPromptFor(pending, text string) string {
+	if strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return ""
+	}
+	return pending
 }
 
 // findQueuedLocked names the entry a QueueAction means: by message_id (the
@@ -873,7 +881,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	}
 	e.mu.Lock()
 	runner := s.runner
-	pendingPrompt := s.pendingPrompt
+	pendingPrompt := pendingPromptFor(s.pendingPrompt, q.Text)
 	ends := s.turnEnds
 	e.mu.Unlock()
 	if runner == nil {

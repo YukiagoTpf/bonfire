@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/YukiagoTpf/bonfire/integrations/team"
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
@@ -17,11 +18,40 @@ const (
 	promptSeparator    = "\n\n---\n\n"
 )
 
+var shareManual = agent.ShareHint("bonfire share")
+
+func (e *Env) toolManuals(role pb.SessionRole) string {
+	if e.teamGuide != nil && role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+		if guide := e.teamGuide(role); guide != "" {
+			return joinPendingPrompt(shareManual, guide)
+		}
+	}
+	return shareManual
+}
+
+// A session saved before the upgrade may still be waiting to send its
+// first message. Refresh unsent manuals without changing recorded sends.
+func (e *Env) restorePendingPrompt(saved string, role pb.SessionRole) string {
+	framed := saved + promptSeparator
+	if tail := team.StripGuide(framed, promptSeparator); tail != framed {
+		manuals := e.toolManuals(role)
+		if brief := strings.TrimSuffix(tail, promptSeparator); brief != "" {
+			return joinPendingPrompt(manuals, brief)
+		}
+		return manuals
+	}
+	if strings.HasPrefix(saved, projectBriefHeader) {
+		return joinPendingPrompt(shareManual, saved)
+	}
+	return saved
+}
+
 // visibleUserPrompt removes the daemon's leading context from user-facing
 // items and echo comparisons. The raw prompt stays available to turn records
-// and queue recovery. Smith prompts can carry a delta, a guide and a brief.
+// and queue recovery.
 func visibleUserPrompt(text string) string {
 	text = stripPromptBlock(text, ledgerDeltaHeader)
+	text = strings.TrimPrefix(text, shareManual+promptSeparator)
 	text = team.StripGuide(text, promptSeparator)
 	return stripPromptBlock(text, projectBriefHeader)
 }

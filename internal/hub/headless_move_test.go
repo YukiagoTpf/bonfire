@@ -372,7 +372,7 @@ func TestHeadlessMoveHandoffFallbackAndRename(t *testing.T) {
 	}
 	r.endAndStop(t)
 	start := r.next(t).GetStartSession()
-	if start.GetResumeAgentSessionId() != "" || start.GetPrompt() != "你接替了这个会话里之前在终端跑的 agent，现在在无头运行时里。请先读当前工作目录里的 handoff.md，再简短告诉我你从中了解到什么，然后接着做。" {
+	if start.GetResumeAgentSessionId() != "" || start.GetPrompt() != "终端会话的交接资料：当前工作目录中的 handoff.md。可用文件读取工具查看。" {
 		t.Fatal(start)
 	}
 	r.started(start, "claude:pending-new")

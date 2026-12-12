@@ -107,7 +107,7 @@ func TestFireKeeperSwapPreflightAndFirstPrompt(t *testing.T) {
 	}
 }
 
-func TestLedgerBriefUsesNegotiatedAppendOrFirstMessage(t *testing.T) {
+func TestShareManualAndBriefUseNegotiatedAppendOrFirstMessage(t *testing.T) {
 	for _, tt := range []struct {
 		kind   runtime.Kind
 		append bool
@@ -129,12 +129,45 @@ func TestLedgerBriefUsesNegotiatedAppendOrFirstMessage(t *testing.T) {
 			startLedgerSession(t, e, &pb.StartSession{Launcher: string(tt.kind), Cwd: home, Prompt: "do work"})
 			ad.mu.Lock()
 			defer ad.mu.Unlock()
-			wantText := strings.Contains(ad.lastSendInput.Text, "project facts")
-			if !strings.Contains(ad.lastOpenReq.AppendSystemPrompt, "project facts") || wantText == tt.append ||
-				!strings.Contains(ad.lastSendInput.Text, "do work") {
-				t.Fatalf("append=%v system=%q prompt=%q", tt.append, ad.lastOpenReq.AppendSystemPrompt, ad.lastSendInput.Text)
+			for _, context := range []string{"bonfire share", "bonfire-share:", "project facts"} {
+				if !strings.Contains(ad.lastOpenReq.AppendSystemPrompt, context) ||
+					strings.Contains(ad.lastSendInput.Text, context) == tt.append {
+					t.Errorf("append=%v missing or misplaced %q: system=%q prompt=%q", tt.append, context,
+						ad.lastOpenReq.AppendSystemPrompt, ad.lastSendInput.Text)
+				}
+			}
+			if !strings.HasSuffix(ad.lastSendInput.Text, "do work") {
+				t.Errorf("user prompt lost: %q", ad.lastSendInput.Text)
 			}
 		})
+	}
+}
+
+func TestShareManualWaitsForNonSlashMessage(t *testing.T) {
+	ad := newFakeAdapter(runtime.KindCodex)
+	ad.caps.AppendSystemPrompt = false
+	home := t.TempDir()
+	e := startLedgerEnv(t, runtimeenv.Config{HomeDir: home, Holders: newFakeHolderManager(), Adapters: []runtime.Adapter{ad}}, nil)
+	s := startLedgerSession(t, e, &pb.StartSession{Launcher: "codex", Cwd: home, Prompt: "/status"})
+	ad.mu.Lock()
+	first := ad.lastSendInput.Text
+	ad.mu.Unlock()
+	if first != "/status" {
+		t.Fatalf("slash command changed: %q", first)
+	}
+	for i := range 2 {
+		_, err := e.HandleRequest(t.Context(), &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
+			Session: s.GetRef(), Text: "do work",
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ad.mu.Lock()
+		sent := ad.lastSendInput.Text
+		ad.mu.Unlock()
+		if strings.Contains(sent, "bonfire share") != (i == 0) || !strings.HasSuffix(sent, "do work") {
+			t.Errorf("message %d = %q", i+1, sent)
+		}
 	}
 }
 

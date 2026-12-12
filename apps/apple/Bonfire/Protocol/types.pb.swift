@@ -2204,8 +2204,8 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   /// Clears the value of `draft`. Subsequent reads from it will return its default value.
   public mutating func clearDraft() {_uniqueStorage()._draft = nil}
 
-  /// What the agent runs in the background: shell commands, subagents,
-  /// monitors; the latest 20, running ones first kept (docs/protocol.md
+  /// Agent tasks, including foreground subagents: the latest 20,
+  /// running ones first kept (docs/protocol.md
   /// §6.7).
   public var background: [Bonfire_V1_BackgroundTask] {
     get {_storage._background}
@@ -2921,42 +2921,123 @@ public nonisolated struct Bonfire_V1_WorkflowStep: Sendable {
   public init() {}
 }
 
-public nonisolated struct Bonfire_V1_BackgroundTask: Sendable {
+public nonisolated struct Bonfire_V1_BackgroundTask: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   /// The tool call that started it; its end names the same.
-  public var toolUseID: String = String()
+  public var toolUseID: String {
+    get {_storage._toolUseID}
+    set {_uniqueStorage()._toolUseID = newValue}
+  }
 
   /// "shell", "agent", "workflow", "monitor", "schedule", or the tool's name.
-  public var kind: String = String()
+  public var kind: String {
+    get {_storage._kind}
+    set {_uniqueStorage()._kind = newValue}
+  }
 
   /// What it is, as the agent described it, else the command.
-  public var description_p: String = String()
+  public var description_p: String {
+    get {_storage._description_p}
+    set {_uniqueStorage()._description_p = newValue}
+  }
 
-  public var startedAtMs: Int64 = 0
+  public var startedAtMs: Int64 {
+    get {_storage._startedAtMs}
+    set {_uniqueStorage()._startedAtMs = newValue}
+  }
 
   /// "running", "completed", "failed", "stopped".
-  public var state: String = String()
+  public var state: String {
+    get {_storage._state}
+    set {_uniqueStorage()._state = newValue}
+  }
 
-  public var endedAtMs: Int64 = 0
+  public var endedAtMs: Int64 {
+    get {_storage._endedAtMs}
+    set {_uniqueStorage()._endedAtMs = newValue}
+  }
 
   /// How it ended, in the agent's words: Background command "..." completed
   /// (exit code 0).
-  public var summary: String = String()
+  public var summary: String {
+    get {_storage._summary}
+    set {_uniqueStorage()._summary = newValue}
+  }
 
   /// Native task id when the agent assigns one distinct from tool_use_id.
-  public var taskID: String = String()
+  public var taskID: String {
+    get {_storage._taskID}
+    set {_uniqueStorage()._taskID = newValue}
+  }
 
-  public var workflowProgress: [Bonfire_V1_WorkflowStep] = []
+  public var workflowProgress: [Bonfire_V1_WorkflowStep] {
+    get {_storage._workflowProgress}
+    set {_uniqueStorage()._workflowProgress = newValue}
+  }
 
   /// Native session/thread id of a subagent task when exposed.
-  public var childSessionID: String = String()
+  public var childSessionID: String {
+    get {_storage._childSessionID}
+    set {_uniqueStorage()._childSessionID = newValue}
+  }
+
+  public var agentType: String {
+    get {_storage._agentType}
+    set {_uniqueStorage()._agentType = newValue}
+  }
+
+  public var agentName: String {
+    get {_storage._agentName}
+    set {_uniqueStorage()._agentName = newValue}
+  }
+
+  public var agentPath: String {
+    get {_storage._agentPath}
+    set {_uniqueStorage()._agentPath = newValue}
+  }
+
+  /// Latest progress line and cumulative usage, when the provider reports them.
+  public var progress: String {
+    get {_storage._progress}
+    set {_uniqueStorage()._progress = newValue}
+  }
+
+  public var toolUses: UInt32 {
+    get {_storage._toolUses}
+    set {_uniqueStorage()._toolUses = newValue}
+  }
+
+  public var totalTokens: UInt64 {
+    get {_storage._totalTokens}
+    set {_uniqueStorage()._totalTokens = newValue}
+  }
+
+  /// The subagent's final report, clipped to 4 KiB.
+  public var report: String {
+    get {_storage._report}
+    set {_uniqueStorage()._report = newValue}
+  }
+
+  /// A subagent the parent turn is waiting on synchronously.
+  public var foreground: Bool {
+    get {_storage._foreground}
+    set {_uniqueStorage()._foreground = newValue}
+  }
+
+  /// Provider-specific child state, when available.
+  public var nativeState: String {
+    get {_storage._nativeState}
+    set {_uniqueStorage()._nativeState = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 /// A message being written on a device (docs/protocol.md §8.4). Empty text:
@@ -3288,6 +3369,16 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
     get {_storage._taskEnded}
     set {_uniqueStorage()._taskEnded = newValue}
   }
+
+  /// Structured task update on a background_start or task_notification item.
+  public var backgroundTask: Bonfire_V1_BackgroundTask {
+    get {_storage._backgroundTask ?? Bonfire_V1_BackgroundTask()}
+    set {_uniqueStorage()._backgroundTask = newValue}
+  }
+  /// Returns true if `backgroundTask` has been explicitly set.
+  public var hasBackgroundTask: Bool {_storage._backgroundTask != nil}
+  /// Clears the value of `backgroundTask`. Subsequent reads from it will return its default value.
+  public mutating func clearBackgroundTask() {_uniqueStorage()._backgroundTask = nil}
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -6835,74 +6926,191 @@ nonisolated extension Bonfire_V1_WorkflowStep: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Bonfire_V1_BackgroundTask: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".BackgroundTask"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_use_id\0\u{1}kind\0\u{1}description\0\u{3}started_at_ms\0\u{1}state\0\u{3}ended_at_ms\0\u{1}summary\0\u{3}task_id\0\u{3}workflow_progress\0\u{3}child_session_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_use_id\0\u{1}kind\0\u{1}description\0\u{3}started_at_ms\0\u{1}state\0\u{3}ended_at_ms\0\u{1}summary\0\u{3}task_id\0\u{3}workflow_progress\0\u{3}child_session_id\0\u{3}agent_type\0\u{3}agent_name\0\u{3}agent_path\0\u{1}progress\0\u{3}tool_uses\0\u{3}total_tokens\0\u{1}report\0\u{1}foreground\0\u{3}native_state\0")
+
+  fileprivate class _StorageClass {
+    var _toolUseID: String = String()
+    var _kind: String = String()
+    var _description_p: String = String()
+    var _startedAtMs: Int64 = 0
+    var _state: String = String()
+    var _endedAtMs: Int64 = 0
+    var _summary: String = String()
+    var _taskID: String = String()
+    var _workflowProgress: [Bonfire_V1_WorkflowStep] = []
+    var _childSessionID: String = String()
+    var _agentType: String = String()
+    var _agentName: String = String()
+    var _agentPath: String = String()
+    var _progress: String = String()
+    var _toolUses: UInt32 = 0
+    var _totalTokens: UInt64 = 0
+    var _report: String = String()
+    var _foreground: Bool = false
+    var _nativeState: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _toolUseID = source._toolUseID
+      _kind = source._kind
+      _description_p = source._description_p
+      _startedAtMs = source._startedAtMs
+      _state = source._state
+      _endedAtMs = source._endedAtMs
+      _summary = source._summary
+      _taskID = source._taskID
+      _workflowProgress = source._workflowProgress
+      _childSessionID = source._childSessionID
+      _agentType = source._agentType
+      _agentName = source._agentName
+      _agentPath = source._agentPath
+      _progress = source._progress
+      _toolUses = source._toolUses
+      _totalTokens = source._totalTokens
+      _report = source._report
+      _foreground = source._foreground
+      _nativeState = source._nativeState
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.toolUseID) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.kind) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self.description_p) }()
-      case 4: try { try decoder.decodeSingularInt64Field(value: &self.startedAtMs) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.state) }()
-      case 6: try { try decoder.decodeSingularInt64Field(value: &self.endedAtMs) }()
-      case 7: try { try decoder.decodeSingularStringField(value: &self.summary) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self.taskID) }()
-      case 9: try { try decoder.decodeRepeatedMessageField(value: &self.workflowProgress) }()
-      case 10: try { try decoder.decodeSingularStringField(value: &self.childSessionID) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._toolUseID) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._kind) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._description_p) }()
+        case 4: try { try decoder.decodeSingularInt64Field(value: &_storage._startedAtMs) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._state) }()
+        case 6: try { try decoder.decodeSingularInt64Field(value: &_storage._endedAtMs) }()
+        case 7: try { try decoder.decodeSingularStringField(value: &_storage._summary) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._taskID) }()
+        case 9: try { try decoder.decodeRepeatedMessageField(value: &_storage._workflowProgress) }()
+        case 10: try { try decoder.decodeSingularStringField(value: &_storage._childSessionID) }()
+        case 11: try { try decoder.decodeSingularStringField(value: &_storage._agentType) }()
+        case 12: try { try decoder.decodeSingularStringField(value: &_storage._agentName) }()
+        case 13: try { try decoder.decodeSingularStringField(value: &_storage._agentPath) }()
+        case 14: try { try decoder.decodeSingularStringField(value: &_storage._progress) }()
+        case 15: try { try decoder.decodeSingularUInt32Field(value: &_storage._toolUses) }()
+        case 16: try { try decoder.decodeSingularUInt64Field(value: &_storage._totalTokens) }()
+        case 17: try { try decoder.decodeSingularStringField(value: &_storage._report) }()
+        case 18: try { try decoder.decodeSingularBoolField(value: &_storage._foreground) }()
+        case 19: try { try decoder.decodeSingularStringField(value: &_storage._nativeState) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.toolUseID.isEmpty {
-      try visitor.visitSingularStringField(value: self.toolUseID, fieldNumber: 1)
-    }
-    if !self.kind.isEmpty {
-      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 2)
-    }
-    if !self.description_p.isEmpty {
-      try visitor.visitSingularStringField(value: self.description_p, fieldNumber: 3)
-    }
-    if self.startedAtMs != 0 {
-      try visitor.visitSingularInt64Field(value: self.startedAtMs, fieldNumber: 4)
-    }
-    if !self.state.isEmpty {
-      try visitor.visitSingularStringField(value: self.state, fieldNumber: 5)
-    }
-    if self.endedAtMs != 0 {
-      try visitor.visitSingularInt64Field(value: self.endedAtMs, fieldNumber: 6)
-    }
-    if !self.summary.isEmpty {
-      try visitor.visitSingularStringField(value: self.summary, fieldNumber: 7)
-    }
-    if !self.taskID.isEmpty {
-      try visitor.visitSingularStringField(value: self.taskID, fieldNumber: 8)
-    }
-    if !self.workflowProgress.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.workflowProgress, fieldNumber: 9)
-    }
-    if !self.childSessionID.isEmpty {
-      try visitor.visitSingularStringField(value: self.childSessionID, fieldNumber: 10)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      if !_storage._toolUseID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._toolUseID, fieldNumber: 1)
+      }
+      if !_storage._kind.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._kind, fieldNumber: 2)
+      }
+      if !_storage._description_p.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._description_p, fieldNumber: 3)
+      }
+      if _storage._startedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._startedAtMs, fieldNumber: 4)
+      }
+      if !_storage._state.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._state, fieldNumber: 5)
+      }
+      if _storage._endedAtMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._endedAtMs, fieldNumber: 6)
+      }
+      if !_storage._summary.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._summary, fieldNumber: 7)
+      }
+      if !_storage._taskID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._taskID, fieldNumber: 8)
+      }
+      if !_storage._workflowProgress.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._workflowProgress, fieldNumber: 9)
+      }
+      if !_storage._childSessionID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._childSessionID, fieldNumber: 10)
+      }
+      if !_storage._agentType.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._agentType, fieldNumber: 11)
+      }
+      if !_storage._agentName.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._agentName, fieldNumber: 12)
+      }
+      if !_storage._agentPath.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._agentPath, fieldNumber: 13)
+      }
+      if !_storage._progress.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._progress, fieldNumber: 14)
+      }
+      if _storage._toolUses != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._toolUses, fieldNumber: 15)
+      }
+      if _storage._totalTokens != 0 {
+        try visitor.visitSingularUInt64Field(value: _storage._totalTokens, fieldNumber: 16)
+      }
+      if !_storage._report.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._report, fieldNumber: 17)
+      }
+      if _storage._foreground != false {
+        try visitor.visitSingularBoolField(value: _storage._foreground, fieldNumber: 18)
+      }
+      if !_storage._nativeState.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._nativeState, fieldNumber: 19)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_BackgroundTask, rhs: Bonfire_V1_BackgroundTask) -> Bool {
-    if lhs.toolUseID != rhs.toolUseID {return false}
-    if lhs.kind != rhs.kind {return false}
-    if lhs.description_p != rhs.description_p {return false}
-    if lhs.startedAtMs != rhs.startedAtMs {return false}
-    if lhs.state != rhs.state {return false}
-    if lhs.endedAtMs != rhs.endedAtMs {return false}
-    if lhs.summary != rhs.summary {return false}
-    if lhs.taskID != rhs.taskID {return false}
-    if lhs.workflowProgress != rhs.workflowProgress {return false}
-    if lhs.childSessionID != rhs.childSessionID {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._toolUseID != rhs_storage._toolUseID {return false}
+        if _storage._kind != rhs_storage._kind {return false}
+        if _storage._description_p != rhs_storage._description_p {return false}
+        if _storage._startedAtMs != rhs_storage._startedAtMs {return false}
+        if _storage._state != rhs_storage._state {return false}
+        if _storage._endedAtMs != rhs_storage._endedAtMs {return false}
+        if _storage._summary != rhs_storage._summary {return false}
+        if _storage._taskID != rhs_storage._taskID {return false}
+        if _storage._workflowProgress != rhs_storage._workflowProgress {return false}
+        if _storage._childSessionID != rhs_storage._childSessionID {return false}
+        if _storage._agentType != rhs_storage._agentType {return false}
+        if _storage._agentName != rhs_storage._agentName {return false}
+        if _storage._agentPath != rhs_storage._agentPath {return false}
+        if _storage._progress != rhs_storage._progress {return false}
+        if _storage._toolUses != rhs_storage._toolUses {return false}
+        if _storage._totalTokens != rhs_storage._totalTokens {return false}
+        if _storage._report != rhs_storage._report {return false}
+        if _storage._foreground != rhs_storage._foreground {return false}
+        if _storage._nativeState != rhs_storage._nativeState {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -7150,7 +7358,7 @@ nonisolated extension Bonfire_V1_Image: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Item"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0\u{3}api_error\0\u{3}parent_tool_use_id\0\u{3}raw_type\0\u{3}raw_json\0\u{3}client_msg_id\0\u{3}child_session_id\0\u{3}task_id\0\u{3}task_ended\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0\u{3}api_error\0\u{3}parent_tool_use_id\0\u{3}raw_type\0\u{3}raw_json\0\u{3}client_msg_id\0\u{3}child_session_id\0\u{3}task_id\0\u{3}task_ended\0\u{3}background_task\0")
 
   fileprivate class _StorageClass {
     var _seq: UInt64 = 0
@@ -7185,6 +7393,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _childSessionID: String = String()
     var _taskID: String = String()
     var _taskEnded: Bool = false
+    var _backgroundTask: Bonfire_V1_BackgroundTask? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -7227,6 +7436,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _childSessionID = source._childSessionID
       _taskID = source._taskID
       _taskEnded = source._taskEnded
+      _backgroundTask = source._backgroundTask
     }
   }
 
@@ -7277,6 +7487,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 30: try { try decoder.decodeSingularStringField(value: &_storage._childSessionID) }()
         case 31: try { try decoder.decodeSingularStringField(value: &_storage._taskID) }()
         case 32: try { try decoder.decodeSingularBoolField(value: &_storage._taskEnded) }()
+        case 33: try { try decoder.decodeSingularMessageField(value: &_storage._backgroundTask) }()
         default: break
         }
       }
@@ -7385,6 +7596,9 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       if _storage._taskEnded != false {
         try visitor.visitSingularBoolField(value: _storage._taskEnded, fieldNumber: 32)
       }
+      try { if let v = _storage._backgroundTask {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 33)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -7426,6 +7640,7 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._childSessionID != rhs_storage._childSessionID {return false}
         if _storage._taskID != rhs_storage._taskID {return false}
         if _storage._taskEnded != rhs_storage._taskEnded {return false}
+        if _storage._backgroundTask != rhs_storage._backgroundTask {return false}
         return true
       }
       if !storagesAreEqual {return false}

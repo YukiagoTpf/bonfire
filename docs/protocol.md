@@ -1206,7 +1206,10 @@ Pi（1.4 实测）：
 
 ### 6.7 后台任务
 
-agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流、Monitor），会话摘要里列在 `background`：最近 20 个，先丢已经结束的。每项 `BackgroundTask` 除 `tool_use_id`、`kind`、`description`、`state`、`summary` 外，无界面运行时还填 `task_id`（原生任务 id）、`workflow_progress[]`（工作流各阶段 `WorkflowStep{id, name, status, detail}`）和 `child_session_id`（子 agent 会话 id）。
+会话摘要的 `background` 列出后台命令、子 agent、工作流和 Monitor，保留最近 20 个，先丢已经结束的。无界面运行时通过条目的 `background_task` 传送结构化更新，可带 `task_id`（原生任务 id）、`workflow_progress[]`（工作流各阶段 `WorkflowStep{id, name, status, detail}`）和 `child_session_id`（子 agent 会话 id）。
+
+- 子 agent 还可带 `agent_type`、`agent_name`、`agent_path`、最新的 `progress`、累计的 `tool_uses` 和 `total_tokens`。状态用 `state`，上游另有原生状态时保留在 `native_state`。耗时用 `started_at_ms` 和 `ended_at_ms`。
+- 前台子 agent 从工具调用开始就有一条记录，带 `foreground = true`。后台子 agent 的最终正文在 `report`，最多 4 KiB。`summary` 存任务状态通知。未上报的字段留空或为零。
 
 | 谁 | 做什么 |
 | --- | --- |

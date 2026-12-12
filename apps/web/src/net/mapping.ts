@@ -34,6 +34,7 @@ import {
   type AgentCaps as PAgentCaps,
   type ApiError,
   type Attachment,
+  type BackgroundTask,
   type Compaction,
   type Draft,
   type Env,
@@ -890,6 +891,47 @@ function mergeToolItem(call: Item, update: Item): Item {
   };
 }
 
+type SubagentBlock = Extract<Block, { kind: "subagent" }>;
+
+function subagentState(state: string): SubagentBlock["state"] {
+  return state === "running" ? "running" : state === "failed" || state === "stopped" ? "failed" : "done";
+}
+
+/** What a structured task update adds to a subagent's row (docs/protocol.md §6.7). */
+function subagentFacts(task: BackgroundTask): Partial<SubagentBlock> {
+  return {
+    ...(task.agentType || task.agentName ? { agentType: task.agentType || task.agentName } : {}),
+    ...(task.progress && task.state === "running" ? { progress: task.progress } : {}),
+    ...(task.toolUses ? { toolUses: task.toolUses } : {}),
+    ...(task.totalTokens ? { totalTokens: Number(task.totalTokens) } : {}),
+    ...(task.foreground ? {} : { background: true }),
+    ...(task.startedAtMs ? { startedAt: ms(task.startedAtMs) } : {}),
+    ...(task.endedAtMs ? { endedAt: ms(task.endedAtMs) } : {}),
+  };
+}
+
+/**
+ * The session's task list is the latest word on each subagent (the hub merges every update, after
+ * its turn too): a background one keeps running, and finishes, in the turn that started it.
+ */
+function withSubagentTasks(turns: TurnView[], tasks: readonly BackgroundTask[]): TurnView[] {
+  const byCall = new Map(tasks.filter((b) => b.kind === "agent" && b.toolUseId).map((b) => [b.toolUseId, b]));
+  if (byCall.size === 0) return turns;
+  return turns.map((turn) => {
+    if (!turn.blocks.some((b) => b.kind === "subagent" && b.toolUseId && byCall.has(b.toolUseId))) return turn;
+    return {
+      ...turn,
+      blocks: turn.blocks.map((b) => {
+        const task = b.kind === "subagent" && b.toolUseId ? byCall.get(b.toolUseId) : undefined;
+        if (!task || b.kind !== "subagent") return b;
+        const state = b.result !== undefined ? b.state : subagentState(task.state);
+        const facts = subagentFacts(task);
+        return { ...b, ...facts, state, ...(state === "running" ? {} : { progress: undefined }) };
+      }),
+    };
+  });
+}
+
 function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boolean, toolOutput?: { id: string; text: string }, session = ""): Block[] {
   const from = Number(t.seqFrom);
   const to = Number(t.seqTo);
@@ -901,7 +943,11 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
   const results = new Map<string, Item>();
   const calls = new Map<string, Item>();
   const children = new Map<string, Item[]>();
+  // The latest structured update of each subagent seen in this turn (Item.background_task).
+  const tasks = new Map<string, BackgroundTask>();
   for (const item of list) {
+    const task = item.backgroundTask;
+    if (task?.toolUseId) tasks.set(task.toolUseId, task);
     if (item.kind === ItemKind.TOOL_RESULT && item.toolUseId) results.set(item.toolUseId, item);
     if (item.kind === ItemKind.TOOL_USE && item.toolUseId) {
       const first = calls.get(item.toolUseId);
@@ -995,18 +1041,25 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
         break;
       }
       case ItemKind.TOOL_USE: {
-        const kids = children.get(item.toolUseId);
-        if (item.toolKind === PToolKind.AGENT && kids) {
+        // Every subagent gets its own row, outside the turn's fold (design-system 6), even before its first step.
+        if (item.toolKind === PToolKind.AGENT) {
           close();
           const result = results.get(item.toolUseId);
+          const kids = children.get(item.toolUseId) ?? [];
+          const task = tasks.get(item.toolUseId);
+          const state = result ? (result.isError ? "failed" : "done") : task ? subagentState(task.state) : running ? "running" : "done";
           blocks.push({
             kind: "subagent",
             id: `${t.turnId}-a${seq}`,
+            ...(item.toolUseId ? { toolUseId: item.toolUseId } : {}),
             name: item.toolSummary || item.toolName,
             task: inputDescription(item.toolInput),
-            state: result ? (result.isError ? "failed" : "done") : running ? "running" : "done",
+            state,
             calls: kids.map(call),
             ...(result?.text ? { result: result.text } : {}),
+            ...(item.tsMs ? { startedAt: ms(item.tsMs) } : {}),
+            ...(result?.tsMs ? { endedAt: ms(result.tsMs) } : {}),
+            ...(task ? subagentFacts(task) : {}),
           });
           break;
         }
@@ -1260,7 +1313,10 @@ export function sessionDetail(s: SessionSummary, data: SessionData | undefined, 
   const env = ref ? fleet.envs.get(`${ref.machineId}/${ref.envId}`) : undefined;
   const { permissionModes } = capsOf(s, env);
   const seenAt = ms(s.seenAtMs);
-  const turns = (data?.turns ?? []).filter((t) => !t.abandoned && !isUnchangedTurn(t)).map((t) => turnView(t, data ?? EMPTY_SESSION, seenAt, key));
+  const turns = withSubagentTasks(
+    (data?.turns ?? []).filter((t) => !t.abandoned && !isUnchangedTurn(t)).map((t) => turnView(t, data ?? EMPTY_SESSION, seenAt, key)),
+    s.background,
+  );
   const suggestion = data?.live?.suggestion?.trim();
   const hasEarlier = Boolean(data && (data.hasEarlier || data.itemsCapped));
   return {
@@ -1279,6 +1335,12 @@ export function sessionDetail(s: SessionSummary, data: SessionData | undefined, 
         state: TASK_STATE[b.state] ?? "completed",
         startedAt: ms(b.startedAtMs),
         ...(b.endedAtMs ? { endedAt: ms(b.endedAtMs) } : {}),
+        ...(b.agentType || b.agentName ? { agentType: b.agentType || b.agentName } : {}),
+        ...(b.progress ? { progress: b.progress } : {}),
+        ...(b.toolUses ? { toolUses: b.toolUses } : {}),
+        ...(b.totalTokens ? { totalTokens: Number(b.totalTokens) } : {}),
+        ...(b.report ? { report: b.report } : {}),
+        ...(b.foreground ? { foreground: true } : {}),
       };
     }),
   };

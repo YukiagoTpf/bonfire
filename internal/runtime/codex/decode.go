@@ -18,37 +18,46 @@ import (
 )
 
 type itemEnvelope struct {
-	ThreadID string          `json:"threadId"`
-	TurnID   string          `json:"turnId"`
-	Item     json.RawMessage `json:"item"`
-	Delta    string          `json:"delta"`
-	ItemID   string          `json:"itemId"`
-	Diff     string          `json:"diff"`
+	SenderThreadID string          `json:"senderThreadId"`
+	ThreadID       string          `json:"threadId"`
+	TurnID         string          `json:"turnId"`
+	Item           json.RawMessage `json:"item"`
+	Delta          string          `json:"delta"`
+	ItemID         string          `json:"itemId"`
+	Diff           string          `json:"diff"`
 }
 
 type threadItem struct {
-	Type             string                     `json:"type"`
-	ID               string                     `json:"id"`
-	Text             string                     `json:"text"`
-	Phase            string                     `json:"phase"`
-	Command          string                     `json:"command"`
-	CommandActions   []agent.CodexCommandAction `json:"commandActions"`
-	Status           string                     `json:"status"`
-	ExitCode         *int                       `json:"exitCode"`
-	AggregatedOutput string                     `json:"aggregatedOutput"`
-	Changes          []fileChange               `json:"changes"`
-	Summary          []string                   `json:"summary"`
-	Content          json.RawMessage            `json:"content"`
-	ClientID         string                     `json:"clientId"`
-	Kind             string                     `json:"kind"`
-	AgentThreadID    string                     `json:"agentThreadId"`
-	AgentPath        string                     `json:"agentPath"`
-	Server           string                     `json:"server"`
-	Tool             string                     `json:"tool"`
-	Query            string                     `json:"query"`
-	Arguments        json.RawMessage            `json:"arguments"`
-	Result           json.RawMessage            `json:"result"`
-	Error            json.RawMessage            `json:"error"`
+	Type              string                     `json:"type"`
+	ID                string                     `json:"id"`
+	Text              string                     `json:"text"`
+	Phase             string                     `json:"phase"`
+	Command           string                     `json:"command"`
+	CommandActions    []agent.CodexCommandAction `json:"commandActions"`
+	Status            string                     `json:"status"`
+	ExitCode          *int                       `json:"exitCode"`
+	AggregatedOutput  string                     `json:"aggregatedOutput"`
+	Changes           []fileChange               `json:"changes"`
+	Summary           []string                   `json:"summary"`
+	Content           json.RawMessage            `json:"content"`
+	ClientID          string                     `json:"clientId"`
+	Kind              string                     `json:"kind"`
+	SenderThreadID    string                     `json:"senderThreadId"`
+	AgentNickname     string                     `json:"agentNickname"`
+	AgentRole         string                     `json:"agentRole"`
+	ReceiverThreadIDs []string                   `json:"receiverThreadIds"`
+	AgentsStates      map[string]agentStatus     `json:"agentsStates"`
+	Prompt            string                     `json:"prompt"`
+	AgentThreadID     string                     `json:"agentThreadId"`
+	StartedAtMS       int64                      `json:"startedAtMs"`
+	CompletedAtMS     int64                      `json:"completedAtMs"`
+	AgentPath         string                     `json:"agentPath"`
+	Server            string                     `json:"server"`
+	Tool              string                     `json:"tool"`
+	Query             string                     `json:"query"`
+	Arguments         json.RawMessage            `json:"arguments"`
+	Result            json.RawMessage            `json:"result"`
+	Error             json.RawMessage            `json:"error"`
 }
 
 type fileChange struct {
@@ -167,6 +176,7 @@ func toolRows(meta runtime.EventMeta, item threadItem, raw json.RawMessage) []ru
 		}
 	case "collabAgentToolCall":
 		row.ToolName, row.ToolKind = "collabAgentToolCall", runtime.ToolAgent
+		row.Summary, row.InputJSON = agent.Brief(cmp.Or(item.Prompt, item.Tool), 120), collabDetails(item)
 	default:
 		row.ToolName = strings.ToLower(item.Type)
 		row.Summary = row.ToolName
@@ -357,6 +367,9 @@ func granularObject(raw json.RawMessage) (json.RawMessage, bool) {
 // toolOutput is a finished tool item's output: command output, an MCP call's
 // result, or its error message.
 func toolOutput(item threadItem) string {
+	if item.Type == "collabAgentToolCall" {
+		return collabDetails(item)
+	}
 	if item.AggregatedOutput != "" {
 		return item.AggregatedOutput
 	}

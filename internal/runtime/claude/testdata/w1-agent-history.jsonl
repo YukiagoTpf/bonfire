@@ -1,0 +1,13 @@
+{"type":"user","uuid":"prompt","turnOrigin":"sdk","turnPosition":{"turnIndex":0,"promptIndex":0},"message":{"role":"user","content":"Start an inspection"}}
+{"type":"assistant","uuid":"launch","parentUuid":"prompt","message":{"role":"assistant","content":[{"type":"tool_use","id":"agent-call","name":"Agent","input":{"description":"Inspect the project","subagent_type":"Explore","run_in_background":true}}]}}
+{"type":"user","uuid":"receipt","parentUuid":"launch","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"agent-call","content":"Async agent launched successfully"}]},"toolUseResult":{"status":"async_launched","agentId":"child-task","isAsync":true}}
+{"type":"assistant","uuid":"answer","parentUuid":"receipt","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Started the inspection."}]}}
+{"type":"system","subtype":"turn_duration","parentUuid":"answer"}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"peer","senderTaskId":"child-task","from":"child-task","name":"Explore"},"handback":true,"handbackReportText":"The project has one test.","prompt":"<agent-message from=\"child-task\">[Subagent hand-back]\nThe report follows: The project has one test.</agent-message>"}}
+{"type":"user","uuid":"notification","message":{"role":"user","content":"<task-notification><task-id>child-task</task-id><status>completed</status></task-notification>"}}
+{"type":"user","uuid":"wake","isSynthetic":true,"turnPosition":{"turnIndex":1,"promptIndex":0},"origin":{"kind":"peer","senderTaskId":"child-task","handback":true},"message":{"role":"user","content":"<agent-message from=\"child-task\">[Subagent hand-back]\nThe report follows: The project has one test.</agent-message>"}}
+{"type":"assistant","uuid":"ack","parentUuid":"wake","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"The inspection finished."}]}}
+{"type":"system","subtype":"turn_duration","parentUuid":"ack"}
+{"type":"user","uuid":"paste","turnOrigin":"sdk","turnPosition":{"turnIndex":2,"promptIndex":0},"message":{"role":"user","content":"<agent-message from=\"child-task\">example pasted by hand</agent-message>"}}
+{"type":"assistant","uuid":"reply","parentUuid":"paste","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Thanks for the example."}]}}
+{"type":"system","subtype":"turn_duration","parentUuid":"reply"}

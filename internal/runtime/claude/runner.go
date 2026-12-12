@@ -48,20 +48,21 @@ type sessState struct {
 
 	// Turn is the Bonfire turn in progress. OpenerPending is a message of ours that should
 	// open the next turn but the CLI has not begun reading yet.
-	Turn          *turnState            `json:"turn,omitempty"`
-	OpenerPending string                `json:"opener_pending,omitempty"`
-	NoLifecycle   bool                  `json:"no_lifecycle,omitempty"` // CLI lacks msg_lifecycle_v1
-	AutoPending   bool                  `json:"auto_pending,omitempty"`
-	AutoSeq       uint64                `json:"auto_seq,omitempty"`
-	WakeTaskID    string                `json:"wake_task_id,omitempty"`
-	WakeSummary   string                `json:"wake_summary,omitempty"`
-	Sent          map[string]*sentMsg   `json:"sent,omitempty"`
-	SentOrder     []string              `json:"sent_order,omitempty"`
-	Tools         map[string]*openTool  `json:"tools,omitempty"`
-	Pending       map[string]*pendingIx `json:"pending,omitempty"`
-	Tasks         map[string]*taskState `json:"tasks,omitempty"`
-	TaskOrder     []string              `json:"task_order,omitempty"`
-	Blocks        map[string]int        `json:"blocks,omitempty"`
+	Turn           *turnState            `json:"turn,omitempty"`
+	OpenerPending  string                `json:"opener_pending,omitempty"`
+	NoLifecycle    bool                  `json:"no_lifecycle,omitempty"` // CLI lacks msg_lifecycle_v1
+	AutoPending    bool                  `json:"auto_pending,omitempty"`
+	AutoSeq        uint64                `json:"auto_seq,omitempty"`
+	WakeTaskID     string                `json:"wake_task_id,omitempty"`
+	WakeSummary    string                `json:"wake_summary,omitempty"`
+	Sent           map[string]*sentMsg   `json:"sent,omitempty"`
+	SentOrder      []string              `json:"sent_order,omitempty"`
+	Tools          map[string]*openTool  `json:"tools,omitempty"`
+	Pending        map[string]*pendingIx `json:"pending,omitempty"`
+	Tasks          map[string]*taskState `json:"tasks,omitempty"`
+	FinishedAgents []*taskState          `json:"finished_agents,omitempty"`
+	TaskOrder      []string              `json:"task_order,omitempty"`
+	Blocks         map[string]int        `json:"blocks,omitempty"`
 
 	ContextTokens uint64  `json:"context_tokens,omitempty"`
 	ContextWindow uint64  `json:"context_window,omitempty"`
@@ -139,7 +140,11 @@ type taskState struct {
 	Parent string `json:"parent,omitempty"`
 	Linked bool   `json:"linked,omitempty"`
 	// KeptPast: a foreground task kept past a turn end for its open card.
-	KeptPast bool `json:"kept_past,omitempty"`
+	HandbackSeen    bool `json:"handback_seen,omitempty"`
+	Notified        bool `json:"notified,omitempty"`
+	ReportPublished bool `json:"report_published,omitempty"`
+	ResultEmitted   bool `json:"result_emitted,omitempty"`
+	KeptPast        bool `json:"kept_past,omitempty"`
 }
 
 // runner implements runtime.Runner for one Claude Code process.
@@ -826,9 +831,9 @@ func (r *runner) StopTask(ctx context.Context, req runtime.StopTaskReq) error {
 	id := req.TaskID
 	if id == "" && req.ToolUseID != "" {
 		r.mu.Lock()
-		for tid, t := range r.s.Tasks {
-			if t.Task.ToolUseID == req.ToolUseID {
-				id = tid
+		for _, t := range r.s.Tasks {
+			if t.Task.ToolUseID == req.ToolUseID && t.Task.TaskID != "" {
+				id = t.Task.TaskID
 			}
 		}
 		r.mu.Unlock()

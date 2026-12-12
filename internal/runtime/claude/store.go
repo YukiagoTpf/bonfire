@@ -69,6 +69,9 @@ func findTranscript(host runtime.Host, launcher runtime.LauncherConfig, id strin
 
 // entry is one transcript line.
 type entry struct {
+	line                             // task lifecycle fields, when present in native history
+	Origin          *messageOrigin   `json:"origin"`
+	IsSynthetic     bool             `json:"isSynthetic"`
 	Type            string           `json:"type"`
 	Subtype         string           `json:"subtype"`
 	UUID            string           `json:"uuid"`
@@ -98,18 +101,32 @@ type turnPosition struct {
 }
 
 type historyAttachment struct {
-	Type        string          `json:"type"`
-	Prompt      json.RawMessage `json:"prompt"`
-	CommandMode string          `json:"commandMode"`
-	Origin      struct {
-		Kind string `json:"kind"`
-	} `json:"origin"`
+	Type               string          `json:"type"`
+	Prompt             json.RawMessage `json:"prompt"`
+	CommandMode        string          `json:"commandMode"`
+	Origin             *messageOrigin  `json:"origin"`
+	Handback           bool            `json:"handback"`
+	HandbackReportText string          `json:"handbackReportText"`
 }
 
 // isPrompt reports whether a transcript entry is a prompt or a steer.
 func (e *entry) isPrompt() bool {
 	return e.Type == "user" && !e.IsSidechain && !e.IsMeta && !e.IsCompact &&
-		e.TurnPosition != nil && e.Message != nil
+		e.TurnPosition != nil && e.Message != nil && e.nativePromptSource() != userInjected && e.nativePromptSource() != userPeer
+}
+
+func (e *entry) nativeOrigin() *messageOrigin {
+	if e.Origin == nil && !hasHandback(e.Handback) && !e.IsSynthetic &&
+		(e.TurnOrigin == "human" || e.TurnOrigin == "sdk") &&
+		strings.HasPrefix(strings.TrimSpace(e.promptText()), "<agent-message ") {
+		return &messageOrigin{Kind: "human"}
+	}
+	return e.Origin
+}
+
+func (e *entry) nativePromptSource() userSource {
+	source, _ := classifyUser(e.promptText(), e.nativeOrigin(), hasHandback(e.Handback), e.IsSynthetic, func(string) bool { return false })
+	return source
 }
 
 // startsAfter handles both SDK transcripts, where the opening prompt has
@@ -362,6 +379,20 @@ func (ad *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runti
 	} else {
 		scanFrom = cursor.turnStart
 	}
+	if scanFrom > 0 {
+		h.loadAgents = func() *historyMapper {
+			prior := &historyMapper{turnStart: -1}
+			_, _ = scanEntries(path, 0, func(e *entry, start int64) bool {
+				if ctx.Err() != nil || start >= scanFrom {
+					return false
+				}
+				prior.add(e, start)
+				prior.evs = prior.evs[:0]
+				return true
+			})
+			return prior
+		}
+	}
 	end, err := scanEntries(path, scanFrom, func(e *entry, start int64) bool {
 		if !resumed && start >= cursor.offset {
 			h.seq, resumed = cursor.seq, true
@@ -389,13 +420,16 @@ func (ad *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runti
 
 // historyMapper converts transcript entries to the same events a live runner emits.
 type historyMapper struct {
-	evs       []runtime.Event
-	seq       uint64
-	position  *turnPosition
-	turnID    string
-	turnStart int64
-	lastStop  string
-	tools     map[string]bool
+	evs        []runtime.Event
+	seq        uint64
+	position   *turnPosition
+	turnID     string
+	turnStart  int64
+	lastStop   string
+	tools      map[string]bool
+	agents     map[string]*taskState
+	agentOrder []string
+	loadAgents func() *historyMapper
 }
 
 func (h *historyMapper) meta(e *entry) runtime.EventMeta {
@@ -413,6 +447,12 @@ func (h *historyMapper) endTurn(e *entry) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(h.tools)) {
 		h.evs = append(h.evs, runtime.ToolCompletedEvent{EventMeta: h.meta(e), ToolUseID: id, IsError: true, Output: "interrupted"})
+		if t := h.agents[id]; t != nil && t.Task.Foreground && t.Running {
+			t.Task.State, t.Running, t.ResultEmitted = "stopped", false, true
+			at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+			t.Task.EndedAt = &at
+			h.agentUpdate(e, t)
+		}
 	}
 	h.tools = nil
 	h.evs = append(h.evs, runtime.TurnEndedEvent{EventMeta: h.meta(e), Status: runtime.TurnCompleted})
@@ -428,6 +468,14 @@ func (h *historyMapper) add(e *entry, offset int64) {
 		h.evs = append(h.evs, runtime.SessionMetaEvent{EventMeta: h.meta(e), Title: firstNonEmpty(e.CustomTitle, e.AITitle)})
 	case "system":
 		switch {
+		case e.Subtype == "task_notification":
+			report := ""
+			if e.HandbackReport != nil {
+				report = e.HandbackReport.Text
+			}
+			h.agentNotification(e, e.TaskID, e.ToolUseID, e.statusText(), e.Summary, report)
+		case e.Subtype == "task_started" || e.Subtype == "task_progress" || e.Subtype == "task_updated":
+			h.agentLifecycle(e)
 		case e.endsTurn():
 			h.endTurn(e)
 		case e.Subtype == "compact_boundary":
@@ -439,22 +487,51 @@ func (h *historyMapper) add(e *entry, offset int64) {
 		}
 	case "attachment":
 		a := e.Attachment
-		if h.position != nil && a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && a.Origin.Kind == "human" {
-			if text := historyPromptText(&apiMessage{Content: a.Prompt}); strings.TrimSpace(text) != "" {
+		if a == nil || a.Type != "queued_command" {
+			return
+		}
+		text := historyPromptText(&apiMessage{Content: a.Prompt})
+		source, id := classifyUser(text, a.Origin, a.Handback, e.IsMeta || e.IsSynthetic, func(id string) bool { return h.findAgent(id) != nil })
+		switch source {
+		case userPeer:
+			h.agentPeer(e, id, text, a.HandbackReportText, a.Origin)
+		case userTaskNotice:
+			h.agentNotification(e, id, xmlTag(text, "tool-use-id"), xmlTag(text, "status"), xmlTag(text, "summary"), "")
+		case userHuman:
+			if h.position != nil && a.CommandMode == "prompt" && a.Origin != nil && strings.TrimSpace(text) != "" {
 				h.addInterjection(e, text)
 			}
 		}
 	case "user":
-		if e.isPrompt() {
+		prompt := e.promptText()
+		source, id := classifyUser(prompt, e.nativeOrigin(), hasHandback(e.Handback), e.IsMeta || e.IsSynthetic || e.IsCompact, func(id string) bool { return h.findAgent(id) != nil })
+		var wake *taskState
+		switch source {
+		case userInjected:
+			if text := localCommandOutput(prompt); h.position != nil && text != "" {
+				h.evs = append(h.evs, runtime.NoticeEvent{EventMeta: h.meta(e), NoticeKind: "local_command", Text: text})
+			}
+			return
+		case userPeer:
+			wake = h.agentPeer(e, id, prompt, "", e.Origin)
+		case userTaskNotice:
+			h.agentNotification(e, id, xmlTag(prompt, "tool-use-id"), xmlTag(prompt, "status"), xmlTag(prompt, "summary"), "")
+			wake = h.findAgent(id)
+		}
+		if e.isPrompt() || source == userPeer && e.TurnPosition != nil {
 			if !e.TurnPosition.startsAfter(h.position) {
-				h.addInterjection(e, e.promptText())
+				if source == userHuman {
+					h.addInterjection(e, prompt)
+				}
 				return
 			}
 			h.endTurn(e)
 			h.tools = nil
-			prompt := e.promptText()
 			ev := runtime.TurnStartedEvent{Trigger: runtime.TriggerUser, Prompt: prompt, NativeAnchor: e.UUID}
-			if e.TurnOrigin == "task_notification" {
+			if wake != nil {
+				ev.Trigger, ev.AgentInitiated = runtime.TriggerBackgroundWake, true
+				ev.TriggerTaskID, ev.Prompt = id, wake.Task.Description
+			} else if e.TurnOrigin == "task_notification" || source == userTaskNotice {
 				ev.Trigger, ev.AgentInitiated = runtime.TriggerBackgroundWake, true
 				ev.TriggerTaskID = xmlTag(prompt, "task-id")
 				ev.Prompt = firstNonEmpty(xmlTag(prompt, "summary"), prompt)
@@ -464,7 +541,7 @@ func (h *historyMapper) add(e *entry, offset int64) {
 			h.evs = append(h.evs, ev)
 			return
 		}
-		if e.IsMeta || e.IsCompact {
+		if source != userHuman {
 			return
 		}
 		_, bs := e.Message.blocks()
@@ -473,9 +550,39 @@ func (h *historyMapper) add(e *entry, offset int64) {
 				continue
 			}
 			out, _ := contentText(b.Content)
-			ev := runtime.ToolCompletedEvent{EventMeta: h.meta(e), ToolUseID: b.ToolUseID, Output: clip(out, maxToolOutput), IsError: b.IsError}
+			ev := runtime.ToolCompletedEvent{ToolUseID: b.ToolUseID, Output: clip(out, maxToolOutput), IsError: b.IsError}
 			applyToolResult(&ev, e.ToolUseResult)
 			delete(h.tools, b.ToolUseID)
+			if t := h.agents[b.ToolUseID]; t != nil {
+				if asyncAgentReceipt(ev, true) {
+					t.Task.TaskID = firstNonEmpty(ev.StartedBackgroundTaskID, t.Task.TaskID)
+					t.Task.Foreground = false
+					if t.Task.TaskID != "" {
+						h.saveAgent(t.Task.TaskID, t)
+					}
+					h.agentUpdate(e, t)
+					continue
+				}
+				if t.ResultEmitted {
+					continue
+				}
+				if !t.Task.Foreground && !b.IsError {
+					if t.Task.Report == "" {
+						t.Task.Report = clip(out, 4<<10)
+						h.agentUpdate(e, t)
+					}
+					continue
+				}
+				t.Task.State, t.Running, t.ResultEmitted = "completed", false, true
+				if b.IsError {
+					t.Task.State, t.Task.IsError = "failed", true
+				}
+				at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+				t.Task.EndedAt = &at
+				t.Task.Report = clip(out, 4<<10)
+				h.agentUpdate(e, t)
+			}
+			ev.EventMeta = h.meta(e)
 			h.evs = append(h.evs, ev)
 		}
 	case "assistant":
@@ -504,7 +611,15 @@ func (h *historyMapper) add(e *entry, offset int64) {
 					h.tools = map[string]bool{}
 				}
 				h.tools[b.ID] = true
-				h.evs = append(h.evs, toolStarted(h.meta(e), b, ""))
+				meta := h.meta(e)
+				h.evs = append(h.evs, toolStarted(meta, b, ""))
+				if task, ok := agentTask(b, meta.At); ok {
+					h.saveAgent(b.ID, &taskState{Task: task, Running: true})
+					if !task.Foreground {
+						delete(h.tools, b.ID)
+					}
+					h.evs = append(h.evs, runtime.BackgroundTaskEvent{EventMeta: h.meta(e), Task: task})
+				}
 			}
 		}
 	}

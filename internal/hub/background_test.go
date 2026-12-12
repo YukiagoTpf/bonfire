@@ -254,3 +254,50 @@ func TestAPIErrorsInARow(t *testing.T) {
 		t.Fatalf("steps %v", steps)
 	}
 }
+
+func TestW1StructuredSubagentsReachSummary(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	update := func(task *pb.BackgroundTask) *pb.Item {
+		kind := "background_start"
+		if task.State != "running" {
+			kind = "task_notification"
+		}
+		return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: kind,
+			ToolUseId: task.ToolUseId, TaskId: task.TaskId, BackgroundTask: task}
+	}
+	first := []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "inspect", TurnStart: true},
+		update(&pb.BackgroundTask{ToolUseId: "launch", Kind: "agent", State: "running", StartedAtMs: 10,
+			Foreground: true, AgentType: "Explore", Description: "Inspect the project"}),
+		update(&pb.BackgroundTask{TaskId: "first", ToolUseId: "launch", Kind: "agent", State: "running",
+			ChildSessionId: "thread-1", AgentName: "Scout", AgentPath: "/root/check", ToolUses: 2,
+			TotalTokens: 101, Progress: "Running Read"}),
+		update(&pb.BackgroundTask{TaskId: "second", ToolUseId: "launch", Kind: "agent", State: "running",
+			ChildSessionId: "thread-2"}),
+		{Kind: pb.ItemKind_ITEM_KIND_MARKER, TurnEnd: true},
+	}
+	feedSession(t, d, first, "", "1")
+	late := []*pb.Item{
+		update(&pb.BackgroundTask{TaskId: "first", Kind: "agent", State: "completed",
+			NativeState: "completed", EndedAtMs: 30, Report: "One test found"}),
+		update(&pb.BackgroundTask{TaskId: "first", Kind: "agent", State: "completed"}),
+	}
+	feedSession(t, d, late, "1", "2")
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	s := th.sessions[th.skey("claude:a")]
+	got := s.sum.Background
+	if len(got) != 2 {
+		t.Fatalf("subagents = %v", got)
+	}
+	a := got[0]
+	if a.TaskId != "first" || a.ToolUseId != "launch" || a.ChildSessionId != "thread-1" ||
+		a.AgentType != "Explore" || a.AgentName != "Scout" || a.AgentPath != "/root/check" ||
+		a.Progress != "Running Read" || a.ToolUses != 2 || a.TotalTokens != 101 ||
+		a.StartedAtMs != 10 || a.EndedAtMs != 30 || a.State != "completed" || a.Report != "One test found" ||
+		a.Foreground || got[1].TaskId != "second" || got[1].State != "running" {
+		t.Fatalf("merged subagents = %v", got)
+	}
+}

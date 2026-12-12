@@ -548,10 +548,10 @@ func TestSubagentAndWorkflow(t *testing.T) {
 	if agentTool == "" || !sub {
 		t.Errorf("subagent output not attributed to its Agent call (%q)", agentTool)
 	}
-	// This subagent ran in the foreground (is_backgrounded false): part of the turn, not
-	// background work.
-	if bt := find[runtime.BackgroundTaskEvent](evs); len(bt) != 0 {
-		t.Errorf("foreground subagent shown as background work: %+v", bt)
+	tasks := find[runtime.BackgroundTaskEvent](evs)
+	if len(tasks) < 2 || tasks[0].Task.ToolUseID != agentTool || !tasks[0].Task.Foreground ||
+		tasks[0].Task.State != "running" || tasks[len(tasks)-1].Task.State != "completed" {
+		t.Errorf("foreground subagent task updates: %+v", tasks)
 	}
 
 	tr2 := runtimetest.NewReplayTransport(load(t, "workflow.jsonl")...)

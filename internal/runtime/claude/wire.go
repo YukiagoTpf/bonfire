@@ -21,6 +21,8 @@ type line struct {
 	// user / assistant
 	IsReplay      bool            `json:"isReplay"`
 	IsSynthetic   bool            `json:"isSynthetic"`
+	Origin        *messageOrigin  `json:"origin"`
+	Handback      json.RawMessage `json:"handback"`
 	IsMeta        bool            `json:"isMeta"`
 	Message       *apiMessage     `json:"message"`
 	ToolUseResult json.RawMessage `json:"tool_use_result"`
@@ -66,6 +68,10 @@ type line struct {
 	CompactMetadata *compactMetadata `json:"compact_metadata"`
 
 	// system/task_*
+	AgentType      string `json:"subagent_type"`
+	HandbackReport *struct {
+		Text string `json:"text"`
+	} `json:"handback_report"`
 	TaskID           string            `json:"task_id"`
 	TaskType         string            `json:"task_type"`
 	Description      string            `json:"description"`
@@ -139,6 +145,8 @@ type apiMessage struct {
 }
 
 type apiUsage struct {
+	TotalTokens              uint64 `json:"total_tokens"`
+	ToolUses                 uint32 `json:"tool_uses"`
 	InputTokens              uint64 `json:"input_tokens"`
 	OutputTokens             uint64 `json:"output_tokens"`
 	CacheCreationInputTokens uint64 `json:"cache_creation_input_tokens"`

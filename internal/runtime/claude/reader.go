@@ -255,7 +255,9 @@ func (r *runner) ensureAutoTurnLocked(at time.Time, prompt, anchor string) []run
 	case strings.HasPrefix(prompt, "<task-notification>") || r.s.WakeTaskID != "":
 		trig = runtime.TriggerBackgroundWake
 		taskID = firstNonEmpty(xmlTag(prompt, "task-id"), r.s.WakeTaskID)
-		if s := firstNonEmpty(xmlTag(prompt, "summary"), r.s.WakeSummary); s != "" {
+		if t := r.agentOrTask(taskID); t != nil && t.Task.Kind == runtime.BgAgent {
+			prompt = t.Task.Description
+		} else if s := firstNonEmpty(xmlTag(prompt, "summary"), r.s.WakeSummary); s != "" {
 			prompt = s
 		}
 	case prompt != "" && r.s.Crons > 0:
@@ -580,6 +582,9 @@ func (r *runner) settleTaskLocked(at time.Time, task *taskState, output string) 
 		evs = append(evs, r.settledLocked(at, id, output))
 	}
 	for _, id := range descendants {
+		if t := r.s.Tasks[id]; t.Task.Kind == runtime.BgAgent && t.Running {
+			evs = append(evs, r.finishForegroundAgent(t, at, "", true))
+		}
 		r.forgetTaskLocked(id)
 	}
 	return evs
@@ -636,9 +641,16 @@ func (r *runner) endTurnLocked(at time.Time, status runtime.TurnStatus, apiErr *
 		if !owned[id] {
 			continue // keeps running after the turn
 		}
+		if t := r.taskByToolLocked(id); t != nil && t.Shown && t.Task.Kind == runtime.BgAgent {
+			continue // a late report can settle the background Agent call
+		}
 		evs = append(evs, r.settledLocked(at, id, "interrupted: the turn ended before this tool reported a result"))
 	}
 	for _, id := range endTasks {
+		t := r.s.Tasks[id]
+		if t.Task.Kind == runtime.BgAgent && t.Running {
+			evs = append(evs, r.finishForegroundAgent(t, at, "", true))
+		}
 		r.forgetTaskLocked(id)
 	}
 	for _, id := range expire {
@@ -986,7 +998,23 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 	if l.Subtype == "background_tasks_changed" {
 		return nil // derived from the per-task lines below
 	}
-	t := r.s.Tasks[l.TaskID]
+	t := r.agentOrTask(l.TaskID)
+	if l.ToolUseID != "" && l.TaskID != "" && l.TaskID != l.ToolUseID {
+		if provisional := r.s.Tasks[l.ToolUseID]; provisional != nil && provisional.Task.Kind == runtime.BgAgent {
+			r.forgetTaskLocked(l.ToolUseID)
+			if t == nil {
+				t = provisional
+				r.s.Tasks[l.TaskID] = t
+				r.s.TaskOrder = append(r.s.TaskOrder, l.TaskID)
+			} else {
+				t.Task.StartedAt = provisional.Task.StartedAt
+				t.Task.Description = firstNonEmpty(t.Task.Description, provisional.Task.Description)
+				t.Task.AgentType = firstNonEmpty(t.Task.AgentType, provisional.Task.AgentType)
+				t.Task.AgentName = firstNonEmpty(t.Task.AgentName, provisional.Task.AgentName)
+				t.Parent, t.Linked = provisional.Parent, provisional.Linked
+			}
+		}
+	}
 	if t == nil {
 		if l.TaskID == "" {
 			return nil
@@ -1000,8 +1028,30 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 	if l.ToolUseID != "" {
 		t.Task.ToolUseID = l.ToolUseID
 	}
-	if l.Description != "" {
+	t.Task.TaskID = l.TaskID
+	t.Task.ParentTaskID = firstNonEmpty(l.ParentTaskID, t.Task.ParentTaskID)
+	if l.Subtype == "task_progress" {
+		t.Task.Progress = clip(l.Description, 512)
+	} else if l.Description != "" {
 		t.Task.Description = l.Description
+	}
+	if l.AgentType != "" {
+		t.Task.AgentType = l.AgentType
+	}
+	if l.Usage != nil {
+		t.Task.ToolUses = max(t.Task.ToolUses, l.Usage.ToolUses)
+		t.Task.TotalTokens = max(t.Task.TotalTokens, l.Usage.TotalTokens)
+	}
+	hadReport := t.Task.Report != ""
+	if t.Task.Kind == runtime.BgAgent && l.HandbackReport != nil && !hadReport {
+		t.Task.Report = clip(l.HandbackReport.Text, 4<<10)
+	}
+	if t.Notified {
+		evs := r.agentResult(t, at)
+		if len(evs) != 0 || !hadReport && t.Task.Report != "" {
+			return append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, t.Parent), Task: t.taskUpdate()})
+		}
+		return nil
 	}
 	if len(l.WorkflowProgress) > 0 {
 		t.Task.WorkflowProgress = workflowSteps(l.WorkflowProgress)
@@ -1015,7 +1065,7 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 		// A foreground command becomes a task after a few seconds; it is part of the turn,
 		// not background work, until it is moved to the background.
 		// A subagent run in the foreground (is_backgrounded false) belongs to its turn too.
-		if l.IsBackgrounded != nil && *l.IsBackgrounded || l.IsBackgrounded == nil && t.TaskType != "local_bash" {
+		if l.IsBackgrounded != nil && *l.IsBackgrounded || l.IsBackgrounded == nil && t.TaskType != "local_bash" && t.TaskType != "" {
 			t.Shown = true
 		}
 	case "task_updated":
@@ -1038,7 +1088,7 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 				t.Task.Summary = l.Summary
 			}
 			if t.Shown {
-				return []runtime.Event{runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task}}
+				return []runtime.Event{runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.taskUpdate()}}
 			}
 			return nil
 		}
@@ -1048,15 +1098,18 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 			t.Task.State = "completed"
 		}
 		t.Task.IsError = t.Task.State == "failed"
-		t.Task.Summary = l.Summary
+		t.Task.Summary = firstNonEmpty(l.Summary, t.Task.Summary)
 		if t.Task.EndedAt == nil {
 			e := at
 			t.Task.EndedAt = &e
 		}
-		notify = t.Shown
-		if t.Shown {
+		notify = t.Shown && (t.Task.Kind != runtime.BgAgent || t.Task.Report == "" && t.Task.State != "completed")
+		if t.Shown && (t.Task.Kind != runtime.BgAgent || !t.HandbackSeen) {
 			// The CLI tells the model about it and may open a turn for it.
 			r.s.WakeTaskID, r.s.WakeSummary = t.Task.TaskID, firstNonEmpty(l.Summary, t.Task.Description)
+			if t.Task.Kind == runtime.BgAgent {
+				r.s.WakeSummary = t.Task.Description
+			}
 		}
 	}
 	var evs []runtime.Event
@@ -1082,12 +1135,28 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 		}
 		evs = append(evs, r.settleTaskLocked(at, t, "stopped with its subagent")...)
 	}
-	if t.Shown {
-		evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task, NotifyInConversation: notify})
+	if t.Task.Kind == runtime.BgAgent {
+		t.Task.Foreground = !t.Shown
+		if !t.Running {
+			evs = append(evs, r.agentResult(t, at)...)
+		}
+	}
+	if t.Shown || t.Task.Kind == runtime.BgAgent {
+		evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.taskUpdate(), NotifyInConversation: notify})
 	}
 	if l.Subtype == "task_notification" {
 		// The notification is each task's last line (the status update comes before it),
 		// so the task is forgotten here, shown or not.
+		if t.Task.Kind == runtime.BgAgent {
+			if t.Shown {
+				delete(r.s.Tools, t.Task.ToolUseID)
+			}
+			t.Notified = true
+			r.s.FinishedAgents = append(r.s.FinishedAgents, t)
+			if len(r.s.FinishedAgents) > maxTasks {
+				r.s.FinishedAgents = slices.Clone(r.s.FinishedAgents[1:])
+			}
+		}
 		r.forgetTaskLocked(l.TaskID)
 	}
 	return evs
@@ -1165,7 +1234,10 @@ func (r *runner) handleStream(l line, at time.Time) []runtime.Event {
 	if json.Unmarshal(l.Event, &ev) != nil || ev.Type != "content_block_delta" || ev.Delta == nil {
 		return nil // message/block start and stop frames carry nothing new
 	}
-	evs := r.ensureAutoTurnLocked(at, "", "")
+	var evs []runtime.Event
+	if l.ParentToolUseID == "" {
+		evs = r.ensureAutoTurnLocked(at, "", "")
+	}
 	itemID := fmt.Sprintf("%s:%d", l.APIMessageID, ev.Index)
 	switch ev.Delta.Type {
 	case "text_delta":
@@ -1185,8 +1257,11 @@ func (r *runner) handleAssistant(l line, raw []byte, at time.Time) []runtime.Eve
 	if msg == nil {
 		return []runtime.Event{runtime.NewRawEvent(r.meta(at, l.ParentToolUseID), "claude:assistant", "assistant", raw)}
 	}
-	evs := r.ensureAutoTurnLocked(at, "", "")
+	var evs []runtime.Event
 	parent := l.ParentToolUseID
+	if parent == "" {
+		evs = r.ensureAutoTurnLocked(at, "", "")
+	}
 	_, bs := msg.blocks()
 	if msg.Model == "<synthetic>" {
 		// Local command output (/context, /usage) or a CLI-made error message. API errors
@@ -1234,6 +1309,12 @@ func (r *runner) handleAssistant(l line, raw []byte, at time.Time) []runtime.Eve
 		case "tool_use":
 			r.s.Tools[b.ID] = &openTool{Name: b.Name, Parent: parent}
 			evs = append(evs, toolStarted(mk(), b, r.cwd))
+			if task, ok := agentTask(b, at); ok && r.taskByToolLocked(b.ID) == nil {
+				r.s.Tasks[b.ID] = &taskState{Task: task, TaskType: "local_agent", Shown: !task.Foreground, Running: true, Parent: parent, Linked: true}
+				r.s.TaskOrder = append(r.s.TaskOrder, b.ID)
+				r.trimTasksLocked()
+				evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: mk(), Task: task})
+			}
 			if b.Name == "TodoWrite" {
 				if items := todoItems(b.Input); items != nil {
 					evs = append(evs, runtime.TodoUpdatedEvent{EventMeta: mk(), Items: items})
@@ -1251,42 +1332,42 @@ func (r *runner) handleAssistant(l line, raw []byte, at time.Time) []runtime.Eve
 func (r *runner) handleUser(l line, at time.Time) []runtime.Event {
 	parent := l.ParentToolUseID
 	text, bs := l.Message.blocks()
-	if l.IsReplay {
-		if _, ours := r.s.Sent[l.UUID]; ours {
-			return nil // lifecycle frames already placed this message
+	if _, ours := r.s.Sent[l.UUID]; l.IsReplay && ours {
+		return nil // lifecycle frames already placed this message
+	}
+	prompt := historyPromptText(l.Message)
+	source, taskID := classifyUser(prompt, l.Origin, hasHandback(l.Handback), l.IsSynthetic || l.IsMeta, func(id string) bool {
+		t := r.agentOrTask(id)
+		return t != nil && t.Task.Kind == runtime.BgAgent
+	})
+	switch source {
+	case userInjected:
+		if text := localCommandOutput(prompt); r.s.Turn != nil && text != "" {
+			return []runtime.Event{runtime.NoticeEvent{EventMeta: r.meta(at, parent), NoticeKind: "local_command", Text: text}}
 		}
-		prompt := text
-		if prompt == "" {
-			for _, b := range bs {
-				if b.Type == "text" {
-					prompt = b.Text
-					break
-				}
-			}
-		}
+		return nil
+	case userPeer:
+		return r.handleHandback(l, taskID, prompt, at)
+	case userTaskNotice:
 		if evs := r.ensureAutoTurnLocked(at, prompt, l.UUID); evs != nil {
 			return evs
 		}
-		if strings.HasPrefix(prompt, "<task-notification>") {
-			// Read inside a running turn: no later turn will wake for it.
-			if id := xmlTag(prompt, "task-id"); id == "" || id == r.s.WakeTaskID {
-				r.s.WakeTaskID, r.s.WakeSummary = "", ""
-			}
-			return nil // already reported as a BackgroundTaskEvent
+		if taskID == "" || taskID == r.s.WakeTaskID {
+			r.s.WakeTaskID, r.s.WakeSummary = "", ""
 		}
-		if prompt == "" {
-			return nil
+		return nil
+	}
+	if l.IsReplay && prompt != "" && parent == "" {
+		if evs := r.ensureAutoTurnLocked(at, prompt, l.UUID); evs != nil {
+			return evs
 		}
 		return []runtime.Event{runtime.MessageEvent{EventMeta: r.meta(at, parent), ItemID: l.UUID, Role: runtime.RoleUser, Text: prompt, Interjection: r.s.Turn != nil}}
 	}
-	if l.IsSynthetic || l.IsMeta {
-		return nil // CLI-injected context (skill bodies, reminders)
+	var evs []runtime.Event
+	if parent == "" && (text != "" || prompt != "") {
+		evs = r.ensureAutoTurnLocked(at, "", "")
 	}
-	evs := r.ensureAutoTurnLocked(at, "", "")
 	if text != "" {
-		if parent != "" {
-			evs = append(evs, runtime.MessageEvent{EventMeta: r.meta(at, parent), ItemID: l.UUID, Role: runtime.RoleUser, Text: text})
-		}
 		return evs
 	}
 	for _, b := range bs {
@@ -1312,22 +1393,48 @@ func (r *runner) handleUser(l line, at time.Time) []runtime.Event {
 					}
 				}
 			}
-			delete(r.s.Tools, b.ToolUseID)
+			task := r.taskByToolLocked(b.ToolUseID)
+			if task == nil {
+				for _, t := range r.s.FinishedAgents {
+					if t.Task.ToolUseID == b.ToolUseID {
+						task = t
+						break
+					}
+				}
+			}
+			applyToolResult(&ev, l.ToolUseResult)
 			// The CLI only runs or rejects a tool once its card is settled; a card still
 			// open here was answered before a restart (or by a hook).
 			evs = append(evs, r.closeCardsLocked(at, runtime.IxResolved, func(p *pendingIx) bool { return p.ToolUseID == b.ToolUseID })...)
-			applyToolResult(&ev, l.ToolUseResult)
+			if asyncAgentReceipt(ev, task != nil && task.Task.Kind == runtime.BgAgent) {
+				id := firstNonEmpty(ev.StartedBackgroundTaskID, task.Task.TaskID)
+				if id != "" && (task.Task.TaskID != id || !task.Shown) {
+					bg := true
+					evs = append(evs, r.handleTask(line{Subtype: "task_started", TaskID: id, ToolUseID: b.ToolUseID, IsBackgrounded: &bg}, at)...)
+				} else if !task.Shown {
+					task.Shown, task.Task.Foreground = true, false
+					evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, parent), Task: task.taskUpdate()})
+				}
+				delete(r.s.Tools, b.ToolUseID) // the task owns the outstanding result
+				continue
+			}
+			delete(r.s.Tools, b.ToolUseID)
+			if task != nil && task.Task.Kind == runtime.BgAgent {
+				if task.Shown && !b.IsError {
+					task.Task.Report = firstNonEmpty(task.Task.Report, clip(out, 4<<10))
+					evs = append(evs, r.agentResult(task, at)...)
+					evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, task.Parent), Task: task.taskUpdate()})
+					continue
+				}
+				task.ResultEmitted = true
+				evs = append(evs, r.finishForegroundAgent(task, at, out, b.IsError))
+			}
 			evs = append(evs, ev)
 			for _, img := range images {
 				if ie, ok := r.imageEvent(img, b.ToolUseID, at, parent); ok {
 					evs = append(evs, ie)
 				}
 			}
-		case "text":
-			if parent != "" && b.Text != "" {
-				evs = append(evs, runtime.MessageEvent{EventMeta: r.meta(at, parent), ItemID: l.UUID, Role: runtime.RoleUser, Text: b.Text})
-			}
-			// Main-chain text here is CLI bookkeeping ("[Request interrupted by user]").
 		case "image":
 			if ie, ok := r.imageEvent(b, "", at, parent); ok {
 				evs = append(evs, ie)

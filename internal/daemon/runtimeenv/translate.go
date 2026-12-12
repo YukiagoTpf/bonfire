@@ -58,6 +58,32 @@ type pendingInteraction struct {
 	questions []runtime.Question
 }
 
+func backgroundTaskProto(t runtime.BackgroundTask) *pb.BackgroundTask {
+	report, _ := truncateUTF8(t.Report, 4<<10)
+	progress, _ := truncateUTF8(t.Progress, 512)
+	description, _ := truncateUTF8(t.Description, 1024)
+	summary, _ := truncateUTF8(t.Summary, 1024)
+	out := &pb.BackgroundTask{
+		TaskId: t.TaskID, ToolUseId: t.ToolUseID, Kind: string(t.Kind), State: t.State,
+		Description: description, Summary: summary, ChildSessionId: t.ChildSessionID,
+		AgentType: t.AgentType, AgentName: t.AgentName, AgentPath: t.AgentPath,
+		Progress: progress, ToolUses: t.ToolUses, TotalTokens: t.TotalTokens,
+		Report: report, Foreground: t.Foreground, NativeState: t.NativeState,
+	}
+	if !t.StartedAt.IsZero() {
+		out.StartedAtMs = t.StartedAt.UnixMilli()
+	}
+	if t.EndedAt != nil && !t.EndedAt.IsZero() {
+		out.EndedAtMs = t.EndedAt.UnixMilli()
+	}
+	for _, step := range t.WorkflowProgress {
+		out.WorkflowProgress = append(out.WorkflowProgress, &pb.WorkflowStep{
+			Id: step.ID, Name: step.Name, Status: step.Status, Detail: step.Detail,
+		})
+	}
+	return out
+}
+
 func truncateUTF8(s string, limit int) (string, uint64) {
 	if len(s) <= limit {
 		return s, 0
@@ -380,6 +406,7 @@ func translateTurnStarted(ev runtime.TurnStartedEvent, files FileStore, now time
 		if ev.Trigger != runtime.TriggerContinuation {
 			it.NoticeKind = "wakeup"
 		}
+		it.TaskId = ev.TriggerTaskID
 		text, full := truncateUTF8(ev.Prompt, maxText)
 		it.Text, it.FullSize = text, full
 	default:
@@ -727,18 +754,20 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 
 	case runtime.BackgroundTaskEvent:
 		t := e.Task
+		detail := backgroundTaskProto(t)
 		id := t.ToolUseID
 		if id == "" {
 			id = t.TaskID
 		}
 		if t.State == "running" {
 			it := &pb.Item{
-				Kind:       pb.ItemKind_ITEM_KIND_MARKER,
-				NoticeKind: "background_start",
-				ToolUseId:  id,
-				TaskId:     t.TaskID,
-				ToolName:   string(t.Kind),
-				Text:       t.Description,
+				Kind:           pb.ItemKind_ITEM_KIND_MARKER,
+				NoticeKind:     "background_start",
+				ToolUseId:      id,
+				TaskId:         t.TaskID,
+				ToolName:       string(t.Kind),
+				Text:           detail.Description,
+				BackgroundTask: detail,
 			}
 			applyEventMeta(it, e.EventMeta, now)
 			return it
@@ -753,15 +782,16 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 		}
 		text, full := truncateUTF8(summary, maxText)
 		it := &pb.Item{
-			Kind:       kind,
-			Role:       pb.Role_ROLE_SYSTEM,
-			NoticeKind: "task_notification",
-			ToolUseId:  id,
-			TaskId:     t.TaskID,
-			TaskEnded:  true,
-			Text:       text,
-			FullSize:   full,
-			IsError:    t.IsError || t.State == "failed",
+			Kind:           kind,
+			Role:           pb.Role_ROLE_SYSTEM,
+			NoticeKind:     "task_notification",
+			ToolUseId:      id,
+			TaskId:         t.TaskID,
+			TaskEnded:      true,
+			Text:           text,
+			FullSize:       full,
+			IsError:        t.IsError || t.State == "failed",
+			BackgroundTask: detail,
 		}
 		applyEventMeta(it, e.EventMeta, now)
 		return it

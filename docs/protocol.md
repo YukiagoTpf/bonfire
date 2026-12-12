@@ -1210,6 +1210,8 @@ Pi（1.4 实测）：
 
 - 子 agent 还可带 `agent_type`、`agent_name`、`agent_path`、最新的 `progress`、累计的 `tool_uses` 和 `total_tokens`。状态用 `state`，上游另有原生状态时保留在 `native_state`。耗时用 `started_at_ms` 和 `ended_at_ms`。
 - 前台子 agent 从工具调用开始就有一条记录，带 `foreground = true`。后台子 agent 的最终正文在 `report`，最多 4 KiB。`summary` 存任务状态通知。未上报的字段留空或为零。
+- Claude 的后台 Agent 启动回执建立任务关联。任务结束且收到报告后，报告也作为原调用的 `TOOL_RESULT`，重复通知按 `task_id` 合并。CLI 为子 agent 的报告开启新轮时，`wakeup` 条目的 `task_id` 指向该任务，正文用任务描述。
+- Codex 用子线程 id 区分任务。同一次协作调用可对应多个任务。`collabAgentToolCall` 的条目保留接收者和原生状态，子线程提供的最终回复也可更新任务报告。
 
 | 谁 | 做什么 |
 | --- | --- |

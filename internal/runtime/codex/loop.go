@@ -962,6 +962,9 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 		return
 	}
 	if !r.acceptThread(params) {
+		if r.onChildItem(method, params) {
+			return
+		}
 		// A fork announces itself in this process (MCP startup) before
 		// thread/fork returns and before it is unsubscribed: not this session's.
 		r.emit(r.rawEvent(method, params))
@@ -1192,6 +1195,10 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 		}
 		text := userText(item.Content)
 		r.mu.Lock()
+		if env.SenderThreadID != "" || !item.humanInput(r.childThread) {
+			r.mu.Unlock()
+			return
+		}
 		n := r.userMsgs[turnID]
 		r.userMsgs[turnID] = n + 1
 		clientID := item.ClientID
@@ -1268,41 +1275,16 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 			return
 		}
 		r.emit(runtime.ThinkingEvent{EventMeta: r.meta(turnID), ItemID: item.ID, Text: text})
-	case "subAgentActivity":
-		state := "running"
-		if done && item.Kind != "started" {
-			state = "completed"
-		}
-		if done && (item.Kind == "started" || item.Kind == "") {
-			// The completed item often still says kind=started once the child returns.
-			state = "completed"
-		}
-		if !done {
-			state = "running"
-		}
-		task := runtime.BackgroundTask{
-			TaskID:         item.AgentThreadID,
-			ToolUseID:      item.ID,
-			Kind:           runtime.BgAgent,
-			State:          state,
-			Description:    item.AgentPath,
-			ChildSessionID: item.AgentThreadID,
-		}
-		if task.TaskID == "" {
-			task.TaskID = item.ID
+	case "subAgentActivity", "collabAgentToolCall":
+		if item.Type == "collabAgentToolCall" {
+			r.onTool(turnID, item, env.Item, done)
 		}
 		r.mu.Lock()
-		if state == "completed" {
-			delete(r.bgTasks, task.TaskID)
-		} else {
-			r.bgTasks[task.TaskID] = task
-		}
+		events := subagentEvents(r.bgTasks, r.meta(turnID), item, done)
 		r.mu.Unlock()
-		r.emit(runtime.BackgroundTaskEvent{
-			EventMeta:            r.metaChild(turnID, item.ID, item.AgentThreadID),
-			Task:                 task,
-			NotifyInConversation: done,
-		})
+		for _, ev := range events {
+			r.emit(ev)
+		}
 	case "contextCompaction":
 		if done {
 			r.emit(runtime.NoticeEvent{EventMeta: r.meta(turnID), NoticeKind: "compacted", Text: "context compacted"})
@@ -1623,13 +1605,6 @@ func (r *runner) rawEvent(method string, params json.RawMessage) runtime.RawEven
 
 func (r *runner) meta(turnID string) runtime.EventMeta {
 	return runtime.EventMeta{At: r.host.Now(), TurnID: turnID}
-}
-
-func (r *runner) metaChild(turnID, toolID, child string) runtime.EventMeta {
-	m := r.meta(turnID)
-	m.ParentToolUseID = toolID
-	m.ChildSessionID = child
-	return m
 }
 
 func (r *runner) metaEvent(turnID string) runtime.SessionMetaEvent {

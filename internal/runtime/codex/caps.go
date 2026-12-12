@@ -50,6 +50,7 @@ func baseCaps() runtime.Caps {
 		Forms:        true,
 		PlanFollowUp: true,
 
-		Subagents: true,
+		Subagents:       true,
+		BackgroundTasks: true,
 	}
 }

@@ -827,6 +827,15 @@ type BackgroundTask struct {
 	EndedAt          *time.Time
 	ChildSessionID   string
 	WorkflowProgress []WorkflowStep
+	AgentType        string
+	AgentName        string
+	AgentPath        string
+	Progress         string
+	ToolUses         uint32
+	TotalTokens      uint64
+	Report           string
+	Foreground       bool
+	NativeState      string
 }
 
 // BackgroundTaskEvent reports a lifecycle or progress update on a BackgroundTask.

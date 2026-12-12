@@ -24,7 +24,7 @@ import { cn } from "@/ui/cn";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
-import { Markdown } from "@/ui/Markdown";
+import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import {
   AlertIcon,
   EditFileIcon,
@@ -490,7 +490,7 @@ export function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "
         ) : null}
         {block.result ? (
           <div data-subagent-report="" className="min-w-0 px-1.5 text-secondary">
-            <Markdown>{block.result}</Markdown>
+            <LazyMarkdown>{block.result}</LazyMarkdown>
           </div>
         ) : null}
       </div>

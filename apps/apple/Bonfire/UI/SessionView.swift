@@ -344,6 +344,14 @@ struct SessionView: View {
         }
         .background(Color.bg.ignoresSafeArea())
         .scrollPosition($position)
+        .task(id: TurnProcess.subagentTranscriptRanges(in: model.turns)) {
+            // The initial subscription includes raw items for the latest turn.
+            // Load older turns that contain Agent calls without requiring a fold tap.
+            for range in TurnProcess.subagentTranscriptRanges(in: model.turns).reversed() {
+                guard !Task.isCancelled else { return }
+                await model.loadItems(from: range.lowerBound, to: range.upperBound)
+            }
+        }
         // The brief's "见下方": focus the requested card in the dock (R5).
         .onChange(of: cardShown) { _, id in
             guard let id else { return }
@@ -1162,7 +1170,8 @@ struct SessionView: View {
                  live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "",
                  onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil,
                  teamWords: teamWords,
-                 waiting: waiting) { text, note, files in
+                 waiting: waiting,
+                 background: summary?.background ?? []) { text, note, files in
             let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
             if note == nil, canRewind {
                 bubble.contextMenu { promptMenu(t) }

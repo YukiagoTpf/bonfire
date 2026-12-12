@@ -18,12 +18,13 @@ struct TurnProcess {
     let streamingBlockID: String?
 
     init(turn: Turn, items: [UInt64: Item] = [:], cwd: String = "", live: String = "", waiting: Bool = false,
+         background: [BackgroundTask] = [],
          insertions: [ProcessInsertion] = []) {
         let rawItems = Self.coveredItems(turn, items)
         let running = turn.state == .running
         var builder = TurnProcessBuilder(turn: turn, insertions: insertions)
         if let rawItems {
-            builder.appendItems(rawItems)
+            builder.appendItems(rawItems, background: background)
         } else {
             builder.appendSteps()
         }
@@ -55,6 +56,15 @@ struct TurnProcess {
     }
 
     func opensByDefault(_ batch: ProcessBatch) -> Bool { batch.failed > 0 || batch.id == activeBatchID }
+
+    static func subagentTranscriptRanges(in turns: [Turn]) -> [ClosedRange<UInt64>] {
+        turns.compactMap { turn in
+            guard turn.state != .running, !turn.abandoned, turn.seqFrom > 0, turn.seqTo >= turn.seqFrom,
+                  turn.steps.contains(where: { $0.kind == .tools && $0.tools.contains { $0.kind == .agent && $0.count > 0 } })
+            else { return nil }
+            return turn.seqFrom...turn.seqTo
+        }
+    }
 
     private static func coveredItems(_ turn: Turn, _ items: [UInt64: Item]) -> [Item]? {
         guard turn.seqFrom > 0, turn.seqTo >= turn.seqFrom,
@@ -90,7 +100,6 @@ struct TurnProcess {
             switch block.content {
             case .tools(let calls): !calls.isEmpty
             case .toolSummary(let steps): steps.contains { !$0.processTallies.isEmpty }
-            case .subagent: true
             default: false
             }
         }
@@ -134,13 +143,21 @@ private struct TurnProcessBuilder {
         self.events = events.sorted { $0.beforeSeq < $1.beforeSeq }
     }
 
-    mutating func appendItems(_ items: [Item]) {
+    mutating func appendItems(_ items: [Item], background: [BackgroundTask]) {
         let tools = TurnTools(items)
         let running = turn.state == .running
-        var children: [String: [ProcessCall]] = [:]
+        var children: [String: [Item]] = [:]
+        var turnTasks: [String: BackgroundTask] = [:]
         for item in items {
+            if item.hasBackgroundTask, !item.backgroundTask.toolUseID.isEmpty {
+                turnTasks[item.backgroundTask.toolUseID] = item.backgroundTask
+            }
             guard let use = tools.calls[item.seq], !use.parentToolUseID.isEmpty else { continue }
-            children[use.parentToolUseID, default: []].append(ProcessCall(use: use, result: tools.results[use.toolUseID], running: running))
+            children[use.parentToolUseID, default: []].append(use)
+        }
+        var latestTasks: [String: BackgroundTask] = [:]
+        for task in background where task.kind == "agent" && !task.toolUseID.isEmpty {
+            latestTasks[task.toolUseID] = task
         }
         let sharedBySeq = Dictionary(grouping: turn.shared, by: \.seq)
         let promptBlobs = Set(turn.promptAttachments.map(\.blobID).filter { !$0.isEmpty })
@@ -153,8 +170,14 @@ private struct TurnProcessBuilder {
                 case .toolUse:
                     if let use = tools.calls[item.seq] {
                         let call = ProcessCall(use: use, result: tools.results[use.toolUseID], running: running)
-                        if call.kind == .agent, let kids = children[use.toolUseID] {
-                            append(.subagent(call, children: kids), id: "agent-\(item.seq)")
+                        if call.kind == .agent {
+                            let updates = [turnTasks[use.toolUseID], latestTasks[use.toolUseID]].compactMap { $0 }
+                            let childRunning = updates.last.map { $0.state == "running" } ?? call.running
+                            let steps = (children[use.toolUseID] ?? []).map {
+                                ProcessCall(use: $0, result: tools.results[$0.toolUseID], running: childRunning)
+                            }
+                            let row = ProcessSubagent(call: call, task: updates, children: steps)
+                            append(.subagent(row), id: "agent-\(item.seq)")
                         } else {
                             if calls.isEmpty {
                                 flushFiles()

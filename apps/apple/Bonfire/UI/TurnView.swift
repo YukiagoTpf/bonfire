@@ -4,7 +4,7 @@ import UIKit
 /*
  * A turn as the agent went through it (docs/ui-guidelines.md 7.9, 9.7):
  * running turns list ordered blocks and keep the active batch open; finished
- * turns fold everything before the final answer into one summary row and
+ * turns fold process blocks around pinned rows and the final answer, and
  * attach a compact file-changes card at the end.
  */
 
@@ -72,6 +72,7 @@ struct TurnView<B: View>: View {
     var teamWords: [String] = []
     /// The session waits on the user: no activity spinner (docs/ui-guidelines.md 9.7).
     var waiting = false
+    var background: [BackgroundTask] = []
     @ViewBuilder let bubble: (String, String?, [Attachment]) -> B
 
     var body: some View {
@@ -85,7 +86,7 @@ struct TurnView<B: View>: View {
     @ViewBuilder private var conversation: some View {
         let t = turn
         let running = t.state == .running
-        let process = TurnProcess(turn: t, items: items, cwd: cwd, live: live, waiting: waiting)
+        let process = TurnProcess(turn: t, items: items, cwd: cwd, live: live, waiting: waiting, background: background)
         let lastApiErrorID = process.blocks.last {
             if case .notice(let s, _) = $0.content { return s.label == "api_error" && s.hasApiError }
             return false
@@ -129,7 +130,7 @@ struct TurnView<B: View>: View {
                     if case .text = $0.content { return true }
                     return false
                 }?.id
-                ForEach(Array(finished.pieces.enumerated()), id: \.offset) { _, piece in
+                ForEach(finished.pieces) { piece in
                     switch piece {
                     case .fold(let fold):
                         ProcessFoldView(

@@ -45,21 +45,31 @@ test("an agent that steers: the pill, and a queued message can be sent now or wi
 test("permission modes travel as ids and read as the agent's names", async ({ page }) => {
   await page.goto("/dev/frame/session/claude?theme=light");
   await page.getByRole("button", { name: "输入选项" }).click();
-  await page.getByRole("button", { name: "换权限模式，现在是 default" }).click();
-  await expect(page.getByRole("menuitemradio")).toHaveText(["default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"]);
+  // The default mode has no pill of its own: it is a column of the model pill (design-system 6).
+  await expect(page.getByRole("button", { name: /^换权限模式/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^换模型和思考强度，现在是 / }).click();
+  await expect(page.locator('[data-pill-column="permission"]').getByRole("menuitemradio")).toHaveText([
+    "default",
+    "accept edits",
+    "plan",
+    "auto",
+    "don't ask",
+    "bypass permissions",
+  ]);
+  await expect(page.locator('[data-pill-column="effort"]').getByRole("menuitemradio").first()).toBeVisible();
 });
 
 test("model menu loads models on demand and shows retryable error on failure", async ({ page }) => {
   await page.goto("/dev/frame/session/fresh?theme=light");
   await page.getByRole("button", { name: "输入选项" }).click();
-  await page.getByRole("button", { name: "换模型，现在是 Sonnet 5.5" }).click();
+  await page.getByRole("button", { name: /^换模型.*现在是 Sonnet 5\.5/u }).click();
   await expect(page.getByRole("menuitemradio", { name: "Opus 5.5" })).toBeVisible();
   await page.getByRole("menuitemradio", { name: "Opus 5.5" }).click();
-  await expect(page.getByRole("button", { name: "换模型，现在是 Opus 5.5" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^换模型.*现在是 Opus 5\.5/u })).toBeVisible();
 
   await page.goto("/dev/frame/session/actions-fail?theme=light");
   await page.getByRole("button", { name: "输入选项" }).click();
-  await page.getByRole("button", { name: "换模型，现在是 gpt-5.5" }).click();
+  await page.getByRole("button", { name: /^换模型.*现在是 gpt-5\.5/u }).click();
   await expect(page.getByRole("alert")).toContainText("没读到模型列表");
   await expect(page.getByRole("button", { name: "重试读模型列表" })).toBeVisible();
 });

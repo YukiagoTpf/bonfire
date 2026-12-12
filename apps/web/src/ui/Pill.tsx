@@ -3,6 +3,7 @@ import { cva } from "class-variance-authority";
 import { useRef, type ReactNode } from "react";
 
 import { usePopupBack } from "./back";
+import { cn } from "./cn";
 import { installFocusModalityTracker } from "./focusModality";
 import { ExpandIcon } from "./icons";
 import { MenuHighlightPlane, useMenuHighlight } from "./MenuHighlight";
@@ -44,13 +45,17 @@ const pill = cva(
   },
 );
 
-function PillMenuPopup({ children }: { children: ReactNode }) {
+function PillMenuPopup({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   const popupRef = useRef<HTMLDivElement>(null);
   const highlight = useMenuHighlight(popupRef);
   return (
     <Base.Popup
       ref={popupRef}
-      className="group/menu relative max-h-80 min-w-48 max-w-80 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none motion-popup"
+      className={cn(
+        "group/menu relative overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none motion-popup",
+        // Side-by-side columns (model, effort, permission): as wide as they need, never past the window.
+        wide ? "max-h-[min(28rem,70dvh)] w-max max-w-[calc(100vw-1.5rem)] min-w-48" : "max-h-80 min-w-48 max-w-80",
+      )}
     >
       <MenuHighlightPlane rect={highlight} />
       {children}
@@ -72,6 +77,7 @@ export function Pill({
   unclamped = false,
   open,
   onOpenChange,
+  wide = false,
 }: {
   children: ReactNode;
   /** What the value is, for screen readers: 「模型」. */
@@ -84,6 +90,8 @@ export function Pill({
   unclamped?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** The menu lays out columns side by side (the model pill's model, effort and permission). */
+  wide?: boolean;
 }) {
   const popup = usePopupBack(menu ? open : false, false, onOpenChange);
   if (!menu) {
@@ -104,7 +112,7 @@ export function Pill({
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
-          <PillMenuPopup>{menu}</PillMenuPopup>
+          <PillMenuPopup wide={wide}>{menu}</PillMenuPopup>
         </Base.Positioner>
       </Base.Portal>
     </Base.Root>

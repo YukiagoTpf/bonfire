@@ -60,7 +60,7 @@ import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
 import { HeadlessMoveNotice, MovedFromLine, useHeadlessMoveController, type HeadlessMoveController } from "./HeadlessMoveNotice";
-import { SessionModelPill } from "./ModelPill";
+import { DANGEROUS_MODES, SessionModelPill, effortText, isDefaultPermission } from "./ModelPill";
 import { Timeline } from "./Timeline";
 import { SessionCwdProvider } from "./ToolCalls";
 import { SessionTroubleNotice } from "./TroubleNotice";
@@ -780,7 +780,6 @@ type SessionNotice = {
 };
 
 /** Permission mode ids shown in the warning colour. */
-const DANGEROUS_MODES = new Set(["auto", "full access", "bypassPermissions"]);
 
 /** Input bar and the pills above it, each by caps (1.11). */
 function SessionComposer({
@@ -967,28 +966,21 @@ function SessionComposer({
   const renderContextRing = (autoOpen = false) =>
     compactRing ? <ContextRing {...compactRing} defaultOpen={autoOpen} /> : null;
 
+  // One pill for model, effort and permission (design-system 6): 「Opus 5.5 · xhigh」 opens all three.
   const modelPill = (
     <SessionModelPill
       key={session.id}
       session={session}
       working={working}
       onPick={(value, relaunch) => change("model")(value, relaunch ? { relaunch: true } : undefined)}
+      onEffort={change("effort")}
+      onPermission={change("permissionMode")}
     />
   );
 
-  const effortPill =
-    session.effort && session.efforts.length > 0 ? (
-      <Pill
-        label="思考强度"
-        disabled={working}
-        menu={caps.liveEffortSwitch ? <MenuChoices label="思考强度" value={session.effort} options={session.efforts.map((m) => ({ value: m, label: m }))} onChange={change("effort")} /> : undefined}
-      >
-        {session.effort}
-      </Pill>
-    ) : null;
-
+  // The permission mode also reads beside it when it is not the agent's default, or cannot be changed live.
   const permissionPill =
-    caps.permissionModes.length > 0 && session.permissionMode ? (
+    caps.permissionModes.length > 0 && session.permissionMode && (!isDefaultPermission(session) || !caps.livePermissionSwitch) ? (
       <Pill
         label="权限模式"
         tone={DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default"}
@@ -1029,22 +1021,27 @@ function SessionComposer({
   const toolbar = (
     <>
       {modelPill}
-      {effortPill}
       {permissionPill}
       {busyPill}
       {!compact ? renderContextRing(defaultContextOpen) : null}
     </>
   );
 
+  const effort = effortText(session);
   const summary: Array<{ key: string; text: string; tone?: "default" | "warning" | "danger" }> = session.model ? [{ key: "model", text: modelName(session.model) }] : [];
-  if (session.effort && session.efforts.length > 0) summary.push({ key: "effort", text: session.effort });
+  if (effort) summary.push({ key: "effort", text: effort });
   if (caps.permissionModes.length > 0 && session.permissionMode) {
     summary.push({ key: "mode", text: permissionModeName(session.permissionMode), tone: DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default" });
   }
   if (both) summary.push({ key: "busy", text: `忙时：${BUSY_WAY[busyWay]}` });
 
-  const hasSheetSettings = Boolean(session.model || caps.liveModelSwitch || effortPill || permissionPill || busyPill);
-  const hasDesktopExtras = Boolean(effortPill || permissionPill || busyPill);
+  const modelPillShown = Boolean(
+    session.model ||
+      caps.liveModelSwitch ||
+      (caps.liveEffortSwitch && session.efforts.length > 0) ||
+      (caps.livePermissionSwitch && caps.permissionModes.length > 0 && session.permissionMode),
+  );
+  const hasSheetSettings = Boolean(modelPillShown || permissionPill || busyPill);
   const singleRow = mode === "phone" || mode === "desktop";
 
   const hiddenFileInput =
@@ -1071,8 +1068,8 @@ function SessionComposer({
     fileInputRef.current?.click();
   };
 
-  // Phone: model, effort, permission, busy-mode and file attach live in 「+」 (design-system 6).
-  // Desktop: 「+」 holds file attach (+ extra settings when present) and ONE model pill sits beside send.
+  // Phone: the model pill (model, effort, permission), busy-mode and file attach live in 「+」 (design-system 6).
+  // Desktop: 「+」 only attaches files; the model pill sits beside send.
   const plusTrigger =
     mode === "phone" && !chat && (files.showPicker || hasSheetSettings) ? (
       <>
@@ -1096,7 +1093,6 @@ function SessionComposer({
             {hasSheetSettings ? (
               <div className="flex flex-wrap items-center gap-2">
                 {modelPill}
-                {effortPill}
                 {permissionPill}
                 {busyPill}
               </div>
@@ -1104,45 +1100,17 @@ function SessionComposer({
           </div>
         </Sheet>
       </>
-    ) : mode === "desktop" && !chat && (files.showPicker || hasDesktopExtras) ? (
+    ) : mode === "desktop" && !chat && files.showPicker ? (
       <>
         {hiddenFileInput}
-        {hasDesktopExtras ? (
-          <>
-            <IconButton
-              icon={AddIcon}
-              size="sm"
-              shape="round"
-              variant="secondary"
-              label="输入选项"
-              onClick={() => setControlsOpen(true)}
-            />
-            <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="输入选项">
-              <div data-composer-options="" className="flex flex-col gap-3">
-                {files.showPicker ? (
-                  <Button size="md" variant="outline" onClick={openFilePicker}>
-                    <AttachIcon aria-hidden />
-                    {files.imagesOnly ? "添加图片" : "添加图片或文件"}
-                  </Button>
-                ) : null}
-                <div className="flex flex-wrap items-center gap-2">
-                  {effortPill}
-                  {permissionPill}
-                  {busyPill}
-                </div>
-              </div>
-            </Sheet>
-          </>
-        ) : (
-          <IconButton
-            icon={AddIcon}
-            size="sm"
-            shape="round"
-            variant="secondary"
-            label={files.imagesOnly ? "添加图片" : "添加图片或文件"}
-            onClick={openFilePicker}
-          />
-        )}
+        <IconButton
+          icon={AddIcon}
+          size="sm"
+          shape="round"
+          variant="secondary"
+          label={files.imagesOnly ? "添加图片" : "添加图片或文件"}
+          onClick={openFilePicker}
+        />
       </>
     ) : undefined;
 
@@ -1151,7 +1119,10 @@ function SessionComposer({
       renderContextRing(defaultContextOpen)
     ) : mode === "desktop" ? (
       <>
+        {busyPill}
         {modelPill}
+        {/* Narrow panes keep it in the model pill's menu only. */}
+        {permissionPill ? <span className="contents @max-xl:hidden">{permissionPill}</span> : null}
         {renderContextRing(defaultContextOpen)}
       </>
     ) : compact ? (

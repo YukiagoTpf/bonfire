@@ -35,17 +35,24 @@ func (item threadItem) humanInput(child bool) bool {
 }
 
 func collabDetails(item threadItem) string {
+	states := maps.Clone(item.AgentsStates)
+	for id, state := range states {
+		if state.Status == "completed" {
+			state.Message = runtime.SubagentReportPreview(state.Message)
+			states[id] = state
+		}
+	}
 	data, _ := json.Marshal(struct {
 		Tool              string                 `json:"tool"`
 		Prompt            string                 `json:"prompt,omitempty"`
 		ReceiverThreadIDs []string               `json:"receiverThreadIds"`
 		AgentsStates      map[string]agentStatus `json:"agentsStates"`
-	}{item.Tool, item.Prompt, item.ReceiverThreadIDs, item.AgentsStates})
+	}{item.Tool, item.Prompt, item.ReceiverThreadIDs, states})
 	return string(data)
 }
 
 // subagentEvents is shared by app-server notifications and native history.
-func subagentEvents(tasks map[string]runtime.BackgroundTask, meta runtime.EventMeta, item threadItem, done bool) []runtime.BackgroundTaskEvent {
+func subagentEvents(tasks map[string]runtime.BackgroundTask, meta runtime.EventMeta, item threadItem, done bool) []runtime.Event {
 	var ids []string
 	switch item.Type {
 	case "subAgentActivity":
@@ -69,7 +76,7 @@ func subagentEvents(tasks map[string]runtime.BackgroundTask, meta runtime.EventM
 	default:
 		return nil
 	}
-	var out []runtime.BackgroundTaskEvent
+	var out []runtime.Event
 	for _, id := range ids {
 		if id == "" {
 			continue
@@ -78,6 +85,7 @@ func subagentEvents(tasks map[string]runtime.BackgroundTask, meta runtime.EventM
 		task := old
 		task.TaskID, task.Kind = id, runtime.BgAgent
 		var native agentStatus
+		var report string
 		if item.Type == "subAgentActivity" {
 			task.ChildSessionID = cmp.Or(item.AgentThreadID, task.ChildSessionID)
 			task.AgentPath = cmp.Or(item.AgentPath, task.AgentPath)
@@ -114,7 +122,10 @@ func subagentEvents(tasks map[string]runtime.BackgroundTask, meta runtime.EventM
 			switch native.Status {
 			case "completed":
 				task.State = "completed"
-				task.Report = cmp.Or(task.Report, cutText(native.Message, 4<<10))
+				if task.Report == "" {
+					report = native.Message
+					task.Report = runtime.SubagentReportPreview(report)
+				}
 			case "errored", "failed", "notFound":
 				task.State, task.Summary = "failed", native.Message
 			case "interrupted", "shutdown":
@@ -144,6 +155,7 @@ func subagentEvents(tasks map[string]runtime.BackgroundTask, meta runtime.EventM
 		m := meta
 		m.ChildSessionID = task.ChildSessionID
 		out = append(out, runtime.BackgroundTaskEvent{EventMeta: m, Task: task})
+		out = append(out, subagentReportItems(m, task, report)...)
 	}
 	return out
 }
@@ -169,6 +181,26 @@ func storeSubagent(tasks map[string]runtime.BackgroundTask, task runtime.Backgro
 	}
 }
 
+// A collaboration call can launch more than one child. Give each child's
+// report a stable tool pair so the results cannot replace one another.
+func subagentReportItems(meta runtime.EventMeta, task runtime.BackgroundTask, report string) []runtime.Event {
+	if report == "" || task.Report == "" {
+		return nil
+	}
+	meta.ChildSessionID = task.ChildSessionID
+	id := "codex-subagent-report:" + task.TaskID
+	return []runtime.Event{
+		runtime.ToolStartedEvent{
+			EventMeta: meta, ToolUseID: id, ToolName: "Subagent report", ToolKind: runtime.ToolAgent,
+			Summary: cmp.Or(task.AgentName, task.AgentPath, task.Description, "Subagent report"),
+		},
+		runtime.ToolCompletedEvent{
+			EventMeta: meta, ToolUseID: id, Output: prefixText(report, runtime.MaxToolOutputBytes),
+			SubagentReport: true,
+		},
+	}
+}
+
 // Child output may arrive after the parent's turn or the terminal activity item.
 // Route only already linked child threads, before the generic foreign-thread filter.
 func (r *runner) onChildItem(method string, params json.RawMessage) bool {
@@ -183,6 +215,7 @@ func (r *runner) onChildItem(method string, params json.RawMessage) bool {
 		r.mu.Unlock()
 		return false
 	}
+	var report string
 	oldReport, oldProgress, oldUses, oldTokens := task.Report, task.Progress, task.ToolUses, task.TotalTokens
 	if method == "thread/tokenUsage/updated" {
 		var usage struct {
@@ -197,8 +230,9 @@ func (r *runner) onChildItem(method string, params json.RawMessage) bool {
 	} else if item, ok := parseItem(env.Item); ok {
 		switch item.Type {
 		case "agentMessage":
-			if method == "item/completed" && (item.Phase == "final_answer" || item.Phase == "finalAnswer") {
-				task.Report = cmp.Or(task.Report, cutText(item.Text, 4<<10))
+			if task.Report == "" && method == "item/completed" && (item.Phase == "final_answer" || item.Phase == "finalAnswer") {
+				report = item.Text
+				task.Report = runtime.SubagentReportPreview(report)
 			}
 		case "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch", "collabAgentToolCall":
 			key := env.ThreadID + "/" + item.ID
@@ -223,6 +257,9 @@ func (r *runner) onChildItem(method string, params json.RawMessage) bool {
 		meta := r.meta("")
 		meta.ChildSessionID = task.ChildSessionID
 		r.emit(runtime.BackgroundTaskEvent{EventMeta: meta, Task: task})
+		for _, ev := range subagentReportItems(meta, task, report) {
+			r.emit(ev)
+		}
 	}
 	return true
 }

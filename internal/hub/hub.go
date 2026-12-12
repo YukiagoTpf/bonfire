@@ -360,6 +360,9 @@ func (h *Hub) loadObject(o Object) error {
 		if err := proto.Unmarshal(o.Data, s); err != nil {
 			return err
 		}
+		for i, task := range s.Background {
+			s.Background[i] = withReportPreview(task)
+		}
 		h.sessions[o.Key] = &session{sum: s, subs: map[sink]bool{}}
 	case kindInteraction:
 		ix := &pb.Interaction{}

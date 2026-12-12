@@ -2058,7 +2058,8 @@ export type BackgroundTask = Message<"bonfire.v1.BackgroundTask"> & {
   totalTokens: bigint;
 
   /**
-   * The subagent's final report, clipped to 4 KiB.
+   * Preview of the subagent report: first paragraph, at most 600 Unicode
+   * characters. The report text is on a TOOL_RESULT item.
    *
    * @generated from field: string report = 17;
    */

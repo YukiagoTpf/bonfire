@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"strings"
 	"testing"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -281,7 +282,7 @@ func TestW1StructuredSubagentsReachSummary(t *testing.T) {
 	feedSession(t, d, first, "", "1")
 	late := []*pb.Item{
 		update(&pb.BackgroundTask{TaskId: "first", Kind: "agent", State: "completed",
-			NativeState: "completed", EndedAtMs: 30, Report: "One test found"}),
+			NativeState: "completed", EndedAtMs: 30, Report: "One test found\n\n" + strings.Repeat("x", 20<<10)}),
 		update(&pb.BackgroundTask{TaskId: "first", Kind: "agent", State: "completed"}),
 	}
 	feedSession(t, d, late, "1", "2")

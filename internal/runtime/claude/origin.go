@@ -126,7 +126,15 @@ func (r *runner) agentOrTask(id string) *taskState {
 	return nil
 }
 
-// taskUpdate carries the report on its first terminal update. Later state
+func (t *taskState) captureReport(report string) {
+	if t.Task.Report != "" || strings.TrimSpace(report) == "" {
+		return
+	}
+	t.ReportText = clip(report, maxToolOutput)
+	t.Task.Report = runtime.SubagentReportPreview(t.ReportText)
+}
+
+// taskUpdate carries the report preview on its first terminal update. Later state
 // snapshots can omit it because the hub merges updates by task identity.
 func (t *taskState) taskUpdate() runtime.BackgroundTask {
 	task := t.Task
@@ -143,7 +151,7 @@ func (r *runner) agentResult(t *taskState, at time.Time) []runtime.Event {
 	if t.ResultEmitted || t.Running || task.ToolUseID == "" {
 		return nil
 	}
-	out := task.Report
+	out := firstNonEmpty(t.ReportText, task.Report)
 	if out == "" && task.State != "completed" {
 		out = firstNonEmpty(task.Summary, "Subagent "+task.State)
 	}
@@ -151,11 +159,12 @@ func (r *runner) agentResult(t *taskState, at time.Time) []runtime.Event {
 		return nil
 	}
 	t.ResultEmitted = true
+	t.ReportText = ""
 	delete(r.s.Tools, task.ToolUseID)
 	r.s.Settled = append(r.s.Settled, task.ToolUseID)
 	return []runtime.Event{runtime.ToolCompletedEvent{
 		EventMeta: r.meta(at, t.Parent), ToolUseID: task.ToolUseID, Output: out,
-		IsError: task.State != "completed",
+		IsError: task.State != "completed", SubagentReport: task.Report != "",
 	}}
 }
 
@@ -164,7 +173,8 @@ func (r *runner) finishForegroundAgent(t *taskState, at time.Time, report string
 	if failed {
 		t.Task.State, t.Task.IsError = "failed", true
 	}
-	t.Task.Report = firstNonEmpty(t.Task.Report, clip(report, 4<<10))
+	t.captureReport(report)
+	t.ReportText = ""
 	return runtime.BackgroundTaskEvent{EventMeta: r.meta(at, t.Parent), Task: t.taskUpdate()}
 }
 
@@ -193,7 +203,7 @@ func (r *runner) handleHandback(l line, id, text string, at time.Time) []runtime
 	if report == "" {
 		return evs
 	}
-	t.Task.Report = clip(report, 4<<10)
+	t.captureReport(report)
 	if l.Origin != nil {
 		t.Task.AgentName = firstNonEmpty(t.Task.AgentName, l.Origin.Name)
 	}
@@ -237,8 +247,10 @@ func (h *historyMapper) agentUpdate(e *entry, t *taskState) {
 	if !t.Running && t.Task.Report != "" && t.Task.ToolUseID != "" && !t.ResultEmitted {
 		t.ResultEmitted = true
 		h.evs = append(h.evs, runtime.ToolCompletedEvent{
-			EventMeta: h.meta(e), ToolUseID: t.Task.ToolUseID, Output: t.Task.Report, IsError: t.Task.IsError,
+			EventMeta: h.meta(e), ToolUseID: t.Task.ToolUseID, Output: firstNonEmpty(t.ReportText, t.Task.Report),
+			IsError: t.Task.IsError, SubagentReport: true,
 		})
+		t.ReportText = ""
 	}
 	h.evs = append(h.evs, runtime.BackgroundTaskEvent{EventMeta: h.meta(e), Task: t.taskUpdate()})
 }
@@ -251,7 +263,7 @@ func (h *historyMapper) agentPeer(e *entry, id, text, report string, origin *mes
 	}
 	if t.Task.Report == "" {
 		if report := peerReport(text, report, origin); report != "" {
-			t.Task.Report = clip(report, 4<<10)
+			t.captureReport(report)
 			if origin != nil {
 				t.Task.AgentName = firstNonEmpty(t.Task.AgentName, origin.Name)
 			}
@@ -284,7 +296,7 @@ func (h *historyMapper) agentNotification(e *entry, id, call, status, summary, r
 	}
 	t.Running = false
 	t.Task.Summary = firstNonEmpty(summary, t.Task.Summary)
-	t.Task.Report = firstNonEmpty(t.Task.Report, clip(report, 4<<10))
+	t.captureReport(report)
 	t.Task.IsError = t.Task.State == "failed"
 	at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 	t.Task.EndedAt = &at

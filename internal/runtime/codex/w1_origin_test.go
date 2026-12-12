@@ -46,6 +46,9 @@ func TestW1LiveSubagent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	report := "The project has one test.\n\n" + strings.Repeat("x", 20<<10)
+	wire, _ := json.Marshal(report)
+	fixture = []byte(strings.ReplaceAll(string(fixture), "The project has one test.", string(wire[1:len(wire)-1])))
 	_, r, _, tr := openScript(t, t.Context(), nil)
 	if !r.Caps().BackgroundTasks {
 		t.Fatal("background tasks capability is off")
@@ -58,7 +61,7 @@ func TestW1LiveSubagent(t *testing.T) {
 		return ok && m.ItemID == "barrier"
 	})
 	var got []runtime.BackgroundTask
-	var users, turns, ends int
+	var users, turns, ends, fullReports int
 	for _, ev := range evs {
 		switch e := ev.(type) {
 		case runtime.TurnStartedEvent:
@@ -74,6 +77,10 @@ func TestW1LiveSubagent(t *testing.T) {
 			}
 		case runtime.BackgroundTaskEvent:
 			got = append(got, e.Task)
+		case runtime.ToolCompletedEvent:
+			if e.ChildSessionID == "child" && e.Output == report {
+				fullReports++
+			}
 		}
 	}
 	if users != 1 || turns != 1 || ends != 1 {
@@ -95,8 +102,8 @@ func TestW1LiveSubagent(t *testing.T) {
 			withReport++
 		}
 	}
-	if withReport != 1 {
-		t.Errorf("report updates = %d", withReport)
+	if withReport != 1 || fullReports != 1 {
+		t.Errorf("report previews=%d, full report results=%d", withReport, fullReports)
 	}
 }
 
@@ -129,5 +136,44 @@ func TestW1NativeChildSource(t *testing.T) {
 	}
 	if start, ok := batch.Events[0].(runtime.TurnStartedEvent); !ok || start.Trigger != runtime.TriggerContinuation || start.Prompt != "" {
 		t.Fatalf("child turn start = %+v", batch.Events[0])
+	}
+}
+
+func TestW1CollaborationHistoryKeepsEachFullReport(t *testing.T) {
+	body := "The project has one test.\n\n" + strings.Repeat("x", 20<<10)
+	reports := map[string]string{"first-child": body, "second-child": "The docs are current."}
+	item := threadItem{
+		Type: "collabAgentToolCall", ID: "spawn", Tool: "spawnAgent", Status: "completed",
+		ReceiverThreadIDs: []string{"first-child", "second-child"}, AgentsStates: map[string]agentStatus{},
+	}
+	for id, report := range reports {
+		item.AgentsStates[id] = agentStatus{Status: "completed", Message: report}
+	}
+	wire, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var full = map[string]string{}
+	var previews = map[string]string{}
+	ids := map[string]bool{}
+	for _, ev := range historyEvents("turn", []json.RawMessage{wire}, time.Now()) {
+		switch e := ev.(type) {
+		case runtime.ToolCompletedEvent:
+			if e.ChildSessionID == "" {
+				continue
+			}
+			if ids[e.ToolUseID] || !e.SubagentReport {
+				t.Errorf("report result lost its individual identity for %s", e.ChildSessionID)
+			}
+			ids[e.ToolUseID] = true
+			full[e.ChildSessionID] = e.Output
+		case runtime.BackgroundTaskEvent:
+			previews[e.Task.ChildSessionID] = e.Task.Report
+		}
+	}
+	for id, report := range reports {
+		if full[id] != report || previews[id] != strings.SplitN(report, "\n\n", 2)[0] {
+			t.Errorf("%s got %d bytes of preview and %d bytes of full report", id, len(previews[id]), len(full[id]))
+		}
 	}
 }

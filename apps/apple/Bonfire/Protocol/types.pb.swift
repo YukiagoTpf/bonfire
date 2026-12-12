@@ -3015,7 +3015,8 @@ public nonisolated struct Bonfire_V1_BackgroundTask: @unchecked Sendable {
     set {_uniqueStorage()._totalTokens = newValue}
   }
 
-  /// The subagent's final report, clipped to 4 KiB.
+  /// Preview of the subagent report: first paragraph, at most 600 Unicode
+  /// characters. The report text is on a TOOL_RESULT item.
   public var report: String {
     get {_storage._report}
     set {_uniqueStorage()._report = newValue}

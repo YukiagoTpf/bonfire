@@ -23,9 +23,10 @@ func TestW1HandbackAfterParent(t *testing.T) {
 		name        string
 		noticeFirst bool
 		replay      bool
+		longReport  bool
 	}{
 		{name: "replay first", replay: true},
-		{name: "live after notification", noticeFirst: true},
+		{name: "live after notification", noticeFirst: true, longReport: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			frames := slices.Clone(lines)
@@ -35,12 +36,21 @@ func TestW1HandbackAfterParent(t *testing.T) {
 			if tc.noticeFirst {
 				frames[5], frames[6] = frames[6], frames[5]
 			}
-			testW1LiveHandback(t, frames)
+			report := "The project has one test."
+			if tc.longReport {
+				body := report + "\n\n" + strings.Repeat("x", 20<<10)
+				wire, _ := json.Marshal(body)
+				for i, frame := range frames {
+					frames[i] = strings.ReplaceAll(frame, report, string(wire[1:len(wire)-1]))
+				}
+				report = body
+			}
+			testW1LiveHandback(t, frames, report)
 		})
 	}
 }
 
-func testW1LiveHandback(t *testing.T, frames []string) {
+func testW1LiveHandback(t *testing.T, frames []string, report string) {
 	t.Helper()
 	tr := manualScenario(nil).Transport
 	_, _, r := openOn(t, tr, defaultReq())
@@ -73,8 +83,8 @@ func testW1LiveHandback(t *testing.T, frames []string) {
 		t.Errorf("report updates = %d", reports)
 	}
 	results := find[runtime.ToolCompletedEvent](evs)
-	if len(results) != 1 || results[0].ToolUseID != "agent-call" || results[0].Output != "The project has one test." {
-		t.Errorf("Agent results = %+v", results)
+	if len(results) != 1 || results[0].ToolUseID != "agent-call" || results[0].Output != report {
+		t.Errorf("Agent results = %d, want one report of %d bytes", len(results), len(report))
 	}
 	starts := find[runtime.TurnStartedEvent](evs)
 	if len(starts) != 1 {
@@ -96,6 +106,9 @@ func TestW1HistoryHandback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	report := "The project has one test.\n\n" + strings.Repeat("x", 20<<10)
+	wire, _ := json.Marshal(report)
+	fixture = bytes.ReplaceAll(fixture, []byte("The project has one test."), wire[1:len(wire)-1])
 	ad := newTestAdapter()
 	check := func(evs []runtime.Event) {
 		t.Helper()
@@ -106,8 +119,8 @@ func TestW1HistoryHandback(t *testing.T) {
 			t.Errorf("starts = %+v", starts)
 		}
 		results := find[runtime.ToolCompletedEvent](evs)
-		if len(results) != 1 || results[0].ToolUseID != "agent-call" || results[0].Output != "The project has one test." {
-			t.Errorf("Agent results = %+v", results)
+		if len(results) != 1 || results[0].ToolUseID != "agent-call" || results[0].Output != report {
+			t.Errorf("Agent results = %d, want one report of %d bytes", len(results), len(report))
 		}
 		var prior uint64
 		for _, ev := range evs {

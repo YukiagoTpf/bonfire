@@ -1044,7 +1044,7 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 	}
 	hadReport := t.Task.Report != ""
 	if t.Task.Kind == runtime.BgAgent && l.HandbackReport != nil && !hadReport {
-		t.Task.Report = clip(l.HandbackReport.Text, 4<<10)
+		t.captureReport(l.HandbackReport.Text)
 	}
 	if t.Notified {
 		evs := r.agentResult(t, at)
@@ -1421,12 +1421,13 @@ func (r *runner) handleUser(l line, at time.Time) []runtime.Event {
 			delete(r.s.Tools, b.ToolUseID)
 			if task != nil && task.Task.Kind == runtime.BgAgent {
 				if task.Shown && !b.IsError {
-					task.Task.Report = firstNonEmpty(task.Task.Report, clip(out, 4<<10))
+					task.captureReport(out)
 					evs = append(evs, r.agentResult(task, at)...)
 					evs = append(evs, runtime.BackgroundTaskEvent{EventMeta: r.meta(at, task.Parent), Task: task.taskUpdate()})
 					continue
 				}
 				task.ResultEmitted = true
+				ev.SubagentReport = !b.IsError
 				evs = append(evs, r.finishForegroundAgent(task, at, out, b.IsError))
 			}
 			evs = append(evs, ev)

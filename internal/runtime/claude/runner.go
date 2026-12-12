@@ -140,11 +140,12 @@ type taskState struct {
 	Parent string `json:"parent,omitempty"`
 	Linked bool   `json:"linked,omitempty"`
 	// KeptPast: a foreground task kept past a turn end for its open card.
-	HandbackSeen    bool `json:"handback_seen,omitempty"`
-	Notified        bool `json:"notified,omitempty"`
-	ReportPublished bool `json:"report_published,omitempty"`
-	ResultEmitted   bool `json:"result_emitted,omitempty"`
-	KeptPast        bool `json:"kept_past,omitempty"`
+	HandbackSeen    bool   `json:"handback_seen,omitempty"`
+	Notified        bool   `json:"notified,omitempty"`
+	ReportText      string `json:"report_text,omitempty"`
+	ReportPublished bool   `json:"report_published,omitempty"`
+	ResultEmitted   bool   `json:"result_emitted,omitempty"`
+	KeptPast        bool   `json:"kept_past,omitempty"`
 }
 
 // runner implements runtime.Runner for one Claude Code process.

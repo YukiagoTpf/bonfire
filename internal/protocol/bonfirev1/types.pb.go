@@ -4677,7 +4677,8 @@ type BackgroundTask struct {
 	Progress    string `protobuf:"bytes,14,opt,name=progress,proto3" json:"progress,omitempty"`
 	ToolUses    uint32 `protobuf:"varint,15,opt,name=tool_uses,json=toolUses,proto3" json:"tool_uses,omitempty"`
 	TotalTokens uint64 `protobuf:"varint,16,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
-	// The subagent's final report, clipped to 4 KiB.
+	// Preview of the subagent report: first paragraph, at most 600 Unicode
+	// characters. The report text is on a TOOL_RESULT item.
 	Report string `protobuf:"bytes,17,opt,name=report,proto3" json:"report,omitempty"`
 	// A subagent the parent turn is waiting on synchronously.
 	Foreground bool `protobuf:"varint,18,opt,name=foreground,proto3" json:"foreground,omitempty"`

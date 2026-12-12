@@ -770,7 +770,8 @@ message BackgroundTask {
   string progress = 14;
   uint32 tool_uses = 15;
   uint64 total_tokens = 16;
-  // The subagent's final report, clipped to 4 KiB.
+  // Preview of the subagent report: first paragraph, at most 600 Unicode
+  // characters. The report text is on a TOOL_RESULT item.
   string report = 17;
   // A subagent the parent turn is waiting on synchronously.
   bool foreground = 18;

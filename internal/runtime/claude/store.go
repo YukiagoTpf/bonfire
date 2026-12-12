@@ -568,7 +568,7 @@ func (h *historyMapper) add(e *entry, offset int64) {
 				}
 				if !t.Task.Foreground && !b.IsError {
 					if t.Task.Report == "" {
-						t.Task.Report = clip(out, 4<<10)
+						t.captureReport(out)
 						h.agentUpdate(e, t)
 					}
 					continue
@@ -579,7 +579,9 @@ func (h *historyMapper) add(e *entry, offset int64) {
 				}
 				at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 				t.Task.EndedAt = &at
-				t.Task.Report = clip(out, 4<<10)
+				t.captureReport(out)
+				t.ReportText = ""
+				ev.SubagentReport = !b.IsError
 				h.agentUpdate(e, t)
 			}
 			ev.EventMeta = h.meta(e)

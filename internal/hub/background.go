@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
 // Background tasks (docs/protocol.md §6.7): a tool call that starts one
@@ -150,10 +151,21 @@ func backgroundMarker(it *pb.Item) bool {
 	return it.Kind == pb.ItemKind_ITEM_KIND_MARKER && it.NoticeKind == "background_start"
 }
 
+func withReportPreview(task *pb.BackgroundTask) *pb.BackgroundTask {
+	if report := runtime.SubagentReportPreview(task.GetReport()); report != task.GetReport() {
+		task = proto.CloneOf(task)
+		task.Report = report
+	}
+	return task
+}
+
 // applyBackground adds the tasks started and ends the ones whose
 // notification or stop result came, keeping the latest few (running ones first).
 func applyBackground(tasks, started, stopped []*pb.BackgroundTask, items []*pb.Item) []*pb.BackgroundTask {
 	out := slices.Clone(tasks)
+	for i, task := range out {
+		out[i] = withReportPreview(task)
+	}
 	find := func(toolUseID, taskID string) int {
 		if taskID != "" {
 			if i := slices.IndexFunc(out, func(t *pb.BackgroundTask) bool { return t.TaskId == taskID }); i >= 0 {
@@ -165,6 +177,7 @@ func applyBackground(tasks, started, stopped []*pb.BackgroundTask, items []*pb.I
 		})
 	}
 	merge := func(t *pb.BackgroundTask, structured bool) {
+		t = withReportPreview(t)
 		i := find(t.ToolUseId, t.TaskId)
 		if i < 0 {
 			out = append(out, t)

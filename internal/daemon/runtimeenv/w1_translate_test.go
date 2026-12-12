@@ -59,3 +59,22 @@ func TestW1TranslateNativeTaskIdentity(t *testing.T) {
 		t.Fatalf("task identity lost: %v", item)
 	}
 }
+
+func TestW1ReportPreviewAndResultHaveSeparateLimits(t *testing.T) {
+	body := "已完成检查。\n\n" + strings.Repeat("长", 7000)
+	now := time.Unix(100, 0)
+	update := translateCanonicalItem(runtime.BackgroundTaskEvent{Task: runtime.BackgroundTask{
+		TaskID: "child", ToolUseID: "launch", Kind: runtime.BgAgent, State: "completed", Report: body,
+	}}, nil, now)
+	if got := update.GetBackgroundTask().GetReport(); got != "已完成检查。" {
+		t.Fatalf("preview length = %d", len(got))
+	}
+	result := translateCanonicalItem(runtime.ToolCompletedEvent{ToolUseID: "launch", Output: body, SubagentReport: true}, nil, now)
+	if result.Text != body || result.FullSize != 0 {
+		t.Fatalf("report result stored %d of %d bytes", len(result.Text), len(body))
+	}
+	tool := translateCanonicalItem(runtime.ToolCompletedEvent{ToolUseID: "command", Output: body}, nil, now)
+	if len(tool.Text) > maxToolText || tool.FullSize != uint64(len(body)) {
+		t.Fatalf("ordinary tool result cap changed: %d, full size %d", len(tool.Text), tool.FullSize)
+	}
+}

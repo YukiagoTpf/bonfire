@@ -432,6 +432,7 @@ type ToolCompletedEvent struct {
 	LinesRemoved            uint32
 	Diff                    string
 	StartedBackgroundTaskID string
+	SubagentReport          bool // use the report wire limit
 }
 
 func (ToolCompletedEvent) runtimeEvent() {}
@@ -833,7 +834,7 @@ type BackgroundTask struct {
 	Progress         string
 	ToolUses         uint32
 	TotalTokens      uint64
-	Report           string
+	Report           string // preview; the report text is a ToolCompletedEvent
 	Foreground       bool
 	NativeState      string
 }

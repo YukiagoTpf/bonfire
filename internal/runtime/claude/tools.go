@@ -12,9 +12,9 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
-// maxToolOutput bounds what one ToolCompletedEvent carries; RuntimeEnv truncates further
-// for the wire and keeps the full text reachable through EventMeta.Source.
-const maxToolOutput = 256 << 10
+// maxToolOutput bounds what one ToolCompletedEvent carries. RuntimeEnv applies
+// the wire limit when it builds the item.
+const maxToolOutput = runtime.MaxToolOutputBytes
 
 // maxDiff bounds a reconstructed diff.
 const maxDiff = 24 << 10

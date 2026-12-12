@@ -59,7 +59,7 @@ type pendingInteraction struct {
 }
 
 func backgroundTaskProto(t runtime.BackgroundTask) *pb.BackgroundTask {
-	report, _ := truncateUTF8(t.Report, 4<<10)
+	report := runtime.SubagentReportPreview(t.Report)
 	progress, _ := truncateUTF8(t.Progress, 512)
 	description, _ := truncateUTF8(t.Description, 1024)
 	summary, _ := truncateUTF8(t.Summary, 1024)
@@ -697,7 +697,11 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 		return it
 
 	case runtime.ToolCompletedEvent:
-		out, full := truncateUTF8(e.Output, maxToolText)
+		limit := maxToolText
+		if e.SubagentReport {
+			limit = maxText
+		}
+		out, full := truncateUTF8(e.Output, limit)
 		it := &pb.Item{
 			Kind:         pb.ItemKind_ITEM_KIND_TOOL_RESULT,
 			Role:         pb.Role_ROLE_ASSISTANT,

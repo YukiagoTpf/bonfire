@@ -281,7 +281,9 @@ const isProcessBlock = (b: Block): boolean => b.kind === "thinking" || b.kind ==
 
 const isPinnedOutside = (b: Block): boolean =>
   (b.kind === "interaction" && b.interaction.state === "pending") ||
-  (b.kind === "notice" && (b.tone === "warning" || b.tone === "error"));
+  (b.kind === "notice" && (b.tone === "warning" || b.tone === "error")) ||
+  // Subagents keep their own row: the user sees each one started, ran and handed back (design-system 6).
+  b.kind === "subagent";
 
 /**
  * Keep the last nonblank text and its following files visible. Pending

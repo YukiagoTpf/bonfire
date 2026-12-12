@@ -219,7 +219,7 @@ const gaps: RenderScenario = {
           payload: "{\n  \"workflow\": \"session-check\",\n  \"artifact\": \"session-check.webm\",\n  \"complete\": false\n}",
         },
         {
-          kind: "subagent", id: "subagent-failed", state: "failed", name: "Replay",
+          kind: "subagent", id: "subagent-failed", state: "failed", name: "Replay", agentType: "general-purpose",
           task: "读预发日志并回放慢请求",
           calls: [
             { id: "replay-read", kind: "read", summary: "/home/me/acme-api/reports/slow-requests.json", output: "{\"latency_ms\":2241,\"status\":504}" },
@@ -234,6 +234,11 @@ const gaps: RenderScenario = {
             { label: "回放慢请求", state: "failed" },
             { label: "生成汇总报告", state: "pending" },
           ],
+        },
+        {
+          kind: "subagent", id: "subagent-background", state: "running", name: "Explore", agentType: "Explore",
+          task: "整理回放工具能做什么", background: true, calls: [], startedAt: NOW - 95_000,
+          progress: "Reading docs/replay.md", toolUses: 4, totalTokens: 27_900,
         },
         { kind: "notice", id: "gaps-error", tone: "error", text: "预发验收未完成：回放环境的时钟初始化失败。" },
         text("gaps-partial", "已保存回放中止前的画面和可用截图。"),
@@ -250,8 +255,8 @@ const gaps: RenderScenario = {
       ]),
       running("gaps-running", "先看测试环境的日志，再问我用哪份回放数据。", [
         {
-          kind: "subagent", id: "subagent-running", state: "running", name: "Diagnostics",
-          task: "核对回放时钟和测试样本",
+          kind: "subagent", id: "subagent-running", state: "running", name: "Diagnostics", agentType: "general-purpose",
+          task: "核对回放时钟和测试样本", startedAt: NOW - 72_000, progress: "Running go test ./internal/replay", toolUses: 6, totalTokens: 41_200,
           calls: [
             { id: "diagnostics-read", kind: "read", summary: "/home/me/acme-api/config/replay.yaml", output: "fixture_clock: monotonic\nsample_count: 50" },
             { id: "diagnostics-run", kind: "run", summary: "go test ./internal/replay -run TestFixtureClock -v", output: "=== RUN   TestFixtureClock", running: true, startedAt: NOW - 11_000 },

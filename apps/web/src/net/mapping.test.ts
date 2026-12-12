@@ -1433,3 +1433,57 @@ describe("background task mapping", () => {
     expect(snap.tasks[0]?.branch).toBe("fix-auth");
   });
 });
+
+const agentCall = (seq: number, id: string, background: boolean) =>
+  item(seq, {
+    kind: ItemKind.TOOL_USE,
+    role: Role.ASSISTANT,
+    toolUseId: id,
+    toolName: "Agent",
+    toolKind: ToolKind.AGENT,
+    toolSummary: "Summarize the parser",
+    toolInput: JSON.stringify({ description: "Summarize the parser", subagent_type: "Explore", run_in_background: background }),
+  });
+
+describe("subagent rows (design-system 6)", () => {
+  it("every Agent call is a subagent row, even before its first step, kept outside the fold", () => {
+    const data = loaded([turn({ seqTo: 2n })], [agentCall(1, "toolu_a", false), item(2, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "done" })]);
+    const view = turnView(data.turns[0]!, data, 0);
+    expect(view.blocks).toEqual([
+      expect.objectContaining({ kind: "subagent", toolUseId: "toolu_a", task: "Summarize the parser", calls: [] }),
+      expect.objectContaining({ kind: "text", text: "done" }),
+    ]);
+  });
+
+  it("a background subagent keeps running after its turn, then finishes in place from the session's task list", () => {
+    const data = loaded([turn({ seqTo: 2n })], [agentCall(1, "toolu_b", true), item(2, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "started it" })]);
+    const running = summary("claude:s1", {
+      background: [
+        {
+          toolUseId: "toolu_b", taskId: "a1", kind: "agent", description: "Summarize the parser", state: "running", startedAtMs: 1_000n,
+          agentType: "Explore", progress: "Running List repo structure", toolUses: 13, totalTokens: 90_232n,
+        },
+      ],
+    });
+    const fleet = fleetOf({ sessions: [running] });
+    const row = sessionDetail(running, data, fleet, new Map(), true).turns[0]!.blocks[0];
+    expect(row).toMatchObject({ kind: "subagent", state: "running", agentType: "Explore", progress: "Running List repo structure", toolUses: 13, totalTokens: 90_232, background: true });
+
+    const done = summary("claude:s1", {
+      background: [{ toolUseId: "toolu_b", taskId: "a1", kind: "agent", description: "Summarize the parser", state: "completed", startedAtMs: 1_000n, endedAtMs: 99_000n, agentType: "Explore", progress: "Running List repo structure" }],
+    });
+    const finished = sessionDetail(done, data, fleetOf({ sessions: [done] }), new Map(), true).turns[0]!.blocks[0];
+    expect(finished).toMatchObject({ kind: "subagent", state: "done", endedAt: 99_000 });
+    expect(finished).not.toHaveProperty("progress", "Running List repo structure");
+  });
+
+  it("the report handed back is the Agent call's result, in full, and the row is done", () => {
+    const report = "## Findings\n\n" + "x".repeat(20_000);
+    const data = loaded(
+      [turn({ seqTo: 2n })],
+      [agentCall(1, "toolu_c", true), item(2, { kind: ItemKind.TOOL_RESULT, role: Role.USER, toolUseId: "toolu_c", text: report })],
+    );
+    const row = turnView(data.turns[0]!, data, 0).blocks[0];
+    expect(row).toMatchObject({ kind: "subagent", state: "done", result: report });
+  });
+});

@@ -359,11 +359,24 @@ export type Block =
   | {
       kind: "subagent";
       id: string;
+      /** The Agent call that started it: joins the session's task list (BackgroundTaskView.id). */
+      toolUseId?: string;
       name: string;
       task: string;
       state: "running" | "done" | "failed";
       calls: ToolCall[];
+      /** Its report: the Agent call's result, full. */
       result?: string;
+      /** The agent's kind of subagent: 「Explore」. */
+      agentType?: string;
+      /** Its latest step while it runs: 「Running List repo structure」. */
+      progress?: string;
+      toolUses?: number;
+      totalTokens?: number;
+      /** Runs in the background: it outlives its turn. */
+      background?: boolean;
+      startedAt?: number;
+      endedAt?: number;
     }
   | { kind: "interaction"; id: string; interaction: InteractionView }
   | { kind: "notice"; id: string; tone: "info" | "warning" | "error"; text: string; compaction?: CompactionView }
@@ -439,6 +452,14 @@ export interface BackgroundTaskView {
   state: "running" | "completed" | "failed" | "stopped";
   startedAt: number;
   endedAt?: number;
+  /** Subagents (docs/protocol.md §6.7): what kind, its latest step, its use so far, a preview of its report. */
+  agentType?: string;
+  progress?: string;
+  toolUses?: number;
+  totalTokens?: number;
+  report?: string;
+  /** A subagent its turn waits on (not in the background). */
+  foreground?: boolean;
 }
 
 export interface SessionDetail {

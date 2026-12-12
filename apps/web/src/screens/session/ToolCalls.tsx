@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import { elapsed } from "@/model/format";
+import { elapsed, tokens } from "@/model/format";
 import { useOptionalTransport } from "@/model/hub";
 import {
   batchToolCalls,
@@ -24,6 +24,7 @@ import { cn } from "@/ui/cn";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
+import { Markdown } from "@/ui/Markdown";
 import {
   AlertIcon,
   EditFileIcon,
@@ -414,37 +415,72 @@ export function ThinkingStep({ block }: { block: Extract<ProcessBlock, { kind: "
   );
 }
 
-/** Subagent step: row with task, step count and state; opened shows its steps in a rail and its result. */
+/**
+ * A subagent's row (design-system 6), never folded into the turn's steps: its kind and task, then its state
+ * (「在跑 · 12 秒」, 「完成 · 1 分 38 秒」, 「出错」) and 「后台」 when it outlives its turn. While it runs, a second quiet
+ * line says its latest step and use. Opened: its steps and the report it handed back.
+ */
 export function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "subagent" }> }) {
+  const now = useOptionalTransport()?.getSnapshot().now;
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
   const expandable = block.calls.length > 0 || Boolean(block.result);
-  const open = expandable && (chosen ?? (block.state === "running" || block.state === "failed"));
-  const title = block.task ? `子 agent ${block.name}：${block.task}` : `子 agent ${block.name}`;
+  const open = expandable && (chosen ?? block.state === "failed");
+  const kind = block.agentType || "子 agent";
+  const what = block.task || (block.name !== kind ? block.name : "");
+  const use = [block.toolUses ? `${block.toolUses} 次工具` : "", block.totalTokens ? `${tokens(block.totalTokens)} token` : ""].filter(Boolean).join(" · ");
+  const took = block.startedAt !== undefined && block.endedAt !== undefined ? stepTime(block.endedAt - block.startedAt) : "";
+  const running = block.state === "running";
+  const detail = running ? [block.progress ?? "", use].filter(Boolean).join(" · ") : "";
+
+  const state = running ? (
+    <span className="shrink-0 text-xs text-secondary tabular-nums">
+      在跑
+      {block.startedAt !== undefined && now !== undefined ? (
+        <>
+          {" · "}
+          <Elapsed since={block.startedAt} now={now} format={elapsed} />
+        </>
+      ) : null}
+    </span>
+  ) : block.state === "failed" ? (
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger">
+      <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
+      <span>出错</span>
+    </span>
+  ) : (
+    <span className="shrink-0 text-xs text-tertiary tabular-nums">{took ? `完成 · ${took}` : "完成"}</span>
+  );
 
   const summary = (
-    <>
-      <span className="flex size-4 shrink-0 items-center justify-center">
+    <span data-subagent-row="" data-state={block.state} className="flex min-w-0 flex-1 items-start gap-1.5">
+      <span className="flex h-5 w-4 shrink-0 items-center justify-center">
         <SubagentIcon aria-hidden className="size-3.5 text-tertiary" />
       </span>
-      <span className="min-w-0 flex-1 truncate text-xs text-secondary">{title}</span>
-      {block.calls.length > 0 ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{block.calls.length} 步</span> : null}
-      {block.state === "running" ? <span className="shrink-0 text-xs text-secondary">在跑</span> : null}
-      {block.state === "failed" ? (
-        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger">
-          <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
-          <span>出错</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 text-sm font-medium text-text">{kind}</span>
+          {what ? <span className="min-w-0 flex-1 truncate text-sm text-secondary">{what}</span> : <span className="flex-1" />}
+          {block.background ? <span className="shrink-0 rounded-sm bg-hover px-1 text-2xs text-secondary">后台</span> : null}
+          {state}
         </span>
-      ) : null}
-    </>
+        {detail ? <span className="truncate text-xs text-tertiary">{detail}</span> : null}
+      </span>
+    </span>
   );
 
   if (!expandable) {
-    return <div className="flex min-h-ctl-xs min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-1">{summary}</div>;
+    // The chevron's place stays empty, so every subagent's icon and title line up (design-system 3.5).
+    return (
+      <div className="flex min-h-ctl-xs min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-1">
+        <span aria-hidden className="size-3.5 shrink-0" />
+        {summary}
+      </div>
+    );
   }
 
   return (
     <Disclosure open={open} onOpenChange={setChosen} summary={summary}>
-      <div className="mt-1 ml-2 flex flex-col gap-1.5 border-l border-border pl-3">
+      <div className="mt-1 ml-2 flex flex-col gap-2 border-l border-border pl-3">
         {block.calls.length > 0 ? (
           <ul className="flex flex-col gap-0.5">
             {block.calls.map((call) => (
@@ -452,7 +488,11 @@ export function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "
             ))}
           </ul>
         ) : null}
-        {block.result ? <p className="px-1.5 text-base break-words whitespace-pre-wrap text-secondary select-text">{block.result}</p> : null}
+        {block.result ? (
+          <div data-subagent-report="" className="min-w-0 px-1.5 text-secondary">
+            <Markdown>{block.result}</Markdown>
+          </div>
+        ) : null}
       </div>
     </Disclosure>
   );

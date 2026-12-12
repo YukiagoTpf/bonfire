@@ -304,3 +304,13 @@ describe("mergeAdjacentTools and turnFileEdits", () => {
     expect(distant.files[0]?.diff).toBe("-old1\n+new1\n@@\n-old2\n+new2");
   });
 });
+
+const runTools = (id: string): Block => ({ kind: "tools", id, calls: [{ id: `${id}-c`, kind: "run", summary: "ls" }] });
+
+describe("subagents stay outside the fold (design-system 6)", () => {
+  it("a subagent between tool runs gets its own row; the tools around it still fold", () => {
+    const sub: Block = { kind: "subagent", id: "a", toolUseId: "toolu_a", name: "Explore", task: "map the repo", state: "running", calls: [], background: true };
+    const pieces = splitFinishedTurn([runTools("t1"), sub, runTools("t2"), { kind: "text", id: "x", text: "answer" }]);
+    expect(pieces.map((p) => (p.kind === "fold" ? `fold:${p.blocks.map((b) => b.id).join(",")}` : p.block.id))).toEqual(["fold:t1", "a", "fold:t2", "x"]);
+  });
+});

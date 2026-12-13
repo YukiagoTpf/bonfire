@@ -485,26 +485,6 @@
     "text": "还没有开启"
   },
   {
-    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
-    "rule": "empty-filler",
-    "text": "还没有会话"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
-    "rule": "empty-filler",
-    "text": "还没有开启，点这里开启"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
-    "rule": "empty-filler",
-    "text": "还没有项目"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
-    "rule": "empty-filler",
-    "text": "还没有项目"
-  },
-  {
     "file": "apps/web/src/screens/main/layoutH/rows.tsx",
     "rule": "empty-filler",
     "text": "还没有 Keeper"

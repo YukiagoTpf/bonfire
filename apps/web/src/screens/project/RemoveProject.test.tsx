@@ -314,22 +314,15 @@ describe("RemoveProject UI & navigation", () => {
     await flushMicrotasks();
 
     expect(host.querySelector('[data-root-list] [data-repo="acme-api"]')).toBeNull();
-    // The computer's 「其他会话」 row is folded by default; open it in place (docs/layout.md 12.1).
-    const phoneSolo = host.querySelector('[data-root-list] [data-solo-branch="m-1/native"]');
-    const soloToggle = phoneSolo!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
-    expect(soloToggle).toBeTruthy();
-    expect(phoneSolo?.textContent).not.toContain("Keeper");
+    // Orphaned sessions surface under the computer's 「其他会话 N」 row and push into 其他会话 (layout 14.1).
+    const otherRow = host.querySelector<HTMLButtonElement>('[data-root-list] [data-other-sessions-row="m-1"]');
+    expect(otherRow).toBeTruthy();
+    expect(otherRow?.textContent).toContain("其他会话");
     act(() => {
-      soloToggle!.click();
+      otherRow!.click();
     });
     await flushMicrotasks();
-    expect(phoneSolo?.textContent).toContain("Keeper");
-    const allSoloBtn = phoneSolo!.querySelector<HTMLButtonElement>('button[aria-label^="查看全部 "][aria-label$="其他会话"]');
-    expect(allSoloBtn).toBeTruthy();
-    act(() => {
-      allSoloBtn!.click();
-    });
-    await flushMicrotasks();
+    expect(host.textContent).toContain("Keeper");
     expect(host.textContent).toContain("修登录超时");
     phoneTransport.dispose();
     window.localStorage.clear();

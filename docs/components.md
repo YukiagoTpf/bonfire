@@ -26,7 +26,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 权限胶囊 | screens/session/SessionView.tsx | UI/ComposerOptionsSheet.swift | — | session/codex | — | pending | iOS 只有权限菜单，缺非默认权限胶囊。 | permission |
 | 上下文环 | ui/ContextRing.tsx | UI/AgentComponents.swift、UI/SessionView.swift | — | session/context-warning、session/context-danger | — | ok | — | contextRing |
 | 炉丝 | ui/agent/HearthFilament.tsx、ui/Composer.tsx | UI/LayoutH/HomeComponents.swift、UI/SessionView.swift | — | agent/live | — | ok | — | filament |
-| 任务行 | — | — | — | — | — | pending | 两端首页仍按项目和会话列出，缺任务行。 | taskRow |
+| 任务行 | screens/main/layoutH/SwipeableTaskRow.tsx | — | — | — | — | pending | React 手机端已实现任务行与共用测试向量 testdata/task-model/phone-vectors.json，待 iOS SwiftUI 对齐后补录 swift/testdata。 | taskRow |
 | 任务卡 | — | — | — | — | — | pending | 两端尚未接入多 Leader 的任务卡。 | taskCard |
 | Worker 计数胶囊 | screens/session/WorkerDisclosure.tsx | UI/SessionChildrenViews.swift | — | session/claude | — | pending | 旧入口只有汇总，缺任务级的分状态计数。 | workerCount |
 | 节奏条 | ui/agent/Rhythm.tsx | — | — | agent/activity | — | pending | iOS 还没有节奏条。 | rhythm |

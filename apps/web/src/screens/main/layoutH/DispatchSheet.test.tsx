@@ -353,7 +353,7 @@ describe("DispatchSheet", () => {
     });
     await flush();
 
-    // Open DispatchSheet from RootList's 「新建任务」 button.
+    // Open DispatchSheet from RootList's 「新建任务」 button (layout 14.1).
     const dispatchBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "新建任务",
     )!;

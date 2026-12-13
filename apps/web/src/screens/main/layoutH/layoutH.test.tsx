@@ -43,9 +43,9 @@ function renderWithDemo(node: ReactNode): string {
 }
 
 describe("layoutH components", () => {
-  it("renders RootList from buildHomeModel with toolbar, 待处理 cap + overflow, Fire Keeper filament, machines, task ring, and single solid 新建任务", () => {
+  it("renders RootList with computer strip, 待处理 cap + overflow, Fire Keeper filament, per-computer task rows, 其他会话, and single solid 新建任务", () => {
     const emptyHtml = renderToStaticMarkup(<NoSessionsH onDispatch={noop} />);
-    expect(emptyHtml).toContain("还没有会话");
+    expect(emptyHtml).toContain("没有任务");
     expect(emptyHtml).toContain("新建任务");
 
     const rootHtml = renderWithDemo(
@@ -58,6 +58,7 @@ describe("layoutH components", () => {
         onOpenSession={noop}
         onOpenSolo={noop}
         onOpenMachine={noop}
+        onOpenSearch={noop}
         onDispatch={noop}
         onManage={noop}
         onOpenPlugins={noop}
@@ -65,21 +66,21 @@ describe("layoutH components", () => {
     );
     expect(rootHtml).toContain("data-root-list=");
     expect(rootHtml).toContain("bg-tray");
-    expect(rootHtml).toContain("Bonfire");
+    expect(rootHtml).toContain("data-machine-strip=");
+    expect(rootHtml).toContain("全部");
     expect(rootHtml).toContain("Fire Keeper");
     expect(rootHtml).toContain("data-hearth-filament=");
     expect(rootHtml).toContain("待处理");
     expect(rootHtml).toContain("还有 ");
-    expect(rootHtml).toContain("回答");
     expect(rootHtml).toContain("acme-api");
-    expect(rootHtml).toContain("data-task-ring=");
+    expect(rootHtml).toContain("data-task-row=");
     expect(rootHtml).toContain("其他会话");
     expect(rootHtml).toContain("data-card=");
-    expect(rootHtml).toContain('aria-label="管理"');
+    expect(rootHtml).toContain('aria-label="搜索"');
+    expect(rootHtml).toContain('aria-label="设置"');
     expect(rootHtml).toContain('aria-label="my-mac 详情"');
-    // Old 3 top-right icons (派活给一个 Keeper / 新建会话) are gone; single solid 「新建任务」 lives bottom-right.
-    expect(rootHtml).not.toContain('aria-label="交给一个 Keeper"');
-    expect(rootHtml).not.toContain('aria-label="新建会话"');
+    expect(rootHtml).not.toContain("需要你");
+    expect(rootHtml).not.toContain("派活");
     expect(rootHtml).toContain("新建任务");
 
     // When a safe once-scoped command permission sits in the top 3, quick allow renders as a light button.
@@ -302,7 +303,7 @@ describe("layoutH components", () => {
     expect(htmlWithDraft).toContain("草稿");
   });
 
-  it("shows 其他会话 row for a machine whose only solo session is troubled-but-ended and on non-ledger hubs (item 6)", () => {
+  it("shows 其他会话 row for a machine whose only solo session is troubled-but-ended and on non-ledger hubs", () => {
     const snap = SCENARIOS.default.snapshot();
     snap.projects = [];
     snap.machines = [{ ...snap.machines[0]!, id: "m-solo", name: "solo-box", online: true }];
@@ -314,7 +315,7 @@ describe("layoutH components", () => {
         machineId: "m-solo",
         envId: "native",
         machine: "solo-box",
-        title: "其他会话中的中断任务",
+        title: "中断的独行任务",
         ended: true,
         attention: "waiting",
         trouble: { kind: "interrupted", sinceMs: snap.now - 10_000, parentTold: false, step: 1 },
@@ -339,10 +340,10 @@ describe("layoutH components", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(html).toContain('data-solo-branch="m-solo/native"');
+    expect(html).toContain('data-other-sessions-row="m-solo"');
     expect(html).toContain("其他会话 1");
 
-    // Non-ledger hub with an ungrouped leader session also counts consistently in 独行.
+    // Non-ledger hub with an ungrouped leader session also counts consistently in 其他会话.
     const legacySnap = {
       ...snap,
       hub: { ...snap.hub, caps: { ...snap.hub.caps, ledger: false } },
@@ -379,24 +380,19 @@ describe("layoutH components", () => {
     expect(legacyHtml).toContain("其他会话 1");
   });
 
-  it("matches project error rollup copy (「出错」 / 「出错 · N 项待处理」), keeps TaskRing ember while working, never falls back to raw keys, and hides quick-allow on destructive commands (items 7, 12, 13, 16)", () => {
+  it("shows error status mark and counts on failed tasks, never falls back to raw keys, and hides quick-allow on destructive commands", () => {
     const snap = SCENARIOS.default.snapshot();
-    // Make acme-api have an error rollup (failed worker) AND waiting sessions AND a working session with todos.
+    // Make claude:l-login have a failed worker and grok:l-ci have a destructive pending command.
     snap.sessions = snap.sessions.map((s) => {
       if (s.id === "claude:l-login") {
         return {
           ...s,
           attention: "working",
           workers: { total: 2, working: 1, waiting: 0, failed: 1 },
-          todos: [
-            { text: "步 1", status: "done" },
-            { text: "步 2", status: "in_progress" },
-          ],
         };
       }
       return s;
     });
-    // Mark grok:l-ci's interaction as destructive to verify no quick-allow button on home.
     snap.details = {
       ...snap.details,
       "grok:l-ci": {
@@ -430,7 +426,7 @@ describe("layoutH components", () => {
     };
 
     const html = renderToStaticMarkup(
-      <Demo scenario={{ title: "error-rollup-and-ember", snapshot: () => snap }}>
+      <Demo scenario={{ title: "error-rollup", snapshot: () => snap }}>
         <LiveRegionProvider>
           <RootList
             asks={EMPTY_ASKS}
@@ -446,42 +442,13 @@ describe("layoutH components", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    // Item 12: error rollup + waiting shows 「出错 · N 项待处理」 (not just 「N 项待处理」).
-    expect(html).toContain("出错 · ");
-    // Item 13: TaskRing is ember (data-active="true") while project has a working session even when rollup mark is error.
-    expect(html).toContain('data-task-ring="" data-active="true"');
-    // Item 16: destructive command never gets one-tap 「允许这一次」 on home.
+    // Error mark appears on the failed task row and computer header count.
+    expect(html).toContain('data-status-mark="error"');
+    expect(html).toContain('aria-label="1 个出错"');
+    // Destructive command never gets one-tap 「允许这一次」 on home.
     expect(html).not.toContain('aria-label="允许这一次，CI 提速到 5 分钟内"');
 
-    // Error-only project (no waiting items) shows plain 「出错」.
-    const errorOnlySnap = SCENARIOS.default.snapshot();
-    errorOnlySnap.sessions = errorOnlySnap.sessions.map((s) =>
-      s.id === "claude:l-login"
-        ? { ...s, attention: "quiet", escalation: undefined, workers: { total: 1, working: 0, waiting: 0, failed: 1 } }
-        : { ...s, attention: "quiet", escalation: undefined, trouble: undefined },
-    );
-    errorOnlySnap.details = {};
-    const errorOnlyHtml = renderToStaticMarkup(
-      <Demo scenario={{ title: "error-only", snapshot: () => errorOnlySnap }}>
-        <LiveRegionProvider>
-          <RootList
-            asks={EMPTY_ASKS}
-            onOpenFireKeeper={noop}
-            onJumpAsk={noop}
-            onOpenProject={noop}
-            onOpenSession={noop}
-            onOpenSolo={noop}
-            onDispatch={noop}
-            onManage={noop}
-            onOpenPlugins={noop}
-          />
-        </LiveRegionProvider>
-      </Demo>,
-    );
-    expect(errorOnlyHtml).toContain(">出错<");
-    expect(errorOnlyHtml).not.toContain("出错 ·");
-
-    // Item 7: needRowTitle never falls back to raw machine/env/id keys.
+    // needRowTitle never falls back to raw machine/env/id keys.
     expect(
       needRowTitle(
         snap,

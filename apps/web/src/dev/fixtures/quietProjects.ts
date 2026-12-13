@@ -21,6 +21,12 @@ export function withQuietProjects(snapshot: HubSnapshot): HubSnapshot {
       machineId: "m-1", machine: "my-mac", envId: "native", role: "leader", agent: "claude",
       model: "Sonnet 5.5", models: ["Sonnet 5.5"], efforts: [], caps: CAPS.claude, busyDefault: "after_turn",
       attention: "archived", ended: true, finishedAt: at, startedAt: at - 60_000, updatedAt: at,
+    }, {
+      // A terminal session in the project folder still belongs to Other Sessions.
+      id: "m-1/native/claude:links", title: "检查文档链接", project: "docs-site", projectId: "docs-site",
+      machineId: "m-1", machine: "my-mac", envId: "native", role: "solo", agent: "claude",
+      model: "Sonnet 5.5", models: ["Sonnet 5.5"], efforts: [], caps: CAPS.claude, busyDefault: "after_turn",
+      attention: "working", cwd: "/home/me/docs-site", startedAt: snapshot.now - 120_000, updatedAt: snapshot.now - 60_000,
     }],
   };
 }

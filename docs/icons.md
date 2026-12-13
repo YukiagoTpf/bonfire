@@ -50,7 +50,7 @@ iOS 用 `BonfireIcon.worker.systemName`，React 从 `src/ui/icons.tsx` 导入。
 | 归档 | archivebox | Archive | ArchiveIcon | 否 | ok | — | archive |
 | 取消归档 | tray.and.arrow.up | ArchiveRestore | UnarchiveIcon | 否 | ok | — | unarchive |
 | 解散队伍 | person.2.slash | UserX | DisbandIcon | 否 | ok | — | disband |
-| 跟 Keeper 说 | bubble.left | MessageCircle | AskKeeperIcon | 否 | ok | 布局 H、I 叫「派活」。 | askKeeper |
+| 跟 Keeper 说 | bubble.left | MessageCircle | AskKeeperIcon | 否 | ok | 布局 H、I 的任务面板叫「新建任务」。直接交给指定的 Keeper 时写「交给 &lt;项目&gt; Keeper」。 | askKeeper |
 | 首页规则 | line.3.horizontal.decrease | ListFilter | HomeRulesIcon | 否 | ok | Web 叫 Agents 规则。 | homeRules |
 | 看板 | rectangle.split.3x1 | Columns3 | BoardIcon | 否 | ok | — | board |
 | 其他会话 | circle.dashed | CircleDashed | SoloIcon | 否 | ok | 原「独行」。 | otherSessions |

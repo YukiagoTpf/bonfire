@@ -3,7 +3,7 @@
 
 .PHONY: all build build-linux build-windows dist test e2e lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
 .PHONY: desktop desktop-deps desktop-check desktop-daemon-mac desktop-daemon-win desktop-package-mac desktop-package-win desktop-smoke-mac
-.PHONY: android-smoke desktop-update-smoke-mac ios-ui-test
+.PHONY: android-smoke desktop-update-smoke-mac ios-ui-test copy-check
 
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
@@ -102,10 +102,14 @@ web-deps:
 web-lint: web-deps
 	cd $(WEB) && npm run lint
 
+copy-check: web-deps
+	node --test scripts/copy.test.mjs
+	node scripts/check-copy.mjs
+
 # Type check, lint, unit tests (with the lint rules' reverse tests), the
 # production and preview builds, and the check that the production build
 # has no gallery or fixtures.
-web-check: web-deps
+web-check: copy-check
 	cd $(WEB) && npm run check
 
 # The gallery scan in a headless browser (docs/web-ui.md section 7): every
@@ -181,6 +185,7 @@ ios:
 
 ios-test:
 	python3 apps/apple/scripts/check-typography.py
+	node scripts/check-copy.mjs --ios
 	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' -only-testing:BonfireTests test
 
 ios-ui-test:

@@ -1,0 +1,702 @@
+[
+  {
+    "file": "apps/apple/Bonfire/App/Push.swift",
+    "rule": "leading-please",
+    "text": "请在 App 里回答"
+  },
+  {
+    "file": "apps/apple/Bonfire/App/Push.swift",
+    "rule": "leading-please",
+    "text": "请在 App 里回答"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/KeeperTargets.swift",
+    "rule": "empty-filler",
+    "text": "还没有 {}，会在 {} 上开一个"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/MachinePicks.swift",
+    "rule": "empty-filler",
+    "text": "还没有 {}，会在 {} 上开一个"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/PairRequests.swift",
+    "rule": "leading-please",
+    "text": "请确认电脑屏幕上显示的是同一组 4 位数字"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/PluginManagement.swift",
+    "rule": "leading-please",
+    "text": "请填写仓库地址"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/PluginManagement.swift",
+    "rule": "leading-please",
+    "text": "请填写整数"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/PluginManagement.swift",
+    "rule": "leading-please",
+    "text": "请填写绝对路径（以 / 或盘符开头）"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/PluginManagement.swift",
+    "rule": "success",
+    "text": "成功"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/SessionCardDock.swift",
+    "rule": "implementation-word",
+    "text": "当前卡片已处理"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/SessionCardDock.swift",
+    "rule": "implementation-word",
+    "text": "当前卡片已处理，已切到下一件"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "worktree 留着还是删掉？"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "仍然删掉"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "删掉 worktree"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "删掉"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "删掉这个 worktree？"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "可能已经删掉了，请刷新看看"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "没删掉"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "这个 worktree 里还有未保存的改动，删掉就没了"
+  },
+  {
+    "file": "apps/apple/Bonfire/Data/Worktrees.swift",
+    "rule": "term.delete",
+    "text": "，删掉就没了"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/KeeperSheet.swift",
+    "rule": "empty-filler",
+    "text": "Firelink 的版本还没有{}，升级 Firelink 再来"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/KeeperSheet.swift",
+    "rule": "empty-filler",
+    "text": "还没有能开 Keeper 的项目。先自己开一个会话，项目就有了"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/DecisionSheet.swift",
+    "rule": "term.delete",
+    "text": "仍然删掉 worktree？"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/DecisionSheet.swift",
+    "rule": "term.delete",
+    "text": "仍然删掉"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/DecisionSheet.swift",
+    "rule": "term.delete",
+    "text": "已删掉 worktree"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/DecisionSheet.swift",
+    "rule": "term.delete",
+    "text": "已删掉 worktree，分支留着"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/DispatchSheet.swift",
+    "rule": "empty-filler",
+    "text": "还没有能开 Keeper 的项目。切到「自己开」先开一个会话，项目就有了"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HAddProjectSheet.swift",
+    "rule": "empty-filler",
+    "text": "还没有推荐目录，可以直接输入路径。"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HFireKeeperStartSheet.swift",
+    "rule": "leading-please",
+    "text": "请填写工作目录"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HHomePage.swift",
+    "rule": "empty-filler",
+    "text": "还没有会话"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HPages.swift",
+    "rule": "empty-filler",
+    "text": "还没有 {}。返回首页派活给各项目的 Keeper。"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HPages.swift",
+    "rule": "empty-filler",
+    "text": "还没有 {}，需由 owner 设备开启。"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HProjectPage.swift",
+    "rule": "empty-filler",
+    "text": "还没有 Keeper"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/PluginsPages.swift",
+    "rule": "empty-filler",
+    "text": "还没有插件操作记录。"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/PluginsPages.swift",
+    "rule": "empty-filler",
+    "text": "还没有连上电脑"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/PluginsPages.swift",
+    "rule": "empty-filler",
+    "text": "还没有配置插件来源。添加来源后就能查看并安装里面的插件。"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "rule": "empty-filler",
+    "text": "还没有任务"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "rule": "empty-filler",
+    "text": "还没有会话"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "rule": "empty-filler",
+    "text": "还没有沉淀"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "rule": "empty-filler",
+    "text": "还没有流水"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "rule": "term.delete",
+    "text": "没删掉：{}"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Onboarding.swift",
+    "rule": "empty-filler",
+    "text": "还没有 Firelink？"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Rows.swift",
+    "rule": "empty-filler",
+    "text": "还没有电脑，添加一台"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionInspector.swift",
+    "rule": "empty-filler",
+    "text": "还没有验收标准或待办"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionTeam.swift",
+    "rule": "empty-filler",
+    "text": "还没有 Worker"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionTeam.swift",
+    "rule": "term.new-session",
+    "text": "新对话"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/WorktreeCardView.swift",
+    "rule": "term.delete",
+    "text": "删掉 worktree"
+  },
+  {
+    "file": "apps/desktop/src/main.cjs",
+    "rule": "leading-please",
+    "text": "请从当前窗口操作本机"
+  },
+  {
+    "file": "apps/desktop/src/main.cjs",
+    "rule": "leading-please",
+    "text": "请从当前窗口申请登录"
+  },
+  {
+    "file": "apps/desktop/src/network.cjs",
+    "rule": "leading-please",
+    "text": "请输入 Firelink 的 HTTPS 地址"
+  },
+  {
+    "file": "apps/desktop/src/network.cjs",
+    "rule": "leading-please",
+    "text": "请输入 Firelink 的 HTTPS 地址"
+  },
+  {
+    "file": "apps/desktop/src/network.cjs",
+    "rule": "leading-please",
+    "text": "请输入有效的设备配对码"
+  },
+  {
+    "file": "apps/web/src/android/main.tsx",
+    "rule": "leading-please",
+    "text": "请在 Bonfire Android 应用中打开此界面"
+  },
+  {
+    "file": "apps/web/src/desktop/LocalPanel.tsx",
+    "rule": "empty-filler",
+    "text": "本机还没有可用环境"
+  },
+  {
+    "file": "apps/web/src/desktop/LocalPanel.tsx",
+    "rule": "term.computer",
+    "text": "在终端用机器配对码运行"
+  },
+  {
+    "file": "apps/web/src/desktop/PairForm.tsx",
+    "rule": "leading-please",
+    "text": "请输入 Firelink 的 HTTPS 地址"
+  },
+  {
+    "file": "apps/web/src/desktop/PairForm.tsx",
+    "rule": "leading-please",
+    "text": "请选择 Firelink 的设备配对二维码"
+  },
+  {
+    "file": "apps/web/src/desktop/pairing.ts",
+    "rule": "leading-please",
+    "text": "请选择 8 MB 以内的 PNG、JPEG 或 WebP 二维码"
+  },
+  {
+    "file": "apps/web/src/desktop/pairing.ts",
+    "rule": "leading-please",
+    "text": "请选择 Firelink 的设备配对二维码"
+  },
+  {
+    "file": "apps/web/src/model/avatarImage.ts",
+    "rule": "leading-please",
+    "text": "请选择图片文件"
+  },
+  {
+    "file": "apps/web/src/model/cards.ts",
+    "rule": "leading-please",
+    "text": "请打开会话确认这一步"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请填写「{}」"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请填写「{}」"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请至少选 {} 项"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请至少选 {} 项"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请输入数字"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请输入整数"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请输入有效的网址"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请输入有效的邮箱地址"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请选择「{}」"
+  },
+  {
+    "file": "apps/web/src/model/formSchema.ts",
+    "rule": "leading-please",
+    "text": "请选择列表中的一项"
+  },
+  {
+    "file": "apps/web/src/model/machine.ts",
+    "rule": "empty-filler",
+    "text": "这台电脑还没有启用无界面运行时。请在 ~/.bonfire/config.toml 的 [runtime] 中设置 enabled = true，然后重启 bonfire；不会改用 herdr 开会话。"
+  },
+  {
+    "file": "apps/web/src/model/worktree.ts",
+    "rule": "term.delete",
+    "text": "worktree 留着还是删掉？"
+  },
+  {
+    "file": "apps/web/src/model/worktree.ts",
+    "rule": "term.delete",
+    "text": "{}，删掉就没了"
+  },
+  {
+    "file": "apps/web/src/model/worktree.ts",
+    "rule": "term.delete",
+    "text": "删掉这个 worktree 和它的改动后无法恢复。"
+  },
+  {
+    "file": "apps/web/src/model/worktree.ts",
+    "rule": "term.delete",
+    "text": "已删掉 worktree"
+  },
+  {
+    "file": "apps/web/src/model/worktree.ts",
+    "rule": "term.delete",
+    "text": "已删掉 worktree，分支留着"
+  },
+  {
+    "file": "apps/web/src/net/HubTransport.ts",
+    "rule": "implementation-word",
+    "text": "这台设备不能移卡片"
+  },
+  {
+    "file": "apps/web/src/net/HubTransport.ts",
+    "rule": "leading-please",
+    "text": "请从该空间自己的网页地址打开后再上传文件"
+  },
+  {
+    "file": "apps/web/src/net/HubTransport.ts",
+    "rule": "leading-please",
+    "text": "请从该空间自己的网页地址打开后再上传文件"
+  },
+  {
+    "file": "apps/web/src/net/HubTransport.ts",
+    "rule": "leading-please",
+    "text": "请从该空间自己的网页地址打开后再更换头像"
+  },
+  {
+    "file": "apps/web/src/net/pairing.ts",
+    "rule": "leading-please",
+    "text": "请输入配对码"
+  },
+  {
+    "file": "apps/web/src/net/pluginData.ts",
+    "rule": "leading-please",
+    "text": "请填写仓库地址"
+  },
+  {
+    "file": "apps/web/src/net/pluginData.ts",
+    "rule": "leading-please",
+    "text": "请填写整数"
+  },
+  {
+    "file": "apps/web/src/net/pluginData.ts",
+    "rule": "leading-please",
+    "text": "请填写整数"
+  },
+  {
+    "file": "apps/web/src/net/pluginData.ts",
+    "rule": "leading-please",
+    "text": "请填写绝对路径（以 / 或盘符开头）"
+  },
+  {
+    "file": "apps/web/src/net/pluginData.ts",
+    "rule": "success",
+    "text": "成功"
+  },
+  {
+    "file": "apps/web/src/screens/board/BoardPage.tsx",
+    "rule": "empty-filler",
+    "text": "看板还没有列"
+  },
+  {
+    "file": "apps/web/src/screens/board/BoardPage.tsx",
+    "rule": "implementation-word",
+    "text": "移到这里后，这张卡片会标记为完成。"
+  },
+  {
+    "file": "apps/web/src/screens/board/BoardPage.tsx",
+    "rule": "implementation-word",
+    "text": "这一列没有卡片"
+  },
+  {
+    "file": "apps/web/src/screens/main/StartSmithComposer.tsx",
+    "rule": "empty-filler",
+    "text": "{} 还没有 {}"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/DispatchSheet.tsx",
+    "rule": "empty-filler",
+    "text": "还没有 {}，会在 {} 上开一个"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/DispatchSheet.tsx",
+    "rule": "empty-filler",
+    "text": "还没有项目"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/FireKeeperPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有 {}。"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/FireKeeperPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有 {}。要派活，打开项目找它的 {}。"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/FireKeeperPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有 {}，需由 owner 设备开启"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/FireKeeperPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有电脑连接到 Firelink；需要一台在线且启用了运行时的电脑才能开启 {}"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/ProjectScreen.tsx",
+    "rule": "empty-filler",
+    "text": "{}，还没有开启"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/ProjectScreen.tsx",
+    "rule": "empty-filler",
+    "text": "还没有开启"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
+    "rule": "empty-filler",
+    "text": "还没有会话"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
+    "rule": "empty-filler",
+    "text": "还没有开启，点这里开启"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
+    "rule": "empty-filler",
+    "text": "还没有项目"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/RootList.tsx",
+    "rule": "empty-filler",
+    "text": "还没有项目"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutH/rows.tsx",
+    "rule": "empty-filler",
+    "text": "还没有 Keeper"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/Inspector.tsx",
+    "rule": "empty-filler",
+    "text": "还没有任务"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/Inspector.tsx",
+    "rule": "empty-filler",
+    "text": "还没有团队动态"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/Inspector.tsx",
+    "rule": "empty-filler",
+    "text": "还没有改动"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/Inspector.tsx",
+    "rule": "empty-filler",
+    "text": "还没有电脑信息"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/LocalOverviewPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有电脑连上来"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/LocalOverviewPage.tsx",
+    "rule": "empty-filler",
+    "text": "这台电脑最近还没有团队动态"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/PcI.tsx",
+    "rule": "empty-filler",
+    "text": "还没有 {}。派活找各项目的 {}，在左边的项目里。"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/PcI.tsx",
+    "rule": "implementation-word",
+    "text": "看板卡片会话"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/PinnedAsk.tsx",
+    "rule": "implementation-word",
+    "text": "当前卡片已处理"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/PinnedAsk.tsx",
+    "rule": "implementation-word",
+    "text": "当前卡片已处理，已切到下一件"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/Sidebar.tsx",
+    "rule": "empty-filler",
+    "text": "还没有项目"
+  },
+  {
+    "file": "apps/web/src/screens/main/layoutI/Sidebar.tsx",
+    "rule": "empty-filler",
+    "text": "还没有项目"
+  },
+  {
+    "file": "apps/web/src/screens/main/parts.tsx",
+    "rule": "empty-filler",
+    "text": "还没有沉淀"
+  },
+  {
+    "file": "apps/web/src/screens/main/parts.tsx",
+    "rule": "empty-filler",
+    "text": "还没有流水"
+  },
+  {
+    "file": "apps/web/src/screens/main/start/StartPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有可用的项目"
+  },
+  {
+    "file": "apps/web/src/screens/main/start/useStartSession.ts",
+    "rule": "empty-filler",
+    "text": "这台电脑还没有可用的 Agent 启动配置。"
+  },
+  {
+    "file": "apps/web/src/screens/plugins/PluginsPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有插件操作记录"
+  },
+  {
+    "file": "apps/web/src/screens/plugins/PluginsPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有插件来源"
+  },
+  {
+    "file": "apps/web/src/screens/plugins/PluginsPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有连上电脑"
+  },
+  {
+    "file": "apps/web/src/screens/project/LedgerLogTab.tsx",
+    "rule": "empty-filler",
+    "text": "还没有流水"
+  },
+  {
+    "file": "apps/web/src/screens/project/LedgerNotesTab.tsx",
+    "rule": "empty-filler",
+    "text": "还没有沉淀"
+  },
+  {
+    "file": "apps/web/src/screens/project/ProjectActions.tsx",
+    "rule": "empty-filler",
+    "text": "还没有 {}。派活给它时会开一个。"
+  },
+  {
+    "file": "apps/web/src/screens/project/ProjectPage.tsx",
+    "rule": "empty-filler",
+    "text": "还没有改动"
+  },
+  {
+    "file": "apps/web/src/screens/project/ProjectTasksTab.tsx",
+    "rule": "empty-filler",
+    "text": "还没有任务"
+  },
+  {
+    "file": "apps/web/src/screens/session/FormCard.tsx",
+    "rule": "leading-please",
+    "text": "请选择…"
+  },
+  {
+    "file": "apps/web/src/screens/session/SessionActions.tsx",
+    "rule": "term.delete",
+    "text": "删掉 worktree"
+  },
+  {
+    "file": "apps/web/src/screens/session/SessionActions.tsx",
+    "rule": "term.delete",
+    "text": "没删掉 worktree，请稍后再试"
+  },
+  {
+    "file": "apps/web/src/screens/session/SessionParts.tsx",
+    "rule": "implementation-word",
+    "text": "已接管：这个 Worker 的卡片会直接发给你"
+  },
+  {
+    "file": "apps/web/src/screens/session/SessionParts.tsx",
+    "rule": "implementation-word",
+    "text": "这是 Leader 派的 Worker，接管后它的卡片会直接发给你并通知 Leader"
+  },
+  {
+    "file": "apps/web/src/screens/session/WorktreeCard.tsx",
+    "rule": "term.delete",
+    "text": "仍然删掉"
+  },
+  {
+    "file": "apps/web/src/screens/session/WorktreeCard.tsx",
+    "rule": "term.delete",
+    "text": "仍然删掉这个 worktree？"
+  },
+  {
+    "file": "apps/web/src/screens/session/WorktreeCard.tsx",
+    "rule": "term.delete",
+    "text": "删掉"
+  },
+  {
+    "file": "apps/web/src/screens/session/WorktreeCard.tsx",
+    "rule": "term.delete",
+    "text": "没删掉 worktree，请稍后再试"
+  },
+  {
+    "file": "apps/web/src/ui/Select.tsx",
+    "rule": "leading-please",
+    "text": "请选择"
+  },
+  {
+    "file": "apps/web/src/ui/agent/Activity.tsx",
+    "rule": "empty-filler",
+    "text": "还没有动态"
+  },
+  {
+    "file": "apps/web/src/ui/agent/ApprovalCard.tsx",
+    "rule": "leading-please",
+    "text": "请回复"
+  }
+]

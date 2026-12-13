@@ -280,7 +280,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 四条排版规则检查 `src/` 下的应用和 gallery 源码，测试文件除外。纯图标、图片的透明度用单行豁免说明对象。
 - 每条规则在 `lint/rules.test.ts` 里有一个故意违规的例子，确认会报红；加规则时一起加。
 - `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、轮次不折叠（只折「已处理」）、项目色。
-- `make web-check`：类型检查、lint、单测、网页 / Android / 预览 / 审阅构建和包检查。改了 `apps/web` 合并前要过。
+- `make web-check` 运行文案检查、类型检查、lint、单测、网页 / Android / 预览 / 审阅构建和包检查。改了 `apps/web` 合并前要过。
 - `npm run scan`（`make web-scan`，`e2e/`）：无头 Chromium 走一遍 gallery。改了界面合并前要过。预览服务默认端口 4319，两个工作树同时扫描时用 `SCAN_PORT` 换一个。
   - 范围：gallery 列出的每个状态 × 设备预览的五种尺寸（402×874 手机、416×657 折叠屏外屏、816×616 折叠屏展开，这三种是布局 H；1440×900、1920×1080 电脑，是布局 I）× 浅色、深色。
   - 先构建预览包，在 4319 端口起服务，跑完自己停；不碰开发用的端口。时间定在 fixtures 的「现在」，时钟不走。
@@ -290,6 +290,15 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
   - gallery 自己的说明文字带 `data-dev-note`，不算用户看得到的字。
   - `e2e/checks.spec.ts` 用故意出错的页面确认每种检查会报。
   - `e2e/caps.spec.ts` 在 390 宽的手机上（会话从根列表推入）按能力点一遍输入栏和排队（8.13）：不能中途插话的 agent 没有「忙时」胶囊，排队的消息只能撤回；能插话的有胶囊，排队的消息能立即发送、撤回；权限模式按适配器的 id 传（`acceptEdits`），屏上显示 agent 自己的叫法（「accept edits」），对照表只在 `model/words.ts` 一处。
+
+### 文案检查
+
+在仓库根目录运行 `make copy-check`（Node 24 起）。它运行规则测试，检查[界面词表](glossary.md)是否过期，并扫描 Web、桌面主进程和 iOS 的生产源码。跳过测试、演示数据和生成的协议代码。`make ios-test` 在 Xcode 前单独运行 `node scripts/check-copy.mjs --ios`，无需安装 Web 依赖。
+
+- 报错会列出文件、行号、规则和[界面规范](ui-guidelines.md#11-文案)条目。先看这句话在哪出现、指什么，再逐条手改。禁止用词表批量查找替换。
+- 改术语只编辑 [`copy/glossary.json`](../copy/glossary.json)，运行 `node scripts/generate-glossary-doc.mjs` 并把生成的 `docs/glossary.md` 一起提交。
+- [存量基线](../copy/baseline.json) 按文件、规则和文字逐次登记。空白会合并，插值记成 `{}`，行号不入库。新增违规和已消失的旧记录都会报错。
+- 修好旧问题后运行 `node scripts/check-copy.mjs --update-baseline` 删除失效记录，再跑 `make copy-check`。只有明确要登记存量问题时才加 `--allow-grow`，提交说明必须写明原因。
 
 ### 交互流程
 

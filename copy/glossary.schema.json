@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bonfire 界面词表",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "terms"],
+  "properties": {
+    "$schema": { "const": "./glossary.schema.json" },
+    "terms": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "canonical", "status", "forbidden", "alsoAllowed", "section"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "canonical": { "$ref": "#/$defs/line" },
+          "status": { "enum": ["approved", "deprecated"] },
+          "forbidden": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "reason"],
+              "properties": {
+                "text": { "$ref": "#/$defs/line" },
+                "reason": { "$ref": "#/$defs/line" }
+              }
+            }
+          },
+          "alsoAllowed": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/line" }
+          },
+          "notes": { "$ref": "#/$defs/line" },
+          "section": { "type": "string", "pattern": "^11\\.[0-9]+$" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "line": { "type": "string", "pattern": "^\\S(?:[^\\r\\n]*\\S)?$" }
+  }
+}

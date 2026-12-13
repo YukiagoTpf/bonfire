@@ -1,0 +1,850 @@
+{
+  "$schema": "./glossary.schema.json",
+  "terms": [
+    {
+      "id": "opus-5-5",
+      "canonical": "Opus 5.5",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "模型名示例，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "low",
+      "canonical": "low",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "思考强度，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "medium",
+      "canonical": "medium",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "思考强度，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "high",
+      "canonical": "high",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "思考强度，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "xhigh",
+      "canonical": "xhigh",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "思考强度，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "max",
+      "canonical": "max",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "思考强度，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "auto",
+      "canonical": "auto",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "权限模式，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "plan",
+      "canonical": "plan",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "权限模式，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "accept-edits",
+      "canonical": "accept edits",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "权限模式，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "token",
+      "canonical": "Token",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "用量单位，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "5h",
+      "canonical": "5h",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "窗口长度示例，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "7d",
+      "canonical": "7d",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "窗口长度示例，保留 agent 的写法。",
+      "section": "11.2"
+    },
+    {
+      "id": "quota",
+      "canonical": "额度",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "quota。",
+      "section": "11.8"
+    },
+    {
+      "id": "usage",
+      "canonical": "用量",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "usage。",
+      "section": "11.8"
+    },
+    {
+      "id": "cost",
+      "canonical": "费用",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "cost。",
+      "section": "11.8"
+    },
+    {
+      "id": "account",
+      "canonical": "账号",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "account。",
+      "section": "11.8"
+    },
+    {
+      "id": "context",
+      "canonical": "上下文",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "context。",
+      "section": "11.8"
+    },
+    {
+      "id": "model",
+      "canonical": "模型",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "model。欢迎页未选择时也用这个词。",
+      "section": "11.8"
+    },
+    {
+      "id": "computer",
+      "canonical": "电脑",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "机器",
+          "reason": "面向用户统一叫「电脑」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "运行 agent 的电脑。",
+      "section": "11.8"
+    },
+    {
+      "id": "copy",
+      "canonical": "复制",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "拷贝",
+          "reason": "复制操作统一用「复制」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "复制内容。",
+      "section": "11.8"
+    },
+    {
+      "id": "delete",
+      "canonical": "删除",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "删掉",
+          "reason": "删除操作统一用「删除」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "删除内容。",
+      "section": "11.8"
+    },
+    {
+      "id": "new-session",
+      "canonical": "新建会话",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "开新会话",
+          "reason": "创建会话的入口统一叫「新建会话」。"
+        },
+        {
+          "text": "新对话",
+          "reason": "这里创建的是会话。"
+        }
+      ],
+      "alsoAllowed": [
+        "自己开一个会话"
+      ],
+      "notes": "和「跟 Keeper 说」并排时用「自己开一个会话」。",
+      "section": "11.8"
+    },
+    {
+      "id": "ask-keeper",
+      "canonical": "跟 Keeper 说",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "与自己开会话并排的入口。",
+      "section": "11.8"
+    },
+    {
+      "id": "progress",
+      "canonical": "新进展",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "iOS 会话状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "working",
+      "canonical": "工作中",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "iOS 会话状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "wake",
+      "canonical": "待唤醒",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "iOS 会话状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "idle",
+      "canonical": "空闲",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "Keeper 没事时的状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "needs-you",
+      "canonical": "需要你",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "Web 汇总标题，附计数。",
+      "section": "11.8"
+    },
+    {
+      "id": "brief",
+      "canonical": "简报",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "队伍简报。",
+      "section": "11.8"
+    },
+    {
+      "id": "help",
+      "canonical": "求助",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "例如「Leader 求助：…」。",
+      "section": "11.8"
+    },
+    {
+      "id": "team",
+      "canonical": "队伍",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "项目中的队伍。",
+      "section": "11.8"
+    },
+    {
+      "id": "disband",
+      "canonical": "解散队伍",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "解散队伍的操作。",
+      "section": "11.8"
+    },
+    {
+      "id": "solo",
+      "canonical": "独行",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "没有角色的会话。",
+      "section": "11.8"
+    },
+    {
+      "id": "burned-out",
+      "canonical": "熄火",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "Leader 做完，页签关掉。",
+      "section": "11.8"
+    },
+    {
+      "id": "interrupt",
+      "canonical": "中断",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "停下 agent 正在做的这一轮。",
+      "section": "11.8"
+    },
+    {
+      "id": "stop",
+      "canonical": "停止",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "停掉一个后台任务。",
+      "section": "11.8"
+    },
+    {
+      "id": "end",
+      "canonical": "结束",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "结束整个会话。",
+      "section": "11.8"
+    },
+    {
+      "id": "notification",
+      "canonical": "通知",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "只指推送。",
+      "section": "11.8"
+    },
+    {
+      "id": "hint",
+      "canonical": "提示",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "agent 在对话里发的提醒。",
+      "section": "11.8"
+    },
+    {
+      "id": "effort",
+      "canonical": "思考强度",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "欢迎页还没选强度时的名称。",
+      "section": "11.8"
+    },
+    {
+      "id": "permission-mode",
+      "canonical": "权限模式",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "欢迎页还没选模式时的名称。",
+      "section": "11.8"
+    },
+    {
+      "id": "firelink",
+      "canonical": "Firelink",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "hub",
+          "reason": "界面上叫 Firelink，代码和日志保留 hub。"
+        },
+        {
+          "text": "Firelink（Firelink）",
+          "reason": "只写一次配置的名字。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "提到具体的一台时只写配置里的名字。",
+      "section": "11.8"
+    },
+    {
+      "id": "ledger",
+      "canonical": "账本",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "项目账本。",
+      "section": "11.8"
+    },
+    {
+      "id": "log",
+      "canonical": "流水",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "只增记录。",
+      "section": "11.8"
+    },
+    {
+      "id": "session",
+      "canonical": "会话",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "流水来源。",
+      "section": "11.8"
+    },
+    {
+      "id": "task",
+      "canonical": "任务",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "流水来源。",
+      "section": "11.8"
+    },
+    {
+      "id": "user",
+      "canonical": "你",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "流水来源。",
+      "section": "11.8"
+    },
+    {
+      "id": "git",
+      "canonical": "git",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "流水来源。",
+      "section": "11.8"
+    },
+    {
+      "id": "plugin",
+      "canonical": "插件",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "流水来源。",
+      "section": "11.8"
+    },
+    {
+      "id": "notes",
+      "canonical": "沉淀",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "账本中的四类记录。",
+      "section": "11.8"
+    },
+    {
+      "id": "decision",
+      "canonical": "决定",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "沉淀分类。",
+      "section": "11.8"
+    },
+    {
+      "id": "convention",
+      "canonical": "约定",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "沉淀分类。",
+      "section": "11.8"
+    },
+    {
+      "id": "open",
+      "canonical": "待决",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "沉淀分类。",
+      "section": "11.8"
+    },
+    {
+      "id": "pitfall",
+      "canonical": "踩坑",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "沉淀分类。",
+      "section": "11.8"
+    },
+    {
+      "id": "unreviewed",
+      "canonical": "待确认",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "沉淀未审时的中性标记。",
+      "section": "11.8"
+    },
+    {
+      "id": "planning",
+      "canonical": "规划中",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "in-progress",
+      "canonical": "进行中",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "waiting",
+      "canonical": "等待",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "review",
+      "canonical": "待验收",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "done",
+      "canonical": "已完成",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "failed",
+      "canonical": "失败",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "criteria",
+      "canonical": "验收标准",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务验收。",
+      "section": "11.8"
+    },
+    {
+      "id": "evidence",
+      "canonical": "证据",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "任务验收。",
+      "section": "11.8"
+    },
+    {
+      "id": "unseen",
+      "canonical": "未看",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "验收时的中性标记。",
+      "section": "11.8"
+    },
+    {
+      "id": "handoff",
+      "canonical": "转交",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "Fire Keeper 交给项目。",
+      "section": "11.8"
+    },
+    {
+      "id": "source",
+      "canonical": "来源",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "插件的 git 仓库或本机目录。",
+      "section": "11.8"
+    },
+    {
+      "id": "configured",
+      "canonical": "已设置",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "插件密钥状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "unset",
+      "canonical": "未设置",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "插件密钥状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "replace",
+      "canonical": "更换",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "重设已有密钥。",
+      "section": "11.8"
+    },
+    {
+      "id": "set",
+      "canonical": "设置",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "首次填密钥。",
+      "section": "11.8"
+    },
+    {
+      "id": "purge",
+      "canonical": "同时删除数据",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "卸载插件时的 purge 选项。",
+      "section": "11.8"
+    },
+    {
+      "id": "preview-again",
+      "canonical": "重新预览",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "插件管理。",
+      "section": "11.8"
+    },
+    {
+      "id": "audit",
+      "canonical": "审计",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "插件管理。",
+      "section": "11.8"
+    },
+    {
+      "id": "sending",
+      "canonical": "发送中",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "发送满 0.6 秒或正在重发。",
+      "section": "11.8"
+    },
+    {
+      "id": "unconfirmed",
+      "canonical": "可能没发出去",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "未确认或未提交（NOT_CONFIRMED 或 NOT_SUBMITTED）。",
+      "section": "11.8"
+    },
+    {
+      "id": "unknown",
+      "canonical": "可能已经发出去了，先看看对话里有没有",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "其余无法确认的发送状态。",
+      "section": "11.8"
+    },
+    {
+      "id": "retry",
+      "canonical": "重发",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "仅用于未确认或未提交，重发时防连点。",
+      "section": "11.8"
+    },
+    {
+      "id": "terminal",
+      "canonical": "看终端",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "无法确认发送结果且终端可用时。",
+      "section": "11.8"
+    },
+    {
+      "id": "card",
+      "canonical": "卡片",
+      "status": "deprecated",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "界面实现用语，向用户说明具体内容或操作。",
+      "section": "11.9"
+    },
+    {
+      "id": "popup",
+      "canonical": "弹窗",
+      "status": "deprecated",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "界面实现用语，向用户说明具体内容或操作。",
+      "section": "11.9"
+    },
+    {
+      "id": "chip",
+      "canonical": "chip",
+      "status": "deprecated",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "界面实现用语，向用户说明具体内容或操作。",
+      "section": "11.9"
+    },
+    {
+      "id": "tooltip",
+      "canonical": "tooltip",
+      "status": "deprecated",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "界面实现用语，向用户说明具体内容或操作。",
+      "section": "11.9"
+    },
+    {
+      "id": "fire-keeper",
+      "canonical": "Fire Keeper",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "用户自己的 agent，中文界面也保留英文。",
+      "section": "11.10"
+    },
+    {
+      "id": "project-keeper",
+      "canonical": "<项目> Keeper",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "的 Keeper",
+          "reason": "项目名和 Keeper 之间不加「的」。"
+        }
+      ],
+      "alsoAllowed": [
+        "Keeper"
+      ],
+      "notes": "项目名后空一格，例如「acme-api Keeper」。只说角色时用「Keeper」。",
+      "section": "11.10"
+    },
+    {
+      "id": "leader",
+      "canonical": "Leader",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "队伍角色，保留英文。",
+      "section": "11.10"
+    },
+    {
+      "id": "worker",
+      "canonical": "Worker",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "队伍角色，保留英文。",
+      "section": "11.10"
+    },
+    {
+      "id": "agents",
+      "canonical": "Agents",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "iOS 布局 H 的列表页。Web 从根列表或侧栏进入项目。",
+      "section": "11.10"
+    },
+    {
+      "id": "agents-rules",
+      "canonical": "Agents 规则",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [],
+      "notes": "iOS 与 Web 的设置项。",
+      "section": "11.10"
+    },
+    {
+      "id": "answer",
+      "canonical": "要你回答",
+      "status": "approved",
+      "forbidden": [],
+      "alsoAllowed": [
+        "计划要你批"
+      ],
+      "notes": "待答状态，例如「有一个提问要你回答」。计划待批时用「计划要你批」。",
+      "section": "11.10"
+    }
+  ]
+}

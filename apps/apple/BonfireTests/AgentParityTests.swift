@@ -288,4 +288,84 @@ struct AgentParityTests {
         let critProgress = TaskListItem.progress(of: criterionItems)
         #expect(critProgress.done == 1 && critProgress.total == 2 && !critProgress.active)
     }
+
+    @Test func workerMetaToolCountAndNonWorkingElapsedMatchWeb() {
+        let now: Int64 = 1_795_800_000_000
+        let turns: [Turn] = [
+            .with {
+                $0.turnID = "t1"
+                $0.steps = [
+                    .with {
+                        $0.kind = .tools
+                        $0.count = 5
+                        $0.tools = [
+                            .with { $0.kind = .read; $0.count = 2 },
+                            .with { $0.kind = .run; $0.count = 3 },
+                        ]
+                    },
+                ]
+            },
+            .with {
+                $0.turnID = "t2"
+                $0.stats = .with { $0.tools = 4 }
+            },
+        ]
+        #expect(sessionToolCount(turns: turns) == 9)
+
+        let leaderRef = SessionRef.with { $0.machineID = "m1"; $0.envID = "rt"; $0.sessionID = "l1" }
+        let waitWorkerRef = SessionRef.with { $0.machineID = "m1"; $0.envID = "rt"; $0.sessionID = "w1" }
+        let runWorkerRef = SessionRef.with { $0.machineID = "m1"; $0.envID = "rt"; $0.sessionID = "w2" }
+
+        var fleet = Fleet()
+        fleet.sessions[leaderRef.key] = .with {
+            $0.ref = leaderRef
+            $0.role = .leader
+            $0.title = "方案和实现"
+            $0.agent = "claude"
+            $0.hostStatus = .idle
+        }
+        fleet.sessions[waitWorkerRef.key] = .with {
+            $0.ref = waitWorkerRef
+            $0.role = .worker
+            $0.parent = leaderRef
+            $0.title = "写迁移脚本"
+            $0.agent = "codex"
+            $0.model = "gpt-5.4"
+            $0.effort = "medium"
+            $0.hostStatus = .idle
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.turnStartedAtMs = now - 72_000
+            $0.updatedAtMs = now - 15_000
+        }
+        fleet.sessions[runWorkerRef.key] = .with {
+            $0.ref = runWorkerRef
+            $0.role = .worker
+            $0.parent = leaderRef
+            $0.title = "跑单测"
+            $0.agent = "claude"
+            $0.model = "claude-sonnet-5-5"
+            $0.hostStatus = .working
+            $0.state = .working
+            $0.attention = .running
+            $0.turnStartedAtMs = now - 41_000
+            $0.updatedAtMs = now - 5_000
+        }
+
+        let built = buildWorkerCards(
+            for: [waitWorkerRef.key, runWorkerRef.key],
+            in: fleet,
+            now: now,
+            toolCounts: [waitWorkerRef.key: 4, runWorkerRef.key: 7]
+        )
+        let waitCard = built.active.first { $0.id == waitWorkerRef.key }
+        let runCard = built.active.first { $0.id == runWorkerRef.key }
+        #expect(waitCard?.toolCount == 4)
+        #expect(waitCard?.elapsedMs == 57_000)
+        #expect(waitCard?.isWorking == false)
+        #expect(waitCard?.parentLeaderTitle == "方案和实现")
+        #expect(runCard?.toolCount == 7)
+        #expect(runCard?.elapsedMs == 41_000)
+        #expect(runCard?.isWorking == true)
+    }
 }

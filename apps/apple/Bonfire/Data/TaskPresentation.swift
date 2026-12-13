@@ -85,7 +85,8 @@ struct TaskPageDetail: Equatable {
         owner: Bool = true,
         worktrees: Bool = true,
         trouble: Bool = true,
-        hiddenSessionKeys: Set<String> = []
+        hiddenSessionKeys: Set<String> = [],
+        toolCounts: [String: Int] = [:]
     ) -> TaskPageDetail? {
         let allVisible = fleet.sessions.values.filter {
             !$0.ref.sessionID.isEmpty && !$0.ref.machineID.isEmpty && $0.hostStatus != .paneUnverified
@@ -157,7 +158,7 @@ struct TaskPageDetail: Equatable {
             .map(\.ref.key)
             .sorted()
 
-        let builtWorkers = buildWorkerCards(for: workerKeys, in: fleet, now: now, trouble: trouble)
+        let builtWorkers = buildWorkerCards(for: workerKeys, in: fleet, now: now, trouble: trouble, toolCounts: toolCounts)
         let pendingBySession = Dictionary(
             grouping: fleet.interactions.values.filter {
                 $0.state == .pending && $0.content != nil && ($0.expiresAtMs <= 0 || $0.expiresAtMs > now)

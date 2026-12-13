@@ -119,6 +119,7 @@ final class SessionModel {
     /// The demo's made-up turns (App/Demo.swift): its hub never sends any.
     func showDemo(_ turns: [Turn], suggestion: String = "", items: [UInt64: Item]? = nil, live: String? = nil) {
         self.turns = turns
+        SessionToolCountStore.shared.record(key: ref.key, turns: turns)
         self.suggestion = suggestion
         self.items = items ?? DemoFleet.items(ref.key)
         self.liveTail = live ?? DemoFleet.liveTail(ref.key)
@@ -408,6 +409,7 @@ final class SessionModel {
                 for i in outgoing.indices { outgoing[i].sawRewriteSinceSend = true }
             }
             turns = merge(s.rewritten || !loaded ? [] : turns, s.turns)
+            SessionToolCountStore.shared.record(key: ref.key, turns: turns)
             liveTail = "" // the hub sends what is being written after the snapshot
             suggestion = ""
             loaded = true
@@ -422,6 +424,7 @@ final class SessionModel {
             reconcileTranscript()
         case .turnUpdate(let u) where mine(u.session):
             turns = merge(turns, u.turns)
+            SessionToolCountStore.shared.record(key: ref.key, turns: turns)
             prunePending()
             reconcileTranscript()
             rescheduleConfirmedExpiry()
@@ -575,6 +578,7 @@ final class SessionModel {
               case .turnsPage(let page) = r.body
         else { return }
         turns = merge(turns, page.turns)
+        SessionToolCountStore.shared.record(key: ref.key, turns: turns)
         hasEarlier = page.hasMore_p
     }
 

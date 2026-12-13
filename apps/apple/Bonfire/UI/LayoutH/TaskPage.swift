@@ -29,6 +29,19 @@ struct TaskPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
 
+    private var resolvedWorkerToolCounts: [String: Int] {
+        var counts = SessionToolCountStore.shared.counts
+        #if DEBUG
+        if hub.demo {
+            for (key, s) in hub.fleet.sessions where s.role == .worker && counts[key] == nil {
+                let c = sessionToolCount(turns: DemoFleet.turns(key))
+                if c > 0 { counts[key] = c }
+            }
+        }
+        #endif
+        return counts
+    }
+
     private var detail: TaskPageDetail? {
         TaskPageDetail.resolve(
             taskId: taskId,
@@ -37,7 +50,8 @@ struct TaskPage: View {
             owner: hub.account.role == "owner",
             worktrees: hub.hasUserLeaders,
             trouble: hub.hasTrouble,
-            hiddenSessionKeys: finishUndo.hiddenSessionKeys
+            hiddenSessionKeys: finishUndo.hiddenSessionKeys,
+            toolCounts: resolvedWorkerToolCounts
         )
     }
 

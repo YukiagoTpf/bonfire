@@ -415,6 +415,87 @@ extension DemoFleet {
             ]
         }
 
+        if key.hasSuffix("claude:auth-w2") {
+            return [
+                .with {
+                    $0.turnID = "auth-w2-t1"
+                    $0.seqFrom = 10
+                    $0.seqTo = 17
+                    $0.prompt = "跑 auth 单元测试并核对 token 过期与刷新边界"
+                    $0.fromTeam = true
+                    $0.state = .running
+                    $0.startedAtMs = now - 41_000
+                    $0.steps = [
+                        .with {
+                            $0.kind = .tools
+                            $0.count = 7
+                            $0.seqFrom = 11
+                            $0.seqTo = 17
+                            $0.tools = [
+                                .with { $0.kind = .read; $0.count = 3 },
+                                .with { $0.kind = .run; $0.count = 4 },
+                            ]
+                        },
+                    ]
+                },
+            ]
+        }
+
+        if key.hasSuffix("codex:auth-w3") {
+            return [
+                .with {
+                    $0.turnID = "auth-w3-t1"
+                    $0.seqFrom = 10
+                    $0.seqTo = 13
+                    $0.prompt = "跑 golangci-lint 并修复 auth 包内告警"
+                    $0.fromTeam = true
+                    $0.state = .running
+                    $0.startedAtMs = now - 65_000
+                    $0.steps = [
+                        .with {
+                            $0.kind = .tools
+                            $0.count = 3
+                            $0.seqFrom = 11
+                            $0.seqTo = 13
+                            $0.tools = [
+                                .with { $0.kind = .edit; $0.count = 1 },
+                                .with { $0.kind = .run; $0.count = 2 },
+                            ]
+                        },
+                    ]
+                },
+            ]
+        }
+
+        if key.hasSuffix("claude:auth-w4") {
+            return [
+                .with {
+                    $0.turnID = "auth-w4-t1"
+                    $0.seqFrom = 10
+                    $0.seqTo = 16
+                    $0.prompt = "新增 refresh_tokens 建表 migration 并跑通本地校验"
+                    $0.answer = "refresh_tokens 建表 migration 已落盘并跑通本地检查。"
+                    $0.fromTeam = true
+                    $0.state = .done
+                    $0.startedAtMs = now - 7 * min
+                    $0.endedAtMs = now - 5 * min
+                    $0.steps = [
+                        .with {
+                            $0.kind = .tools
+                            $0.count = 6
+                            $0.seqFrom = 11
+                            $0.seqTo = 16
+                            $0.tools = [
+                                .with { $0.kind = .read; $0.count = 2 },
+                                .with { $0.kind = .edit; $0.count = 2 },
+                                .with { $0.kind = .run; $0.count = 2 },
+                            ]
+                        },
+                    ]
+                },
+            ]
+        }
+
         // Smith for quiz-plugin (`claude:kq`): turns timed so Leaders #20, #21, #25, #22, #23/#24 sit after each dispatch turn.
         if key.hasSuffix("claude:kq") {
             return [

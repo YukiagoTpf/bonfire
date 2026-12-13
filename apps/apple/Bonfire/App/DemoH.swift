@@ -563,6 +563,8 @@ extension DemoFleet {
             $0.attention = .archived
             $0.finishedAtMs = now - 5 * min
             $0.archivedAtMs = now - 5 * min
+            $0.turnStartedAtMs = now - 7 * min
+            $0.lastTurnEndedAtMs = now - 5 * min
             $0.updatedAtMs = now - 5 * min
             $0.lastText = "refresh_tokens 建表 migration 已落盘并跑通本地检查。"
         }

@@ -35,13 +35,8 @@ struct TaskWorkerCardView: View {
                         trailingStatus
                     }
 
-                    let meta = metadataLine
-                    if !meta.isEmpty {
-                        Text(meta)
-                            .font(.rowMeta)
-                            .foregroundStyle(Color.textTertiary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                    if hasMetaRow {
+                        metadataRow
                     }
 
                     if let sub = worker.subtitle, !sub.isEmpty {
@@ -127,7 +122,7 @@ struct TaskWorkerCardView: View {
         }
     }
 
-    private var metadataLine: String {
+    private var agentModelEffortText: String {
         var parts: [String] = []
         if !worker.agentName.isEmpty {
             parts.append(worker.agentName)
@@ -135,24 +130,73 @@ struct TaskWorkerCardView: View {
         if let model = worker.model, !model.isEmpty {
             parts.append(modelName(model))
         }
-        if let effort = worker.effort, !effort.isEmpty {
+        if let effort = worker.effort, !effort.isEmpty, effort != "default" {
             parts.append(effort)
         }
-        if let count = worker.toolCount, count > 0 {
-            parts.append("\(count) 次工具")
-        }
-        if !worker.isWorking, let ms = worker.elapsedMs, ms >= 1000 {
-            parts.append(TaskTimeFormat.elapsed(ms: ms))
-        }
-        if showParentLeader, let parent = worker.parentLeaderTitle, !parent.isEmpty {
-            parts.append(parent)
-        }
         return parts.joined(separator: " · ")
+    }
+
+    private var showsElapsedMeta: Bool {
+        !worker.isWorking && (worker.elapsedMs ?? 0) >= 1000
+    }
+
+    private var hasMetaRow: Bool {
+        !agentModelEffortText.isEmpty
+            || (worker.toolCount ?? 0) > 0
+            || showsElapsedMeta
+            || (showParentLeader && !(worker.parentLeaderTitle ?? "").isEmpty)
+    }
+
+    /// Meta row aligned with `PhoneWorkerCard.tsx` and `WorkerCard.tsx` (layout 13.5, 14.2):
+    /// `<agent> · <model> · <effort>`, wrench + tool count, clock + elapsed (only when not working),
+    /// and parent Leader title (only when the task has > 1 Leader).
+    private var metadataRow: some View {
+        FlowLayout(spacing: Space.md, verticalAlignment: .center) {
+            if !agentModelEffortText.isEmpty {
+                Text(agentModelEffortText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if let count = worker.toolCount, count > 0 {
+                HStack(spacing: Space.xxs) {
+                    Image(systemName: BonfireIcon.tool.systemName)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 11, height: 11)
+                    Text("\(count)")
+                        .monospacedDigit()
+                }
+                .fixedSize()
+                .accessibilityHidden(true)
+            }
+            if showsElapsedMeta, let ms = worker.elapsedMs {
+                HStack(spacing: Space.xxs) {
+                    Image(systemName: BonfireIcon.duration.systemName)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 11, height: 11)
+                    Text(TaskTimeFormat.elapsed(ms: ms))
+                        .monospacedDigit()
+                }
+                .fixedSize()
+                .accessibilityHidden(true)
+            }
+            if showParentLeader, let parent = worker.parentLeaderTitle, !parent.isEmpty {
+                Text(parent)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .font(.rowMeta)
+        .foregroundStyle(Color.textTertiary)
     }
 
     private var spokenLabel: String {
         var parts = [worker.title, worker.stateWord]
         if !worker.agentName.isEmpty { parts.append(worker.agentName) }
+        if let count = worker.toolCount, count > 0 { parts.append("\(count) 次工具调用") }
+        if showsElapsedMeta, let ms = worker.elapsedMs { parts.append("用时 \(TaskTimeFormat.elapsed(ms: ms))") }
+        if showParentLeader, let parent = worker.parentLeaderTitle, !parent.isEmpty { parts.append("属于 \(parent)") }
         if let sub = worker.subtitle, !sub.isEmpty { parts.append(sub) }
         return parts.joined(separator: "，")
     }

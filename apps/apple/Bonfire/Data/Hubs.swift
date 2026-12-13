@@ -1060,15 +1060,141 @@ extension Hub {
     }
 
     var hasUserWorkers: Bool {
-        guard account.role == "owner", case .online(let welcome) = link.status else { return false }
+        guard account.role == "owner" else { return false }
+        #if DEBUG
+        if demo {
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_NO_USER_WORKERS"] == "1" { return false }
+            return demoTeams && !debugOffline
+        }
+        #endif
+        guard case .online(let welcome) = link.status else { return false }
         return welcome.capabilities.contains("user_workers")
     }
 
     func startWorker(under leader: SessionRef, request: Bonfire_V1_StartSession) async throws -> Bonfire_V1_SessionSummary {
-        try await Self.startWorker(under: leader, request: request, supported: hasUserWorkers) { [link] body, timeout in
+        #if DEBUG
+        if demo {
+            guard hasUserWorkers else { throw HubError(code: "unsupported", message: "这台 Firelink 还不支持直接开 Worker") }
+            return demoStartWorker(under: leader, request: request)
+        }
+        #endif
+        return try await Self.startWorker(under: leader, request: request, supported: hasUserWorkers) { [link] body, timeout in
             try await link.call(body, timeout: timeout)
         }
     }
+
+    #if DEBUG
+    func demoFinish(_ request: Bonfire_V1_Finish) -> [SessionRef] {
+        let now = nowMs()
+        let keys: [String]
+        if !request.taskID.isEmpty {
+            let task = fleet.tasks[request.taskID]
+            let leaderKeys = Set((task?.leaderKeys ?? []) + fleet.sessions.values.filter { $0.role == .leader && $0.taskID == request.taskID }.map(\.ref.key))
+            let workerKeys = fleet.sessions.values.filter {
+                $0.role == .worker && (leaderKeys.contains($0.parent.key) || $0.taskID == request.taskID)
+            }.map(\.ref.key)
+            keys = Array(leaderKeys) + workerKeys
+        } else {
+            let root = request.session.key
+            keys = TaskFinishRules.sessionMemberKeys(sessionKey: root, in: fleet)
+        }
+        if !request.confirm {
+            let busy = TaskFinishRules.busyMembers(for: keys, in: fleet, now: now)
+            if !busy.isEmpty {
+                return busy.map { SessionRef(key: $0.key) }
+            }
+        }
+        for key in keys {
+            guard var s = fleet.sessions[key] else { continue }
+            s.hostStatus = .notRunning
+            s.state = .offline
+            s.attention = .archived
+            s.finishedAtMs = now
+            s.archivedAtMs = now
+            s.waitingForWorkers = false
+            s.updatedAtMs = now
+            fleet.sessions[key] = s
+        }
+        if !request.taskID.isEmpty, var task = fleet.tasks[request.taskID] {
+            task.state = .done
+            task.updatedAtMs = now
+            fleet.tasks[request.taskID] = task
+        }
+        fleet.rev += 1
+        return []
+    }
+
+    func demoStartLeader(in taskID: String, request: Bonfire_V1_StartSession) -> Bonfire_V1_SessionSummary {
+        let now = nowMs()
+        let task = fleet.tasks[taskID]
+        let existingLeader = task?.leaderKeys.compactMap { fleet.sessions[$0] }.first
+        let machineId = request.machineID.isEmpty ? (existingLeader?.ref.machineID ?? "my-mac") : request.machineID
+        let envId = request.envID.isEmpty ? (existingLeader?.ref.envID ?? "runtime") : request.envID
+        let agent = request.launcher.isEmpty ? "claude" : request.launcher
+        let sid = "\(agent):leader-\(UUID().uuidString.prefix(6).lowercased())"
+        let ref = SessionRef.with { $0.machineID = machineId; $0.envID = envId; $0.sessionID = sid }
+        let title = request.taskTitle.trimmed.nonEmpty ?? firstLine(request.prompt).nonEmpty ?? "新 Leader"
+        let summary = SessionSummary.with {
+            $0.ref = ref
+            $0.agent = agent
+            $0.model = request.model.isEmpty ? "claude-opus-5-5" : request.model
+            $0.title = title
+            $0.cwd = request.cwd.isEmpty ? (existingLeader?.cwd ?? "/home/me/bonfire") : request.cwd
+            $0.workspaceName = existingLeader?.workspaceName ?? ""
+            $0.projectID = task?.projectID ?? existingLeader?.projectID ?? ""
+            $0.role = .leader
+            $0.taskID = taskID
+            $0.userDriven = true
+            $0.hostStatus = .working
+            $0.state = .working
+            $0.attention = .running
+            $0.turnStartedAtMs = now
+            $0.updatedAtMs = now
+            $0.brief = .with { $0.goal = title; $0.now = "正在处理任务" }
+        }
+        fleet.sessions[ref.key] = summary
+        if var t = fleet.tasks[taskID] {
+            var ids = t.leaderKeys
+            if !ids.contains(ref.key) { ids.append(ref.key) }
+            t.leaderSessionIds = ids
+            t.updatedAtMs = now
+            fleet.tasks[taskID] = t
+        }
+        fleet.rev += 1
+        return summary
+    }
+
+    func demoStartWorker(under leader: SessionRef, request: Bonfire_V1_StartSession) -> Bonfire_V1_SessionSummary {
+        let now = nowMs()
+        let parent = fleet.sessions[leader.key]
+        let agent = request.launcher.isEmpty ? "codex" : request.launcher
+        let sid = "\(agent):worker-\(UUID().uuidString.prefix(6).lowercased())"
+        let ref = SessionRef.with { $0.machineID = leader.machineID; $0.envID = leader.envID; $0.sessionID = sid }
+        let title = request.taskTitle.trimmed.nonEmpty ?? firstLine(request.prompt).nonEmpty ?? "新 Worker"
+        let summary = SessionSummary.with {
+            $0.ref = ref
+            $0.agent = agent
+            $0.model = request.model.isEmpty ? "gpt-5.4" : request.model
+            $0.title = title
+            $0.cwd = parent?.cwd ?? "/home/me/bonfire"
+            $0.workspaceName = parent?.workspaceName ?? ""
+            $0.projectID = parent?.projectID ?? ""
+            $0.role = .worker
+            $0.parent = leader
+            $0.taskID = parent?.taskID ?? ""
+            $0.userDriven = true
+            $0.hostStatus = .working
+            $0.state = .working
+            $0.attention = .team
+            $0.turnStartedAtMs = now
+            $0.updatedAtMs = now
+            $0.brief = .with { $0.goal = title; $0.now = "正在处理" }
+        }
+        fleet.sessions[ref.key] = summary
+        fleet.rev += 1
+        return summary
+    }
+    #endif
 
     static func startWorker(
         under leader: SessionRef, request: Bonfire_V1_StartSession, supported: Bool,

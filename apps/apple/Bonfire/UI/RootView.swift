@@ -106,6 +106,7 @@ struct RootView: View {
 
     @State private var spaceMemory = SpaceViewMemory()
     @State private var pins = PinnedProjects()
+    @State private var finishUndo = FinishUndoController()
     @State private var sheet: Sheet?
     /// Sessions being started, by Starting.id. A class: the page pushed in
     /// the same update finds its own; a dictionary in @State came one update
@@ -113,6 +114,7 @@ struct RootView: View {
     @State private var startings = Startings()
     /// The window's, not a column's.
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The hub whose first machine is being added, on the app's first screen.
     @State private var firstMachine: String?
     /// Hubs whose first machine the user put off: not asked again.
@@ -156,7 +158,34 @@ struct RootView: View {
                     }
                 }
                 .environment(pins)
+                .environment(finishUndo)
                 .environment(\.appActions, actions)
+                .overlay(alignment: .top) {
+                    if let undo = finishUndo.activeUndo {
+                        FinishUndoToast(entry: undo) {
+                            Motion.animate(Motion.snappy) { finishUndo.undoActive() }
+                        }
+                        .motionTransition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .sheet(item: Binding(
+                    get: { finishUndo.pendingConfirm },
+                    set: { if $0 == nil { finishUndo.cancelConfirm() } }
+                )) { prompt in
+                    FinishConfirmSheet(
+                        prompt: prompt,
+                        onCancel: { finishUndo.cancelConfirm() },
+                        onConfirm: { finishUndo.confirmPending() }
+                    )
+                }
+            }
+        }
+        .onAppear {
+            finishUndo.configure(hubs: hubs)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                finishUndo.flushAll()
             }
         }
         .onChange(of: needsFirstMachine, initial: true) { _, id in

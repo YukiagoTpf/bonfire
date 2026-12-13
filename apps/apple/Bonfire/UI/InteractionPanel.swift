@@ -241,6 +241,10 @@ struct InteractionPanel: View {
     var onBusyChange: ((Bool) -> Void)? = nil
     /// When true, renders without its own outer card chrome because the dock card supplies it.
     var embeddedInDock: Bool = false
+    /// Optional headline override (e.g. Task mode 「「写迁移脚本」申请运行命令」; layout 13.5).
+    var headlineOverride: String? = nil
+    /// Optional quiet leading action on the card action bar (e.g. 「看对话」; layout 13.5).
+    var leadingAction: (label: String, action: () -> Void)? = nil
     let onAnswer: (Resolution) async -> CardAnswerFailure?
 
     @State private var busy = false
@@ -257,10 +261,17 @@ struct InteractionPanel: View {
         let content = VStack(alignment: .leading, spacing: Space.lg) {
             HStack(spacing: Space.md) {
                 HStateMark(kind: .asks, size: 10, slot: true)
-                Text(cardTitle(ix, agent: agent))
+                Text(headlineOverride ?? cardTitle(ix, agent: agent))
                     .font(.dsBaseMedium)
                     .foregroundStyle(Color.textPrimary)
                 Spacer(minLength: 0)
+                if let leadingAction, !isPermissionCard {
+                    Button(leadingAction.label, action: leadingAction.action)
+                        .font(.dsXsMedium)
+                        .foregroundStyle(Color.textSecondary)
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 32)
+                }
             }
             if slowConfirmNote {
                 NoticeLine(kind: .info, text: "还在等电脑确认")
@@ -291,6 +302,7 @@ struct InteractionPanel: View {
                     busy: busy,
                     embeddedInDock: embeddedInDock,
                     externalDraft: permissionDraft,
+                    leadingAction: leadingAction,
                     submit: answer
                 )
             case .dialog(let d):
@@ -329,6 +341,11 @@ struct InteractionPanel: View {
                 .padding(Space.xl)
                 .bonfireCard(cornerRadius: Radius.sheet)
         }
+    }
+
+    private var isPermissionCard: Bool {
+        if case .permission = ix.content { return true }
+        return false
     }
 
     private func answer(_ r: Resolution) {
@@ -918,7 +935,7 @@ private struct PlanForm: View {
 
             if rejecting {
                 VStack(alignment: .leading, spacing: Space.md) {
-                    TextField("打回的意见", text: feedbackBinding, axis: .vertical)
+                    TextField("修改意见", text: feedbackBinding, axis: .vertical)
                         .font(.dsBase)
                         .padding(.horizontal, Space.lg)
                         .padding(.vertical, Space.md)
@@ -930,7 +947,7 @@ private struct PlanForm: View {
                         .answerStyle(primary: false)
                         .disabled(busy)
                         Spacer(minLength: 0)
-                        Button("打回计划") {
+                        Button("提交意见") {
                             submit(.with { $0.plan = .with { $0.approve = false; $0.feedback = feedbackBinding.wrappedValue } })
                         }
                         .answerStyle(primary: false)
@@ -938,9 +955,9 @@ private struct PlanForm: View {
                     }
                 }
             } else {
-                // One consistent order (design-system 6, 7.2): reject left, approve right; light buttons only.
+                // One consistent order (design-system 6, 7.2, layout 13.5): feedback left, approve right; light buttons only.
                 HStack(spacing: Space.md) {
-                    Button("打回计划") {
+                    Button("提意见") {
                         Motion.animate(Motion.snappy) { rejecting = true }
                     }
                     .answerStyle(primary: false)
@@ -981,6 +998,7 @@ private struct PermissionForm: View {
     let busy: Bool
     var embeddedInDock: Bool = false
     var externalDraft: Binding<PermissionCardDraft>? = nil
+    var leadingAction: (label: String, action: () -> Void)? = nil
     let submit: (Resolution) -> Void
 
     @State private var localDraft = PermissionCardDraft()
@@ -1200,8 +1218,14 @@ private struct PermissionForm: View {
                     }
                 }
             } else {
-                // Unified action order (design-system 6, 7.2): 拒绝 left, 允许 right; light buttons only.
-                HStack(spacing: Space.md) {
+                // Unified action order (design-system 6, 7.2, layout 13.5): [看对话] + 拒绝 left, 允许 right; light buttons only.
+                HStack(spacing: Space.sm) {
+                    if let leadingAction {
+                        Button(leadingAction.label, action: leadingAction.action)
+                            .answerStyle(primary: false)
+                            .disabled(busy)
+                        Spacer(minLength: 0)
+                    }
                     Menu {
                         Button("拒绝") {
                             submit(.with { $0.permission = .with { $0.allow = false } })
@@ -1221,7 +1245,9 @@ private struct PermissionForm: View {
                     .accessibilityLabel("拒绝")
                     .accessibilityIdentifier("拒绝这个操作")
 
-                    Spacer(minLength: 0)
+                    if leadingAction == nil {
+                        Spacer(minLength: 0)
+                    }
 
                     if destructive {
                         if once {

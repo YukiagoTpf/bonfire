@@ -127,6 +127,9 @@ targets:
       - BonfireTests
       - path: ../../testdata/home-model/vectors.json
         buildPhase: resources
+      - path: ../../testdata/task-model
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Bonfire
     settings:

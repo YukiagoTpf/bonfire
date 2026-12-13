@@ -73,7 +73,9 @@
       ],
       "swift": [
         "apps/apple/Bonfire/UI/SessionTeam.swift",
-        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift",
+        "apps/apple/Bonfire/UI/LayoutH/TaskWorkerCardView.swift",
+        "apps/apple/Bonfire/Data/TaskPresentation.swift"
       ],
       "testdata": null,
       "gallery": [
@@ -81,7 +83,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "React 手机端已实现新版 Worker 卡（含模型、强度、工具次数与用时），桌面端与 iOS 仍待对齐。"
+      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
     },
     {
       "id": "completedWorkers",
@@ -91,7 +93,8 @@
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift",
+        "apps/apple/Bonfire/UI/LayoutH/TaskWorkerCardView.swift"
       ],
       "testdata": null,
       "gallery": [
@@ -99,7 +102,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "React 手机端已实现带 Worker 和完成图标的折叠汇总行，桌面端与 iOS 仍待对齐。"
+      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
     },
     {
       "id": "waitingForWorkers",
@@ -107,12 +110,15 @@
       "react": [
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
-      "swift": [],
+      "swift": [
+        "apps/apple/Bonfire/UI/LayoutH/TaskWorkerCardView.swift",
+        "apps/apple/Bonfire/Data/TaskPresentation.swift"
+      ],
       "testdata": null,
       "gallery": [],
       "preview": [],
       "status": "pending",
-      "notes": "React 手机端已实现「在等 Worker」三余烬点状态行，桌面端与 iOS 仍待补齐。"
+      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
     },
     {
       "id": "thinking",
@@ -145,7 +151,8 @@
       ],
       "swift": [
         "apps/apple/Bonfire/UI/SessionTeam.swift",
-        "apps/apple/Bonfire/UI/TurnView.swift"
+        "apps/apple/Bonfire/UI/TurnView.swift",
+        "apps/apple/Bonfire/UI/LayoutH/TaskWorkerCardView.swift"
       ],
       "testdata": null,
       "gallery": [
@@ -154,7 +161,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "React 手机端已实现 Keeper 与 Leader 左侧来源气泡，桌面端与 iOS 仍待对齐。"
+      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
     },
     {
       "id": "changes",
@@ -266,7 +273,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "两端的决定回执还缺时间。"
+      "notes": "iOS 会话卡片区回执已附时间，React 端待补。"
     },
     {
       "id": "composer",
@@ -367,12 +374,15 @@
       "react": [
         "apps/web/src/screens/main/layoutH/SwipeableTaskRow.tsx"
       ],
-      "swift": [],
-      "testdata": null,
+      "swift": [
+        "apps/apple/Bonfire/UI/LayoutH/PhoneHomeViews.swift",
+        "apps/apple/Bonfire/Data/TaskModel.swift"
+      ],
+      "testdata": "testdata/task-model/vectors.json",
       "gallery": [],
       "preview": [],
-      "status": "pending",
-      "notes": "React 手机端已实现任务行与共用测试向量 testdata/task-model/phone-vectors.json，待 iOS SwiftUI 对齐后补录 swift/testdata。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "taskCard",
@@ -393,7 +403,9 @@
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift",
+        "apps/apple/Bonfire/UI/LayoutH/TaskWorkerCardView.swift",
+        "apps/apple/Bonfire/UI/LayoutH/TaskPage.swift"
       ],
       "testdata": null,
       "gallery": [
@@ -401,7 +413,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "React 手机端已实现任务级分状态 Worker 计数胶囊，桌面端与 iOS 仍待对齐。"
+      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
     },
     {
       "id": "rhythm",
@@ -495,15 +507,16 @@
         "apps/web/src/ui/agent/MachineChip.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/MachineGroupHeader.swift"
+        "apps/apple/Bonfire/UI/MachineGroupHeader.swift",
+        "apps/apple/Bonfire/UI/LayoutH/PhoneHomeViews.swift"
       ],
-      "testdata": null,
+      "testdata": "testdata/task-model/phone-home.json",
       "gallery": [
         "agent/live"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 只有电脑分组头，缺可切换的电脑胶囊。"
+      "status": "ok",
+      "notes": ""
     }
   ]
 }

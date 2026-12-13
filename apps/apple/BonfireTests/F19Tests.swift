@@ -902,14 +902,14 @@ struct F19Tests {
             #expect(!codeOnly.contains("answerStyle(primary: true)"), "\(rel) must use light buttons only")
         }
 
-        // I7: HHomePage must have zero primary answerStyle and exactly one borderedProminent (solely on 「派活」).
+        // I7: HHomePage must have zero primary answerStyle and exactly one borderedProminent (solely on 「新建任务」).
         let homeCode = stripComments(
             try String(contentsOf: appleRoot.appendingPathComponent("Bonfire/UI/LayoutH/HHomePage.swift"), encoding: .utf8)
         )
         #expect(!homeCode.contains("answerStyle(primary: true)"), "HHomePage must use light buttons in 待处理")
         let prominentMatches = homeCode.components(separatedBy: "borderedProminent").count - 1
         #expect(prominentMatches == 1, "HHomePage may have only one prominent button (新建任务), got \(prominentMatches)")
-        let dispatchRange = try #require(homeCode.range(of: "private var dispatchButton"))
+        let dispatchRange = try #require(homeCode.range(of: "private func newTaskButton"))
         let beforeDispatch = String(homeCode[..<dispatchRange.lowerBound])
         #expect(!beforeDispatch.contains("borderedProminent"), "HHomePage 待处理 sections must not use borderedProminent")
     }

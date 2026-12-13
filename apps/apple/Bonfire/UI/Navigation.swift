@@ -22,6 +22,8 @@ enum Route: Hashable {
     case machine(hub: String, machine: String)
     /// "machine/env/session" of a hub. `openAtAsk` scrolls straight to the pending question.
     case session(hub: String, key: String, openAtAsk: Bool = false)
+    /// A task (1+ Leaders and shared Workers; docs/layout.md 14.2).
+    case task(hub: String, taskId: String, initialLeaderKey: String? = nil, openWorkerKey: String? = nil, openAtAsk: Bool = false)
     /// A session being started (Starting.id).
     case starting(String)
     /// The faces: task or persona, and the hubs' persona pictures.
@@ -59,14 +61,16 @@ enum Route: Hashable {
 
     var isSession: Bool {
         switch self {
-        case .session, .starting: true
+        case .session, .task, .starting: true
         default: false
         }
     }
 
     var opensAtAsk: Bool {
-        if case .session(_, _, let ask) = self { return ask }
-        return false
+        switch self {
+        case .session(_, _, let ask), .task(_, _, _, _, let ask): ask
+        default: false
+        }
     }
 
     func matchesProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) -> Bool {
@@ -90,6 +94,8 @@ enum Route: Hashable {
             lh == rh && lm == rm
         case let (.session(lh, lk, _), .session(rh, rk, _)):
             lh == rh && lk == rk
+        case let (.task(lh, lt, _, _, _), .task(rh, rt, _, _, _)):
+            lh == rh && lt == rt
         case let (.starting(l), .starting(r)):
             l == r
         case (.avatars, .avatars), (.solo, .solo), (.homeRules, .homeRules):
@@ -150,6 +156,8 @@ enum Route: Hashable {
             hasher.combine(14); hasher.combine(hubId)
         case .settings:
             hasher.combine(15)
+        case let .task(hub, taskId, _, _, _):
+            hasher.combine(16); hasher.combine(hub); hasher.combine(taskId)
         }
     }
 }
@@ -349,7 +357,22 @@ struct RouteView: View {
             if let hub = hubs.hub(hubId) {
                 SessionPage(hubs: hubs, hub: hub, key: key, wide: wide, openAtAsk: openAtAsk)
             } else {
-                ContentUnavailableView("这个 Firelink 已经移除了", systemImage: "circle.dashed")
+                ContentUnavailableView("这个 Firelink 已经移除了", systemImage: BonfireIcon.otherSessions.systemName)
+            }
+        case .task(let hubId, let taskId, let initialLeaderKey, let openWorkerKey, let openAtAsk):
+            if let hub = hubs.hub(hubId) {
+                TaskPage(
+                    hubs: hubs,
+                    hub: hub,
+                    taskId: taskId,
+                    initialLeaderKey: initialLeaderKey,
+                    initialWorkerKey: openWorkerKey,
+                    openAtAsk: openAtAsk,
+                    wide: wide
+                )
+                .id("\(hubId)|\(taskId)")
+            } else {
+                ContentUnavailableView("这个 Firelink 已经移除了", systemImage: BonfireIcon.otherSessions.systemName)
             }
         case .starting(let id):
             if let st = starting(id) {

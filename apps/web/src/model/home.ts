@@ -48,6 +48,7 @@ export interface HomeMachine {
   name: string;
   online: boolean;
   expandedByDefault: boolean;
+  errors?: number;
   working: number;
   waiting: number;
   projects: HomeProject[];
@@ -338,14 +339,14 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
     return inherited && (!options.ledger || fleet.projects.has(inherited)) ? inherited : undefined;
   };
   const projects = new Map<string, Map<string, HomeProject & { last: number }>>();
-  const machines = new Map<string, HomeMachine & { last: number; seen: number; soloIds: string[] }>();
+  const machines = new Map<string, HomeMachine & { last: number; seen: number; errorCount: number; soloIds: string[] }>();
   const ensureMachine = (id: string) => {
     const known = machines.get(id);
     if (known) return known;
     const machine = fleet.machines.get(id);
     const item = {
       id, name: machine?.name || id, online: machine?.online ?? false, seen: Number(machine?.lastSeenMs ?? 0n),
-      expandedByDefault: false, working: 0, waiting: 0, projects: [], soloCount: 0, soloIds: [] as string[], last: 0,
+      expandedByDefault: false, errorCount: 0, working: 0, waiting: 0, projects: [], soloCount: 0, soloIds: [] as string[], last: 0,
     };
     machines.set(id, item);
     return item;
@@ -383,6 +384,7 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
     machine.last = Math.max(machine.last, activityAt(session));
     const live = running(session);
     if (live && baseMark(session) === "working") machine.working++;
+    if (userTroubled(session)) machine.errorCount++;
     if (isFireKeeper(session)) continue;
     const pid = projectId(session);
     const team = isTeamProject(session) || isWorker(session);
@@ -428,8 +430,9 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
       working: inHome.filter((s) => running(s) && baseMark(s) === "working").length,
       waiting: rows.length,
     },
-    machines: sorted.map(({ last: _last, seen: _seen, soloIds, ...machine }) => ({
+    machines: sorted.map(({ last: _last, seen: _seen, errorCount, soloIds, ...machine }) => ({
       ...machine,
+      ...(errorCount > 0 ? { errors: errorCount } : {}),
       expandedByDefault: machine.id === local || machine.id === phoneDefault || machine.waiting > 0,
       projects: [...(projects.get(machine.id)?.values() ?? [])]
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.last - a.last || compare(a.id, b.id))

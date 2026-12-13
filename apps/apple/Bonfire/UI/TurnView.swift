@@ -13,15 +13,15 @@ typealias ToolKind = Bonfire_V1_ToolKind
 
 func toolSymbol(_ k: ToolKind) -> String {
     switch k {
-    case .read: "doc.text"
-    case .edit: "pencil"
-    case .run: "terminal"
-    case .search: "magnifyingglass"
-    case .web: "globe"
-    case .agent: "person.2"
+    case .read: BonfireIcon.readFile.systemName
+    case .edit: BonfireIcon.editFile.systemName
+    case .run: BonfireIcon.terminal.systemName
+    case .search: BonfireIcon.search.systemName
+    case .web: BonfireIcon.web.systemName
+    case .agent: BonfireIcon.subagent.systemName
     case .tasks: BonfireIcon.todo.systemName
     case .unspecified: BonfireIcon.thinking.systemName
-    default: "wrench.and.screwdriver"
+    default: BonfireIcon.tool.systemName
     }
 }
 
@@ -70,6 +70,10 @@ struct TurnView<B: View>: View {
     /// The team's words this turn starts a run of (TurnFold.teamWords):
     /// one line on top, in place of its prompt.
     var teamWords: [String] = []
+    /// Left-aligned sender header when this turn is the first Keeper/Leader prompt (layout 13.5, 13.6).
+    var originSender: TaskOriginSender? = nil
+    /// Suppresses internal Leader <-> Worker wake chatter in Task mode (layout 13.1).
+    var suppressTeamWords = false
     /// The session waits on the user: no activity spinner (docs/ui-guidelines.md 9.7).
     var waiting = false
     var background: [BackgroundTask] = []
@@ -93,7 +97,9 @@ struct TurnView<B: View>: View {
         }?.id
 
         VStack(alignment: .leading, spacing: 10) {
-            if !teamWords.isEmpty {
+            if let originSender, (!t.prompt.isEmpty || !t.promptAttachments.isEmpty) {
+                OriginMessageBubble(sender: originSender, text: t.prompt, attachments: t.promptAttachments)
+            } else if !suppressTeamWords && !teamWords.isEmpty {
                 TeamWordsLine(words: teamWords, open: open.contains("team:\(t.turnID)")) {
                     flip("team:\(t.turnID)")
                 }

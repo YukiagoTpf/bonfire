@@ -1,29 +1,44 @@
 import SwiftUI
 
-/// Single iPhone Home screen (docs/design-system.md 7.1), driven by `buildHomeModel`:
-/// 1. Toolbar: space switcher (name; one word only when Firelink is unhealthy) + settings icon.
-/// 2. At most one banner (offline/cache, pending login request, plugin write approval).
-/// 3. 待处理: hidden when empty; single red count badge; up to 3 visible entries (with
-///    one ordinary batch row for restart batches) using light buttons only (`允许这一次` when
-///    `canAllowOnce`, `回答` for questions/approvals/escalations, `处理` for trouble/worktree);
-///    `还有 N 项` opens the Decision sheet on the first overflow card.
-/// 4. Fire Keeper row: avatar, marked counts, inset hearth filament.
-/// 5. Machine sections in model order with `expandedByDefault`: header (disclosure, online mark,
-///    name, 「3 项目 · 2 个工作中」, trailing ⋯), project rows (avatar, name + disambiguator, activity,
-///    rolled-up mark, ember task ring, chevron), last row 「其他会话 N」 (expandable + Route.solo).
-/// 6. One prominent button 「派活」 bottom trailing (the only prominent control on Home).
+/// Phone v7 Home screen (docs/layout.md 14.1, 14.5; docs/design-system.md 4.2, 6, 7.1;
+/// docs/multiplatform.md 3.5), reused as the left column on iPad split (docs/layout.md 14.6):
+/// 1. Top bar: space switcher (unhealthy word only when abnormal) + search + settings.
+/// 2. Horizontal computer strip (`全部`, online computers with dot + counts, offline dimmed last).
+/// 3. At most one banner (offline/cache > pending login request > plugin approval).
+/// 4. 待处理 across computers (filtered when a computer is selected), single red badge,
+///    up to 3 rows + `还有 N 项`.
+/// 5. Compact Fire Keeper card row with top `HearthFilament`.
+/// 6. Computer groups: online header (name + counts), card containing project subheaders,
+///    two-line task rows with trailing swipe `完成` (confirm + 5 s undo), expandable `已完成 N`,
+///    and expandable `其他会话 N`; offline computers as a single quiet row (`离线 · <time>`).
+/// 7. Single floating solid `Color.ink` capsule button `新建任务` bottom-trailing.
 struct HHomePage: View {
     let hubs: Hubs
     var spaceId: String? = nil
     var memory: SpaceViewMemory? = nil
+    var selectedTaskId: String? = nil
+    var selectedSessionKey: String? = nil
+    var onSelectTask: ((String, PhoneTaskItem) -> Void)? = nil
+    var onSelectProject: ((String, PhoneProjectGroup, String) -> Void)? = nil
+    var onSelectSession: ((String, String, Bool) -> Void)? = nil
+    var onSelectFireKeeper: ((String) -> Void)? = nil
+    var onSelectMachine: ((String, String) -> Void)? = nil
+    var onSelectSettings: (() -> Void)? = nil
+    var onSelectSolo: (() -> Void)? = nil
+    var onSelectBoard: ((Route) -> Void)? = nil
 
     @Environment(Navigator.self) private var nav
     @Environment(PinnedProjects.self) private var pins: PinnedProjects?
     @Environment(\.appActions) private var actions
-    @Environment(HAsks.self) private var asks
+    @Environment(FinishUndoController.self) private var envFinishUndo: FinishUndoController?
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var hold = FleetHold()
-    @State private var machineExpansion = MachineGroupExpansion()
+    @State private var selectedMachineId: String?
+    @State private var expandedFinished: Set<String> = []
+    @State private var expandedSolo: Set<String> = []
+    @State private var isSearching = false
+    @State private var searchQuery = ""
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
     @State private var removingProject: Project?
@@ -32,9 +47,11 @@ struct HHomePage: View {
     @State private var quickAllowBusy: Set<String> = []
     @State private var quickAllowReceipt: Set<String> = []
     @State private var localAnswered = AnsweredNeedsStore()
+    @State private var localFinishUndo = FinishUndoController()
 
     private var activeSpaceId: String? { spaceId ?? hubs.activeHub?.id }
     private var activeHub: Hub? { activeSpaceId.flatMap { hubs.hub($0) } }
+    private var finishUndo: FinishUndoController { envFinishUndo ?? localFinishUndo }
     private var answeredStore: AnsweredNeedsStore {
         if let sid = activeSpaceId, let memory {
             return memory.answeredNeeds(for: sid)
@@ -44,23 +61,80 @@ struct HHomePage: View {
 
     var body: some View {
         let hub = activeHub
+        let hubId = hub?.id ?? ""
         let fleet = hub.map { hold.fleet($0) } ?? Fleet()
         let ledger = hub.map { $0.hasLedger || !fleet.projects.isEmpty } ?? false
+        let owner = hub.map { $0.account.role == "owner" } ?? false
+        let worktrees = hub?.hasUserLeaders ?? false
+        let trouble = hub?.hasTrouble ?? false
+        let canRespond = hub.map { $0.account.role != "readonly" } ?? false
         let stale = hub.map { $0.demo ? $0.debugOffline : $0.isStale } ?? false
         let pinnedSet = Set(pins?.names ?? [])
-        let model = hubs.homeModel(for: activeSpaceId, hold: hold, pinned: pinnedSet)
-        let rawNeedRows = model.needYou.visible + model.needYou.overflow
+        let pinnedOverrides = HomeLayoutRules.pinnedOverrides(from: pinnedSet, fleet: fleet, ledger: ledger)
+        let now = nowMs()
+
+        let baseModel = hubs.homeModel(for: activeSpaceId, hold: hold, pinned: pinnedSet)
+        let allPhoneModel = buildPhoneHomeModel(
+            fleet,
+            now: now,
+            ledger: ledger,
+            owner: owner,
+            worktrees: worktrees,
+            trouble: trouble,
+            pinnedOverrides: pinnedOverrides,
+            canRespond: canRespond,
+            selectedMachineId: nil,
+            hiddenTaskIds: finishUndo.hiddenTaskIds,
+            hiddenSessionKeys: finishUndo.hiddenSessionKeys,
+            answeredNeedKeys: answeredStore.keys
+        )
+        let effectiveSelectedMachine: String? = {
+            guard let sel = selectedMachineId,
+                  allPhoneModel.machines.contains(where: { $0.id == sel }) else { return nil }
+            return sel
+        }()
+        let phoneModel = effectiveSelectedMachine == nil
+            ? allPhoneModel
+            : buildPhoneHomeModel(
+                fleet,
+                now: now,
+                ledger: ledger,
+                owner: owner,
+                worktrees: worktrees,
+                trouble: trouble,
+                pinnedOverrides: pinnedOverrides,
+                canRespond: canRespond,
+                selectedMachineId: effectiveSelectedMachine,
+                hiddenTaskIds: finishUndo.hiddenTaskIds,
+                hiddenSessionKeys: finishUndo.hiddenSessionKeys,
+                answeredNeedKeys: answeredStore.keys
+            )
+
+        let rawNeedRows = baseModel.needYou.visible + baseModel.needYou.overflow
         let rawNeedKeys = rawNeedRows.map(\.answeredKey)
-        let filteredNeedYou = HomeLayoutRules.filterNeedYou(model.needYou, answered: answeredStore.keys)
-        let allFilteredRows = filteredNeedYou.visible + filteredNeedYou.overflow
+        let filteredBaseNeeds = HomeLayoutRules.filterNeedYou(
+            HomeLayoutRules.filterNeedYou(baseModel.needYou, answered: answeredStore.keys),
+            machineId: effectiveSelectedMachine,
+            fleet: fleet
+        )
+        let allFilteredRows = (filteredBaseNeeds.visible + filteredBaseNeeds.overflow).filter { row in
+            if finishUndo.isSessionHidden(row.targetSessionId) { return false }
+            if let ixKey = row.interactionSessionId, finishUndo.isSessionHidden(ixKey) { return false }
+            if let tid = HomeLayoutRules.taskId(forSessionKey: row.targetSessionId, in: fleet),
+               finishUndo.isTaskHidden(tid) {
+                return false
+            }
+            return true
+        }
         let groupedNeedEntries = HomeLayoutRules.groupNeedRows(
             allFilteredRows,
             fleet: fleet,
-            hubId: hub?.id ?? "",
+            hubId: hubId,
             stale: stale
         )
         let visibleNeedEntries = Array(groupedNeedEntries.prefix(3))
         let overflowNeedEntries = Array(groupedNeedEntries.dropFirst(3))
+
         let banner = HomeLayoutRules.primaryBanner(for: hub)
         let listed = hubs.listed(hubId: activeSpaceId, hold.fleet)
         let listedByKey = Dictionary(uniqueKeysWithValues: listed.map { ($0.session.ref.key, $0) })
@@ -71,64 +145,89 @@ struct HHomePage: View {
             let key = ledger ? (p.projectId?.nonEmpty ?? p.name) : p.name
             return (key, p)
         })
-        let soloByMachineId = Dictionary(uniqueKeysWithValues: model.machines.map { m in
-            (m.id, HomeLayoutRules.soloSummary(for: m, listedByKey: listedByKey))
-        })
-        let visibleMachines = model.machines.filter { m in
-            !m.projects.isEmpty || (soloByMachineId[m.id]?.count ?? 0) > 0 || !m.online
+        let stripMachines = allPhoneModel.machines.filter { m in
+            !m.projects.isEmpty || m.soloCount > 0 || !m.online
         }
+        let visibleMachines = phoneModel.machines.filter { m in
+            !m.projects.isEmpty || m.soloCount > 0 || !m.online
+        }
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         List {
-            if let banner {
-                bannerSection(banner)
-            }
-
-            if !visibleNeedEntries.isEmpty {
-                needYouSection(
-                    visibleEntries: visibleNeedEntries,
-                    overflowEntries: overflowNeedEntries,
-                    totalCount: allFilteredRows.count,
+            if !query.isEmpty {
+                searchResultsSection(
+                    query: query,
+                    machines: allPhoneModel.machines,
+                    projects: projects,
+                    listed: listed,
                     fleet: fleet,
-                    ledger: ledger,
-                    hubId: hub?.id ?? "",
-                    boards: boards
+                    hubId: hubId
                 )
-            }
+            } else {
+                if let banner {
+                    bannerSection(banner)
+                }
 
-            fireKeeperSection(model.fireKeeper, fleet: fleet, hubId: hub?.id ?? "")
+                if !visibleNeedEntries.isEmpty {
+                    needYouSection(
+                        visibleEntries: visibleNeedEntries,
+                        overflowEntries: overflowNeedEntries,
+                        totalCount: allFilteredRows.count,
+                        fleet: fleet,
+                        ledger: ledger,
+                        hubId: hubId,
+                        boards: boards
+                    )
+                }
 
-            ForEach(visibleMachines, id: \.id) { machine in
-                machineSection(
-                    machine,
-                    hub: hub,
-                    fleet: fleet,
-                    ledger: ledger,
-                    duplicateNames: duplicateNames,
-                    projectsById: projectsById,
-                    soloSessions: soloByMachineId[machine.id]?.sessions ?? []
-                )
-            }
+                fireKeeperSection(phoneModel.fireKeeper, fleet: fleet, hubId: hubId)
 
-            if visibleMachines.isEmpty && visibleNeedEntries.isEmpty {
-                Section {
-                    ContentUnavailableView {
-                        Label("还没有会话", systemImage: "flame")
-                    } description: {
-                        Text("点右下角「新建任务」，交给 Keeper 或自己开始。")
+                ForEach(visibleMachines) { machine in
+                    if machine.online {
+                        onlineMachineSection(
+                            machine,
+                            hub: hub,
+                            fleet: fleet,
+                            ledger: ledger,
+                            owner: owner,
+                            worktrees: worktrees,
+                            trouble: trouble,
+                            duplicateNames: duplicateNames,
+                            projectsById: projectsById,
+                            listedByKey: listedByKey
+                        )
+                    } else {
+                        Section {
+                            PhoneOfflineMachineRow(machine: machine) {
+                                openMachine(hubId: hubId, machineId: machine.id)
+                            }
+                        }
+                        .listRowBackground(Color.surface)
                     }
                 }
-                .listRowBackground(Color.clear)
+
+                if visibleMachines.isEmpty && visibleNeedEntries.isEmpty {
+                    Section {
+                        ContentUnavailableView {
+                            Label("无进行中的任务", systemImage: BonfireSymbol.fireKeeper)
+                        } description: {
+                            Text("点右下角「新建任务」开始。")
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                }
             }
         }
         .listStyle(.insetGrouped)
         .bonfireTrayBackground()
-        .listSectionSpacing(Space.xl)
-        .contentMargins(.top, Space.xs, for: .scrollContent)
+        .listSectionSpacing(Space.lg)
+        .contentMargins(.top, Space.xxs, for: .scrollContent)
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
             if let sid = activeSpaceId { memory?.setAgentsScrollOffset(y, for: sid) }
         }
         .onChange(of: activeSpaceId, initial: true) { _, sid in
+            selectedMachineId = nil
             if let sid, let saved = memory?.agentsScrollOffset(for: sid) {
                 scrollPosition.scrollTo(y: saved)
             }
@@ -136,46 +235,47 @@ struct HHomePage: View {
         .onChange(of: rawNeedKeys) { _, _ in
             answeredStore.prune(against: rawNeedRows)
         }
+        .onChange(of: finishUndo.lastError) { _, err in
+            if let err {
+                board.fail(err)
+                finishUndo.clearError()
+            }
+        }
+        .onAppear {
+            if envFinishUndo == nil { localFinishUndo.configure(hubs: hubs) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background && envFinishUndo == nil {
+                localFinishUndo.flushAll()
+            }
+        }
+        .onDisappear {
+            if envFinishUndo == nil { localFinishUndo.flushAll() }
+        }
         .motion(Motion.bouncy, value: allFilteredRows.count)
         .holdsFleets(hold, hubs)
         .refreshable { await hubs.refresh() }
-        .navigationTitle(hub?.name ?? "Bonfire")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbarTitleMenu {
-            if hubs.hubs.count > 1 {
-                ForEach(hubs.hubs) { h in
-                    let isCurrent = h.id == activeSpaceId
-                    let hasWaiting = !isCurrent && SpaceRules.hasWaiting(hub: h, hubs: hubs)
-                    Button {
-                        hubs.selectSpace(h.id)
-                    } label: {
-                        if isCurrent {
-                            Label(h.name, systemImage: "checkmark")
-                        } else if hasWaiting {
-                            Label("\(h.name) · 有待答", systemImage: "circle.fill")
-                        } else {
-                            Text(h.name)
-                        }
-                    }
+        .searchable(text: $searchQuery, isPresented: $isSearching, prompt: "搜索任务、项目、电脑")
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                spaceSwitcher(hub: hub)
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("搜索", systemImage: BonfireSymbol.stepSearch) {
+                    isSearching = true
                 }
+                .accessibilityIdentifier("home.search")
+                Button("设置", systemImage: BonfireSymbol.settings) {
+                    openSettings()
+                }
+                .accessibilityIdentifier("home.settings")
             }
         }
-        .toolbar {
-            if let unhealthy = HomeLayoutRules.unhealthyWord(for: hub) {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text(unhealthy)
-                        .font(.dsXsMedium)
-                        .foregroundStyle(Color.warning)
-                        .padding(.horizontal, Space.md)
-                        .padding(.vertical, Space.xs)
-                        .background(Color.sunken, in: .capsule)
-                        .accessibilityLabel("Firelink \(unhealthy)")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("设置", systemImage: "gearshape") {
-                    nav.open(.settings)
-                }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !isSearching && !stripMachines.isEmpty {
+                ComputerStrip(machines: stripMachines, selectedMachineId: $selectedMachineId)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -191,19 +291,93 @@ struct HHomePage: View {
                         .motionTransition(.blurReplace)
                         .id(n.id)
                 }
-                HStack {
-                    Spacer(minLength: 0)
-                    dispatchButton
+                if !isSearching {
+                    HStack {
+                        Spacer(minLength: 0)
+                        newTaskButton(hub: hub, fleet: fleet, selectedMachineId: effectiveSelectedMachine)
+                    }
+                    .padding(.trailing, Space.xl)
+                    .padding(.top, Space.sm)
+                    .padding(.bottom, Space.md)
                 }
-                .padding(.trailing, Space.xl)
-                .padding(.top, Space.sm)
-                .padding(.bottom, Space.md)
             }
+        }
+        .overlay(alignment: .top) {
+            if envFinishUndo == nil, let undo = finishUndo.activeUndo {
+                FinishUndoToast(entry: undo) {
+                    Motion.animate(Motion.snappy) { finishUndo.undoActive() }
+                }
+                .motionTransition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .sheet(item: Binding(
+            get: { envFinishUndo == nil ? localFinishUndo.pendingConfirm : nil },
+            set: { if $0 == nil { localFinishUndo.cancelConfirm() } }
+        )) { prompt in
+            FinishConfirmSheet(
+                prompt: prompt,
+                onCancel: { localFinishUndo.cancelConfirm() },
+                onConfirm: { localFinishUndo.confirmPending() }
+            )
         }
         .motion(Motion.snappy, value: board.shape)
         .environment(board)
         .endConfirmation($ending, hubs: hubs, board: board)
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+    }
+
+    // MARK: - Top Bar Space Switcher
+
+    @ViewBuilder
+    private func spaceSwitcher(hub: Hub?) -> some View {
+        let name = hub?.name ?? "Bonfire"
+        let unhealthy = HomeLayoutRules.unhealthyWord(for: hub)
+        HStack(spacing: Space.sm) {
+            if hubs.hubs.count > 1 {
+                Menu {
+                    ForEach(hubs.hubs) { h in
+                        let isCurrent = h.id == activeSpaceId
+                        let hasWaiting = !isCurrent && SpaceRules.hasWaiting(hub: h, hubs: hubs)
+                        Button {
+                            hubs.selectSpace(h.id)
+                        } label: {
+                            if isCurrent {
+                                Label(h.name, systemImage: BonfireSymbol.done)
+                            } else if hasWaiting {
+                                Label("\(h.name) · 待处理", systemImage: "circle.fill")
+                            } else {
+                                Text(h.name)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Text(name)
+                            .font(.dsLg)
+                            .foregroundStyle(Color.textPrimary)
+                            .lineLimit(1)
+                        Image(systemName: BonfireSymbol.chevronDown)
+                            .font(.dsXsMedium)
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                }
+                .accessibilityLabel("切换空间，当前 \(name)")
+            } else {
+                Text(name)
+                    .font(.dsLg)
+                    .foregroundStyle(Color.textPrimary)
+                    .lineLimit(1)
+            }
+            if let unhealthy {
+                Text(unhealthy)
+                    .font(.dsXsMedium)
+                    .foregroundStyle(Color.warning)
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xxs)
+                    .background(Color.sunken, in: .capsule)
+                    .accessibilityLabel("Firelink \(unhealthy)")
+            }
+        }
     }
 
     // MARK: - Sections
@@ -273,14 +447,15 @@ struct HHomePage: View {
                 Button {
                     actions.openDecision(activeSpaceId, firstOverflowId)
                 } label: {
-                    HStack(spacing: Space.lg) {
+                    HStack(spacing: Space.md + Space.xxs) {
                         HStateMark(kind: .idle, slot: true)
+                            .frame(width: 20, height: 20)
                             .accessibilityHidden(true)
                         Text("还有 \(overflowCount) 项")
                             .font(.dsBaseMedium.monospacedDigit())
                             .foregroundStyle(Color.textSecondary)
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
+                        Image(systemName: BonfireSymbol.chevronRight)
                             .font(.dsSmMedium)
                             .foregroundStyle(Color.textTertiary)
                             .accessibilityHidden(true)
@@ -321,50 +496,57 @@ struct HHomePage: View {
         hubId: String,
         boards: [BoardEntry]
     ) -> some View {
-        let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
-        let escalationOwnerKey = row.kind == .escalation
-            ? HomeLayoutRules.escalationContext(for: row, in: fleet)?.session.ref.key
-            : nil
-        let targetKey = escalationOwnerKey ?? row.interactionSessionId ?? row.targetSessionId
-        let actionLabel = HomeLayoutRules.needActionLabel(for: row.kind)
+        let info = HomeLayoutRules.phoneNeedDisplay(row, fleet: fleet, ledger: ledger)
         let isBusy = quickAllowBusy.contains(row.answeredKey)
         let isDone = quickAllowReceipt.contains(row.answeredKey)
 
         return HStack(spacing: Space.md) {
             Button {
                 if row.kind == .board {
-                    nav.open(HomeLayoutRules.boardRoute(for: row, hubId: hubId, boards: boards))
+                    let route = HomeLayoutRules.boardRoute(for: row, hubId: hubId, boards: boards)
+                    if let onSelectBoard { onSelectBoard(route) } else { nav.open(route) }
                 } else {
-                    nav.open(.session(hub: hubId, key: targetKey, openAtAsk: true))
+                    actions.openDecision(activeSpaceId, row.decisionId)
                 }
             } label: {
-                BonfireRow(leadingSlot: .mark, title: info.title) {
-                    HStateMark(kind: row.kind == .error ? .error : .asks, slot: true)
+                HStack(spacing: Space.md + Space.xxs) {
+                    HStateMark(kind: row.kind == .error ? .error : .asks, size: 10, slot: true)
+                        .frame(width: 20, height: 20)
                         .accessibilityHidden(true)
-                } subtitle: {
-                    Text("\(info.whereLabel) · \(info.subtitle)")
-                } trailing: {
-                    EmptyView()
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        HStack(spacing: Space.sm) {
+                            Text(info.title)
+                                .font(.rowTitle)
+                                .foregroundStyle(Color.textPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text(info.stateWord)
+                                .font(.dsSm)
+                                .foregroundStyle(Color.textSecondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Text(info.contextLine)
+                            .font(.rowSubtitle)
+                            .foregroundStyle(Color.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 0)
                 }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(info.title)，\(info.whereLabel)，\(info.subtitle)")
+            .accessibilityLabel("\(info.title)，\(info.stateWord)，\(info.contextLine)")
             .accessibilityAddTraits(.isButton)
-            .accessibilityHint(row.kind == .board ? "打开看板" : "打开会话")
+            .accessibilityHint(row.kind == .board ? "打开看板" : "打开待处理面板")
             .accessibilityIdentifier("home.need.\(row.decisionId)")
 
-            if row.kind == .board {
-                Button(actionLabel) {
-                    nav.open(HomeLayoutRules.boardRoute(for: row, hubId: hubId, boards: boards))
-                }
-                .answerStyle(primary: false)
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("查看看板 \(info.title)")
-            } else if isDone {
+            if isDone {
                 HStack(spacing: Space.xs) {
-                    Image(systemName: "checkmark")
+                    Image(systemName: BonfireSymbol.done)
                     Text("已允许")
                 }
                 .font(.dsSmMedium)
@@ -384,82 +566,109 @@ struct HHomePage: View {
                 .controlSize(.small)
                 .disabled(isBusy)
                 .fixedSize()
-                .accessibilityLabel("允许这一次：\(info.subtitle)")
-            } else {
-                Button(actionLabel) {
-                    actions.openDecision(activeSpaceId, row.decisionId)
-                }
-                .answerStyle(primary: false)
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("\(actionLabel) \(info.title)")
+                .accessibilityLabel("允许这一次：\(info.title)")
                 .accessibilityIdentifier("home.needAction.\(row.decisionId)")
+            } else {
+                Image(systemName: BonfireSymbol.chevronRight)
+                    .font(.dsSmMedium)
+                    .foregroundStyle(Color.textTertiary)
+                    .accessibilityHidden(true)
             }
         }
     }
 
     private func needYouBatchRow(_ batch: InterruptedBatch, firstDecisionId: String) -> some View {
         let subtitle = batch.memberNamesSubtitle
-        return HStack(spacing: Space.md) {
-            Button {
-                actions.openDecision(activeSpaceId, firstDecisionId)
-            } label: {
-                BonfireRow(leadingSlot: .mark, title: batch.headline) {
-                    HStateMark(kind: .error, slot: true)
-                        .accessibilityHidden(true)
-                } subtitle: {
+        return Button {
+            actions.openDecision(activeSpaceId, firstDecisionId)
+        } label: {
+            HStack(spacing: Space.md + Space.xxs) {
+                HStateMark(kind: .error, size: 10, slot: true)
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    HStack(spacing: Space.sm) {
+                        Text(batch.headline)
+                            .font(.rowTitle)
+                            .foregroundStyle(Color.textPrimary)
+                            .lineLimit(1)
+                        Text("已中断")
+                            .font(.dsSm)
+                            .foregroundStyle(Color.textSecondary)
+                            .fixedSize()
+                    }
                     if !subtitle.isEmpty {
                         Text(subtitle)
+                            .font(.rowSubtitle)
+                            .foregroundStyle(Color.textTertiary)
+                            .lineLimit(1)
                     }
-                } trailing: {
-                    EmptyView()
                 }
+                Spacer(minLength: 0)
+                Image(systemName: BonfireSymbol.chevronRight)
+                    .font(.dsSmMedium)
+                    .foregroundStyle(Color.textTertiary)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(subtitle.isEmpty ? batch.headline : "\(batch.headline)，\(subtitle)")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("打开决定面板处理")
-            .accessibilityIdentifier("home.need.batch.\(batch.batchId)")
-
-            Button("处理") {
-                actions.openDecision(activeSpaceId, firstDecisionId)
-            }
-            .answerStyle(primary: false)
-            .controlSize(.small)
-            .fixedSize()
-            .accessibilityLabel("处理 \(batch.headline)")
-            .accessibilityIdentifier("home.needBatchAction.\(batch.batchId)")
+            .frame(minHeight: 44)
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(subtitle.isEmpty ? batch.headline : "\(batch.headline)，\(subtitle)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("打开待处理面板")
+        .accessibilityIdentifier("home.need.batch.\(batch.batchId)")
     }
 
     private func fireKeeperSection(_ fk: HomeModel.FireKeeper, fleet: Fleet, hubId: String) -> some View {
         let filamentState = HomeLayoutRules.fireKeeperFilamentState(fk, fleet: fleet)
+        let isHiddenPane = fk.sessionId == nil && fleet.hiddenFireKeeper != nil
 
         return Section {
             Button {
-                nav.open(.fireKeeper(hubId: hubId))
+                openFireKeeper(hubId: hubId)
             } label: {
-                BonfireRow(leadingSlot: .avatar, title: HNames.fireKeeper) {
-                    FireKeeperAvatar(size: RowLeadingSlot.avatar.width, hubId: hubId, strict: true)
-                } subtitle: {
-                    HFireKeeperSummary(keeper: fk, fleet: fleet)
-                        .monospacedDigit()
-                } trailing: {
-                    if fk.working > 0 && !(fk.sessionId == nil && fleet.hiddenFireKeeper != nil) {
-                        HStateMark(kind: .working, slot: true)
+                HStack(spacing: Space.md + Space.xxs) {
+                    Image(systemName: BonfireSymbol.fireKeeper)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 17, height: 17)
+                        .foregroundStyle(Color.textPrimary)
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text(HNames.fireKeeper)
+                            .font(.rowTitle)
+                            .foregroundStyle(Color.textPrimary)
+                            .lineLimit(1)
+                        if isHiddenPane {
+                            Text(HiddenPaneSessions.fireKeeperHiddenSummary)
+                                .font(.rowSubtitle)
+                                .foregroundStyle(Color.textTertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: Space.sm)
+                    if filamentState == .needs {
+                        HStateMark(kind: .asks, size: 9, slot: true)
                             .accessibilityHidden(true)
-                    } else {
-                        Image(systemName: "chevron.right")
-                            .font(.dsSmMedium)
-                            .foregroundStyle(Color.textTertiary)
+                    } else if fk.working > 0 && !isHiddenPane {
+                        HStateMark(kind: .working, size: 9, slot: true)
                             .accessibilityHidden(true)
                     }
+                    Image(systemName: BonfireSymbol.chevronRight)
+                        .font(.dsSmMedium)
+                        .foregroundStyle(Color.textTertiary)
+                        .accessibilityHidden(true)
                 }
+                .frame(minHeight: 42)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(HNames.fireKeeper)，\(HomeLayoutRules.fireKeeperSummary(fk, fleet: fleet))")
+            .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("home.keeper")
         }
         .listRowBackground(
@@ -471,198 +680,352 @@ struct HHomePage: View {
     }
 
     @ViewBuilder
-    private func machineSection(
-        _ machine: HomeModel.Machine,
+    private func onlineMachineSection(
+        _ machine: PhoneMachineGroup,
         hub: Hub?,
         fleet: Fleet,
         ledger: Bool,
+        owner: Bool,
+        worktrees: Bool,
+        trouble: Bool,
         duplicateNames: Set<String>,
         projectsById: [String: Project],
-        soloSessions: [HubSession]
+        listedByKey: [String: HubSession]
     ) -> some View {
-        let expanded = machineExpansion.isExpanded(machine.id, defaultExpanded: machine.expandedByDefault)
-        let soloId = HSoloGroup.expansionId(for: machine.id)
-        let soloExpanded = machineExpansion.isExpanded(soloId, defaultExpanded: false)
         let hubId = hub?.id ?? ""
+        let canFinish = hub?.hasTaskGroups == true
+        let soloSessions = (machine.soloSessionIds ?? []).compactMap { listedByKey[$0] }
+        let soloExpanded = expandedSolo.contains(machine.id)
 
         Section {
-            if expanded {
-                ForEach(machine.projects, id: \.id) { proj in
-                    projectRow(
-                        proj,
-                        machine: machine,
-                        hub: hub,
-                        fleet: fleet,
-                        ledger: ledger,
-                        duplicateNames: duplicateNames,
-                        project: projectsById[proj.id]
-                    )
+            ForEach(machine.projects) { proj in
+                let projectObj = projectsById[proj.id]
+                let disambig = duplicateNames.contains(proj.name)
+                    ? (projectObj.map { AddProjectDisplay.disambiguator(for: $0, fleet: fleet) } ?? "")
+                    : ""
+                let finishedKey = "\(machine.id)|\(proj.id)"
+                let finishedIsExpanded = expandedFinished.contains(finishedKey)
+                let finishedCount = proj.finishedTaskCount ?? 0
+
+                PhoneProjectSubheader(
+                    projectGroup: proj,
+                    project: projectObj,
+                    disambiguator: disambig
+                ) {
+                    openProject(hubId: hubId, group: proj, ledger: ledger)
                 }
-                let soloCount = soloSessions.count
-                if soloCount > 0 {
-                    Button {
-                        Motion.animate(Motion.snappy) {
-                            machineExpansion.toggle(soloId, defaultExpanded: false)
-                        }
-                    } label: {
-                        BonfireRow(leadingSlot: .avatar, title: "其他会话 \(soloCount)") {
-                            RoundedRectangle(cornerRadius: RowLeadingSlot.avatar.width * 0.28, style: .continuous)
-                                .fill(Color.sunken)
-                                .overlay {
-                                    Image(systemName: "circle.dashed")
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 16, height: 16)
-                                        .foregroundStyle(Color.textSecondary)
-                                }
-                                .frame(width: RowLeadingSlot.avatar.width, height: RowLeadingSlot.avatar.width)
-                                .accessibilityHidden(true)
-                        } subtitle: {
-                            EmptyView()
-                        } trailing: {
-                            Image(systemName: "chevron.right")
-                                .font(.dsSmMedium)
-                                .foregroundStyle(Color.textTertiary)
-                                .rotationEffect(.degrees(soloExpanded ? 90 : 0))
-                                .accessibilityHidden(true)
+                .contextMenu {
+                    if let projectObj {
+                        ProjectMenu(
+                            project: projectObj,
+                            fleet: fleet,
+                            canStartLeader: hub?.hasUserLeaders == true,
+                            canRemove: hubs.canRemoveProject(projectObj),
+                            isRemoving: removingProjectId == projectObj.projectId
+                        ) {
+                            removingProject = projectObj
                         }
                     }
-                    .buttonStyle(.plain)
+                }
+                .accessibilityIdentifier("home.project.\(machine.id).\(proj.id)")
+
+                ForEach(proj.tasks) { task in
+                    let leaderAgents = task.leaderSessionIds.map { fleet.sessions[$0]?.agent ?? "" }
+                    PhoneTaskRow(
+                        task: task,
+                        leaderAgents: leaderAgents,
+                        isSelected: selectedTaskId == task.id
+                    ) {
+                        openTask(hubId: hubId, task: task)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        if canFinish {
+                            Button {
+                                requestFinish(task, hubId: hubId, fleet: fleet)
+                            } label: {
+                                Label("完成", systemImage: BonfireSymbol.finish)
+                            }
+                            .tint(Color.ink)
+                        }
+                    }
                     .contextMenu {
-                        Button("查看全部其他会话", systemImage: "circle.dashed") {
-                            nav.open(.solo)
+                        if canFinish {
+                            Button {
+                                requestFinish(task, hubId: hubId, fleet: fleet)
+                            } label: {
+                                Label("完成任务", systemImage: BonfireSymbol.finish)
+                            }
+                        }
+                        if let primaryKey = task.leaderSessionIds.first,
+                           let primary = listedByKey[primaryKey] {
+                            Button("改名", systemImage: BonfireSymbol.stepEdit) {
+                                actions.rename(primary.hubId, primary.session.ref.key)
+                            }
                         }
                     }
-                    .accessibilityLabel("其他会话， \(soloCount) 个")
-                    .accessibilityValue(soloExpanded ? "已展开" : "已收起")
-                    .accessibilityIdentifier("home.solo.\(machine.id)")
-                    .accessibilityAction(named: "查看全部其他会话") {
-                        nav.open(.solo)
+                    .modifier(OptionalFinishAccessibilityAction(enabled: canFinish) {
+                        requestFinish(task, hubId: hubId, fleet: fleet)
+                    })
+                }
+
+                if finishedCount > 0 {
+                    PhoneDisclosureRow(
+                        symbol: BonfireSymbol.finish,
+                        title: "已完成 \(finishedCount)",
+                        expanded: finishedIsExpanded,
+                        accessibilityId: "home.finished.\(machine.id).\(proj.id)"
+                    ) {
+                        Motion.animate(Motion.snappy) {
+                            if finishedIsExpanded {
+                                expandedFinished.remove(finishedKey)
+                            } else {
+                                expandedFinished.insert(finishedKey)
+                            }
+                        }
                     }
 
-                    if soloExpanded {
-                        ForEach(soloSessions) { s in
-                            HSoloRow(
-                                hubs: hubs,
-                                item: s,
-                                card: hub?.fleet.userCard(s.session),
-                                onOpen: { nav.open(.session(hub: s.hubId, key: s.session.ref.key)) }
-                            )
-                            .padding(.leading, RowDensity.phone.childIndent(for: .avatar))
-                            .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
-                        }
-                        NavigationLink(value: Route.solo) {
-                            Text("查看全部其他会话")
-                                .font(.dsSmMedium)
-                                .foregroundStyle(Color.textSecondary)
-                                .padding(.leading, RowDensity.phone.childIndent(for: .avatar))
+                    if finishedIsExpanded {
+                        let entries = HomeLayoutRules.finishedTasks(
+                            forProjectId: proj.id,
+                            machineId: machine.id,
+                            in: fleet,
+                            ledger: ledger,
+                            owner: owner,
+                            worktrees: worktrees,
+                            trouble: trouble
+                        )
+                        ForEach(entries) { entry in
+                            Button {
+                                if let key = entry.leaderSessionKey {
+                                    openSession(hubId: hubId, key: key, openAtAsk: false)
+                                }
+                            } label: {
+                                HStack(spacing: Space.md) {
+                                    Text(entry.title)
+                                        .font(.dsSm)
+                                        .foregroundStyle(Color.textSecondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: Space.sm)
+                                    if entry.updatedAtMs > 0 {
+                                        Text(ago(entry.updatedAtMs))
+                                            .font(.rowMeta)
+                                            .foregroundStyle(Color.textTertiary)
+                                    }
+                                }
+                                .padding(.leading, 30)
+                                .frame(minHeight: 34)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(entry.leaderSessionKey == nil)
                         }
                     }
                 }
             }
-        } header: {
-            HomeMachineHeader(
-                machine: machine,
-                expanded: expanded,
-                toggle: {
+
+            if !soloSessions.isEmpty {
+                PhoneDisclosureRow(
+                    symbol: BonfireSymbol.otherSessions,
+                    title: "其他会话 \(soloSessions.count)",
+                    expanded: soloExpanded,
+                    accessibilityId: "home.solo.\(machine.id)"
+                ) {
                     Motion.animate(Motion.snappy) {
-                        machineExpansion.toggle(machine.id, defaultExpanded: machine.expandedByDefault)
-                    }
-                },
-                onDetails: {
-                    if !hubId.isEmpty {
-                        nav.open(.machine(hub: hubId, machine: machine.id))
+                        if soloExpanded {
+                            expandedSolo.remove(machine.id)
+                        } else {
+                            expandedSolo.insert(machine.id)
+                        }
                     }
                 }
-            )
+                .contextMenu {
+                    Button("查看全部其他会话", systemImage: BonfireSymbol.otherSessions) {
+                        openSolo()
+                    }
+                }
+
+                if soloExpanded {
+                    ForEach(soloSessions) { s in
+                        HSoloRow(
+                            hubs: hubs,
+                            item: s,
+                            card: hub?.fleet.userCard(s.session),
+                            onOpen: { openSession(hubId: s.hubId, key: s.session.ref.key, openAtAsk: false) }
+                        )
+                        .padding(.leading, Space.xl)
+                        .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
+                    }
+                    Button {
+                        openSolo()
+                    } label: {
+                        Text("查看全部其他会话")
+                            .font(.dsSmMedium)
+                            .foregroundStyle(Color.textSecondary)
+                            .padding(.leading, Space.xl)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } header: {
+            Button {
+                openMachine(hubId: hubId, machineId: machine.id)
+            } label: {
+                HStack(spacing: Space.sm) {
+                    Text(machine.name)
+                        .font(.sectionLabel)
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: Space.sm)
+                    if machine.errors > 0 || machine.waiting > 0 || machine.working > 0 {
+                        MarkCountCluster(
+                            errors: machine.errors,
+                            waiting: machine.waiting,
+                            working: machine.working,
+                            markSize: 8
+                        )
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .textCase(nil)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(machine.name)，在线")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("home.machine.\(machine.id)")
         }
         .listRowBackground(Color.surface)
     }
 
-    @ViewBuilder
-    private func projectRow(
-        _ proj: HomeModel.Project,
-        machine: HomeModel.Machine,
-        hub: Hub?,
-        fleet: Fleet,
-        ledger: Bool,
-        duplicateNames: Set<String>,
-        project: Project?
-    ) -> some View {
-        let baseSub = HomeLayoutRules.projectSubtitle(proj, fleet: fleet, machineId: machine.id)
-        let disambig = duplicateNames.contains(proj.name)
-            ? (project.map { AddProjectDisplay.disambiguator(for: $0, fleet: fleet) } ?? "")
-            : ""
-        let subtitle = disambig.isEmpty ? baseSub : "\(baseSub) · \(disambig)"
-        let mark = proj.mark.stateMarkKind
-        let isWorking = HomeLayoutRules.projectIsWorking(proj, fleet: fleet, machineId: machine.id)
-        let pinKey = HomeLayoutRules.projectPinKey(for: proj, ledger: ledger)
-        let pinned = (pins?.contains(pinKey) ?? false) || (ledger && (pins?.contains(proj.name) ?? false))
-        let hubId = hub?.id ?? activeSpaceId
-        let routeProjectId = HomeLayoutRules.projectRouteId(for: proj, ledger: ledger)
+    // MARK: - Inline Search Results
 
-        NavigationLink(value: Route.project(proj.name, hubId: hubId, projectId: routeProjectId)) {
-            BonfireRow(
-                leadingSlot: .avatar,
-                title: projectTitle(proj.name),
-                titleColor: machine.online ? .textPrimary : .textTertiary
-            ) {
-                if let project {
-                    ProjectFace(project: project, size: RowLeadingSlot.avatar.width)
-                } else {
-                    ProjectAvatar(name: proj.name, size: RowLeadingSlot.avatar.width)
-                }
-            } subtitle: {
-                Text(subtitle)
-            } trailing: {
-                // design-system 7.1: name -> rolled-up mark -> task ring -> chevron.
-                HStack(spacing: Space.sm) {
-                    if mark != .idle {
-                        HStateMark(kind: mark, slot: true)
-                            .accessibilityHidden(true)
-                    }
-                    if let progress = proj.progress, progress.total > 0 {
-                        TaskRing(done: progress.done, total: progress.total, working: isWorking)
-                    }
-                }
-            }
+    @ViewBuilder
+    private func searchResultsSection(
+        query: String,
+        machines: [PhoneMachineGroup],
+        projects: [Project],
+        listed: [HubSession],
+        fleet: Fleet,
+        hubId: String
+    ) -> some View {
+        let allTasks = machines.flatMap { m in m.projects.flatMap(\.tasks) }
+        let matchedTasks = allTasks.filter {
+            $0.title.localizedStandardContains(query)
+                || $0.projectName.localizedStandardContains(query)
+                || ($0.preview?.localizedStandardContains(query) ?? false)
         }
-        .contextMenu {
-            if let project {
-                ProjectMenu(
-                    project: project,
-                    fleet: fleet,
-                    canStartLeader: hub?.hasUserLeaders == true,
-                    canRemove: hubs.canRemoveProject(project),
-                    isRemoving: removingProjectId == project.projectId
-                ) {
-                    removingProject = project
-                }
-            }
+        let matchedProjects = projects.filter { $0.name.localizedStandardContains(query) }
+        let matchedMachines = machines.filter { $0.name.localizedStandardContains(query) }
+        let matchedSessions = listed.filter {
+            $0.goal.localizedStandardContains(query)
+                || $0.session.title.localizedStandardContains(query)
         }
-        .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
-            Motion.animate(Motion.snappy) {
-                if let pins {
-                    if pins.contains(pinKey) {
-                        pins.toggle(pinKey)
-                    } else if ledger && pins.contains(proj.name) {
-                        pins.toggle(proj.name)
-                    } else {
-                        pins.toggle(pinKey)
+
+        if !matchedTasks.isEmpty {
+            Section("任务") {
+                ForEach(matchedTasks) { task in
+                    let leaderAgents = task.leaderSessionIds.map { fleet.sessions[$0]?.agent ?? "" }
+                    PhoneTaskRow(task: task, leaderAgents: leaderAgents) {
+                        isSearching = false
+                        openTask(hubId: hubId, task: task)
                     }
                 }
             }
+            .listRowBackground(Color.surface)
         }
-        .accessibilityIdentifier("home.project.\(machine.id).\(proj.id)")
+
+        if !matchedProjects.isEmpty {
+            Section("项目") {
+                ForEach(matchedProjects) { p in
+                    Button {
+                        isSearching = false
+                        let route = Route.project(p.name, hubId: p.hubId, projectId: p.projectId)
+                        nav.open(route)
+                    } label: {
+                        BonfireRow(leadingSlot: .avatarCompact, density: .compact, title: projectTitle(p.name)) {
+                            ProjectFace(project: p, size: RowLeadingSlot.avatarCompact.width)
+                        } subtitle: {
+                            EmptyView()
+                        } trailing: {
+                            Image(systemName: BonfireSymbol.chevronRight)
+                                .font(.dsSmMedium)
+                                .foregroundStyle(Color.textTertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listRowBackground(Color.surface)
+        }
+
+        if !matchedMachines.isEmpty {
+            Section("电脑") {
+                ForEach(matchedMachines) { m in
+                    Button {
+                        isSearching = false
+                        openMachine(hubId: hubId, machineId: m.id)
+                    } label: {
+                        BonfireRow(
+                            leadingSlot: .mark,
+                            density: .compact,
+                            title: m.name,
+                            titleColor: m.online ? .textPrimary : .textTertiary
+                        ) {
+                            HStateMark(kind: m.online ? .unseen : .offline, size: 8, slot: true)
+                        } subtitle: {
+                            EmptyView()
+                        } trailing: {
+                            Image(systemName: BonfireSymbol.chevronRight)
+                                .font(.dsSmMedium)
+                                .foregroundStyle(Color.textTertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listRowBackground(Color.surface)
+        }
+
+        if !matchedSessions.isEmpty && matchedTasks.isEmpty {
+            Section("会话") {
+                ForEach(matchedSessions.prefix(20)) { s in
+                    Button {
+                        isSearching = false
+                        openSession(hubId: s.hubId, key: s.session.ref.key, openAtAsk: false)
+                    } label: {
+                        BonfireRow(leadingSlot: .avatarCompact, density: .compact, title: s.goal) {
+                            SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: RowLeadingSlot.avatarCompact.width)
+                        } subtitle: {
+                            Text([projectTitle(s.project), s.machine].filter { !$0.isEmpty }.joined(separator: " · "))
+                        } trailing: {
+                            Image(systemName: BonfireSymbol.chevronRight)
+                                .font(.dsSmMedium)
+                                .foregroundStyle(Color.textTertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listRowBackground(Color.surface)
+        }
+
+        if matchedTasks.isEmpty && matchedProjects.isEmpty && matchedMachines.isEmpty && matchedSessions.isEmpty {
+            ContentUnavailableView.search(text: query)
+                .listRowBackground(Color.clear)
+        }
     }
 
-    // MARK: - Prominent Dispatch Button (design-system 2.3, 7.1)
+    // MARK: - Prominent New Task Button (design-system 2.3, 7.1, layout 14.1, multiplatform 3.5)
 
-    private var dispatchButton: some View {
+    private func newTaskButton(hub: Hub?, fleet: Fleet, selectedMachineId: String?) -> some View {
         Button {
-            actions.askKeeper(KeeperAsk())
+            var ask = KeeperAsk()
+            if let hub, let mid = selectedMachineId, fleet.machines[mid]?.online == true {
+                ask = KeeperAsk(at: KeeperPlace(hubId: hub.id, machineId: mid, envId: "", cwd: ""))
+            }
+            actions.askKeeper(ask)
         } label: {
-            Label("新建任务", systemImage: "plus")
+            Label("新建任务", systemImage: BonfireSymbol.newTask)
                 .font(.dsBaseMedium)
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xs)
@@ -673,9 +1036,76 @@ struct HHomePage: View {
         .buttonBorderShape(.capsule)
         .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
         .accessibilityLabel("新建任务")
+        .accessibilityIdentifier("home.newTask")
     }
 
-    // MARK: - Quick Allow (design-system 7.1)
+    // MARK: - Actions & Navigation Helpers
+
+    private func requestFinish(_ task: PhoneTaskItem, hubId: String, fleet: Fleet) {
+        let target = FinishTarget.task(
+            hubId: hubId,
+            taskId: task.id,
+            title: task.title,
+            memberKeys: TaskFinishRules.taskMemberKeys(task: task)
+        )
+        finishUndo.requestFinish(target, fleet: fleet)
+    }
+
+    private func openTask(hubId: String, task: PhoneTaskItem) {
+        if let onSelectTask {
+            onSelectTask(hubId, task)
+        } else if let leaderKey = task.leaderSessionIds.first {
+            nav.open(.session(hub: hubId, key: leaderKey))
+        }
+    }
+
+    private func openProject(hubId: String, group: PhoneProjectGroup, ledger: Bool) {
+        if let onSelectProject {
+            onSelectProject(hubId, group, ledger ? group.id : "")
+        } else {
+            nav.open(.project(group.name, hubId: hubId, projectId: ledger ? group.id : nil))
+        }
+    }
+
+    private func openSession(hubId: String, key: String, openAtAsk: Bool) {
+        if let onSelectSession {
+            onSelectSession(hubId, key, openAtAsk)
+        } else {
+            nav.open(.session(hub: hubId, key: key, openAtAsk: openAtAsk))
+        }
+    }
+
+    private func openFireKeeper(hubId: String) {
+        if let onSelectFireKeeper {
+            onSelectFireKeeper(hubId)
+        } else {
+            nav.open(.fireKeeper(hubId: hubId))
+        }
+    }
+
+    private func openMachine(hubId: String, machineId: String) {
+        if let onSelectMachine {
+            onSelectMachine(hubId, machineId)
+        } else {
+            nav.open(.machine(hub: hubId, machine: machineId))
+        }
+    }
+
+    private func openSettings() {
+        if let onSelectSettings {
+            onSelectSettings()
+        } else {
+            nav.open(.settings)
+        }
+    }
+
+    private func openSolo() {
+        if let onSelectSolo {
+            onSelectSolo()
+        } else {
+            nav.open(.solo)
+        }
+    }
 
     private func allowOnce(hubId: String, cardId: String, row: HomeModel.NeedRow) {
         let key = row.answeredKey

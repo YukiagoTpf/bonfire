@@ -145,11 +145,6 @@
     "text": "请填写工作目录"
   },
   {
-    "file": "apps/apple/Bonfire/UI/LayoutH/HHomePage.swift",
-    "rule": "empty-filler",
-    "text": "还没有会话"
-  },
-  {
     "file": "apps/apple/Bonfire/UI/LayoutH/HPages.swift",
     "rule": "empty-filler",
     "text": "还没有 {}，需由 owner 设备开启。"

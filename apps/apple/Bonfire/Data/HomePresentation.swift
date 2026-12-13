@@ -145,7 +145,7 @@ enum HomeSectionKind: Equatable {
 /// Pure rules for the single Home screen so layout order, banner budget, and
 /// prominent-button invariants stay covered by unit tests.
 enum HomeLayoutRules {
-    /// The single prominent button allowed on Home (design-system 2.3, 7.1).
+    /// The single prominent button allowed on Home (design-system 2.3, 7.1, layout 14.1).
     static let prominentButtons: [String] = ["新建任务"]
 
     /// Selects at most one banner in priority order:
@@ -657,14 +657,34 @@ enum HomeLayoutRules {
         worktrees: Bool = true,
         trouble: Bool = true
     ) -> [FinishedTaskEntry] {
+        finishedTasks(
+            forProjectId: project.id,
+            machineId: machineId,
+            in: fleet,
+            ledger: ledger,
+            owner: owner,
+            worktrees: worktrees,
+            trouble: trouble
+        )
+    }
+
+    static func finishedTasks(
+        forProjectId projectId: String,
+        machineId: String,
+        in fleet: Fleet,
+        ledger: Bool,
+        owner: Bool = true,
+        worktrees: Bool = true,
+        trouble: Bool = true
+    ) -> [FinishedTaskEntry] {
         let allNonHidden = fleet.sessions.values.filter {
             !$0.ref.sessionID.isEmpty && !$0.ref.machineID.isEmpty && $0.hostStatus != .paneUnverified
         }
         let byKey = Dictionary(uniqueKeysWithValues: allNonHidden.map { ($0.ref.key, $0) })
         let allLeaders = allNonHidden.filter { $0.role == .leader }
         let matchesProject: (SessionSummary) -> Bool = { s in
-            if ledger { return s.projectID == project.id }
-            return projectName(s) == project.id
+            if ledger { return s.projectID == projectId }
+            return projectName(s) == projectId
         }
         let isActiveSession: (SessionSummary) -> Bool = { s in
             let archived = s.attention == .archived || (s.attention == .unspecified && s.archivedAtMs > 0)
@@ -689,11 +709,11 @@ enum HomeLayoutRules {
             if !members.isEmpty {
                 guard !members.contains(where: isActiveSession), let primary = members.first else { continue }
                 guard primary.ref.machineID == machineId,
-                      matchesProject(primary) || (ledger && t.projectID == project.id) else { continue }
+                      matchesProject(primary) || (ledger && t.projectID == projectId) else { continue }
                 let title = t.goal.trimmed.nonEmpty ?? primary.brief.goal.trimmed.nonEmpty ?? primary.title.trimmed.nonEmpty ?? t.id
                 let at = max(t.updatedAtMs, members.map(\.updatedAtMs).max() ?? 0)
                 entries.append(FinishedTaskEntry(id: t.id, title: title, leaderSessionKey: primary.ref.key, updatedAtMs: at))
-            } else if ledger && isTaskFinished(t.state) && t.projectID == project.id,
+            } else if ledger && isTaskFinished(t.state) && t.projectID == projectId,
                       let firstKey = t.leaderKeys.first,
                       firstKey.split(separator: "/").first.map(String.init) == machineId {
                 let title = t.goal.trimmed.nonEmpty ?? t.id

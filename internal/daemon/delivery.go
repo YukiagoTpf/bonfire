@@ -177,7 +177,7 @@ func (in *sessionInput) annotate(path string, items []*pb.Item) {
 		group := items[i:j]
 		i = j
 		for _, t := range in.typed {
-			if t.id == "" || now.Sub(t.start.at) > msgIDKeep || t.source != "" && (t.sourcePath != path || !strings.HasPrefix(t.source, prefix)) {
+			if t.id == "" || now.Sub(t.start.at) > transcriptMatchWindow || t.source != "" && (t.sourcePath != path || !strings.HasPrefix(t.source, prefix)) {
 				continue
 			}
 			it := t.match(group)
@@ -417,7 +417,7 @@ func (c *deliveryCheck) retry(ctx context.Context, original *promptReceipt, id s
 		}
 	} else {
 		c.typed.id = id
-		c.typed.start = promptPosition{at: time.Now().Add(-msgIDKeep), offset: -1}
+		c.typed.start = promptPosition{at: time.Now().Add(-transcriptMatchWindow), offset: -1}
 	}
 	if found, complete := c.inTranscript(ctx); found {
 		if original == nil {

@@ -2035,7 +2035,7 @@ func TestRule6SendIdempotencyAndNoRefusalCache(t *testing.T) {
 		t.Fatalf("sendCount = %d, want 1 (duplicate within 10m must be deduplicated)", c1)
 	}
 
-	// After 11 minutes, TTL expired -> runner.Send called again.
+	// A durable receipt still applies beyond the former ten-minute window.
 	clk.Advance(11 * time.Minute)
 	if _, err := env.HandleRequest(ctx, &pb.Envelope{
 		Body: &pb.Envelope_SendMessage{SendMessage: &pb.SendMessage{
@@ -2049,8 +2049,8 @@ func TestRule6SendIdempotencyAndNoRefusalCache(t *testing.T) {
 	ad.mu.Lock()
 	c2 := ad.sendCount
 	ad.mu.Unlock()
-	if c2 != 2 {
-		t.Fatalf("sendCount after 11m = %d, want 2", c2)
+	if c2 != 1 {
+		t.Fatalf("sendCount after 11m = %d, want 1", c2)
 	}
 }
 

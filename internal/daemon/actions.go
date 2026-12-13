@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/daemon/effects"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -24,7 +25,8 @@ import (
 )
 
 const (
-	msgIDKeep = 10 * time.Minute
+	// Only the terminal transcript matching window. Receipts live on disk.
+	transcriptMatchWindow = 10 * time.Minute
 	// herdr's shell needs a moment to read its rc files before typing.
 	shellSettle = 300 * time.Millisecond
 	// How long a new session may take before its first prompt is dropped.
@@ -43,8 +45,8 @@ type Actions struct {
 	hookCmd  string
 	log      *slog.Logger
 
-	mu   sync.Mutex
-	sent map[sentKey]sentMsg
+	mu       sync.Mutex
+	receipts *effects.Journal
 	// Recent distinct screen samples, guarded by mu (send_screen.go).
 	screenWarnings map[screenWarning]time.Time
 	// Set by the stack before serving requests.
@@ -73,16 +75,9 @@ func (a *Actions) getRuntimeCaller() func(token string) (envID, sessionID string
 	return fn
 }
 
-type sentMsg struct {
-	result  *pb.SendResult
+type sendAttempt struct {
 	err     error
-	at      time.Time
 	receipt *promptReceipt
-}
-
-type sentKey struct {
-	session *sessionInput
-	id      string
 }
 
 // NewActions creates the action handler. hookCmd is the shell-quoted
@@ -99,7 +94,7 @@ func NewActions(env *Env, cfg *Config, adapters []agent.Adapter, stateDir, hookC
 	if stateDir != "" {
 		teamPath = filepath.Join(stateDir, teamFile)
 	}
-	a := &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[sentKey]sentMsg{}, typing: map[string]*sync.Mutex{}, team: loadTeamState(teamPath)}
+	a := &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, receipts: effects.New(stateDir, "messages"), typing: map[string]*sync.Mutex{}, team: loadTeamState(teamPath)}
 	env.useTeam(a.team)
 	return a
 }
@@ -226,27 +221,27 @@ func (a *Actions) SendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 	if retry != "" && (id == "" || retry == id) {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "a retry needs a new client message id")
 	}
-	if prev, ok := a.lookupSent(input, id); ok {
-		return prev.result, prev.err
+	sid := m.GetSession().GetSessionId()
+	if input != nil {
+		sid = input.lockID
 	}
-	attempt, known := a.lookupSent(input, retry)
-	attempt.err = a.sendMessage(ctx, m, &attempt)
-	attempt.result = nil
-	if attempt.err == nil {
-		attempt.result = &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}
-	}
-	if input != nil && id != "" && (attempt.err == nil || protocol.CodeOf(attempt.err) == protocol.CodeRefused && !typedNothing(attempt.err)) {
-		// Delivered or unknown: remember, so a resend (say, after the hub
-		// restarted and forgot it) never types it again.
-		a.mu.Lock()
-		attempt.at = time.Now()
-		a.sent[sentKey{input, id}] = attempt
-		if retry != "" && !known && attempt.receipt != nil {
-			a.sent[sentKey{input, retry}] = attempt
+	return a.receipts.Send(ctx, sid, id, func() (*pb.SendResult, error) {
+		attempt := sendAttempt{err: a.receipts.PreviousError(sid, retry)}
+		if input != nil && retry != "" {
+			input.mu.Lock()
+			for _, typed := range input.typed {
+				if typed.id == retry {
+					attempt.receipt = typed.promptReceipt
+					break
+				}
+			}
+			input.mu.Unlock()
 		}
-		a.mu.Unlock()
-	}
-	return attempt.result, attempt.err
+		if err := a.sendMessage(ctx, m, &attempt); err != nil {
+			return nil, err
+		}
+		return &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}, nil
+	})
 }
 
 // typedNothing reports whether a failed send surely left the pane alone: a
@@ -259,7 +254,7 @@ func typedNothing(err error) bool {
 	return !pe.Msg.GetInFlight() && pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN
 }
 
-func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage, attempt *sentMsg) error {
+func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage, attempt *sendAttempt) error {
 	sid := m.GetSession().GetSessionId()
 	paneID, ad, transcript, err := a.paneWithTranscript(ctx, sid)
 	if err != nil {
@@ -435,22 +430,6 @@ func (a *Actions) clearDraft(ctx context.Context, paneID string, ad agent.Adapte
 		return refused(pb.Refusal_REFUSAL_INPUT_DRAFT, "the draft did not clear")
 	}
 	return nil
-}
-
-func (a *Actions) lookupSent(input *sessionInput, id string) (sentMsg, bool) {
-	if input == nil || id == "" {
-		return sentMsg{}, false
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := time.Now()
-	for k, v := range a.sent {
-		if now.Sub(v.at) > msgIDKeep {
-			delete(a.sent, k)
-		}
-	}
-	s, ok := a.sent[sentKey{input, id}]
-	return s, ok
 }
 
 // SendKeys presses keys in a session's pane.

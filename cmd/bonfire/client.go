@@ -759,6 +759,7 @@ func modelsCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []st
 
 func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
+	requestID := fs.String("request-id", uuid(), "reuse this id when retrying")
 	model := fs.String("model", "", "the model, for this session only (see `bonfire models`)")
 	effort := fs.String("effort", "", "the thinking effort, in the agent's words")
 	mode := fs.String("mode", "", "the permission mode, in the agent's words (Codex: <approval>:<sandbox>)")
@@ -774,7 +775,7 @@ func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 		return err
 	}
 	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
-		MachineId: m.MachineId, EnvId: env, Launcher: args[1], Cwd: args[2], Prompt: strings.Join(args[3:], " "),
+		RequestId: *requestID, MachineId: m.MachineId, EnvId: env, Launcher: args[1], Cwd: args[2], Prompt: strings.Join(args[3:], " "),
 		Model: *model, Effort: *effort, PermissionMode: *mode,
 	}}})
 	if err != nil {
@@ -798,6 +799,7 @@ func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 // one when the project has none (docs/architecture.md §5.8).
 func keeperCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
 	fs := flag.NewFlagSet("keeper", flag.ContinueOnError)
+	requestID := fs.String("request-id", uuid(), "reuse this id when retrying")
 	on := fs.String("machine", "", "where to start a new keeper: <machine>[/<env>]; default: where the project was last used")
 	dir := fs.String("dir", "", "the directory for a new keeper; default: the project's last one")
 	args, err := parseArgs(fs, args)
@@ -807,7 +809,7 @@ func keeperCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []st
 	if len(args) < 2 {
 		return errors.New("usage: bonfire keeper [-machine m] [-dir d] <project> <text...>")
 	}
-	ask := &pb.AskKeeper{Project: args[0], Cwd: *dir, Text: strings.Join(args[1:], " ")}
+	ask := &pb.AskKeeper{RequestId: *requestID, Project: args[0], Cwd: *dir, Text: strings.Join(args[1:], " ")}
 	if *on != "" {
 		m, env, err := machineEnv(f, *on)
 		if err != nil {

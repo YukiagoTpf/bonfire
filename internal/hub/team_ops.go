@@ -49,9 +49,9 @@ func (h *Hub) teamRequest(ctx context.Context, d *daemonConn, r *pb.TeamRequest)
 	}
 	switch op := r.Op.(type) {
 	case *pb.TeamRequest_Spawn:
-		return h.teamSpawn(caller, op.Spawn)
+		return h.commandSpawn(caller, r.RequestId, op.Spawn)
 	case *pb.TeamRequest_Send:
-		return h.teamSend(caller, op.Send)
+		return h.commandTeamSend(caller, r.RequestId, op.Send)
 	case *pb.TeamRequest_Status:
 		return h.teamStatus(caller, op.Status)
 	case *pb.TeamRequest_Wait:
@@ -61,7 +61,7 @@ func (h *Hub) teamRequest(ctx context.Context, d *daemonConn, r *pb.TeamRequest)
 	case *pb.TeamRequest_Brief:
 		return h.teamBrief(caller, op.Brief)
 	case *pb.TeamRequest_Escalate:
-		return h.teamEscalate(caller, op.Escalate)
+		return h.commandEscalate(caller, r.RequestId, op.Escalate)
 	case *pb.TeamRequest_Done:
 		return h.teamDone(caller, op.Done)
 	case *pb.TeamRequest_Stop:
@@ -344,62 +344,7 @@ func (h *Hub) sessionStartPlaceLocked(m *pb.StartSession, s *pb.SessionSummary) 
 }
 
 func (h *Hub) teamSpawn(caller string, op *pb.TeamSpawn) (*pb.TeamReply, error) {
-	h.mu.Lock()
-	c := h.sessions[caller]
-	role := below(c.sum.Role)
-	if role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
-		h.mu.Unlock()
-		return nil, forbiddenf("a %s may not spawn sessions; ask your leader (bonfire team escalate)", roleName(c.sum.Role))
-	}
-	if op.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && op.Role != role {
-		h.mu.Unlock()
-		return nil, forbiddenf("a %s may only spawn a %s", roleName(c.sum.Role), roleName(role))
-	}
-	mid, env, err := h.targetMachineLocked(c.sum, op.Machine)
-	if err != nil {
-		h.mu.Unlock()
-		return nil, err
-	}
-	title := teamTaskTitle(op.Title, op.Prompt)
-	m := &pb.StartSession{
-		MachineId: mid, EnvId: env, Cwd: orElse(op.Cwd, c.sum.Cwd), Launcher: orElse(op.Launcher, c.sum.Launcher),
-		Prompt: op.Prompt, Workspace: c.sum.WorkspaceName,
-		Model: op.Model, Effort: op.Effort, PermissionMode: op.PermissionMode,
-		Role: role, TaskTitle: title,
-	}
-	if role == pb.SessionRole_SESSION_ROLE_WORKER {
-		m.ParentPaneId = c.sum.PaneId
-		// A runtime can ask for permission during its first message, before
-		// it replies to StartSession. Record the Worker before sending the task.
-		m.Prompt = ""
-	}
-	parent := cloneRef(c.sum.Ref)
-	h.mu.Unlock()
-
-	s, err := h.startTeamSession(m, parent)
-	if err != nil {
-		return nil, err
-	}
-	h.mu.Lock()
-	// Its task is the team's words (docs/protocol.md §11.12).
-	ref := cloneRef(s.sum.Ref)
-	skey := sessionKey(ref)
-	h.spawnedLocked(skey)
-	h.noteSaidLocked(skey, op.Prompt)
-	h.markFirstTurnLocked(skey, s)
-	h.mu.Unlock()
-	if role == pb.SessionRole_SESSION_ROLE_WORKER && strings.TrimSpace(op.Prompt) != "" {
-		if _, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: op.Prompt, ClientMsgId: "first-" + ref.SessionId}); err != nil {
-			h.log.Warn("initial prompt failed", "session", skey, "err", err)
-		}
-	}
-	h.mu.Lock()
-	mem := h.memberLocked(s)
-	h.mu.Unlock()
-	return &pb.TeamReply{
-		Members: []*pb.TeamMember{mem},
-		Message: fmt.Sprintf("started %s %s (%s)", roleName(role), orElse(title, mem.Title), mem.Ref.SessionId),
-	}, nil
+	return h.commandSpawn(caller, "", op)
 }
 
 // orElse is a, else b.
@@ -408,26 +353,6 @@ func orElse(a, b string) string {
 		return a
 	}
 	return b
-}
-
-func (h *Hub) teamSend(caller string, op *pb.TeamSend) (*pb.TeamReply, error) {
-	if strings.TrimSpace(op.Text) == "" {
-		return nil, invalidf("nothing to send")
-	}
-	h.mu.Lock()
-	s, err := h.findControlledMemberLocked(caller, op.Session)
-	if err != nil {
-		h.mu.Unlock()
-		return nil, err
-	}
-	ref := cloneRef(s.sum.Ref)
-	h.mu.Unlock()
-	if _, err := h.sayForTeam(ref, op.Text); err != nil {
-		return nil, err
-	}
-	h.answeredEscalation(sessionKey(ref))
-	h.dropRelay(caller, sessionKey(ref))
-	return h.replyAbout(ref, "sent to %s")
 }
 
 // replyAbout is a reply with one member, its title in the message.

@@ -71,7 +71,7 @@ type Hub struct {
 	pairRequests pairRequestStore // guarded by mu
 	// Connected clients that can answer interactions.
 	answerers int
-	sent      map[string]sentEntry   // session + client_msg_id → outcome
+	outbox    outboxState
 	sendLocks map[string]*sync.Mutex // one SendMessage at a time per session
 
 	// Devices whose owner went back to the computer: no "done" pushes
@@ -232,7 +232,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		clients:       map[*clientConn]bool{},
 		offline:       map[string]time.Time{},
 		fleet:         map[sink]bool{},
-		sent:          map[string]sentEntry{},
+		outbox:        newOutbox(),
 		sendLocks:     map[string]*sync.Mutex{},
 		terms:         map[string]*term{},
 		senders:       map[pb.PushPlatform]PushSender{},
@@ -256,6 +256,9 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	}
 	if err := h.load(); err != nil {
 		return nil, fmt.Errorf("load: %w", err)
+	}
+	if err := store.pruneCommands(h.now()); err != nil {
+		return nil, fmt.Errorf("pruning command history: %w", err)
 	}
 	h.pruneTroubleMeta(h.now())
 	return h, nil
@@ -307,6 +310,9 @@ func (h *Hub) load() error {
 		}
 	}
 	h.publishLocked(changed, nil)
+	if err := h.restoreOutboxLocked(); err != nil {
+		return err
+	}
 	if err := h.recoverFireKeeperSwapLocked(); err != nil {
 		return err
 	}
@@ -386,6 +392,7 @@ func (h *Hub) loadObject(o Object) error {
 
 // Run does housekeeping until ctx ends.
 func (h *Hub) Run(ctx context.Context) {
+	go h.runOutbox(ctx)
 	go h.runTerminalKeepalives(ctx)
 	go h.runLiveWatches(ctx)
 	go h.runPusher(ctx)
@@ -393,12 +400,18 @@ func (h *Hub) Run(ctx context.Context) {
 	go h.runLiveActivities(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
+	history := time.NewTicker(time.Hour)
+	defer history.Stop()
 	stall := time.NewTicker(stallEvery)
 	defer stall.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case now := <-history.C:
+			if err := h.store.pruneCommands(now); err != nil {
+				h.log.Error("pruning command history", "err", err)
+			}
 		case <-stall.C:
 			h.closeStalled()
 		case <-t.C:
@@ -455,11 +468,6 @@ func (h *Hub) sweep() {
 	for skey := range touched {
 		if s := h.refreshLocked(skey); s != nil {
 			changed = append(changed, s)
-		}
-	}
-	for k, e := range h.sent {
-		if now.Sub(e.at) > sentKeep {
-			delete(h.sent, k)
 		}
 	}
 	for id, at := range h.offline {
@@ -574,7 +582,7 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		return tx.Commit()
 	}
 	objs = h.teamPublishLocked(objs)
-	defer h.team.kickLocked()
+
 	objs = h.attendAllLocked(objs)
 	rev := h.rev + 1
 	upd := &pb.FleetUpdate{Rev: rev}
@@ -630,6 +638,7 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		h.log.Error("fleet revision out of step", "want", rev, "got", got)
 	}
 	h.rev = got
+	h.team.kickLocked()
 	h.pluginFleetLocked(upd)
 	events := map[fleetCaps]*pb.Envelope{}
 	for s := range h.fleet {

@@ -174,12 +174,15 @@ func (s *Store) initialize(server bool) error {
 			return err
 		}
 	}
+	if err := s.prepareCommands(); err != nil {
+		return fmt.Errorf("backing up commands: %w", err)
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(schema + ledgerSchema + pluginAuditSchema); err != nil {
+	if _, err := tx.Exec(schema + ledgerSchema + pluginAuditSchema + commandSchema); err != nil {
 		return fmt.Errorf("schema: %w", err)
 	}
 	for _, c := range columns {
@@ -329,6 +332,9 @@ func storeFleetChanges(tx *sql.Tx, changes []Change, rev uint64) error {
 		if _, err := tx.Exec(`INSERT INTO objects (kind, key, rev, data, deleted) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (kind, key) DO UPDATE SET rev = excluded.rev, data = excluded.data, deleted = excluded.deleted`,
 			c.Kind, c.Key, rev, data, deleted); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO changes(rev,kind,key,deleted,data) VALUES(?,?,?,?,?)", rev, c.Kind, c.Key, deleted, data); err != nil {
 			return err
 		}
 		if err := storeLedgerFleetObject(tx, c, data, rev); err != nil {

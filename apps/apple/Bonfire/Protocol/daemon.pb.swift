@@ -1127,6 +1127,9 @@ public nonisolated struct Bonfire_V1_TeamRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Reused by the caller for retries of spawn, send and escalate.
+  public var requestID: String = String()
+
   public var envID: String = String()
 
   public var sessionID: String = String()
@@ -3150,7 +3153,7 @@ nonisolated extension Bonfire_V1_InputIdle: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TeamRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{2}\u{8}spawn\0\u{1}send\0\u{1}status\0\u{1}wait\0\u{1}answer\0\u{1}brief\0\u{1}escalate\0\u{1}done\0\u{1}stop\0\u{1}ledger\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{3}request_id\0\u{2}\u{7}spawn\0\u{1}send\0\u{1}status\0\u{1}wait\0\u{1}answer\0\u{1}brief\0\u{1}escalate\0\u{1}done\0\u{1}stop\0\u{1}ledger\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3160,6 +3163,7 @@ nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtob
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.sessionID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.requestID) }()
       case 10: try {
         var v: Bonfire_V1_TeamSpawn?
         var hadOneofValue = false
@@ -3306,6 +3310,9 @@ nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtob
     if !self.sessionID.isEmpty {
       try visitor.visitSingularStringField(value: self.sessionID, fieldNumber: 2)
     }
+    if !self.requestID.isEmpty {
+      try visitor.visitSingularStringField(value: self.requestID, fieldNumber: 3)
+    }
     switch self.op {
     case .spawn?: try {
       guard case .spawn(let v)? = self.op else { preconditionFailure() }
@@ -3353,6 +3360,7 @@ nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtob
   }
 
   public static func ==(lhs: Bonfire_V1_TeamRequest, rhs: Bonfire_V1_TeamRequest) -> Bool {
+    if lhs.requestID != rhs.requestID {return false}
     if lhs.envID != rhs.envID {return false}
     if lhs.sessionID != rhs.sessionID {return false}
     if lhs.op != rhs.op {return false}

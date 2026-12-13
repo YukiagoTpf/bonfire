@@ -214,6 +214,8 @@ struct WelcomeStartTests {
             worktreeBranch: "checkout-coupon-validate",
             worktreeBase: "main"
         )
+        #expect(UUID(uuidString: req.requestID) != nil)
+        #expect(req.effectID.isEmpty)
         #expect(req.role == .leader)
         #expect(req.taskTitle == "给结账页加上优惠券输入和")
         #expect(req.taskTitle.count == 12)

@@ -31,40 +31,8 @@ func (h *Hub) resumesFireKeeperLocked(m *pb.StartSession) bool {
 }
 
 func (h *Hub) startFireKeeper(m *pb.StartSession) (*pb.SessionSummary, error) {
-	if m.GetResumeAgentSessionId() != "" {
-		return nil, invalidf("Fire Keeper starts as a new session")
-	}
-	h.mu.Lock()
-	if h.ledger.fireStarting || swapBlocksStart(h.ledger.fireSwap) {
-		h.mu.Unlock()
-		return nil, protocol.Errorf("conflict", "Fire Keeper is already starting")
-	}
-	for _, s := range h.sessions {
-		if s.sum.Role == fireKeeperRole && running(s.sum) && s.sum.ContinuedBy == "" {
-			h.mu.Unlock()
-			return nil, protocol.Errorf("conflict", "Fire Keeper already exists")
-		}
-	}
-	d := h.daemons[m.GetMachineId()]
-	env := h.envs[m.GetMachineId()+"/"+m.GetEnvId()]
-	if d == nil || d.link != nil || env.GetHostKind() != runtimeHostKind {
-		h.mu.Unlock()
-		return nil, invalidf("Fire Keeper needs a local runtime environment")
-	}
-	wireRole := protocol.HasCap(d.caps, protocol.CapLedger)
-	if !wireRole && m.GetCwd() == "" {
-		h.mu.Unlock()
-		return nil, invalidf("the current runtime needs a working directory for Fire Keeper")
-	}
-	h.ledger.fireStarting = true
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		h.ledger.fireStarting = false
-		h.mu.Unlock()
-	}()
-
-	return h.launchFireKeeper(m, wireRole, nil)
+	rep, err := h.executeCommand("start", "fire", m.GetRequestId(), func(t *transition) error { return h.prepareFireStartLocked(t, proto.CloneOf(m)) })
+	return rep.GetSessionSummary(), err
 }
 
 func (h *Hub) launchFireKeeper(m *pb.StartSession, wireRole bool, swap *pb.FireKeeperSwapStatus) (*pb.SessionSummary, error) {
@@ -285,8 +253,7 @@ func (h *Hub) confirmHandoff(id string) (*pb.Handoff, error) {
 		return nil, err
 	}
 
-	h.ledger.keeperRoute.Lock()
-	defer h.ledger.keeperRoute.Unlock()
+	defer h.lockKeeperRoute(draft.ProjectId)()
 	ref, sendErr := h.sendProjectHandoff(id)
 
 	h.mu.Lock()
@@ -325,6 +292,10 @@ func (h *Hub) sendProjectHandoff(id string) (*pb.SessionRef, error) {
 	}
 	var start *pb.StartSession
 	if ref == nil {
+		if h.outbox.keeperStarts[p.Id] {
+			h.mu.Unlock()
+			return nil, protocol.Errorf("busy", "the project Keeper is already starting")
+		}
 		var location *pb.ProjectLocation
 		var noRuntime bool
 		for _, loc := range p.Locations {

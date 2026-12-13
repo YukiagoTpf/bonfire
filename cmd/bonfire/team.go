@@ -24,6 +24,7 @@ const teamUsage = `agent teams (run by a keeper or leader agent, docs/architectu
   bonfire team escalate "<question>" | -card <card>  [-file f]...  files go along to the user
   bonfire team done ["<outcome>"]
   bonfire team stop <session>
+For spawn, send and escalate, reuse -request-id <id> on retries.
 Add -json for the hub's reply as JSON. <session> is an id, an id prefix or a title.
 `
 
@@ -41,6 +42,10 @@ func teamCmd(args []string) error {
 	op, args := args[0], args[1:]
 	fs := flag.NewFlagSet("team "+op, flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the hub's reply as JSON")
+	var requestID string
+	if op == "spawn" || op == "send" || op == "escalate" {
+		fs.StringVar(&requestID, "request-id", uuid(), "reuse this id when retrying")
+	}
 	build, ok := teamOps[op]
 	if !ok {
 		fmt.Fprint(os.Stderr, teamUsage)
@@ -53,6 +58,7 @@ func teamCmd(args []string) error {
 	if req == nil {
 		return nil // answered already (answer runs two requests)
 	}
+	req.RequestId = requestID
 	reply, err := teamAsk(req)
 	if err != nil {
 		return err

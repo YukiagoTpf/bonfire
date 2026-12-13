@@ -27,13 +27,20 @@ func (l *ledgerState) appendFleetTask(fleet *pb.FleetUpdate, t *pb.Task) {
 }
 
 func (h *Hub) writeTaskLocked(t *pb.Task, text, event string, objects ...proto.Message) error {
+	return h.writeTaskWithLocked(t, text, event, nil, objects...)
+}
+
+func (h *Hub) writeTaskWithLocked(t *pb.Task, text, event string, also func(*sql.Tx) error, objects ...proto.Message) error {
 	var entry *pb.LedgerEntry
-	var write func(*sql.Tx) error
+	write := also
 	var inserted bool
 	if t.ProjectId != "" && text != "" {
 		entry = h.entry(t.ProjectId, pb.LedgerSource_LEDGER_SOURCE_TASK, ledgerText(text), t.Id)
 		write = func(tx *sql.Tx) (err error) {
 			inserted, err = insertLedgerEntry(tx, entry, "task:"+t.Id+":"+event)
+			if err == nil && also != nil {
+				return also(tx)
+			}
 			return err
 		}
 	}
@@ -52,13 +59,18 @@ func (h *Hub) createTaskLocked(s *pb.SessionSummary, goal string) error {
 	if h.findTaskLocked(leader) != nil {
 		return h.publishWithLocked([]proto.Message{s}, nil, nil)
 	}
+	t := h.newTaskLocked(s, goal)
+	return h.writeTaskLocked(t, "新任务："+t.Goal, "created", s)
+}
+
+func (h *Hub) newTaskLocked(s *pb.SessionSummary, goal string) *pb.Task {
+	leader := sessionKey(s.Ref)
 	now := h.now().UnixMilli()
-	t := &pb.Task{
+	return &pb.Task{
 		Id: ledgerID(), ProjectId: s.ProjectId, LeaderSessionId: leader, Goal: clipTo(strings.TrimSpace(goal), 4000), Dir: s.Cwd,
 		State: pb.TaskState_TASK_STATE_PLANNING, CreatedAtMs: now, UpdatedAtMs: now, Acceptance: &pb.TaskAcceptance{},
 		Branch: s.GetWorktree().GetBranch(),
 	}
-	return h.writeTaskLocked(t, "新任务："+t.Goal, "created", s)
 }
 
 // Interrupted tasks can still resume or be settled by the owner.

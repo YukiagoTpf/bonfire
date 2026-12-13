@@ -817,6 +817,18 @@ public nonisolated struct Bonfire_V1_StartSession: @unchecked Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// A caller reuses this id when retrying the same start.
+  public var requestID: String {
+    get {_storage._requestID}
+    set {_uniqueStorage()._requestID = newValue}
+  }
+
+  /// Set only by a hub dispatching to an effect_ids daemon.
+  public var effectID: String {
+    get {_storage._effectID}
+    set {_uniqueStorage()._effectID = newValue}
+  }
+
   public var machineID: String {
     get {_storage._machineID}
     set {_uniqueStorage()._machineID = newValue}
@@ -1108,6 +1120,9 @@ public nonisolated struct Bonfire_V1_SendMessage: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  /// Hub to effect_ids daemon only. Independent of draft and retry ids.
+  public var effectID: String = String()
 
   public var session: Bonfire_V1_SessionRef {
     get {_session ?? Bonfire_V1_SessionRef()}
@@ -2314,6 +2329,9 @@ public nonisolated struct Bonfire_V1_AskKeeper: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  /// Retry the same question with the same id.
+  public var requestID: String = String()
 
   /// The project: its herdr workspace name.
   public var project: String = String()
@@ -3653,9 +3671,11 @@ nonisolated extension Bonfire_V1_ItemFullRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StartSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0\u{3}validate_headless_move\0\u{1}agent\0\u{1}worktree\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0\u{3}validate_headless_move\0\u{1}agent\0\u{1}worktree\0\u{4}\u{b}request_id\0\u{3}effect_id\0")
 
   fileprivate class _StorageClass {
+    var _requestID: String = String()
+    var _effectID: String = String()
     var _machineID: String = String()
     var _envID: String = String()
     var _cwd: String = String()
@@ -3685,6 +3705,8 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     private init() {}
 
     init(copying source: _StorageClass) {
+      _requestID = source._requestID
+      _effectID = source._effectID
       _machineID = source._machineID
       _envID = source._envID
       _cwd = source._cwd
@@ -3741,6 +3763,8 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
         case 17: try { try decoder.decodeSingularBoolField(value: &_storage._validateHeadlessMove) }()
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._agent) }()
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._worktree) }()
+        case 30: try { try decoder.decodeSingularStringField(value: &_storage._requestID) }()
+        case 31: try { try decoder.decodeSingularStringField(value: &_storage._effectID) }()
         default: break
         }
       }
@@ -3810,6 +3834,12 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       try { if let v = _storage._worktree {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
       } }()
+      if !_storage._requestID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._requestID, fieldNumber: 30)
+      }
+      if !_storage._effectID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._effectID, fieldNumber: 31)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3819,6 +3849,8 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
         let _storage = _args.0
         let rhs_storage = _args.1
+        if _storage._requestID != rhs_storage._requestID {return false}
+        if _storage._effectID != rhs_storage._effectID {return false}
         if _storage._machineID != rhs_storage._machineID {return false}
         if _storage._envID != rhs_storage._envID {return false}
         if _storage._cwd != rhs_storage._cwd {return false}
@@ -4102,7 +4134,7 @@ nonisolated extension Bonfire_V1_ImageUpload: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SendMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}text\0\u{1}images\0\u{3}client_msg_id\0\u{3}clear_draft\0\u{1}attachments\0\u{1}delivery\0\u{3}retry_of\0\u{3}send_anyway\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}text\0\u{1}images\0\u{3}client_msg_id\0\u{3}clear_draft\0\u{1}attachments\0\u{1}delivery\0\u{3}retry_of\0\u{3}send_anyway\0\u{3}effect_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4119,6 +4151,7 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
       case 7: try { try decoder.decodeSingularStringField(value: &self.delivery) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.retryOf) }()
       case 9: try { try decoder.decodeSingularBoolField(value: &self.sendAnyway) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.effectID) }()
       default: break
       }
     }
@@ -4156,10 +4189,14 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
     if self.sendAnyway != false {
       try visitor.visitSingularBoolField(value: self.sendAnyway, fieldNumber: 9)
     }
+    if !self.effectID.isEmpty {
+      try visitor.visitSingularStringField(value: self.effectID, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_SendMessage, rhs: Bonfire_V1_SendMessage) -> Bool {
+    if lhs.effectID != rhs.effectID {return false}
     if lhs._session != rhs._session {return false}
     if lhs.text != rhs.text {return false}
     if lhs.images != rhs.images {return false}
@@ -6160,7 +6197,7 @@ nonisolated extension Bonfire_V1_StopTeam: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Bonfire_V1_AskKeeper: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AskKeeper"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}project\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}text\0\u{1}attachments\0\u{3}project_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}project\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}text\0\u{1}attachments\0\u{3}project_id\0\u{3}request_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6175,6 +6212,7 @@ nonisolated extension Bonfire_V1_AskKeeper: SwiftProtobuf.Message, SwiftProtobuf
       case 5: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.requestID) }()
       default: break
       }
     }
@@ -6202,10 +6240,14 @@ nonisolated extension Bonfire_V1_AskKeeper: SwiftProtobuf.Message, SwiftProtobuf
     if !self.projectID.isEmpty {
       try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 7)
     }
+    if !self.requestID.isEmpty {
+      try visitor.visitSingularStringField(value: self.requestID, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_AskKeeper, rhs: Bonfire_V1_AskKeeper) -> Bool {
+    if lhs.requestID != rhs.requestID {return false}
     if lhs.project != rhs.project {return false}
     if lhs.machineID != rhs.machineID {return false}
     if lhs.envID != rhs.envID {return false}

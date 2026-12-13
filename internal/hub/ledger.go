@@ -24,6 +24,11 @@ type projectIndex struct {
 	dirs     projectDirs
 }
 
+type keeperRoute struct {
+	sync.Mutex
+	users int
+}
+
 type ledgerState struct {
 	projectIndex
 	archived    projectIndex
@@ -35,13 +40,14 @@ type ledgerState struct {
 	aliases      map[string]string
 	fireStarting bool
 	fireSwap     *pb.FireKeeperSwapStatus
-	keeperRoute  sync.Mutex
+	keeperRoutes map[string]*keeperRoute
 }
 
 func newLedgerState() ledgerState {
 	return ledgerState{
 		projectIndex: newProjectIndex(), archived: newProjectIndex(),
-		tasks: map[string]*pb.Task{}, byLeader: map[string]string{},
+		keeperRoutes: make(map[string]*keeperRoute),
+		tasks:        map[string]*pb.Task{}, byLeader: map[string]string{},
 		subscribers: map[string]map[sink]bool{}, aliases: map[string]string{},
 	}
 }

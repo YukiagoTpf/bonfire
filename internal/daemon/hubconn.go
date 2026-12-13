@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
+	"github.com/YukiagoTpf/bonfire/internal/daemon/effects"
 	"github.com/YukiagoTpf/bonfire/internal/pluginmanage"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -59,6 +60,7 @@ type interactionOwner interface {
 // requests to the environments: the in-process ones (native + extra) and any
 // served by other processes (WSL, plugins).
 type HubLink struct {
+	effects      *effects.Journal
 	creds        *Credentials
 	mu           sync.RWMutex
 	started      bool
@@ -108,6 +110,9 @@ func newHubLink(creds *Credentials, native Environment, log *slog.Logger) *HubLi
 		log = slog.Default()
 	}
 	h := &HubLink{creds: creds, native: native, log: log}
+	if st, ok := native.(*stack); ok && st.actions != nil {
+		h.effects = effects.New(st.actions.stateDir, "effects")
+	}
 	if creds != nil && creds.Pin != "" {
 		h.httpClient = certpin.Client(creds.Pin)
 	}
@@ -328,6 +333,9 @@ func (h *HubLink) hello() *pb.DaemonHello {
 		addCap(protocol.CapPlugins)
 	}
 	addCap(protocol.CapHubPlugins)
+	if h.effects != nil {
+		addCap(protocol.CapEffectIDs)
+	}
 	envs = append(envs, h.remotes.infos()...)
 	return &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,
@@ -342,6 +350,20 @@ func (h *HubLink) hello() *pb.DaemonHello {
 // HandleRequest routes the hub's requests by environment
 // (docs/protocol.md §11).
 func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	id := req.GetStartSession().GetEffectId()
+	if id == "" {
+		id = req.GetSendMessage().GetEffectId()
+	}
+	if id == "" {
+		return h.dispatchRequest(ctx, req)
+	}
+	if h.effects == nil {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "daemon receipts unavailable")
+	}
+	return h.effects.Do(ctx, id, false, func() (*pb.Envelope, error) { return h.dispatchRequest(ctx, req) })
+}
+
+func (h *HubLink) dispatchRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
 	if r := req.GetPluginMachineRequest(); r != nil {
 		if h.plugins == nil || r.GetRequest().GetHub() {
 			return nil, protocol.Errorf(protocol.CodeUnsupported, "machine plugin management is unavailable")

@@ -117,6 +117,7 @@ message Error {
 
 | 能力 | 谁报 | 意思 |
 | --- | --- | --- |
+| `effect_ids` | daemon（`DaemonHello`） | 启动和发消息按 hub 发来的 `effect_id` 落盘去重。见第 2.5 节。 |
 | `terminal` | 客户端（网页、桌面、iOS、Android `ClientHello`）、hub（`Welcome`）、daemon（`DaemonHello`）、串联的两个 hub | 终端流（第 9 节） |
 | `update` | daemon | 会自己更新，接 `UpdateDaemon`（第 9.5 节） |
 | `tunnel` | daemon、串联的两个 hub | 端口转发（第 9.6 节） |
@@ -151,6 +152,26 @@ message Error {
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。`LinkAttention` 是事件，老的一端忽略。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
 - 插件的环境能做什么也不是能力，是 `EnvInfo.caps`（第 11.11 节）。
+
+### 2.5 命令回执和待办
+
+一项操作生成一个随机编号。重试原操作沿用编号，换内容或另开一次要换编号。`Envelope.id` 只用于本次连接上的请求应答。连接断开后可以用新的信封重试原命令。
+
+| 请求 | 字符串字段 | hub 在哪个范围内去重 |
+| --- | --- | --- |
+| `StartSession` | `request_id = 30` | 请求设备和操作 |
+| `AskKeeper` | `request_id = 8` | 请求设备和操作 |
+| `TeamRequest` 的 `spawn`、`send`、`escalate` | `request_id = 3` | daemon 认证的调用会话和操作 |
+| `SendMessage` | 沿用 `client_msg_id = 4` | 目标会话 |
+
+- 编号最长 512 字节。CLI 的 `start`、`keeper` 和上面三个 `team` 命令可传 `--request-id`。需要跨进程重试时，第一次就传入并保存。Web 和 iOS 在构造请求时生成编号。
+- 老客户端没传或传空时，hub 每次生成新编号。可恢复已受理的操作，但认不出客户端重新发起的另一次请求。老 hub 会忽略新增字段，无法保证重试去重。
+- hub 按范围和编号找回执。正在执行则等同一份结果。完成后回原应答或原错误，包括 `KeeperReply.started`。只有普通消息明确未写入的拒绝允许沿用 `client_msg_id` 再尝试。`in_flight` 或 `delivery=unknown` 不会自动重打。
+- hub 把状态、回执、递增的 `changes.seq` 和待办一起写入 SQLite。提交后再推送。每个会话按待办顺序执行。发送限 15 秒，启动限 30 秒，建工作树限 120 秒。结果命令的编号为 `result/<待办 id>`。结果和下一条待办同一次提交。
+- hub 启动时和此后每小时清理一次。保留最近 10,000 条变更，删除保存超过七天的完成和可重试回执。待处理的命令和仍有关联待办的命令一直保留。待办随结果提交删除。回执过期后再用同一编号可能重新执行。
+- 对端 `DaemonHello` 声明 `effect_ids` 时，hub 派发 `StartSession.effect_id = 31` 或 `SendMessage.effect_id = 10`。只有 hub 能赋值。重复投递沿用原待办编号。连接丢失或超时，支持该能力的直连 daemon 最多尝试三次。对已尝试投递的待办，从本次待办入库起满 24 小时或能力消失，按不确定处理。尚未尝试的待办继续等目标上线。
+- 旧 daemon 和串联连接继续使用原 RPC。若已经尝试投递但结果丢失，hub 不再自动投递。老版本无法根据待办编号找回结果。
+- daemon 用编号的哈希作文件名。先写执行中标记，再用原子替换保存应答。Unix 系统重命名后还要同步所在目录。完成的回执通常保留七天，按小时在访问时清理。每个回执目录上限为 32,768 条、128 MiB，单条 2 MiB。容量不足时，按执行开始时间从早到晚淘汰超过 24 小时的已完成回执。执行中标记和恢复窗口内的回执受保护。没有足够的可淘汰回执时拒绝新操作。重启只找到执行中标记，或无法保存最终结果时，返回 `in_flight`，先到会话核对。外部程序的执行和落盘之间仍有这个窗口。
 
 ## 3. 客户端连接
 
@@ -762,7 +783,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `SetSessionMuted{session, muted}` | `Ok` | owner、limited |
 | `ArchiveSession{session, archived}` | `Ok` | owner、limited |
 | `StopTeam{leader}` | `Ok` | 解散队伍：结束 Worker 和 Leader、关页签。owner |
-| `AskKeeper{project, machine_id, env_id, cwd, text, attachments, project_id}` | `KeeperReply{keeper, started}` | 仅 owner。`project_id`（字段 7）有值时，支持 `ledger` 的 hub 只按此 ID 找 Keeper，忽略 `project` 名字。ID 未知回 `not_found`。旧客户端省略字段 7 时按名字和位置匹配。目录尚未添加时回 `invalid`，提示先把目录添加为项目。 |
+| `AskKeeper{project, machine_id, env_id, cwd, text, attachments, project_id, request_id}` | `KeeperReply{keeper, started}` | 仅 owner。`project_id`（字段 7）有值时，支持 `ledger` 的 hub 只按此 ID 找 Keeper，忽略 `project` 名字。ID 未知回 `not_found`。旧客户端省略字段 7 时按名字和位置匹配。目录尚未添加时回 `invalid`，提示先把目录添加为项目。 |
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
 | `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上，马上按新规则扫一遍。`archive_idle_hours` 最多一年（8760），`escalate_after_minutes` 最多一周（10080），超了回 `invalid`。owner |
@@ -1479,10 +1500,10 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 - `images[]`（字节直接放在消息里）不再用，daemon 回 `unsupported`。
 
 - `client_msg_id`：客户端给每条待发消息生成一个 UUID。重试同一请求时沿用。用户点「重发」时生成新 ID，并用 `retry_of` 指向原消息。
-  - hub 和 daemon 都记 10 分钟。
+  - hub 和支持 `effect_ids` 的 daemon 都持久保存回执，见第 2.5 节。
   - 已经送达的重发，直接回成功。
-  - 被拒的（什么都没打）忘掉，可以再发。
-  - `unknown`（打字途中出错，或按回车后没有确认送达）两边都记着。hub 重启后忘了，客户端重发同一个 `client_msg_id`，daemon 照样回原来的错，不再打一遍。
+  - 明确什么都没打的拒绝允许再发。
+  - `unknown`（打字途中出错，或按回车后没有确认送达）会随回执保存。回执保留期内，hub 重启后用同一个 `client_msg_id` 仍回原来的错。
 - 同一个会话的消息，hub 按到达顺序原样交给 daemon。
 - 客户端先把消息显示出来，标成「发送中」，等应答。
 
@@ -1526,7 +1547,7 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
    - 还在输入框里：回 `refused`、`in_flight`、`delivery: unknown`、`not_submitted`，`draft` 是框里的字。
    - 看不出来（出了对话框或面板、输入框不见了、读不了屏）：回 `refused`、`in_flight`、`delivery: unknown`、`not_confirmed`。
    - 都不清掉框里的字，不再按别的键。
-4. 结果照上面按 `client_msg_id` 记 10 分钟。
+4. 结果照第 2.5 节按 `client_msg_id` 保存。
 5. 对话记录里出现这条用户消息时，daemon 给那个条目填上 `Item.client_msg_id`（原来那条的；重发成功的也填原来那条），App 用它把自己先画的气泡换成对话记录里的，不重复显示。认不出的（电脑上打的、过了 10 分钟）不填，App 按文字对。
 
 在无法识别的画面上「仍然发送」时，只用对话记录或 agent 从空闲转为工作中确认送达。超时回 `not_confirmed`、`delivery: unknown` 和 `in_flight`。核对期间不补回车。
@@ -1544,7 +1565,7 @@ App 收到 `not_submitted`、`not_confirmed` 时，在气泡下写「可能没�
 | 画面无法识别 | 回 `dialog_open`，符合条件时带 `screen_unrecognized`。用户确认仍然发送后，对话记录能查全、agent 空闲且没有送达证据才重打 |
 | 输入框里是别的字 | 照常回 `input_draft` |
 
-- `retry_of` 那条 daemon 已经忘了（重启过、超过 10 分钟）：按对话记录里最近 10 分钟的用户消息去重，其余照上表。
+- daemon 没有 `retry_of` 的终端输入位置时，核对最近 10 分钟的用户消息。这个窗口只管对话记录匹配，回执另存。
 - 对话记录读不全、又没有其他送达证据时，回 `not_confirmed`。只剩折叠粘贴或图片编号时，必须能和原请求留下的草稿对上才按回车。
 - 老 daemon 不认 `retry_of`，但老 daemon 也不回 `not_submitted`、`not_confirmed`，App 不会给它「重发」。
 - 无界面运行时（第 6 节）忽略 `send_anyway`，在运行时接管请求后回 `yes`。立即发送按适配器的应答或 holder 接管输入确认，`after_turn` 在本地队列落盘后确认。依赖 holder 接管输入的适配器遇到不支持 `input_result` 的旧 holder 时，只能确认写入了连接。
@@ -1552,7 +1573,7 @@ App 收到 `not_submitted`、`not_confirmed` 时，在气泡下写「可能没�
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
 
-`send_anyway` 用于终端会话的 `SendMessage`。收到 `screen_unrecognized: true` 后，App 提供「仍然发送」和「看终端」。用户选「仍然发送」时，App 把同一段话加上 `send_anyway: true` 再发：用新的 `client_msg_id`（被拒的那条什么都没打，hub 和 daemon 都已忘掉，沿用也可以）；从气泡上重发的照常带原来的 `retry_of`。这次又被拒时只显示原因，不再给「仍然发送」，要再试由用户重新点发送。
+`send_anyway` 用于终端会话的 `SendMessage`。收到 `screen_unrecognized: true` 后，App 提供「仍然发送」和「看终端」。用户选「仍然发送」时，App 把同一段话加上 `send_anyway: true` 再发：用新的 `client_msg_id`（被拒的那条什么都没打，沿用也可以）；从气泡上重发的照常带原来的 `retry_of`。这次又被拒时只显示原因，不再给「仍然发送」，要再试由用户重新点发送。
 
 - daemon 重读屏幕。若已识别到输入框，按普通发送流程处理草稿。若画面仍无法识别，且没有已知交互挡住，就按空输入框发送，不清草稿。
 - 识别到对话框、herdr 报 `agent_blocked` 或 daemon 已知该会话有待回答的卡片时，仍回普通 `dialog_open`。
@@ -1594,7 +1615,7 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
 | `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title, worktree}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转，只有一个例外：报了 `user_leaders` 的 owner 可以发 `role = LEADER` 和 `task_title`（第 5.12 节）；`worktree` 见第 5.12 节；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title, worktree, request_id}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转，只有一个例外：报了 `user_leaders` 的 owner 可以发 `role = LEADER` 和 `task_title`（第 5.12 节）；`worktree` 见第 5.12 节；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
@@ -2241,7 +2262,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 ### 11.12 队伍请求
 
-agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
+agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, request_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
 
 - `bonfire project`、`bonfire task`、`bonfire handoff` 复用这个通道的 `ledger` 操作与回复。daemon 必须先验证会话 token，hub 用 daemon 的机器 id 和已验的环境、会话 id 定权限。普通会话只能读写自己项目的流水；agent 新写的条目来源为 `session`，`ref` 是完整会话标识。只有 Keeper 能写沉淀，只有 Leader 能编辑自己的任务。Fire Keeper 能读本 hub 各项目和起草转交。它的 `bonfire fleet` 走同一通道，回 `ledger_fleet` 快照。收到 hub 的 `forbidden` 时，`fleet` 改用配对设备身份。
 - daemon 为运行时获取项目上下文和汇报 Git 提交时用第 5.9 节的独立请求，权限取自机器连接。

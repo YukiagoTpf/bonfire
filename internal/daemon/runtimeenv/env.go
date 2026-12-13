@@ -23,6 +23,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/daemon/effects"
 	"github.com/YukiagoTpf/bonfire/internal/folders"
 	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
@@ -43,7 +44,6 @@ const (
 	// defaultMaxSendWireBytes leaves headroom below holder's 8 MiB InputQueueBytes
 	// so oversized user prompts/images fail fast before writing to the holder.
 	defaultMaxSendWireBytes      = 6 << 20
-	msgIDTTL                     = 10 * time.Minute
 	closedIxKeep                 = 10 * time.Minute
 	maxMentionedItems            = 256
 	maxAttachAttemptsBeforeFault = 2
@@ -159,12 +159,6 @@ type Config struct {
 	Environ           func() []string
 	LookPath          func(string) (string, error)
 	Log               *slog.Logger
-}
-
-type sentEntry struct {
-	result *pb.SendResult
-	err    error
-	at     time.Time
 }
 
 type liveTailState struct {
@@ -378,8 +372,8 @@ type Env struct {
 	activeNative     map[string]string         // "<agent>:<native_id>" -> sessionKey (Rule 3 mutex)
 	tokens           map[string]*rtSession     // session token -> session
 	interactions     map[string]*pendingInteraction
-	closedIx         map[string]time.Time    // recently closed interaction IDs
-	sent             map[string]sentEntry    // client_msg_id -> cached outcome (Rule 6)
+	closedIx         map[string]time.Time // recently closed interaction IDs
+	receipts         *effects.Journal
 	watched          map[string]bool         // sessionID -> WatchLive on
 	versions         map[runtime.Kind]string // probed versions for AgentInfo
 	setup            *pb.SetupCheck
@@ -513,7 +507,7 @@ func New(cfg Config) (*Env, error) {
 		tokens:            map[string]*rtSession{},
 		interactions:      map[string]*pendingInteraction{},
 		closedIx:          map[string]time.Time{},
-		sent:              map[string]sentEntry{},
+		receipts:          effects.New(stateDir, "messages"),
 		watched:           map[string]bool{},
 		versions:          map[runtime.Kind]string{},
 		shutdownCh:        make(chan struct{}),
@@ -2651,10 +2645,14 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 }
 
 // sendMessage sends a user prompt to a live or sleeping session, honoring
-// Rule 2 (Caps honesty), Rule 6 (10m client_msg_id idempotency, never caching
+// Rule 2 (Caps honesty), Rule 6 (durable client_msg_id receipts, never caching
 // unwritten refusals), A3 (one-shot retry on DispositionNotThisTurn), and
 // R7 (transparent auto-resume from sleeping).
 func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {
+	return e.receipts.Send(ctx, m.GetSession().GetSessionId(), m.GetClientMsgId(), func() (*pb.SendResult, error) { return e.sendOnce(ctx, m) })
+}
+
+func (e *Env) sendOnce(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {
 	if e.policy.DisableSend {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑禁止发送消息")
 	}
@@ -2676,13 +2674,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 
-	// Rule 6: check 10-minute idempotency table.
 	msgID := m.GetClientMsgId()
-	if msgID != "" {
-		if prev, ok := e.lookupSent(msgID); ok {
-			return prev.result, prev.err
-		}
-	}
 
 	// R7 / #4: transparently wake sleeping session or retry degraded/faulted attach before sending.
 	e.mu.Lock()
@@ -2864,7 +2856,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		if isInputQueueOverflow(sendErr) {
 			// The holder refuses only the overflowing Write and keeps accepting
 			// subsequent Writes cleanly. Do NOT retire the holder or cache in
-			// e.sent; tell the user this message was not sent and the session
+			// the receipt journal; tell the user this message was not sent and the session
 			// remains usable.
 			e.log.Warn("holder rejected input due to queue overflow; session remains usable", "session", sid, "err", sendErr)
 			return nil, protocol.Errorf(protocol.CodeInvalid, "agent 暂时收不下新消息，这条没发出去，请稍后再发。")
@@ -2876,16 +2868,9 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 			// InFlight and cache under client_msg_id so retries never duplicate it.
 			e.log.Warn("holder write confirmation blocked behind output backlog; delivery unknown", "session", sid, "err", sendErr)
 			mapped := deliveryUnknownError("这条消息可能没发出去，先看看对话里有没有收到再决定要不要重发。")
-			if msgID != "" {
-				e.rememberSent(msgID, nil, mapped)
-			}
 			return nil, mapped
 		}
 		mapped := mapRuntimeErrorLog(e.log, sendErr)
-		// Rule 6: NEVER cache refusals that never wrote to transport.
-		if msgID != "" && !isUnwrittenRefusal(mapped) {
-			e.rememberSent(msgID, nil, mapped)
-		}
 		return nil, mapped
 	}
 
@@ -2898,9 +2883,6 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	e.keepLedgerCursor(s, ledgerCursor, sendRes)
 
 	res := &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}
-	if msgID != "" {
-		e.rememberSent(msgID, res, nil)
-	}
 	return res, nil
 }
 
@@ -2916,9 +2898,6 @@ func (e *Env) queueMessage(ctx context.Context, s *rtSession, q queuedMsg, atHea
 		e.notifyQueue(ctx, s, notice, false)
 	}
 	res := &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}
-	if q.ClientMsgID != "" {
-		e.rememberSent(q.ClientMsgID, res, nil)
-	}
 	e.kickDrain(s)
 	return res, nil
 }
@@ -3044,25 +3023,6 @@ func isInputQueueOverflow(err error) bool {
 
 func isAnswerBehindOutput(err error) bool {
 	return err != nil && errors.Is(err, holderclient.ErrAnswerBehindOutput)
-}
-
-func (e *Env) lookupSent(id string) (sentEntry, bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	now := e.now()
-	for k, v := range e.sent {
-		if now.Sub(v.at) > msgIDTTL {
-			delete(e.sent, k)
-		}
-	}
-	ent, ok := e.sent[id]
-	return ent, ok
-}
-
-func (e *Env) rememberSent(id string, res *pb.SendResult, err error) {
-	e.mu.Lock()
-	e.sent[id] = sentEntry{result: res, err: err, at: e.now()}
-	e.mu.Unlock()
 }
 
 // resolveInteraction executes the Rule 4 pending -> resolving -> closed state

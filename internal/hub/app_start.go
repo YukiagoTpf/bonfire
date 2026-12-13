@@ -9,117 +9,115 @@ import (
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-func (c *clientConn) startSession(m *pb.StartSession) (*pb.Envelope, error) {
+func (c *clientConn) startSession(in *pb.StartSession) (*pb.Envelope, error) {
 	h := c.hub
-	if m.GetValidateFireKeeperSwap() {
-		return nil, forbiddenf("only the hub may validate a Fire Keeper swap")
+	scope := ""
+	if c.dev != nil {
+		scope = c.dev.ID
 	}
-	if m.GetValidateHeadlessMove() {
-		return nil, forbiddenf("only the hub may validate a headless move")
+	return h.executeCommand("start", scope, in.GetRequestId(), func(t *transition) error {
+		m := proto.CloneOf(in)
+		if m.GetValidateFireKeeperSwap() {
+			return forbiddenf("only the hub may validate a Fire Keeper swap")
+		}
+		if m.GetValidateHeadlessMove() {
+			return forbiddenf("only the hub may validate a headless move")
+		}
+		m.Agent = ""
+		if m.GetRole() == fireKeeperRole {
+			if !c.supportsLedger() {
+				return ledgerUnsupported()
+			}
+			if m.GetWorktree() != nil {
+				return invalidf("Fire Keeper uses its own directory")
+			}
+			return h.prepareFireStartLocked(t, m)
+		}
+		userDriven := c.userLeaders.Load() && m.Role == pb.SessionRole_SESSION_ROLE_LEADER && m.ResumeAgentSessionId == ""
+		title := m.TaskTitle
+		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
+		if err := h.routeAppStartLocked(m); err != nil {
+			return err
+		}
+		if s := h.runningElsewhereLocked(m); s != nil {
+			reply := sessionStartReply(proto.CloneOf(s))
+			t.reply = reply
+			return nil
+		}
+		if h.resumingMovingSessionLocked(m) {
+			return protocol.Errorf("conflict", "the session is moving to headless")
+		}
+		if h.resumesFireKeeperLocked(m) {
+			return invalidf("start a new Fire Keeper instead of resuming the old session")
+		}
+		envKey := m.MachineId + "/" + m.EnvId
+		var parent *pb.SessionRef
+		projectID := ""
+		if userDriven {
+			if h.machines[m.MachineId].GetHubId() != "" {
+				return protocol.Errorf(protocol.CodeUnsupported, "teams are not supported over a hub link")
+			}
+			m.Role = pb.SessionRole_SESSION_ROLE_LEADER
+			m.TaskTitle = teamTaskTitle(title, m.Prompt)
+			projectID = h.deepestLocked(m.MachineId, m.EnvId, m.Cwd)
+			if p := h.ledger.projects[projectID]; p != nil {
+				m.Workspace = p.Name
+				parent, _ = h.keeperTargetLocked(p, &pb.ProjectLocation{MachineId: m.MachineId, EnvId: m.EnvId})
+			}
+		}
+		resuming := h.resumedPlaceLocked(m)
+		if resuming != nil && resuming.sum.Worktree != nil && resuming.worktreeRemoving {
+			return protocol.Errorf("busy", "正在删除这个会话的 worktree。")
+		}
+		p := effectPlan{UserLeader: userDriven, Project: projectID}
+		if parent != nil {
+			p.Parent = sessionKey(parent)
+		}
+		if resuming != nil {
+			p.Resume = sessionKey(resuming.sum.Ref)
+		}
+		if err := h.queueStartLocked(t, m, p); err != nil {
+			return err
+		}
+		t.after = func() { h.reserveStartLocked(envKey, p) }
+		return nil
+	})
+}
+
+func (h *Hub) prepareFireStartLocked(t *transition, m *pb.StartSession) error {
+	if m.GetResumeAgentSessionId() != "" {
+		return invalidf("Fire Keeper starts as a new session")
 	}
-	m.Agent = ""
-	if m.GetRole() == fireKeeperRole {
-		if !c.supportsLedger() {
-			return nil, ledgerUnsupported()
+	if h.ledger.fireStarting || swapBlocksStart(h.ledger.fireSwap) {
+		return protocol.Errorf("conflict", "Fire Keeper is already starting")
+	}
+	for _, s := range h.sessions {
+		if s.sum.Role == fireKeeperRole && running(s.sum) && s.sum.ContinuedBy == "" {
+			return protocol.Errorf("conflict", "Fire Keeper already exists")
 		}
-		if m.GetWorktree() != nil {
-			return nil, invalidf("Fire Keeper uses its own directory")
-		}
-		s, err := h.startFireKeeper(m)
-		return wrap(sessionStartReply(s), err)
+	}
+	d := h.daemons[m.GetMachineId()]
+	env := h.envs[m.GetMachineId()+"/"+m.GetEnvId()]
+	if d == nil || d.link != nil || env.GetHostKind() != runtimeHostKind {
+		return invalidf("Fire Keeper needs a local runtime environment")
+	}
+	wireRole := protocol.HasCap(d.caps, protocol.CapLedger)
+	if !wireRole && m.GetCwd() == "" {
+		return invalidf("the current runtime needs a working directory for Fire Keeper")
 	}
 
-	userDriven := c.userLeaders.Load() && m.Role == pb.SessionRole_SESSION_ROLE_LEADER && m.ResumeAgentSessionId == ""
-	title := m.TaskTitle
-	m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
-	h.mu.Lock()
-	if err := h.routeAppStartLocked(m); err != nil {
-		h.mu.Unlock()
-		return nil, err
+	if !protocol.HasCap(d.caps, protocol.CapRuntime) {
+		return protocol.Errorf(protocol.CodeUnsupported, "the machine does not support runtime")
 	}
-	if s := h.runningElsewhereLocked(m); s != nil {
-		reply := sessionStartReply(proto.CloneOf(s))
-		h.mu.Unlock()
-		return reply, nil
+	if !wireRole {
+		m.Role = pb.SessionRole_SESSION_ROLE_UNSPECIFIED
 	}
-	if h.resumingMovingSessionLocked(m) {
-		h.mu.Unlock()
-		return nil, protocol.Errorf("conflict", "the session is moving to headless")
+	m.ParentPaneId, m.TaskTitle, m.Workspace = "", "", ""
+	if err := h.queueStartLocked(t, m, effectPlan{Fire: true}); err != nil {
+		return err
 	}
-	if h.resumesFireKeeperLocked(m) {
-		h.mu.Unlock()
-		return nil, invalidf("start a new Fire Keeper instead of resuming the old session")
-	}
-	envKey := m.MachineId + "/" + m.EnvId
-	var parent *pb.SessionRef
-	projectID := ""
-	if userDriven {
-		if h.machines[m.MachineId].GetHubId() != "" {
-			h.mu.Unlock()
-			return nil, protocol.Errorf(protocol.CodeUnsupported, "teams are not supported over a hub link")
-		}
-		m.Role = pb.SessionRole_SESSION_ROLE_LEADER
-		m.TaskTitle = teamTaskTitle(title, m.Prompt)
-		projectID = h.deepestLocked(m.MachineId, m.EnvId, m.Cwd)
-		if p := h.ledger.projects[projectID]; p != nil {
-			m.Workspace = p.Name
-			parent, _ = h.keeperTargetLocked(p, &pb.ProjectLocation{MachineId: m.MachineId, EnvId: m.EnvId})
-		}
-		if h.userLeaderStarts == nil {
-			h.userLeaderStarts = map[string]int{}
-		}
-		h.userLeaderStarts[envKey]++
-	}
-	resuming := h.resumedPlaceLocked(m)
-	resumingWorktree := resuming != nil && resuming.sum.Worktree != nil
-	if resumingWorktree {
-		if resuming.worktreeRemoving {
-			h.mu.Unlock()
-			return nil, protocol.Errorf("busy", "正在删除这个会话的 worktree。")
-		}
-		resuming.worktreeResuming++
-	}
-	h.mu.Unlock()
-
-	reply, err := h.forward(m.MachineId, m.EnvId, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: m}}, startSessionTimeout(m))
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if resumingWorktree {
-		resuming.worktreeResuming--
-	}
-	if userDriven {
-		if h.userLeaderStarts[envKey]--; h.userLeaderStarts[envKey] == 0 {
-			delete(h.userLeaderStarts, envKey)
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	got := reply.GetSessionSummary()
-	if !userDriven {
-		if got.GetRef() != nil {
-			got.Ref.MachineId = m.MachineId
-		}
-		if resuming != nil && resuming.sum.UserDriven && got.GetRef().GetSessionId() == resuming.sum.Ref.SessionId {
-			got.Role, got.Parent, got.UserDriven = resuming.sum.Role, cloneRef(resuming.sum.Parent), true
-		}
-		return reply, nil
-	}
-	if !validID(got.GetRef().GetSessionId()) {
-		return nil, protocol.Errorf(protocol.CodeInternal, "the machine did not say which session it started")
-	}
-	s := h.startedSessionLocked(m, got)
-	s.sum.Role, s.sum.Parent, s.sum.UserDriven = m.Role, parent, true
-	s.sum.ProjectId = projectID
-	s.sum.WorkspaceName = orElse(m.Workspace, s.sum.WorkspaceName)
-	s.sum.State = h.stateLocked(s.sum)
-	if err := h.createTaskLocked(s.sum, m.Prompt); err != nil {
-		return nil, err
-	}
-	if !running(s.sum) || s.sum.DoneAtMs != 0 {
-		h.taskAfterReportLocked(s.sum)
-	}
-	return sessionStartReply(proto.CloneOf(s.sum)), nil
+	t.after = func() { h.ledger.fireStarting = true }
+	return nil
 }
 
 func sessionStartReply(s *pb.SessionSummary) *pb.Envelope {

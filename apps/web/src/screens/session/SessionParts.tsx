@@ -145,15 +145,10 @@ function PassedUpCard({
   const transport = useTransport();
   const where = session.escalation?.card?.sessionId ?? session.id;
   return (
-    <div className="flex flex-col gap-2">
-      <Notice tone="warning" live={false}>
-        这一步改不回来，看清楚再允许
-      </Notice>
-      <InteractionCard
-        interaction={card}
-        onRespond={(resolution) => transport.respond(where, card.id, resolution).then(() => onAnswered(resolutionLine(card, resolution)))}
-      />
-    </div>
+    <InteractionCard
+      interaction={card}
+      onRespond={(resolution) => transport.respond(where, card.id, resolution).then(() => onAnswered(resolutionLine(card, resolution)))}
+    />
   );
 }
 

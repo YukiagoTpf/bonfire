@@ -148,6 +148,7 @@
               ]
             }
           ],
+          "quietProjects": [],
           "soloCount": 0
         },
         {
@@ -184,6 +185,7 @@
               ]
             }
           ],
+          "quietProjects": [],
           "soloCount": 0
         },
         {
@@ -195,6 +197,7 @@
           "waiting": 0,
           "working": 0,
           "projects": [],
+          "quietProjects": [],
           "soloCount": 0
         }
       ]
@@ -282,6 +285,7 @@
               ]
             }
           ],
+          "quietProjects": [],
           "soloCount": 0
         }
       ]
@@ -351,6 +355,7 @@
               ]
             }
           ],
+          "quietProjects": [],
           "soloCount": 0
         }
       ]

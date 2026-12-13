@@ -764,6 +764,35 @@ struct SharedPhoneNeedEntry: Encodable, Equatable, Identifiable {
     var id: String { key }
 }
 
+// The shared contract and the native home use different project rows but the same layout 13.1 rule.
+private struct PhoneProjectActivity<Project> {
+    let project: Project
+    let lastActivityAt: Int64
+    let hasUnfinishedTasks: Bool
+    let hasNeeds: Bool
+    let hasUnread: Bool
+    let keeperWorking: Bool
+}
+
+private func splitPhoneProjects<Project: Identifiable>(
+    _ entries: [PhoneProjectActivity<Project>]
+) -> (projects: [Project], quietProjects: [Project]) where Project.ID == String {
+    let ordered = entries.sorted { a, b in
+        if a.lastActivityAt != b.lastActivityAt { return a.lastActivityAt > b.lastActivityAt }
+        return taskOrder(a.project.id, b.project.id)
+    }
+    var active: [Project] = []
+    var quiet: [Project] = []
+    for entry in ordered {
+        if entry.hasUnfinishedTasks || entry.hasNeeds || entry.hasUnread || entry.keeperWorking {
+            active.append(entry.project)
+        } else {
+            quiet.append(entry.project)
+        }
+    }
+    return (active, quiet)
+}
+
 struct SharedPhoneProjectGroup: Encodable, Equatable, Identifiable {
     let id: String
     let name: String
@@ -782,6 +811,7 @@ struct SharedPhoneMachineGroup: Encodable, Equatable, Identifiable {
     let lastSeenAt: Int64?
     let counts: SharedPhoneCounts
     let projects: [SharedPhoneProjectGroup]
+    let quietProjects: [SharedPhoneProjectGroup]
     let otherSessionIds: [String]
     let lastActivityAt: Int64
 }
@@ -975,6 +1005,8 @@ func buildSharedPhoneHomeModel(
         let name: String
         let pinned: Bool
         var hasUnread = false
+        var hasNeeds = false
+        var keeperWorking = false
         var keeperSessionId: String?
         var activeTaskIds: [String] = []
         var doneTaskIds: [String] = []
@@ -1121,7 +1153,10 @@ func buildSharedPhoneHomeModel(
                     proj.keeperSessionId = session.ref.key
                 }
                 if mappedAttention(session) == .new { proj.hasUnread = true }
-                if isBusy(session) { machine.workingCount += 1 }
+                if isBusy(session) {
+                    proj.keeperWorking = true
+                    machine.workingCount += 1
+                }
             }
             continue
         }
@@ -1163,7 +1198,15 @@ func buildSharedPhoneHomeModel(
             projectName: pName,
             isFireKeeper: session?.isFireKeeper == true
         )
-        if let mId { ensureMachine(mId).needsCount += 1 }
+        if let mId {
+            let machine = ensureMachine(mId)
+            machine.needsCount += 1
+            let pid = need.projectId ?? session.flatMap { mappedProjectKey($0, fleet: fleet, ledger: ledger) }
+            if let pid, let project = machine.projects[pid] {
+                project.hasNeeds = true
+                project.lastActivityAt = max(project.lastActivityAt, need.since, session?.taskActivityAt ?? 0)
+            }
+        }
         return SharedPhoneNeedEntry(
             key: need.key,
             kind: need.kind,
@@ -1210,31 +1253,31 @@ func buildSharedPhoneHomeModel(
             return taskOrder(a.id, b.id)
         }
         .map { m in
-            let projects = m.projects.values
-                .sorted { a, b in
-                    if a.pinned != b.pinned { return a.pinned }
-                    if a.lastActivityAt != b.lastActivityAt { return a.lastActivityAt > b.lastActivityAt }
-                    return taskOrder(a.id, b.id)
-                }
-                .map { p in
-                    SharedPhoneProjectGroup(
-                        id: p.id,
-                        name: p.name,
-                        machineId: m.id,
-                        pinned: p.pinned,
-                        hasUnread: p.hasUnread,
-                        keeperSessionId: p.keeperSessionId,
-                        activeTaskIds: p.activeTaskIds,
-                        doneTaskIds: p.doneTaskIds
-                    )
-                }
+            let groups = splitPhoneProjects(m.projects.values.map { p in
+                let project = SharedPhoneProjectGroup(
+                    id: p.id,
+                    name: p.name,
+                    machineId: m.id,
+                    pinned: p.pinned,
+                    hasUnread: p.hasUnread,
+                    keeperSessionId: p.keeperSessionId,
+                    activeTaskIds: p.activeTaskIds,
+                    doneTaskIds: p.doneTaskIds
+                )
+                return PhoneProjectActivity(
+                    project: project, lastActivityAt: p.lastActivityAt,
+                    hasUnfinishedTasks: !p.activeTaskIds.isEmpty, hasNeeds: p.hasNeeds,
+                    hasUnread: p.hasUnread, keeperWorking: p.keeperWorking
+                )
+            })
             return SharedPhoneMachineGroup(
                 id: m.id,
                 name: m.name,
                 online: m.online,
                 lastSeenAt: m.lastSeenAt,
                 counts: SharedPhoneCounts(error: m.errorCount, needs: m.needsCount, working: m.workingCount),
-                projects: projects,
+                projects: groups.projects,
+                quietProjects: groups.quietProjects,
                 otherSessionIds: m.otherSessionIds,
                 lastActivityAt: m.lastActivityAt
             )
@@ -1309,6 +1352,7 @@ struct PhoneMachineGroup: Encodable, Equatable, Identifiable {
     let waiting: Int
     let working: Int
     let projects: [PhoneProjectGroup]
+    let quietProjects: [PhoneProjectGroup]
     let soloCount: Int
     let soloSessionIds: [String]?
 }
@@ -1640,11 +1684,14 @@ func buildPhoneHomeModel(
     var activeBuckets: [TaskBucket] = []
     var claimedLeaders: Set<String> = []
     var finishedCounts: [String: Int] = [:] // "machineId|projectId" -> count
+    var activity: [String: Int64] = [:]
     let allLeaders = allNonBoard.filter { $0.role == .leader }
     let allWorkers = allNonBoard.filter { $0.role == .worker }
 
-    func bumpFinished(_ machineId: String, _ projectId: String) {
-        finishedCounts["\(machineId)|\(projectId)", default: 0] += 1
+    func bumpFinished(_ machineId: String, _ projectId: String, updatedAt: Int64 = 0) {
+        let key = "\(machineId)|\(projectId)"
+        finishedCounts[key, default: 0] += 1
+        activity[key] = max(activity[key] ?? 0, updatedAt)
     }
 
     for taskId in fleet.tasks.keys.sorted(by: taskOrder) {
@@ -1668,11 +1715,11 @@ func buildPhoneHomeModel(
         } else if !members.isEmpty {
             let primary = members[0]
             let pid = projectIdOf(primary) ?? (ledger && !t.projectID.isEmpty && fleet.projects[t.projectID] != nil ? t.projectID : nil)
-            if let pid { bumpFinished(primary.ref.machineID, pid) }
+            if let pid { bumpFinished(primary.ref.machineID, pid, updatedAt: t.updatedAtMs) }
         } else if ledger && isTaskFinished(t.state) && !t.projectID.isEmpty && fleet.projects[t.projectID] != nil {
             if let firstKey = t.leaderKeys.first,
                let mid = firstKey.split(separator: "/").first.map(String.init), !mid.isEmpty {
-                bumpFinished(mid, t.projectID)
+                bumpFinished(mid, t.projectID, updatedAt: t.updatedAtMs)
             }
         }
     }
@@ -1798,12 +1845,31 @@ func buildPhoneHomeModel(
         )
     }
 
+    // Include completed work when ordering the quiet section. The base home omits archived sessions.
+    var busyKeepers: Set<String> = []
+    var pendingProjects: Set<String> = []
+    for s in allNonBoard where s.role == .leader || s.role == .worker || s.role == .keeper {
+        guard let pid = projectIdOf(s) else { continue }
+        let key = "\(s.ref.machineID)|\(pid)"
+        activity[key] = max(activity[key] ?? 0, s.taskActivityAt)
+        if s.role == .keeper && s.taskRunning && !s.taskFinished && !hiddenSessionKeys.contains(s.ref.key)
+            && (s.taskBaseMark == .working || s.state == .working) {
+            busyKeepers.insert(key)
+        }
+    }
+    for row in rawNeeds where row.kind != .board {
+        guard let session = fleet.sessions[row.targetSessionId], let pid = projectIdOf(session) else { continue }
+        let key = "\(session.ref.machineID)|\(pid)"
+        pendingProjects.insert(key)
+        activity[key] = max(activity[key] ?? 0, row.since, session.taskActivityAt)
+    }
+
     // Build computer groups matching `base.machines` order (online recent first, offline last).
     let machineGroups: [PhoneMachineGroup] = base.machines.compactMap { m in
         if let selectedMachineId, !selectedMachineId.isEmpty, m.id != selectedMachineId {
             return nil
         }
-        let projects: [PhoneProjectGroup] = m.projects.map { p in
+        let entries: [PhoneProjectActivity<PhoneProjectGroup>] = m.projects.map { p in
             let mpKey = "\(m.id)|\(p.id)"
             let tasks = (tasksByMachineProject[mpKey] ?? []).sorted { a, b in
                 if a.mark != b.mark { return a.mark < b.mark }
@@ -1813,7 +1879,7 @@ func buildPhoneHomeModel(
             let fin = finishedCounts[mpKey] ?? 0
             // Project shows unread ink dot whenever its Keeper or any active task is unread (layout 13.1).
             let hasUnread = p.keeperState == .unread || tasks.contains(where: { $0.mark == .unread })
-            return PhoneProjectGroup(
+            let project = PhoneProjectGroup(
                 id: p.id,
                 name: p.name,
                 pinned: p.pinned,
@@ -1823,7 +1889,15 @@ func buildPhoneHomeModel(
                 tasks: tasks,
                 finishedTaskCount: fin > 0 ? fin : nil
             )
+            let createdAt = ledger ? fleet.projects[p.id]?.createdAtMs ?? 0 : 0
+            return PhoneProjectActivity(
+                project: project,
+                lastActivityAt: max(createdAt, activity[mpKey] ?? 0, tasks.map(\.activityAtMs).max() ?? 0),
+                hasUnfinishedTasks: !tasks.isEmpty, hasNeeds: pendingProjects.contains(mpKey),
+                hasUnread: hasUnread, keeperWorking: busyKeepers.contains(mpKey)
+            )
         }
+        let groups = splitPhoneProjects(entries)
         let soloIds = (m.soloSessionIds ?? []).filter { !hiddenSessionKeys.contains($0) }
         let lastSeen = fleet.machines[m.id]?.lastSeenMs ?? 0
         return PhoneMachineGroup(
@@ -1834,7 +1908,8 @@ func buildPhoneHomeModel(
             errors: m.errors ?? 0,
             waiting: m.waiting,
             working: m.working,
-            projects: projects,
+            projects: groups.projects,
+            quietProjects: groups.quietProjects,
             soloCount: soloIds.count,
             soloSessionIds: soloIds.isEmpty ? nil : soloIds
         )

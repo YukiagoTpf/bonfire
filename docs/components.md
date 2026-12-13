@@ -29,7 +29,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 任务行 | screens/main/layoutH/SwipeableTaskRow.tsx、screens/main/layoutI/Sidebar.tsx、model/tasks.ts | UI/LayoutH/PhoneHomeViews.swift、Data/TaskModel.swift | testdata/task-model/vectors.json | — | — | ok | — | taskRow |
 | 任务卡 | screens/main/layoutI/TaskCard.tsx、screens/main/layoutI/WelcomePage.tsx、model/tasks.ts | — | — | — | — | pending | 桌面端已实现两列任务卡并接入 testdata/task-model/vectors.json；iOS 尚未接入。 | taskCard |
 | Worker 计数胶囊 | screens/main/layoutI/WorkerCard.tsx、screens/main/layoutI/TaskWorkspace.tsx、screens/session/WorkerDisclosure.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift、UI/LayoutH/TaskPage.swift | — | session/claude | — | ok | — | workerCount |
-| 节奏条 | ui/agent/Rhythm.tsx | — | — | agent/activity | — | pending | iOS 还没有节奏条。 | rhythm |
+| 节奏条 | ui/agent/Rhythm.tsx | UI/Agent/RhythmView.swift | — | agent/activity | — | ok | — | rhythm |
 | 任务环 | ui/agent/TaskRing.tsx、screens/main/layoutH/HomeMarks.tsx | UI/LayoutH/HomeComponents.swift | — | agent/team | — | ok | — | taskRing |
 | 清单 | ui/agent/TaskList.tsx、screens/main/layoutI/Inspector.tsx | UI/SessionInspector.swift | — | agent/team | — | pending | iOS 当前步骤仍是静态圆点，缺转圈。 | taskList |
 | 团队树 | ui/agent/TeamTree.tsx | UI/SessionChildrenViews.swift | — | agent/team | — | ok | — | teamTree |

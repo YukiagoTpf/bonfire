@@ -448,14 +448,16 @@
       "react": [
         "apps/web/src/ui/agent/Rhythm.tsx"
       ],
-      "swift": [],
+      "swift": [
+        "apps/apple/Bonfire/UI/Agent/RhythmView.swift"
+      ],
       "testdata": null,
       "gallery": [
         "agent/activity"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 还没有节奏条。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "taskRing",

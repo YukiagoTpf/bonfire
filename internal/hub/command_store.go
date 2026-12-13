@@ -119,23 +119,24 @@ func (c command) save(tx *sql.Tx, status string, result *pb.Envelope) error {
 // effectPlan captures the routing decision. Recovery must not resolve a
 // title again or turn a Keeper start into a different send.
 type effectPlan struct {
-	Wake       string    `json:",omitempty"`
-	Launch     string    `json:",omitempty"`
-	Stop       *stopPlan `json:",omitempty"`
-	Wire       []byte
-	Parent     string `json:",omitempty"`
-	Project    string `json:",omitempty"`
-	Prompt     string `json:",omitempty"`
-	Card       string `json:",omitempty"`
-	Caller     string `json:",omitempty"`
-	Message    string `json:",omitempty"`
-	UserWorker bool   `json:",omitempty"`
-	UserLeader bool   `json:",omitempty"`
-	Fire       bool   `json:",omitempty"`
-	Resume     string `json:",omitempty"`
-	Answer     bool   `json:",omitempty"`
-	Team       bool   `json:",omitempty"`
-	First      bool   `json:",omitempty"`
+	Wake        string    `json:",omitempty"`
+	WakeRetries uint      `json:",omitempty"`
+	Launch      string    `json:",omitempty"`
+	Stop        *stopPlan `json:",omitempty"`
+	Wire        []byte
+	Parent      string `json:",omitempty"`
+	Project     string `json:",omitempty"`
+	Prompt      string `json:",omitempty"`
+	Card        string `json:",omitempty"`
+	Caller      string `json:",omitempty"`
+	Message     string `json:",omitempty"`
+	UserWorker  bool   `json:",omitempty"`
+	UserLeader  bool   `json:",omitempty"`
+	Fire        bool   `json:",omitempty"`
+	Resume      string `json:",omitempty"`
+	Answer      bool   `json:",omitempty"`
+	Team        bool   `json:",omitempty"`
+	First       bool   `json:",omitempty"`
 }
 
 type effect struct {

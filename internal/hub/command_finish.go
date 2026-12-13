@@ -26,6 +26,15 @@ func (h *Hub) checkTaskJoinLocked(id, project string) error {
 	return nil
 }
 
+func finishBusyError(message string) *protocol.Error {
+	return &protocol.Error{Msg: &pb.Error{
+		Code: protocol.CodeRefused, Message: message,
+		Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{
+			Refusal: pb.Refusal_REFUSAL_BUSY, Delivery: pb.Delivery_DELIVERY_NONE,
+		}},
+	}}
+}
+
 // Starts can overlap other starts, but a finish needs a stable membership
 // until the last acknowledgement, including across a hub restart.
 func (h *Hub) checkGroupBusyLocked(id string, finishing bool) error {
@@ -38,7 +47,7 @@ func (h *Hub) checkGroupBusyLocked(id string, finishing bool) error {
 		return err
 	}
 	if busy {
-		return protocol.Errorf("busy", "the task is starting or finishing a session")
+		return finishBusyError("the task is starting or finishing a session")
 	}
 	return nil
 }
@@ -220,7 +229,7 @@ func (h *Hub) dispatchAutoFinishLocked() error {
 			continue
 		}
 		if err := h.checkGroupBusyLocked(s.sum.TaskId, true); err != nil {
-			if protocol.CodeOf(err) == "busy" {
+			if pe, ok := err.(*protocol.Error); ok && pe.Msg.GetRefusal().GetRefusal() == pb.Refusal_REFUSAL_BUSY {
 				continue
 			}
 			return err

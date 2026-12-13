@@ -2,21 +2,23 @@ package hub
 
 import (
 	"database/sql"
+	"errors"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
 // The tail belongs to the durable effect, never to the goroutine awaiting
 // the first reply. Completing a step and admitting its successor are atomic.
 type stopPlan struct {
-	Remaining []string
-	Force     bool
-	Interrupt bool
-	Finish    bool
-	TaskID    string
-	Auto      string
+	Remaining   []string
+	Force       bool
+	AwaitLeader bool
+	Finish      bool
+	TaskID      string
+	Auto        string
 }
 
 func (p *stopPlan) enqueue(t *transition) {
@@ -28,9 +30,6 @@ func (p *stopPlan) enqueue(t *transition) {
 	p.Remaining = p.Remaining[1:]
 	ref := splitKey(key)
 	req := &pb.Envelope{Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, ClosePane: true, Force: p.Force, OnlyIfIdle: p.Finish && !p.Force}}}
-	if p.Interrupt {
-		req.Body = &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: ref}}
-	}
 	t.enqueue(key, "stop", req, effectPlan{Stop: p})
 }
 
@@ -51,13 +50,23 @@ func prepareStop(t *transition, refs []*pb.SessionRef, p *stopPlan) {
 	for _, r := range refs {
 		keys = append(keys, sessionKey(r))
 	}
-	t.write = func(tx *sql.Tx) error { return markStopping(tx, keys) }
+	if !p.AwaitLeader {
+		t.write = func(tx *sql.Tx) error { return markStopping(tx, keys) }
+	}
 	p.Remaining = keys
 	p.enqueue(t)
 }
 
 func (h *Hub) advanceStopLocked(t *transition, e *effect) {
 	p := e.plan.Stop
+	if p.AwaitLeader {
+		if t.failure != nil {
+			return
+		}
+		keys := append([]string{e.Key}, p.Remaining...)
+		t.write = func(tx *sql.Tx) error { return markStopping(tx, keys) }
+		p.AwaitLeader = false
+	}
 	if t.failure != nil {
 		t.write = func(tx *sql.Tx) error {
 			for _, key := range append([]string{e.Key}, p.Remaining...) {
@@ -111,9 +120,78 @@ func (h *Hub) stopTeam(ref *pb.SessionRef) error {
 	return err
 }
 
-// Preserve the requested action on the Leader. In particular an interrupt
-// may not grant permission to force-close a pane. Only cascade after success.
-func (h *Hub) stopFromClient(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope, error) {
+// An interrupt targets the current turn. Never put it behind a queued send
+// or replay it after a reconnect. The Leader's reply gates all side effects.
+func (h *Hub) interruptFromClient(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope, error) {
+	rep, err := h.forwardSession(ref, req)
+	if noActiveTurn(err) {
+		rep, err = okReply(nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	key := sessionKey(ref)
+	h.mu.Lock()
+	s := h.sessions[key]
+	if s == nil || s.sum.Role != pb.SessionRole_SESSION_ROLE_LEADER {
+		h.mu.Unlock()
+		return rep, nil
+	}
+	children := h.runningBelowLocked(key)
+	err = h.publishWithLocked(nil, nil, func(tx *sql.Tx) error { return markStopping(tx, []string{key}) })
+	h.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+
+	var first error
+	for _, child := range children {
+		h.mu.Lock()
+		w := h.liveLocked(child)
+		busy := w != nil && w.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && w.sum.FinishedAtMs == 0 &&
+			(w.sum.HostStatus == pb.HostStatus_HOST_STATUS_WORKING || w.sum.HostStatus == pb.HostStatus_HOST_STATUS_BLOCKED)
+		h.mu.Unlock()
+		if !busy {
+			continue
+		}
+		_, err := h.forwardSession(child, &pb.Envelope{Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: child}}})
+		if err != nil && first == nil && !nothingToInterrupt(err) {
+			first = err
+		}
+	}
+	if first != nil {
+		return nil, first
+	}
+	return rep, nil
+}
+
+// The runtime maps ErrNoActiveTurn to invalid. Other invalid requests must
+// still fail, even when the hub's copy of the Leader looks idle.
+func noActiveTurn(err error) bool {
+	var pe *protocol.Error
+	return errors.As(err, &pe) && pe.Code() == protocol.CodeInvalid && pe.Msg.GetMessage() == protocol.NoActiveTurnMessage
+}
+
+func nothingToInterrupt(err error) bool {
+	switch protocol.CodeOf(err) {
+	case protocol.CodeEnvOffline, protocol.CodeNotFound:
+		return true
+	case protocol.CodeRefused:
+		var pe *protocol.Error
+		if errors.As(err, &pe) {
+			switch pe.Msg.GetRefusal().GetRefusal() {
+			case pb.Refusal_REFUSAL_ENV_OFFLINE, pb.Refusal_REFUSAL_SESSION_OFFLINE:
+				return true
+			}
+		}
+	}
+	return noActiveTurn(err)
+}
+
+// Keep the original EndSession on the Leader. A refusal leaves its pending
+// results intact. The acknowledged close and the remaining stops commit together.
+func (h *Hub) endFromClient(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope, error) {
 	key := sessionKey(ref)
 	h.mu.Lock()
 	s := h.sessions[key]
@@ -126,7 +204,7 @@ func (h *Hub) stopFromClient(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope
 		if h.liveLocked(ref) == nil {
 			return errNotFound("live Leader")
 		}
-		p := &stopPlan{Force: true, Interrupt: req.GetInterrupt() != nil}
+		p := &stopPlan{Force: true, AwaitLeader: true}
 		prepareStop(t, append([]*pb.SessionRef{ref}, h.runningBelowLocked(key)...), p)
 		t.next.req = proto.CloneOf(req)
 		return nil

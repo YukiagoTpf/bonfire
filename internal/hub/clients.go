@@ -311,7 +311,7 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		}
 		return reply, err
 	case *pb.Envelope_Interrupt:
-		return h.stopFromClient(b.Interrupt.GetSession(), req)
+		return h.interruptFromClient(b.Interrupt.GetSession(), req)
 	case *pb.Envelope_SetSessionOptions:
 		return h.forwardSession(b.SetSessionOptions.GetSession(), req)
 	case *pb.Envelope_Compact:
@@ -320,7 +320,7 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not end sessions")
 		}
-		return h.stopFromClient(b.EndSession.GetSession(), req)
+		return h.endFromClient(b.EndSession.GetSession(), req)
 	case *pb.Envelope_ListModels:
 		if m := b.ListModels; m.GetSession() == nil {
 			// For a new session: by machine and launcher.

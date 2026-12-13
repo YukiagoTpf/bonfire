@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
-	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
 // One current row per Worker. Keep immutable event identities separately:
@@ -50,6 +53,10 @@ func workerTask(tx *sql.Tx, worker, parent, launch string) error {
 	return err
 }
 
+func wakeParentClosed(p *session) bool {
+	return p == nil || !running(p.sum) || p.sum.DoneAtMs != 0 || p.sum.FinishedAtMs != 0
+}
+
 func (h *Hub) recordWorker(tx *sql.Tx, s *pb.SessionSummary, event string, outcome pb.WorkerOutcome, at int64, result, card string) error {
 	if s.Role != pb.SessionRole_SESSION_ROLE_WORKER || s.Parent == nil || s.TakenOver {
 		return nil
@@ -60,7 +67,7 @@ func (h *Hub) recordWorker(tx *sql.Tx, s *pb.SessionSummary, event string, outco
 	}
 	id := commandID("worker", child, event)
 	delivery := "pending"
-	if p := h.liveLocked(s.Parent); p == nil || p.sum.DoneAtMs != 0 {
+	if wakeParentClosed(h.sessions[parent]) {
 		delivery = "void"
 	}
 	if at <= 0 {
@@ -133,27 +140,40 @@ func (h *Hub) flushWakesLocked() error {
 		return err
 	}
 	for _, timer := range timers {
-		if err := h.batchWakeLocked(timer.payload); err != nil {
+		if timer.due > h.now().UnixMilli() {
+			continue
+		}
+		if err := h.batchWakeLocked(timer); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (h *Hub) batchWakeLocked(parent string) error {
+func (h *Hub) batchWakeLocked(timer teamTimer) error {
+	parent := timer.payload
 	tx, err := h.store.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	p := h.sessions[parent]
-	if p == nil || !running(p.sum) || p.sum.DoneAtMs != 0 {
+	if wakeParentClosed(p) {
 		if err := voidWakes(tx, parent); err != nil {
 			return err
 		}
 		return tx.Commit()
 	}
 	if p.sum.PendingInteractions > 0 || (!idle(p.sum) && h.envs[p.sum.Ref.MachineId+"/"+p.sum.Ref.EnvId].GetHostKind() != runtimeHostKind) {
+		return nil
+	}
+	// A sibling result can arrive before the current send replies. Leave it
+	// on the parent's timer so it cannot bypass a draft refusal.
+	var sending bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM worker_events WHERE parent=? AND delivery='pending' AND batch IS NOT NULL)", parent).Scan(&sending); err != nil {
+		return err
+	}
+	if sending {
 		return nil
 	}
 	if err := cancelTimer(tx, "wake", "wake/"+parent); err != nil {
@@ -210,7 +230,9 @@ func (h *Hub) batchWakeLocked(parent string) error {
 	text := strings.Join(lines, "\n")
 	msg := &pb.SendMessage{Session: cloneRef(p.sum.Ref), ClientMsgId: id, Text: text, Delivery: "after_turn"}
 	t := transition{command: command{ID: id, Kind: "wake-send", Key: parent}}
-	t.enqueue(parent, "send", &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: msg}}, effectPlan{Team: true, Wake: id})
+	t.enqueue(parent, "send", &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: msg}}, effectPlan{
+		Team: true, Wake: id, WakeRetries: uint(timer.attempts),
+	})
 	if err := t.save(tx, "pending", nil); err != nil {
 		return err
 	}
@@ -395,7 +417,9 @@ func (h *Hub) workerTurns(tx *sql.Tx, s *pb.SessionSummary, st Stream, from uint
 					return err
 				}
 			}
-			if !reset && t.Prompt != "" && !t.FromTeam && t.SeqFrom >= from { // new owner input re-arms the parent
+			// A new assignment from the owner or Keeper re-arms an interrupted
+			// Leader. An already queued wake does not.
+			if !reset && t.Prompt != "" && len(t.WorkerNotices) == 0 && t.SeqFrom >= from {
 				if _, err := tx.Exec("DELETE FROM worker_stops WHERE parent=?", key); err != nil {
 					return err
 				}
@@ -474,7 +498,7 @@ func (h *Hub) registerWorker(t *transition, p effectPlan, child *pb.SessionSumma
 
 func (h *Hub) wakeReadyLocked(e *effect) (bool, error) {
 	p := h.sessions[e.Key]
-	if p == nil || !running(p.sum) || p.sum.DoneAtMs != 0 {
+	if wakeParentClosed(p) {
 		return false, nil
 	}
 	var pending bool
@@ -482,13 +506,55 @@ func (h *Hub) wakeReadyLocked(e *effect) (bool, error) {
 	return pending, err
 }
 
+// Retry only when the daemon positively confirmed that no text was typed.
+// An ambiguous reply can still acquire its notices when the prompt appears.
+func wakeUntyped(rep *pb.Envelope, err error) bool {
+	if err == nil {
+		return rep.GetSendResult().GetDelivery() == pb.Delivery_DELIVERY_NONE
+	}
+	var pe *protocol.Error
+	return errors.As(err, &pe) && pe.Code() == protocol.CodeRefused && !pe.Msg.GetInFlight() &&
+		pe.Msg.GetRefusal().GetDelivery() == pb.Delivery_DELIVERY_NONE
+}
+
 func (h *Hub) finishWake(t *transition, e *effect, rep *pb.Envelope) {
-	delivery := "void"
-	if t.failure == nil && rep.GetSendResult().GetDelivery() == pb.Delivery_DELIVERY_YES {
-		delivery = "sent"
+	id := e.plan.Wake
+	retry := wakeUntyped(rep, t.failure)
+	if retry {
+		t.after = func() { h.dropSaidLocked(e.Key, e.req.GetSendMessage().GetText()) }
 	}
 	t.write = func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE worker_events SET delivery=? WHERE batch=? AND delivery='pending'", delivery, e.plan.Wake)
+		if wakeParentClosed(h.sessions[e.Key]) {
+			return voidWakes(tx, e.Key)
+		}
+		if !retry {
+			_, err := tx.Exec("UPDATE worker_events SET delivery='sent' WHERE batch=? AND delivery='pending'", id)
+			return err
+		}
+		// Concurrent stops, card closures and transcript echoes win. Never
+		// resurrect a void event or send an already consumed result again.
+		res, err := tx.Exec("UPDATE worker_events SET batch=NULL WHERE batch=? AND delivery='pending'", id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		// A rejected prompt has the same digest as its replacement.
+		if _, err := tx.Exec("DELETE FROM worker_wakes WHERE id=? AND turn_id IS NULL", id); err != nil {
+			return err
+		}
+		// The retry count travels with this parent's timer and frozen batch.
+		// Only a definite refusal carries it forward to the next send.
+		retries := min(e.plan.WakeRetries, 6)
+		due := h.now().Add(min(time.Second<<retries, time.Minute))
+		key := "wake/" + e.Key
+		if err := scheduleTimer(tx, "wake", key, e.Key, due); err != nil {
+			return err
+		}
+		// scheduleTimer preserves the deadline of an existing sibling timer.
+		// All results for this parent must observe the new deadline instead.
+		_, err = tx.Exec("UPDATE outbox SET attempts=?,available_at=? WHERE id=?", min(retries+1, 6), due.UnixMilli(), timerID("wake", key))
 		return err
 	}
 }

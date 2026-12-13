@@ -28,6 +28,10 @@ const (
 	CodeDisconnected = "disconnected"
 )
 
+// NoActiveTurnMessage accompanies CodeInvalid on the wire. Legacy runtimes
+// have no separate refusal reason for an already idle runner.
+const NoActiveTurnMessage = "当前没有正在进行的对话"
+
 // Error is a protocol error, sent to or received from the peer.
 type Error struct {
 	Msg *pb.Error

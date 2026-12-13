@@ -940,6 +940,7 @@ hub 在会话报告、环境更新（同一台电脑的所有环境）和 daemon
 - `Finish`（295）只给协商了 `task_groups` 的 owner。必填 `request_id`，在 `session`（Leader 或 Worker）和 `task_id` 中选一个。会话包含它的下属，任务包含全部 Leader 和 Worker。默认预检未结束的轮次、主机忙碌、压缩、待答卡片、排队输入、草稿和迁移。有一项忙就返回 `FinishResult`（296）的 `running` 会话引用，整组不动。确认用新 ID 和 `confirm=true`，重试同一请求沿用原 ID。
 - 从子会话开始逐个发 `EndSession{close_pane:true}`，只有确认过才能强制停止。终端请求 agent 退出并关窗格，无头会话由运行时停止。未确认和自动完成都带 `EndSession.only_if_idle`（4）。新运行时在发送锁内复核轮次、队列和卡片，旧运行时只能依靠 hub 的检查。收到成功应答或确认已经结束后写 `SessionSummary.finished_at_ms`（88）和 `archived_at_ms`，保留对话和 worktree。部分失败保留已经确认的会话，整组成功才置任务为 `DONE`。成功返回空的 `running`。
 - 支持恢复的会话仍用 `StartSession.resume_agent_session_id`，无需带任务 ID。恢复后清除该会话的完成、归档和熄火时间，已结束任务回到 `WORKING`，不重启其余成员。不能恢复的 agent 仍受原来的限制。
+- 启动与完成操作互相冲突，或准备关闭时发现会话重新忙碌、自动完成条件已变化，回 `refused`，详情为 `REFUSAL_BUSY` 和 `DELIVERY_NONE`。这与预检发现忙碌成员时正常返回名单的情况分开处理。
 - 原有结束命令保留自己的语义。熄火写 `done_at_ms`，沿用 `endWhenIdle` 延迟等空闲。主动完成遇忙返回名单。自动完成只针对 Worker。直接上级读到最后一份完整成功结果的 5 分钟后，hub 检查同一结果、空闲、子会话和接管状态。还有输入、待答卡片或新工作时不关。用户接管后永不自动关。只收到长结果的摘要不算读完。
 
 **开 Leader**：`StartSession{role: LEADER, task_title, worktree, prompt, …}`。
@@ -1884,7 +1885,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `env_offline` | 那台机器的环境不在线 |
 | `host_unavailable` | herdr 无法启动，见 `Error.host_problem` |
 | `already_resolved`、`prompt_changed`、`expired` | 见第 7.2 节 |
-| `refused` | 往终端里打字的请求被拒（发消息、改设置、排队操作、回退……），原因见 `detail` 里的 `refusal`（第 8.1 节） |
+| `refused` | 发送、改设置、排队、回退等操作被拒，或任务启动和完成操作冲突。原因见 `detail` 里的 `refusal`（第 5.12、8.1 节） |
 | `attach_busy` | 终端接管位被占 |
 | `too_large` | 帧超过 2 MB：发的一方自己不发，报这个错 |
 | `rate_limited` | 按频率限制暂时拒绝请求，例如 `CreateInvite`（第 9.7 节）和 `RequestLocalPairing`（第 9.8 节） |
@@ -2342,7 +2343,9 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `Turn.launched_workers`（28）列出在这一轮启动的 Worker 的 `SessionRef`。唤醒轮的 `Turn.worker_notices`（29）每条有 `worker`、`outcome`（`DONE`、`FAILED`、`NEEDS_YOU`、`STOPPED`）、`at_ms`、`launch_turn_id`。没有对应启动轮时最后一项留空。客户端按引用和轮次关联，未知类别保留为未知。
 - hub 在记录结果、卡片或求助的事务里写事件和 `wake` 待办，启动时重扫待送事件。一次合并同一上级至多 128 条，消息保留每条前 800 字，截断时附全文读取命令。待办固定消息 id，按第 2.5 节的规则重投。运行时用 `after_turn`，空闲立即开始，忙则排队。有待答卡片时先等。终端等到空闲。
 - 投递从 `pending` 到 `sent`。hub 用提问条目的 `client_msg_id` 关联唤醒，缺失时按上级和完整文字摘要匹配。短结果出现在上级对话时进入 `read`，长结果等工具读取。撤销、上级结束或停止使待送结果进入 `void`。重写历史不再次唤醒。
-- `StopTeam`、`team stop` 和熄火时结束下属都按由深到浅的顺序保存剩余目标。直接 `Interrupt` 或 `EndSession` 一个 Leader，先转发原请求，成功后级联打断或结束 Worker。
+- 拒绝且明确 `DELIVERY_NONE`、未标记 `in_flight` 时，解除批次关联，结果留在 `pending`。按上级分别重试，依次等 1、2、4、8、16、32、60 秒，之后每次等 60 秒。送达后重新从 1 秒开始。等待期间新到的结果一起组批。投递未知或请求仍在途时按 `sent` 等待回显，不自动重发。用户接管的 Worker，或上级已停止、熄火、完成的 Worker，求助时得到明确错误。
+- `Interrupt` 直接转发，离线回 `env_offline`，不落待办。Leader 确认打断或明确已无活动轮次后才作废待送结果。只打断仍在工作或阻塞中的 Worker。下属已空闲、已消失或离线时跳过。其他错误在尝试完其余成员后返回。新一轮用户或 Keeper 指令恢复唤醒。
+- `StopTeam`、`team stop` 和熄火时结束下属都按由深到浅的顺序保存剩余目标。直接 `EndSession` 一个 Leader，先转发原请求，成功后作废待送结果并级联结束 Worker。
 
 **队伍的普通消息**
 

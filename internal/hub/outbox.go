@@ -153,6 +153,11 @@ func unknownEffect() error {
 }
 
 func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
+	// Older hubs could persist Interrupt. Expire those steps on upgrade
+	// instead of interrupting an unrelated turn hours later.
+	if e.req.GetInterrupt() != nil {
+		return h.resolveEffect(e, nil, protocol.Errorf(protocol.CodeExpired, "interrupt expired"))
+	}
 	mid, env, timeout := e.target()
 	if e.req.GetSendMessage() != nil || e.plan.Stop != nil && e.plan.Stop.Finish {
 		if lock := h.sendLock(e.Key); lock != nil {
@@ -196,12 +201,12 @@ func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
 			}
 			if !ok || len(h.runningBelowLocked(e.Key)) != 0 {
 				h.mu.Unlock()
-				return h.resolveEffect(e, nil, protocol.Errorf("conflict", "Worker changed before auto-finish"))
+				return h.resolveEffect(e, nil, finishBusyError("Worker changed before auto-finish"))
 			}
 		}
 		if s != nil && p.Finish && !p.Force && finishBusy(s) {
 			h.mu.Unlock()
-			return h.resolveEffect(e, nil, protocol.Errorf("busy", "session became busy before finish"))
+			return h.resolveEffect(e, nil, finishBusyError("session became busy before finish"))
 		}
 		if s == nil || !running(s.sum) {
 			h.mu.Unlock()

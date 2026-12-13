@@ -19,6 +19,23 @@ func (h *Hub) commandEscalate(caller, id string, op *pb.TeamEscalate) (*pb.TeamR
 		}
 		now := h.now()
 		up := h.escalationParentLocked(c)
+		// Do not acknowledge a question that recordWorker would skip or void.
+		// Admission and the event write both hold the hub mutex.
+		if c.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && c.sum.Parent != nil {
+			if c.sum.TakenOver {
+				return forbiddenf("the user has taken over this Worker")
+			}
+			if wakeParentClosed(up) {
+				return invalidf("the parent Leader has ended")
+			}
+			var stopped bool
+			if err := h.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM worker_stops WHERE parent=?)", sessionKey(c.sum.Parent)).Scan(&stopped); err != nil {
+				return err
+			}
+			if stopped {
+				return invalidf("the parent Leader has stopped")
+			}
+		}
 		name := memberName(c.sum)
 		files := mergeFiles(op.Attachments, h.sharedNowLocked(c, now))
 		before, relay := proto.CloneOf(c.sum), slices.Clone(h.team.relay[caller])

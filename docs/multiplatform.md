@@ -16,7 +16,8 @@
 | 用词 | `copy/glossary.json` | `docs/glossary.md` | `make copy-check` |
 | 图标 | `design/icons.json` | `docs/icons.md` | `make parity-check` |
 | agent 运行时组件 | `design/components.json` | `docs/components.md` | `make parity-check` |
-| 状态和派生规则 | `testdata/` 里的共用测试数据 | — | 两端各自的单元测试读同一份数据 |
+| 状态和派生规则（展示模型） | `testdata/agent-ui/`、`testdata/home-model/` 里的共用测试数据 | — | 两端各自的单元测试读同一份数据 |
+| 颜色、字号、间距、动效 token | 现在是 `design-system.md` 第 3–5 节手抄到两端；下一步改成一份 `design/tokens.json` 同时生成 CSS 和 Swift，检查两端生成物和正本一致 | — | 待做 |
 
 - 1.4 **先登记，再写代码。** 新概念、新图标、新组件，先在登记表里加一行（两端各用什么、在哪个文件），再在两端实现。
 - 1.5 **两端一起合。** 改一端的界面，另一端在同一次合并里跟上。跟不上的，在登记表里把那一端标成 `pending` 并写原因；`pending` 不能带进发版（第 7 节）。
@@ -75,8 +76,9 @@
 | 节奏条、任务环和清单 | `design-system.md` 6 |
 
 - 4.2 `design/components.json` 每行：`id`、React 文件、Swift 文件、共用测试数据、gallery 和 iOS 预览的名字、状态。
-- 4.3 每个组件的派生规则（显示哪个状态词、数字怎么算、按什么排序、预览那一行取什么）写在共用测试数据里：`testdata/agent-ui/*.json`，输入是一段快照，期望是视图模型。React 和 Swift 的单元测试读同一批文件。首页已经这样做（`testdata/home-model/`）。
-- 4.4 截图对照：gallery（React）和 iOS 预览用同一批测试数据，同一个状态各出一张，放在一页里对着看。改了组件的合并要附这一页。
+- 4.3 iOS 是原生 SwiftUI，和 React 共享不了组件代码，所以共享的是**展示模型**：一轮里每一步是查看、搜索、运行、修改还是思考，失败没有，折不折，汇总怎么写，Worker 卡显示哪个状态词和哪一行，任务排第几。两端各写一个纯函数算它，组件只负责画。展示模型里的图标写图标登记表的 `id`，不写具体字形，各端自己换成 SF Symbol 或 lucide。
+- 4.4 每个组件的派生规则（显示哪个状态词、数字怎么算、按什么排序、预览那一行取什么）写在共用测试数据里：`testdata/agent-ui/*.json`，输入是一段快照，期望是视图模型。React 和 Swift 的单元测试读同一批文件。首页已经这样做（`testdata/home-model/`）。
+- 4.5 截图对照（审查用，不是检查门）：gallery（React）和 iOS 预览用同一批测试数据，同一个状态各出一张，放在一页里对着看。改了组件的合并要附这一页。
 
 ## 5. 交互逻辑
 
@@ -122,6 +124,7 @@
   - 图标：`src/ui/icons.tsx` 的每个导出、Swift 里的每个系统图标名都在 `design/icons.json` 里；登记的每一行两端都有，除非是 `exception`；同一个字形不登记两个意思（基本字形除外）。
   - 组件：登记的每个组件两端的文件都在；`src/ui/agent/` 和 iOS 对应目录里新加的组件必须登记；登记了共用测试数据的，两端的测试都引用它。
   - `pending` 只出警告；发版脚本遇到 `pending` 就停（`make dist` 前检查）。
+- 给人和 agent 的规矩：改了界面，提交说明和报告里要逐个点名每一端（iOS、Android、桌面、网页）是改了、本来就一样，还是标了 `pending`。
 - 改界面提交前（加到 `ui-guidelines.md` 第 13 节）：
   - 这次改的东西，另一端有没有？没有就同一次合并补上，或标 `pending` 写原因。
   - 新词进了词表，新图标进了图标表，新组件进了组件表。

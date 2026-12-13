@@ -172,4 +172,78 @@ struct AgentParityTests {
         #expect(summary.chips.map(\.count) == [2, 1, 2])
         #expect(summary.rhythm.map(\.kind) == [.read, .read, .edit, .run, .run])
     }
+
+    @Test func sessionOptionsRulesMatchWebModelAndPermissionSpec() {
+        #expect(SessionOptionsRules.busyWaitNote == "这一轮做完再换")
+        #expect(SessionOptionsRules.effortText(effort: "", availableEfforts: ["low", "high"]) == "默认")
+        #expect(SessionOptionsRules.effortText(effort: "high", availableEfforts: ["low", "high"]) == "high")
+        #expect(SessionOptionsRules.effortText(effort: "", availableEfforts: []) == "")
+        #expect(SessionOptionsRules.modelPillText(model: "claude-opus-5-5", effort: "", availableEfforts: ["medium", "high"]) == "Opus 5.5 · 默认")
+        #expect(SessionOptionsRules.modelPillText(model: "claude-opus-5-5", effort: "high", availableEfforts: ["high"]) == "Opus 5.5 · high")
+        #expect(SessionOptionsRules.modelPillText(model: "", effort: "", availableEfforts: []) == "模型")
+
+        #expect(SessionOptionsRules.isDangerousPermission("auto"))
+        #expect(SessionOptionsRules.isDangerousPermission("bypassPermissions"))
+        #expect(SessionOptionsRules.isDangerousPermission("never:danger-full-access"))
+        #expect(!SessionOptionsRules.isDangerousPermission("plan"))
+        #expect(!SessionOptionsRules.isDangerousPermission("default"))
+        #expect(permission("claude", "auto")?.loud == true)
+        #expect(permission("claude", "default")?.name == "default")
+        #expect(permission("claude", "bypassPermissions")?.name == "bypass permissions")
+        #expect(SessionOptionsRules.permissionModeName("on-request:workspace-write") == "on request · workspace-write")
+
+        let caps = SessionAgentOptionsCaps(
+            liveModelSwitch: true,
+            liveEffortSwitch: true,
+            livePermissionSwitch: true,
+            permissionModes: ["default", "acceptEdits", "plan", "auto"]
+        )
+        #expect(SessionOptionsRules.isDefaultPermission(mode: "default", capsModes: caps.permissionModes))
+        #expect(!SessionOptionsRules.isDefaultPermission(mode: "auto", capsModes: caps.permissionModes))
+        #expect(!SessionOptionsRules.showsStandalonePermissionPill(mode: "default", caps: caps))
+        #expect(SessionOptionsRules.showsStandalonePermissionPill(mode: "auto", caps: caps))
+        #expect(SessionOptionsRules.showsStandalonePermissionPill(mode: "plan", caps: caps))
+
+        let lockedCaps = SessionAgentOptionsCaps(
+            liveModelSwitch: false,
+            liveEffortSwitch: false,
+            livePermissionSwitch: false,
+            permissionModes: ["default", "auto"]
+        )
+        #expect(SessionOptionsRules.showsStandalonePermissionPill(mode: "default", caps: lockedCaps))
+        #expect(SessionOptionsRules.showsBusyNote(working: true, canSwitchModel: true, showsEffortColumn: false))
+        #expect(!SessionOptionsRules.showsBusyNote(working: false, canSwitchModel: true, showsEffortColumn: true))
+        #expect(!SessionOptionsRules.triggerDisabled(working: true, showsEffortColumn: false, showsPermissionColumn: true))
+        #expect(SessionOptionsRules.triggerDisabled(working: true, showsEffortColumn: false, showsPermissionColumn: false))
+
+        var fleet = Fleet()
+        fleet.envs["m1/rt"] = .with {
+            $0.machineID = "m1"
+            $0.envID = "rt"
+            $0.hostKind = "runtime"
+            $0.caps = ["options"]
+            $0.agents = [
+                .with {
+                    $0.kind = "claude"
+                    $0.caps = .with {
+                        $0.liveModelSwitch = true
+                        $0.liveEffortSwitch = true
+                        $0.livePermissionSwitch = true
+                        $0.permissionModes = ["default", "plan", "auto"]
+                    }
+                }
+            ]
+        }
+        let session = SessionSummary.with {
+            $0.ref = .with { $0.machineID = "m1"; $0.envID = "rt"; $0.sessionID = "s1" }
+            $0.agent = "claude"
+        }
+        let resolved = SessionAgentOptionsCaps.resolve(for: session, in: fleet, envCaps: fleet.caps(session))
+        #expect(resolved == SessionAgentOptionsCaps(
+            liveModelSwitch: true,
+            liveEffortSwitch: true,
+            livePermissionSwitch: true,
+            permissionModes: ["default", "plan", "auto"]
+        ))
+    }
 }

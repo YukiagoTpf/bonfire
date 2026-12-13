@@ -319,16 +319,20 @@
         "apps/web/src/screens/session/SessionView.tsx"
       ],
       "swift": [
+        "apps/apple/Bonfire/UI/Agent/ModelAndPermissionPicker.swift",
+        "apps/apple/Bonfire/Data/SessionOptionsRules.swift",
         "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift",
-        "apps/apple/Bonfire/UI/Controls.swift"
+        "apps/apple/Bonfire/UI/Controls.swift",
+        "apps/apple/Bonfire/UI/SessionView.swift",
+        "apps/apple/Bonfire/UI/LayoutH/NewTaskSheet.swift"
       ],
       "testdata": null,
       "gallery": [
         "session/claude"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "桌面/Web 端已全部接入连续配置三栏与底行忙态提示；iOS 仍用列表和模型子页。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "permission",

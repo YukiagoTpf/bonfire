@@ -836,7 +836,10 @@ final class SessionModel {
     /// Changes the thinking effort or the model for this session only. Nil
     /// on success, else why not.
     func setOptions(effort: String = "", model: String = "", permissionMode: String = "") async -> String? {
-        await act(.with {
+        #if DEBUG
+        if demo { return nil }
+        #endif
+        return await act(.with {
             $0.setSessionOptions = .with { $0.session = ref; $0.effort = effort; $0.model = model; $0.permissionMode = permissionMode }
         })
     }
@@ -874,6 +877,22 @@ final class SessionModel {
 
     /// The models the agent offers, or why not.
     func listModels() async -> ([Bonfire_V1_ModelOption], String?) {
+        #if DEBUG
+        if demo {
+            let isCodex = ref.sessionID.hasPrefix("codex:")
+            let demoModels: [Bonfire_V1_ModelOption] = isCodex
+                ? [
+                    .with { $0.label = "gpt-5.4"; $0.description_p = "默认模型"; $0.current = true },
+                    .with { $0.label = "gpt-5.4-mini"; $0.description_p = "轻量快速" },
+                ]
+                : [
+                    .with { $0.label = "claude-opus-5-5"; $0.description_p = "复杂任务"; $0.current = true },
+                    .with { $0.label = "claude-sonnet-5-5"; $0.description_p = "日常开发" },
+                    .with { $0.label = "claude-haiku-5-5"; $0.description_p = "极速响应" },
+                ]
+            return (demoModels, nil)
+        }
+        #endif
         do {
             let r = try await link.call(.with { $0.listModels = .with { $0.session = ref } })
             if case .modelList(let l) = r.body { return (l.models, nil) }

@@ -1779,6 +1779,7 @@ private struct Composer: View {
     @State private var showFiles = false
     @Environment(NoticeBoard.self) private var board
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// A draft on the computer that blocks sending, and the key that clears it.
     @State private var draft: (text: String, clearable: String)?
     /// Unrecognized terminal screen blocking sending (`dialog_open` + `screen_unrecognized`).
@@ -1938,6 +1939,10 @@ private struct Composer: View {
                                 .padding(.vertical, Space.md)
                                 .frame(minHeight: 36)
 
+                            if let s = session, !chat, horizontalSizeClass == .regular {
+                                SessionModelPillButton(session: s, model: model, fleet: fleet, envCaps: caps)
+                            }
+
                             if let s = session, !chat, s.contextWindow > 0 {
                                 Button { showUsage = true } label: {
                                     ContextRingGauge(used: s.contextTokens, window: s.contextWindow)
@@ -2008,6 +2013,10 @@ private struct Composer: View {
                     if text.isEmpty { text = "继续跑登录回归测试" }
                     screenUnrecognized = true
                 }
+            }
+            if model.demo,
+               ProcessInfo.processInfo.environment["BONFIRE_DEMO_OPEN_OPTIONS"] == "1" {
+                optionsOpen = true
             }
             #endif
         }

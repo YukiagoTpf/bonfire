@@ -273,11 +273,12 @@ enum NewTaskSheetRules {
         mode.isEmpty || defaultPermissionModes.contains(mode)
     }
 
-    static func modelPillLabel(model: String, effort: String) -> String {
+    static func modelPillLabel(model: String, effort: String, availableEfforts: [String] = []) -> String {
         let m = model.isEmpty ? "" : modelName(model)
-        if !m.isEmpty && !effort.isEmpty { return "\(m) · \(effort)" }
+        let e = effort.isEmpty ? (availableEfforts.isEmpty ? "" : "默认") : effort
+        if !m.isEmpty && !e.isEmpty { return "\(m) · \(e)" }
         if !m.isEmpty { return m }
-        if !effort.isEmpty { return effort }
+        if !e.isEmpty { return e }
         return "模型"
     }
 
@@ -988,7 +989,7 @@ struct NewTaskSheet: View {
             optionsSheetOpen = true
         } label: {
             HStack(spacing: Space.xs) {
-                Text(NewTaskSheetRules.modelPillLabel(model: modelLabel, effort: effort))
+                Text(NewTaskSheetRules.modelPillLabel(model: modelLabel, effort: effort, availableEfforts: availableEfforts))
                     .font(.dsXs)
                     .foregroundStyle(Color.textSecondary)
                     .lineLimit(1)
@@ -1489,7 +1490,7 @@ private struct NewTaskTargetPickerSheet: View {
     }
 }
 
-// MARK: - Model / Effort / Permission Options Sheet
+// MARK: - Model / Effort / Permission Options Sheet (3-column continuous picker)
 
 private struct NewTaskOptionsSheet: View {
     let agentName: String
@@ -1502,54 +1503,41 @@ private struct NewTaskOptionsSheet: View {
     @Binding var permissionMode: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("模型") {
-                    optionRow(title: "默认", subtitle: "电脑上的设置", selected: modelLabel.isEmpty) {
-                        modelLabel = ""
-                    }
-                    ForEach(models, id: \.label) { m in
-                        optionRow(title: modelName(m.label), subtitle: m.description_p, selected: modelLabel == m.label) {
-                            modelLabel = m.label
-                            if !m.efforts.isEmpty && !effort.isEmpty && !m.efforts.contains(effort) {
-                                effort = ""
-                            }
-                        }
-                    }
-                }
-
-                if !efforts.isEmpty {
-                    Section("思考强度") {
-                        optionRow(title: "默认", subtitle: "电脑上的设置", selected: effort.isEmpty) {
+            ScrollView {
+                ThreeColumnOptionsPicker(
+                    horizontal: sizeClass == .regular,
+                    canSwitchModel: true,
+                    currentModel: modelLabel,
+                    modelsState: .ready(models),
+                    includeDefaultModelRow: true,
+                    showsEffortColumn: !efforts.isEmpty,
+                    efforts: efforts,
+                    selectedEffort: effort,
+                    includeDefaultEffortRow: true,
+                    showsPermissionColumn: !permissionModes.isEmpty,
+                    permissionModes: permissionModes,
+                    selectedPermission: permissionMode,
+                    agentKind: agentKind,
+                    includeDefaultPermissionRow: true,
+                    onPickModel: { next in
+                        modelLabel = next
+                        if let m = models.first(where: { $0.label == next }),
+                           !m.efforts.isEmpty && !effort.isEmpty && !m.efforts.contains(effort) {
                             effort = ""
                         }
-                        ForEach(efforts, id: \.self) { level in
-                            optionRow(title: level, subtitle: effortHint(level) ?? "", selected: effort == level) {
-                                effort = level
-                            }
-                        }
-                    }
-                }
-
-                if !permissionModes.isEmpty {
-                    Section("权限模式") {
-                        optionRow(title: "默认", subtitle: "电脑上的设置", selected: permissionMode.isEmpty) {
-                            permissionMode = ""
-                        }
-                        ForEach(permissionModes, id: \.self) { mode in
-                            if let info = permission(agentKind, mode) {
-                                optionRow(title: info.name, subtitle: info.loud ? "什么都不问" : "", selected: permissionMode == mode) {
-                                    permissionMode = mode
-                                }
-                            }
-                        }
-                    }
-                }
+                    },
+                    onPickEffort: { effort = $0 },
+                    onPickPermission: { permissionMode = $0 }
+                )
+                .padding(Space.lg)
+                .bonfireCard(cornerRadius: Radius.card)
+                .padding(Space.lg)
             }
-            .listStyle(.insetGrouped)
-            .bonfireTrayBackground()
+            .background(Color.tray.ignoresSafeArea())
             .navigationTitle("\(agentName) 选项")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1560,31 +1548,5 @@ private struct NewTaskOptionsSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-    }
-
-    private func optionRow(title: String, subtitle: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: Space.md) {
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(title)
-                        .font(.dsBaseMedium)
-                        .foregroundStyle(Color.textPrimary)
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.dsXs)
-                            .foregroundStyle(Color.textSecondary)
-                    }
-                }
-                Spacer(minLength: Space.sm)
-                if selected {
-                    Image(systemName: BonfireIcon.done.systemName)
-                        .font(.dsSmMedium)
-                        .foregroundStyle(Color.ink)
-                }
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .listRowBackground(Color.surface)
     }
 }

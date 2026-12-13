@@ -30,6 +30,8 @@ enum Route: Hashable {
     case avatars
     /// The sessions on their own (docs/layout.md §11.2).
     case solo
+    /// A single machine's full ordered other-sessions list (docs/layout.md 13.1, 14.1).
+    case soloMachine(hub: String, machine: String)
     /// The hubs' rules for the home page (docs/layout.md §11.5).
     case homeRules
     /// A plugin's board (docs/layout.md §6): "machine/env" of a hub, and
@@ -100,6 +102,8 @@ enum Route: Hashable {
             l == r
         case (.avatars, .avatars), (.solo, .solo), (.homeRules, .homeRules):
             true
+        case let (.soloMachine(lh, lm), .soloMachine(rh, rm)):
+            lh == rh && lm == rm
         case let (.board(lh, le, lc), .board(rh, re, rc)):
             lh == rh && le == re && lc == rc
         case let (.setup(lh, lm), .setup(rh, rm)):
@@ -158,6 +162,8 @@ enum Route: Hashable {
             hasher.combine(15)
         case let .task(hub, taskId, _, _, _):
             hasher.combine(16); hasher.combine(hub); hasher.combine(taskId)
+        case let .soloMachine(hub, machine):
+            hasher.combine(17); hasher.combine(hub); hasher.combine(machine)
         }
     }
 }
@@ -386,6 +392,8 @@ struct RouteView: View {
             AvatarSettings(hubs: hubs)
         case .solo:
             HSoloAllPage(hubs: hubs, spaceId: hubs.activeHub?.id ?? "")
+        case .soloMachine(let hubId, let machineId):
+            HSoloAllPage(hubs: hubs, spaceId: hubId, machineId: machineId)
         case .homeRules:
             HomeRulesView(hubs: hubs)
         case .board(let hubId, let env, let column):

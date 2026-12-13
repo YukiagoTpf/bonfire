@@ -325,10 +325,12 @@ struct PhoneTaskRow: View {
     }
 }
 
-/// Compact disclosure row for 「已完成 N」 and 「其他会话 N」 (docs/layout.md 14.1, multiplatform 3.5).
+/// Compact disclosure row for 「已完成 N」, 「其他项目 N」, and 「其他会话 N」
+/// (docs/layout.md 13.1, 14.1; docs/multiplatform.md 3.5).
 struct PhoneDisclosureRow: View {
     let icon: BonfireIcon
     let title: String
+    var counts: SharedPhoneCounts? = nil
     let expanded: Bool
     let accessibilityId: String
     let toggle: () -> Void
@@ -348,6 +350,14 @@ struct PhoneDisclosureRow: View {
                     .foregroundStyle(Color.textSecondary)
                     .lineLimit(1)
                 Spacer(minLength: Space.sm)
+                if let counts, counts.error > 0 || counts.needs > 0 || counts.working > 0 {
+                    MarkCountCluster(
+                        errors: counts.error,
+                        waiting: counts.needs,
+                        working: counts.working,
+                        markSize: 7.5
+                    )
+                }
                 Image(systemName: BonfireIcon.forward.systemName)
                     .font(.dsSmMedium)
                     .foregroundStyle(Color.textTertiary)
@@ -358,9 +368,78 @@ struct PhoneDisclosureRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(spokenLabel)
         .accessibilityValue(expanded ? "已展开" : "已收起")
         .accessibilityIdentifier(accessibilityId)
+    }
+
+    private var spokenLabel: String {
+        guard let counts else { return title }
+        var parts = [title]
+        if counts.error > 0 { parts.append("\(counts.error) 个出错") }
+        if counts.needs > 0 { parts.append("\(counts.needs) 个待处理") }
+        if counts.working > 0 { parts.append("\(counts.working) 个工作中") }
+        return parts.joined(separator: "，")
+    }
+}
+
+/// Compact indented preview row for a session under 「其他会话 N」 (docs/layout.md 13.1, 14.1).
+struct PhoneOtherSessionRow: View {
+    let item: HubSession
+    var isSelected: Bool = false
+    let onOpen: () -> Void
+
+    private var stateMark: HStateMarkKind {
+        if item.session.role == .leader && item.session.team.failed > 0 { return .error }
+        if asksUser(item) || (item.running && (item.session.attention == .waitingOnYou || item.session.pendingInteractions > 0)) {
+            return .asks
+        }
+        if item.running && (item.session.attention == .running || item.state == .working) { return .working }
+        if item.session.attention == .new || item.state == .unread { return .unseen }
+        return .idle
+    }
+
+    private var hasDraft: Bool {
+        !Drafts.text(hub: item.hubId, session: item.session.ref.key)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+    }
+
+    var body: some View {
+        let mark = stateMark
+        Button(action: onOpen) {
+            HStack(spacing: Space.md) {
+                HStateMark(kind: mark, size: 9, slot: true)
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
+                Text(item.goal)
+                    .font(.dsBase)
+                    .foregroundStyle(Color.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: Space.sm)
+                if hasDraft {
+                    Image(systemName: BonfireIcon.draft.systemName)
+                        .font(.dsXs)
+                        .foregroundStyle(Color.textTertiary)
+                        .accessibilityHidden(true)
+                }
+                HTime(item: item)
+                    .font(.rowMeta)
+                    .foregroundStyle(Color.textTertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.leading, Space.xl)
+            .frame(minHeight: 36)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(isSelected ? Color.surfaceSelected : Color.surface)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(mark == .idle ? item.goal : "\(item.goal)，\(mark.label)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("home.soloSession.\(item.session.ref.key)")
     }
 }
 

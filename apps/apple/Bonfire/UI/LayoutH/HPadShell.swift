@@ -11,6 +11,7 @@ enum HPadDestination: Hashable {
     /// A 待处理 row: the same session, opened scrolled to its pending question.
     case ask(hubId: String, key: String)
     case solo
+    case soloMachine(hubId: String, machineId: String)
     case machine(hubId: String, machineId: String)
     case board(hubId: String, envKey: String, column: String?)
     case plugins
@@ -127,8 +128,11 @@ struct HPadShell: View {
                 onSelectSettings: {
                     HPadDestination.settings.activate(selection: &selection, nav: nav)
                 },
-                onSelectSolo: {
-                    HPadDestination.solo.activate(selection: &selection, nav: nav)
+                onSelectSolo: { machineId in
+                    let dest: HPadDestination = machineId.map {
+                        .soloMachine(hubId: spaceId, machineId: $0)
+                    } ?? .solo
+                    dest.activate(selection: &selection, nav: nav)
                 },
                 onSelectBoard: { route in
                     if let dest = AppRouting.padDestination(for: route) {
@@ -240,6 +244,9 @@ struct HPadShell: View {
             case .solo:
                 HSoloAllPage(hubs: hubs, spaceId: spaceId)
                     .id("solo|\(spaceId)")
+            case .soloMachine(let hubId, let machineId):
+                HSoloAllPage(hubs: hubs, spaceId: hubId, machineId: machineId)
+                    .id("solo|\(hubId)|\(machineId)")
             case .machine(let hubId, let machineId):
                 MachinePage(hubs: hubs, hubId: hubId, machineId: machineId)
                     .id("\(hubId)|\(machineId)")

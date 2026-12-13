@@ -769,6 +769,8 @@ enum AppRouting {
             return .fireKeeper
         case .solo:
             return .solo
+        case .soloMachine(let hubId, let machineId):
+            return .soloMachine(hubId: hubId, machineId: machineId)
         case .machine(let hubId, let machineId):
             return .machine(hubId: hubId, machineId: machineId)
         case .board(let hubId, let env, let column):

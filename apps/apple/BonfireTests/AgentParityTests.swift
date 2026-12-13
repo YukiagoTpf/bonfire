@@ -608,4 +608,66 @@ struct AgentParityTests {
         let finished = HomeLayoutRules.finishedTasks(forProjectId: "proj-docs", machineId: "my-mac", in: fleet, ledger: true)
         #expect(finished.count == 1)
     }
+
+    @Test func otherSessionsDisclosureDefaultsOverridesAndOverflowMatchSpec() throws {
+        let activeOther = PhoneMachineGroup(
+            id: "m-active",
+            name: "my-mac",
+            online: true,
+            lastSeenMs: nil,
+            errors: 0,
+            waiting: 1,
+            working: 1,
+            projects: [],
+            quietProjects: [],
+            soloCount: 6,
+            soloSessionIds: ["s1", "s2", "s3", "s4", "s5", "s6"],
+            otherSessionSummary: OtherSessionSummary(
+                counts: SharedPhoneCounts(error: 0, needs: 1, working: 1),
+                expandedByDefault: true,
+                previewIds: ["s1", "s2", "s3", "s4", "s5"]
+            )
+        )
+        let quietOther = PhoneMachineGroup(
+            id: "m-quiet",
+            name: "my-pc",
+            online: true,
+            lastSeenMs: nil,
+            errors: 0,
+            waiting: 0,
+            working: 0,
+            projects: [],
+            quietProjects: [],
+            soloCount: 3,
+            soloSessionIds: ["a1", "a2", "a3"],
+            otherSessionSummary: OtherSessionSummary(
+                counts: SharedPhoneCounts(error: 0, needs: 0, working: 0),
+                expandedByDefault: false,
+                previewIds: ["a1", "a2", "a3"]
+            )
+        )
+
+        // Default expansion obeys expandedByDefault unless the user explicitly toggled.
+        #expect(PhoneHomeDisclosureRules.isOtherSessionsExpanded(activeOther, overrides: [:]))
+        #expect(!PhoneHomeDisclosureRules.isOtherSessionsExpanded(activeOther, overrides: ["m-active": false]))
+        #expect(!PhoneHomeDisclosureRules.isOtherSessionsExpanded(quietOther, overrides: [:]))
+        #expect(PhoneHomeDisclosureRules.isOtherSessionsExpanded(quietOther, overrides: ["m-quiet": true]))
+
+        // Overflow row appears ONLY when soloCount exceeds previewIds.count.
+        #expect(PhoneHomeDisclosureRules.showsAllOtherSessionsRow(activeOther))
+        #expect(!PhoneHomeDisclosureRules.showsAllOtherSessionsRow(quietOther))
+        #expect(PhoneHomeDisclosureRules.otherSessionsTitle(count: 6) == "其他会话 6")
+        #expect(PhoneHomeDisclosureRules.allOtherSessionsTitle(count: 6) == "全部 6 个其他会话")
+
+        // DemoFleet.h() my-mac has active other sessions -> non-zero counts & expandedByDefault.
+        let now: Int64 = 1_750_000_000_000
+        let fleet = DemoFleet.h(now: now)
+        let home = buildPhoneHomeModel(fleet, now: now)
+        let mac = try #require(home.machines.first { $0.id == "my-mac" })
+        #expect(mac.soloCount > 0)
+        #expect(mac.otherSessionSummary.expandedByDefault)
+        #expect(mac.otherSessionSummary.counts.needs + mac.otherSessionSummary.counts.working > 0)
+        #expect(mac.otherSessionSummary.previewIds.count <= 5)
+        #expect(mac.otherSessionSummary.previewIds.count == min(mac.soloCount, 5))
+    }
 }

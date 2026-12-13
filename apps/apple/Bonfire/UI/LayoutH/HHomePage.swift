@@ -26,7 +26,7 @@ struct HHomePage: View {
     var onSelectFireKeeper: ((String) -> Void)? = nil
     var onSelectMachine: ((String, String) -> Void)? = nil
     var onSelectSettings: (() -> Void)? = nil
-    var onSelectSolo: (() -> Void)? = nil
+    var onSelectSolo: ((String?) -> Void)? = nil
     var onSelectBoard: ((Route) -> Void)? = nil
 
     @Environment(Navigator.self) private var nav
@@ -39,7 +39,7 @@ struct HHomePage: View {
     @State private var selectedMachineId: String?
     @State private var expandedFinished: Set<String> = []
     @State private var expandedQuietProjects: Set<String> = []
-    @State private var expandedSolo: Set<String> = []
+    @State private var soloOverrides: [String: Bool] = [:]
     @State private var isSearching = false
     @State private var searchQuery = ""
     @FocusState private var searchFocused: Bool
@@ -226,6 +226,7 @@ struct HHomePage: View {
         .onChange(of: activeSpaceId, initial: true) { _, sid in
             selectedMachineId = nil
             expandedQuietProjects = []
+            soloOverrides = [:]
             if let sid, let saved = memory?.agentsScrollOffset(for: sid) {
                 scrollPosition.scrollTo(y: saved)
             }
@@ -252,6 +253,11 @@ struct HHomePage: View {
                                 expandedFinished.insert("\(m.id)|\(p.id)")
                             }
                         }
+                    }
+                }
+                if env["BONFIRE_DEMO_COLLAPSE_SOLO"] == "1" {
+                    for m in allPhoneModel.machines where m.soloCount > 0 {
+                        soloOverrides[m.id] = false
                     }
                 }
             }
@@ -768,8 +774,8 @@ struct HHomePage: View {
         let hubId = hub?.id ?? ""
         let canFinish = hub?.hasTaskGroups == true
         let quietExpanded = expandedQuietProjects.contains(machine.id)
-        let soloSessions = (machine.soloSessionIds ?? []).compactMap { listedByKey[$0] }
-        let soloExpanded = expandedSolo.contains(machine.id)
+        let soloExpanded = PhoneHomeDisclosureRules.isOtherSessionsExpanded(machine, overrides: soloOverrides)
+        let previewSessions = machine.otherSessionSummary.previewIds.compactMap { listedByKey[$0] }
 
         Section {
             ForEach(machine.projects) { proj in
@@ -827,47 +833,59 @@ struct HHomePage: View {
                 }
             }
 
-            if !soloSessions.isEmpty {
+            if machine.soloCount > 0 {
                 PhoneDisclosureRow(
                     icon: .otherSessions,
-                    title: "其他会话 \(soloSessions.count)",
+                    title: PhoneHomeDisclosureRules.otherSessionsTitle(count: machine.soloCount),
+                    counts: machine.otherSessionSummary.counts,
                     expanded: soloExpanded,
                     accessibilityId: "home.solo.\(machine.id)"
                 ) {
                     Motion.animate(Motion.snappy) {
-                        if soloExpanded {
-                            expandedSolo.remove(machine.id)
-                        } else {
-                            expandedSolo.insert(machine.id)
-                        }
+                        soloOverrides[machine.id] = !soloExpanded
                     }
                 }
                 .contextMenu {
-                    Button("查看全部其他会话", systemImage: BonfireIcon.otherSessions.systemName) {
-                        openSolo()
+                    Button(
+                        PhoneHomeDisclosureRules.allOtherSessionsTitle(count: machine.soloCount),
+                        systemImage: BonfireIcon.otherSessions.systemName
+                    ) {
+                        openSolo(hubId: hubId, machineId: machine.id)
                     }
                 }
 
                 if soloExpanded {
-                    ForEach(soloSessions) { s in
-                        HSoloRow(
-                            hubs: hubs,
+                    ForEach(previewSessions) { s in
+                        PhoneOtherSessionRow(
                             item: s,
-                            card: hub?.fleet.userCard(s.session),
-                            onOpen: { openSession(hubId: s.hubId, key: s.session.ref.key, openAtAsk: false) }
-                        )
-                        .padding(.leading, Space.xl)
+                            isSelected: selectedSessionKey == s.session.ref.key
+                        ) {
+                            openSession(hubId: s.hubId, key: s.session.ref.key, openAtAsk: asksUser(s))
+                        }
                         .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
-                    Button {
-                        openSolo()
-                    } label: {
-                        Text("查看全部其他会话")
-                            .font(.dsSmMedium)
-                            .foregroundStyle(Color.textSecondary)
-                            .padding(.leading, Space.xl)
+                    if PhoneHomeDisclosureRules.showsAllOtherSessionsRow(machine) {
+                        Button {
+                            openSolo(hubId: hubId, machineId: machine.id)
+                        } label: {
+                            HStack(spacing: Space.sm) {
+                                Text(PhoneHomeDisclosureRules.allOtherSessionsTitle(count: machine.soloCount))
+                                    .font(.dsBase)
+                                    .foregroundStyle(Color.textSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: Space.sm)
+                                Image(systemName: BonfireIcon.forward.systemName)
+                                    .font(.dsSmMedium)
+                                    .foregroundStyle(Color.textTertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.leading, 30)
+                            .frame(minHeight: 36)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.soloAll.\(machine.id)")
                     }
-                    .buttonStyle(.plain)
                 }
             }
         } header: {
@@ -1244,9 +1262,11 @@ struct HHomePage: View {
         }
     }
 
-    private func openSolo() {
+    private func openSolo(hubId: String, machineId: String? = nil) {
         if let onSelectSolo {
-            onSelectSolo()
+            onSelectSolo(machineId)
+        } else if let machineId, !hubId.isEmpty {
+            nav.open(.soloMachine(hub: hubId, machine: machineId))
         } else {
             nav.open(.solo)
         }

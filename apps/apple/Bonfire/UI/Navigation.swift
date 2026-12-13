@@ -324,6 +324,8 @@ struct AppActions: Equatable {
     var rename: (_ hubId: String, _ key: String) -> Void = { _, _ in }
     /// "跟 Keeper 说", about a project and where it runs, or one to pick.
     var askKeeper: (KeeperAsk) -> Void = { _ in }
+    /// Opens the unified New Task / Leader / Worker sheet (layout.md 14.3, 13.7).
+    var openNewTask: (NewTaskSheetMode) -> Void = { _ in }
     /// Opens the 「添加项目」 sheet for a space (nil uses activeHub).
     var addProject: (_ hubId: String?) -> Void = { _ in }
     /// Opens the owner-only QR scanner sheet to approve a desktop sign-in request.

@@ -742,6 +742,7 @@ enum HomeLayoutRules {
 enum AppRouting {
     enum Target: Equatable {
         case session(hubId: String, key: String, openAtAsk: Bool)
+        case task(hubId: String, taskId: String, initialLeaderKey: String?, openWorkerKey: String?, openAtAsk: Bool)
         case project(hubId: String, projectId: String, name: String, tab: ProjectTab)
         case spaceHome(hubId: String)
     }
@@ -765,6 +766,8 @@ enum AppRouting {
         switch route {
         case .project(let name, _, let hubId, let projectId, let tab):
             return .project(name: name, hubId: hubId, projectId: projectId, tab: tab)
+        case .task(let hubId, let taskId, let initialLeaderKey, let openWorkerKey, _):
+            return .task(hubId: hubId, taskId: taskId, initialLeaderKey: initialLeaderKey, openWorkerKey: openWorkerKey)
         case .session(let hubId, let key, let openAtAsk):
             return openAtAsk ? .ask(hubId: hubId, key: key) : .session(hubId: hubId, key: key)
         case .fireKeeper:
@@ -817,6 +820,28 @@ enum AppRouting {
             if wide {
                 let dest: HPadDestination = openAtAsk ? .ask(hubId: hubId, key: key) : .session(hubId: hubId, key: key)
                 memory.setPadDestination(dest, for: hubId)
+                nav.detail = route
+            } else {
+                nav.show(route)
+            }
+        case let .task(hubId, taskId, initialLeaderKey, openWorkerKey, openAtAsk):
+            hubs.selectSpace(hubId)
+            let nav = memory.navigator(for: hubId)
+            let route = Route.task(
+                hub: hubId,
+                taskId: taskId,
+                initialLeaderKey: initialLeaderKey,
+                openWorkerKey: openWorkerKey,
+                openAtAsk: openAtAsk
+            )
+            if wide {
+                let dest = HPadDestination.task(
+                    hubId: hubId,
+                    taskId: taskId,
+                    initialLeaderKey: initialLeaderKey,
+                    openWorkerKey: openWorkerKey
+                )
+                memory.setPadDestination(dest.remembered, for: hubId)
                 nav.detail = route
             } else {
                 nav.show(route)

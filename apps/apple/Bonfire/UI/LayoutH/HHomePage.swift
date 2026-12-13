@@ -19,6 +19,7 @@ struct HHomePage: View {
     var selectedTaskId: String? = nil
     var selectedSessionKey: String? = nil
     var onSelectTask: ((String, PhoneTaskItem) -> Void)? = nil
+    var onSelectFinishedTask: ((String, String, String?) -> Void)? = nil
     var onSelectProject: ((String, PhoneProjectGroup, String) -> Void)? = nil
     var onSelectSession: ((String, String, Bool) -> Void)? = nil
     var onSelectFireKeeper: ((String) -> Void)? = nil
@@ -796,7 +797,11 @@ struct HHomePage: View {
                         )
                         ForEach(entries) { entry in
                             Button {
-                                nav.open(.task(hub: hubId, taskId: entry.id, initialLeaderKey: entry.leaderSessionKey))
+                                if let onSelectFinishedTask {
+                                    onSelectFinishedTask(hubId, entry.id, entry.leaderSessionKey)
+                                } else {
+                                    nav.open(.task(hub: hubId, taskId: entry.id, initialLeaderKey: entry.leaderSessionKey))
+                                }
                             } label: {
                                 HStack(spacing: Space.md) {
                                     Text(entry.title)
@@ -1017,11 +1022,10 @@ struct HHomePage: View {
 
     private func newTaskButton(hub: Hub?, fleet: Fleet, selectedMachineId: String?) -> some View {
         Button {
-            var ask = KeeperAsk()
-            if let hub, let mid = selectedMachineId, fleet.machines[mid]?.online == true {
-                ask = KeeperAsk(at: KeeperPlace(hubId: hub.id, machineId: mid, envId: "", cwd: ""))
+            let onlineMachine = selectedMachineId.flatMap { mid in
+                fleet.machines[mid]?.online == true ? mid : nil
             }
-            actions.askKeeper(ask)
+            actions.openNewTask(.newTask(hubId: hub?.id, machineId: onlineMachine))
         } label: {
             Label("新建任务", systemImage: BonfireIcon.newTask.systemName)
                 .font(.dsBaseMedium)

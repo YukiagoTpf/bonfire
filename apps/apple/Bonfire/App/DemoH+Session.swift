@@ -325,6 +325,96 @@ extension DemoFleet {
             }
         }
 
+        // Phone v7 multi-Leader task: auth-l1 (方案和实现), auth-l2 (审每个 diff), and Worker auth-w1 (写迁移脚本).
+        if key.hasSuffix("claude:auth-l1") {
+            let w1 = SessionRef(key: "my-mac/native/codex:auth-w1")
+            let w2 = SessionRef(key: "my-mac/native/claude:auth-w2")
+            let w3 = SessionRef(key: "my-mac/native/codex:auth-w3")
+            let w4 = SessionRef(key: "my-mac/native/claude:auth-w4")
+            return [
+                .with {
+                    $0.turnID = "auth-l1-t1"
+                    $0.seqFrom = 10
+                    $0.seqTo = 24
+                    $0.prompt = "把 auth 会话层换成短期 token。先出方案，改动拆给 Worker，合并前每个 diff 你先看一遍。"
+                    $0.answer = "方案分三块：新增 `token.go`，refresh token 存新表，旧表迁过去再删除。拆成四件交给 Worker。"
+                    $0.state = .done
+                    $0.startedAtMs = now - 2 * min
+                    $0.endedAtMs = now - 55_000
+                    $0.launchedWorkers = [w1, w2, w3, w4]
+                    $0.edits = [
+                        .with { $0.path = "/home/me/acme-api/internal/auth/token.go"; $0.linesAdded = 184; $0.linesRemoved = 42 },
+                        .with { $0.path = "/home/me/acme-api/internal/auth/store.go"; $0.linesAdded = 56; $0.linesRemoved = 26 },
+                    ]
+                    $0.steps = [
+                        .with {
+                            $0.kind = .tools
+                            $0.count = 9
+                            $0.seqFrom = 11
+                            $0.seqTo = 19
+                            $0.tools = [
+                                .with { $0.kind = .read; $0.count = 4 },
+                                .with { $0.kind = .run; $0.count = 5 },
+                            ]
+                        },
+                        .with {
+                            $0.kind = .text
+                            $0.text = "方案分三块：新增 `token.go`，refresh token 存新表，旧表迁过去再删除。拆成四件交给 Worker。"
+                            $0.seqFrom = 20
+                            $0.seqTo = 20
+                        },
+                    ]
+                },
+            ]
+        }
+
+        if key.hasSuffix("codex:auth-l2") {
+            return [
+                makeTurn(
+                    "auth-l2-t1", seq: 10,
+                    prompt: "帮我盯着 auth 改动，合并前每个 diff 看一遍边界和并发安全",
+                    answer: "已看完 `token.go` 的签名和过期校验，等迁移脚本和测试跑完再一起核对最终 diff。",
+                    digest: "已审 token.go，待看迁移脚本",
+                    at: 4, took: 2
+                ),
+            ]
+        }
+
+        if key.hasSuffix("codex:auth-w1") {
+            return [
+                .with {
+                    $0.turnID = "auth-w1-t1"
+                    $0.seqFrom = 10
+                    $0.seqTo = 20
+                    $0.prompt = "把 sessions_legacy 的数据迁到 refresh_tokens，迁完删除旧表"
+                    $0.answer = "迁移脚本写好了，1 万行样本跑过，条数对得上。最后一步删除 `sessions_legacy`。"
+                    $0.fromTeam = true
+                    $0.state = .done
+                    $0.startedAtMs = now - 90_000
+                    $0.endedAtMs = now - 18_000
+                    $0.steps = [
+                        .with {
+                            $0.kind = .tools
+                            $0.count = 4
+                            $0.seqFrom = 11
+                            $0.seqTo = 14
+                            $0.tools = [
+                                .with { $0.kind = .read; $0.count = 2 },
+                                .with { $0.kind = .edit; $0.count = 1 },
+                                .with { $0.kind = .run; $0.count = 1 },
+                            ]
+                        },
+                        .with {
+                            $0.kind = .text
+                            $0.text = "迁移脚本写好了，1 万行样本跑过，条数对得上。最后一步删除 `sessions_legacy`。"
+                            $0.seqFrom = 15
+                            $0.seqTo = 15
+                        },
+                    ]
+                },
+            ]
+        }
+
         // Smith for quiz-plugin (`claude:kq`): turns timed so Leaders #20, #21, #25, #22, #23/#24 sit after each dispatch turn.
         if key.hasSuffix("claude:kq") {
             return [

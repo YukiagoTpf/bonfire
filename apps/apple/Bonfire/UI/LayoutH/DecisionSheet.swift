@@ -8,6 +8,11 @@ struct DecisionQueueState: Equatable {
     struct Receipt: Equatable {
         let cardId: String
         let text: String
+        var at: Date = .now
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.cardId == rhs.cardId && lhs.text == rhs.text
+        }
     }
 
     var currentId: String?
@@ -349,6 +354,7 @@ struct DecisionSheet: View {
     let onOpenSession: (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void
     let onOpenTerminal: (_ hubId: String, _ key: String) -> Void
     var onOpenBoard: ((_ route: Route) -> Void)? = nil
+    var onOpenTask: ((_ hubId: String, _ taskId: String, _ leaderKey: String?, _ workerKey: String?) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(PinnedProjects.self) private var pins: PinnedProjects?
@@ -372,7 +378,8 @@ struct DecisionSheet: View {
         answeredStore: AnsweredNeedsStore? = nil,
         onOpenSession: @escaping (_ hubId: String, _ key: String, _ openAtAsk: Bool) -> Void,
         onOpenTerminal: @escaping (_ hubId: String, _ key: String) -> Void,
-        onOpenBoard: ((_ route: Route) -> Void)? = nil
+        onOpenBoard: ((_ route: Route) -> Void)? = nil,
+        onOpenTask: ((_ hubId: String, _ taskId: String, _ leaderKey: String?, _ workerKey: String?) -> Void)? = nil
     ) {
         self.hubs = hubs
         self.spaceId = spaceId
@@ -381,6 +388,7 @@ struct DecisionSheet: View {
         self.onOpenSession = onOpenSession
         self.onOpenTerminal = onOpenTerminal
         self.onOpenBoard = onOpenBoard
+        self.onOpenTask = onOpenTask
         _queue = State(initialValue: DecisionQueueState(currentId: initialId))
     }
 
@@ -409,33 +417,54 @@ struct DecisionSheet: View {
                 if let receipt = queue.receipt {
                     receiptView(receipt)
                 } else if let row = current, let hub {
-                    cardScroll(row: row, hub: hub, rows: rows)
+                    VStack(spacing: 0) {
+                        cardScroll(row: row, hub: hub, rows: rows)
+                        if rows.count > 1 {
+                            pagerDots(rows: rows, activeIndex: idx)
+                        }
+                    }
                 } else {
                     emptyDoneView
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.bg.ignoresSafeArea())
-            .navigationTitle("决定")
+            .navigationTitle("待处理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: Space.sm) {
+                        Text("待处理")
+                            .font(.dsBaseMedium)
+                            .foregroundStyle(Color.textPrimary)
+                        if !rows.isEmpty && queue.receipt == nil {
+                            Text("\(idx + 1)/\(rows.count)")
+                                .font(.dsSm.monospacedDigit())
+                                .foregroundStyle(Color.textTertiary)
+                                .contentTransition(.numericText(value: Double(idx + 1)))
+                                .accessibilityIdentifier("decision.position")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", systemImage: "xmark") { dismiss() }
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: BonfireIcon.close.systemName)
+                            .font(.dsSmMedium)
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                    .accessibilityLabel("关闭")
                 }
                 if rows.count > 1 && queue.receipt == nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack(spacing: Space.xs) {
-                            Button("上一张", systemImage: "chevron.left") {
+                            Button("上一张", systemImage: BonfireIcon.back.systemName) {
                                 Motion.animate(Motion.snappy) { queue.step(-1, in: rows) }
                             }
                             .labelStyle(.iconOnly)
                             .disabled(idx <= 0)
-                            Text("\(idx + 1)/\(rows.count)")
-                                .font(.rowMeta)
-                                .foregroundStyle(Color.textSecondary)
-                                .contentTransition(.numericText(value: Double(idx + 1)))
-                                .accessibilityIdentifier("decision.position")
-                            Button("下一张", systemImage: "chevron.right") {
+                            Button("下一张", systemImage: BonfireIcon.forward.systemName) {
                                 Motion.animate(Motion.snappy) { queue.step(1, in: rows) }
                             }
                             .labelStyle(.iconOnly)
@@ -534,6 +563,9 @@ struct DecisionSheet: View {
                 .font(.dsLg)
                 .foregroundStyle(Color.textPrimary)
                 .multilineTextAlignment(.center)
+            Text(TaskTimeFormat.receiptClock(receipt.at))
+                .font(.dsXs.monospacedDigit())
+                .foregroundStyle(Color.textTertiary)
         }
         .padding(Space.xxxl)
         .motionTransition(.scale(scale: 0.92).combined(with: .opacity))
@@ -541,9 +573,30 @@ struct DecisionSheet: View {
         .accessibilityIdentifier("decision.receipt")
     }
 
+    private func pagerDots(rows: [HomeModel.NeedRow], activeIndex: Int) -> some View {
+        HStack(spacing: Space.sm) {
+            ForEach(Array(rows.enumerated()), id: \.element.decisionId) { i, row in
+                Button {
+                    Motion.animate(Motion.snappy) { queue.currentId = row.decisionId }
+                } label: {
+                    Circle()
+                        .fill(i == activeIndex ? Color.textPrimary : Color.lineStrong)
+                        .frame(width: 6, height: 6)
+                        .padding(Space.xs)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("第 \(i + 1) 张，共 \(rows.count) 张")
+                .accessibilityAddTraits(i == activeIndex ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, Space.md)
+        .accessibilityIdentifier("decision.pager")
+    }
+
     private var emptyDoneView: some View {
         VStack(spacing: Space.lg) {
-            Image(systemName: "checkmark.circle")
+            Image(systemName: BonfireIcon.complete.systemName)
                 .resizable()
                 .scaledToFit()
                 .frame(width: 40, height: 40)
@@ -555,41 +608,59 @@ struct DecisionSheet: View {
         .padding(Space.xxxl)
     }
 
+    private func openConversation(for row: HomeModel.NeedRow, hub: Hub, targetKey: String) {
+        dismiss()
+        if let onOpenTask,
+           let taskId = HomeLayoutRules.taskId(forSessionKey: targetKey, in: hub.fleet) {
+            let workerKey = row.worker?.id ?? (hub.fleet.sessions[targetKey]?.role == .worker ? targetKey : nil)
+            let leaderKey: String? = {
+                if let wk = workerKey, let parent = hub.fleet.sessions[wk]?.parent.key, !parent.isEmpty {
+                    return parent
+                }
+                return targetKey
+            }()
+            onOpenTask(hub.id, taskId, leaderKey, workerKey)
+            return
+        }
+        onOpenSession(hub.id, targetKey, true)
+    }
+
     private func cardScroll(row: HomeModel.NeedRow, hub: Hub, rows: [HomeModel.NeedRow]) -> some View {
         let fleet = hub.fleet
         let ledger = hub.hasLedger || !fleet.projects.isEmpty
         let info = HomeLayoutRules.needDisplay(row, fleet: fleet, ledger: ledger)
+        let phoneInfo = HomeLayoutRules.phoneNeedDisplay(row, fleet: fleet, ledger: ledger)
         let escalationCtx = row.kind == .escalation ? HomeLayoutRules.escalationContext(for: row, in: fleet) : nil
         let targetKey = escalationCtx?.session.ref.key ?? row.interactionSessionId ?? row.targetSessionId
         let targetSession = escalationCtx?.session ?? fleet.sessions[targetKey] ?? fleet.sessions[row.targetSessionId]
         let liveCard = (row.kind == .error || row.kind == .worktree) ? nil : row.interactionId.flatMap { fleet.interactions[$0] }
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: Space.lg) {
+            VStack(alignment: .leading, spacing: Space.md) {
                 HStack(spacing: Space.sm) {
-                    HStateMark(kind: row.kind == .error ? .error : .asks, slot: true)
-                    VStack(alignment: .leading, spacing: Space.xxs) {
-                        Text(info.title)
-                            .font(.rowTitle)
-                            .foregroundStyle(Color.textPrimary)
-                            .lineLimit(1)
-                            .accessibilityIdentifier("decision.title")
-                        Text(info.whereLabel)
-                            .font(.dsXs)
-                            .foregroundStyle(Color.textSecondary)
-                            .lineLimit(1)
-                    }
+                    Image(systemName: BonfireIcon.computer.systemName)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 12, height: 12)
+                        .foregroundStyle(Color.textTertiary)
+                        .accessibilityHidden(true)
+                    Text(phoneInfo.contextLine)
+                        .font(.dsXs)
+                        .foregroundStyle(Color.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityIdentifier("decision.title")
                     Spacer(minLength: 0)
-                    if row.kind != .board {
-                        Button("打开会话") {
-                            dismiss()
-                            onOpenSession(hub.id, targetKey, true)
+                    if row.kind != .board && liveCard == nil {
+                        Button("看对话") {
+                            openConversation(for: row, hub: hub, targetKey: targetKey)
                         }
                         .font(.dsSmMedium)
                         .buttonStyle(.borderless)
                         .tint(Color.textSecondary)
                     }
                 }
+                .padding(.horizontal, Space.xs)
 
                 if row.kind == .board {
                     let route = HomeLayoutRules.boardRoute(for: row, hubId: hub.id, boards: hubs.boards(hubId: hub.id))
@@ -608,13 +679,19 @@ struct DecisionSheet: View {
                     .bonfireCard(cornerRadius: Radius.sheet)
                     .id(row.decisionId)
                 } else if let liveCard, let session = targetSession {
+                    let workerActorTitle = row.worker?.title ?? (session.role == .worker ? (session.brief.goal.trimmed.nonEmpty ?? session.title.trimmed.nonEmpty) : nil)
+                    let headline = TaskWorkerHeadline.title(for: liveCard, workerTitle: workerActorTitle)
                     InteractionPanel(
                         ix: liveCard,
                         agent: session.agent,
                         onOpenTerminal: fleet.caps(session).terminal ? {
                             dismiss()
                             onOpenTerminal(hub.id, targetKey)
-                        } : nil
+                        } : nil,
+                        headlineOverride: headline,
+                        leadingAction: (label: "看对话", action: {
+                            openConversation(for: row, hub: hub, targetKey: targetKey)
+                        })
                     ) { resolution in
                         let outcome = await answerCardResult(
                             hubs,
@@ -1017,12 +1094,16 @@ struct DecisionSheet: View {
 
     private func receiptText(for card: Interaction, resolution: Resolution) -> String {
         switch card.content {
-        case .permission:
-            if case .permission(let p) = resolution.decision {
-                return p.allow ? "已允许" : "已拒绝"
+        case .permission(let p):
+            let cmd = p.summary.trimmed.nonEmpty ?? p.toolName
+            if case .permission(let d) = resolution.decision {
+                return d.allow ? "已允许这一次：\(cmd)" : "已拒绝：\(cmd)"
             }
             return "已处理"
         case .plan:
+            if case .plan(let pl) = resolution.decision {
+                return pl.approve ? "已批准计划" : "已提交意见"
+            }
             return "已回复计划"
         default:
             return "已回答"

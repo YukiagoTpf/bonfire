@@ -446,4 +446,67 @@ struct PhoneTaskModelTests {
         #expect(toolSymbol(.tasks) == BonfireIcon.todo.systemName)
         #expect(toolSymbol(.unspecified) == BonfireIcon.thinking.systemName)
     }
+
+    // MARK: - Slice 4: NewTaskSheetRules, DecisionQueueState & iPad Task Split Routing
+
+    @Test func newTaskSheetRulesOrderMachinesAgentsKeeperAndWorktrees() {
+        let targets: [NewTaskSheetRules.TargetOption] = [
+            .init(
+                hubId: "h1", machineId: "work-pc", machineName: "work-pc", envId: "runtime", fsKey: "native",
+                online: true, available: true, missingRuntime: false, isPlugin: false, herdr: false,
+                projectId: "p-client", projectName: "game-client", cwd: "/home/me/game-client", workspace: "", lastActiveMs: 100
+            ),
+            .init(
+                hubId: "h1", machineId: "my-mac", machineName: "my-mac", envId: "runtime", fsKey: "native",
+                online: true, available: true, missingRuntime: false, isPlugin: false, herdr: false,
+                projectId: "p-api", projectName: "acme-api", cwd: "/home/me/acme-api", workspace: "", lastActiveMs: 200
+            ),
+        ]
+        let groups = NewTaskSheetRules.groupByMachine(
+            targets,
+            offlineMachines: [("h1", "lab-box", "lab-box")]
+        )
+        #expect(groups.map(\.machineName) == ["my-mac", "work-pc", "lab-box"])
+        #expect(groups.map(\.online) == [true, true, false])
+
+        let launchers: [Bonfire_V1_Launcher] = [
+            .with { $0.name = "claude"; $0.agent = "claude"; $0.description_p = "Claude Code" },
+            .with { $0.name = "codex"; $0.agent = "codex"; $0.description_p = "Codex" },
+        ]
+        let taskAgents = NewTaskSheetRules.buildAgentOptions(
+            launchers: launchers,
+            loaded: true,
+            includeProjectKeeper: true,
+            projectName: "acme-api"
+        )
+        #expect(taskAgents.map(\.label) == ["Claude Code", "Codex", "Pi", "Antigravity", "Grok", "acme-api Keeper"])
+        #expect(taskAgents.filter { !$0.isInstalled }.map(\.label) == ["Pi", "Antigravity", "Grok"])
+        #expect(taskAgents.last?.isKeeper == true)
+
+        let workerAgents = NewTaskSheetRules.buildAgentOptions(
+            launchers: launchers,
+            loaded: true,
+            includeProjectKeeper: false,
+            projectName: "acme-api"
+        )
+        let hasWorkerKeeper = workerAgents.contains(where: \.isKeeper)
+        #expect(!hasWorkerKeeper)
+
+        #expect(NewTaskSheetRules.worktreeChoices(for: .newTask()).map(\.label) == ["新 worktree", "项目目录"])
+        #expect(NewTaskSheetRules.defaultWorktree(for: .newTask()) == .newWorktree)
+        #expect(NewTaskSheetRules.worktreeChoices(for: .newLeader(hubId: "h1", taskId: "t1", machineId: "m1", projectId: nil, projectName: "p", cwd: "/tmp")).map(\.label) == ["同一个 worktree", "新 worktree"])
+        #expect(NewTaskSheetRules.worktreeChoices(for: .newWorker(hubId: "h1", taskId: "t1", leaders: [], defaultLeaderKey: "", machineId: "m1", projectId: nil, projectName: "p", cwd: "/tmp")).map(\.label) == ["Leader 的 worktree", "新 worktree"])
+        #expect(NewTaskSheetRules.defaultWorktree(for: .newWorker(hubId: "h1", taskId: "t1", leaders: [], defaultLeaderKey: "", machineId: "m1", projectId: nil, projectName: "p", cwd: "/tmp")) == .leaderWorktree)
+    }
+
+    @Test func padDestinationAndRoutingSupportTaskRoute() {
+        let route = Route.task(hub: "h1", taskId: "task-auth", initialLeaderKey: "l1", openWorkerKey: "w1", openAtAsk: true)
+        let dest = AppRouting.padDestination(for: route)
+        #expect(dest == .task(hubId: "h1", taskId: "task-auth", initialLeaderKey: "l1", openWorkerKey: "w1"))
+        #expect(dest?.remembered == .task(hubId: "h1", taskId: "task-auth", initialLeaderKey: "l1", openWorkerKey: nil))
+
+        let receiptA = DecisionQueueState.Receipt(cardId: "c1", text: "已批准计划", at: Date(timeIntervalSince1970: 100))
+        let receiptB = DecisionQueueState.Receipt(cardId: "c1", text: "已批准计划", at: Date(timeIntervalSince1970: 200))
+        #expect(receiptA == receiptB)
+    }
 }

@@ -21,6 +21,7 @@ struct TaskPage: View {
     @State private var sheetWorkerKey: String?
     @State private var inspectorOpen = false
     @State private var focusNotice: String?
+    @State private var newSubtaskMode: NewTaskSheetMode?
 
     @Environment(Navigator.self) private var nav
     @Environment(FinishUndoController.self) private var finishUndo
@@ -175,6 +176,23 @@ struct TaskPage: View {
 
                 taskMenu(detail: d, leaderKey: leaderKey, leaderSession: leaderSession, caps: caps, running: running)
             }
+        }
+        .sheet(item: $newSubtaskMode) { subtaskMode in
+            NewTaskSheet(
+                hubs: hubs,
+                mode: subtaskMode,
+                onOpenSession: { hubId, key in
+                    nav.open(.session(hub: hubId, key: key))
+                },
+                onStartSession: { _ in },
+                onCreatedLeader: { _, _, leaderKey in
+                    Motion.animate(Motion.snappy) { selectedLeaderKey = leaderKey }
+                },
+                onCreatedWorker: { _, _, workerKey in
+                    sheetWorkerKey = workerKey
+                    workerSheetPresented = true
+                }
+            )
         }
         .sheet(isPresented: $workerSheetPresented) {
             if let live = detail {
@@ -372,31 +390,28 @@ struct TaskPage: View {
     }
 
     private func openNewLeader(detail d: TaskPageDetail, leaderSession: SessionSummary?) {
-        let s = leaderSession
-        let envId = s.map { MachineGroups.startableRuntime(in: hub.fleet, machineId: $0.ref.machineID, fsKey: MachineFilesystem.key(forEnvID: $0.ref.envID))?.envID ?? "" } ?? ""
-        actions.newSession?(NewSessionSeed(
+        newSubtaskMode = .newLeader(
             hubId: hub.id,
+            taskId: d.id,
             machineId: d.machineId,
-            envId: envId,
-            cwd: s?.cwd ?? "",
-            launcher: s?.launcher ?? "",
-            agent: s?.agent ?? "",
-            workspace: d.projectName
-        ))
+            projectId: d.projectId?.nonEmpty,
+            projectName: d.projectName,
+            cwd: leaderSession?.cwd ?? ""
+        )
     }
 
     private func openNewWorker(detail d: TaskPageDetail, leaderKey: String) {
         let s = hub.fleet.sessions[leaderKey]
-        let envId = s.map { MachineGroups.startableRuntime(in: hub.fleet, machineId: $0.ref.machineID, fsKey: MachineFilesystem.key(forEnvID: $0.ref.envID))?.envID ?? "" } ?? ""
-        actions.newSession?(NewSessionSeed(
+        newSubtaskMode = .newWorker(
             hubId: hub.id,
+            taskId: d.id,
+            leaders: d.leaders,
+            defaultLeaderKey: leaderKey,
             machineId: d.machineId,
-            envId: envId,
-            cwd: s?.cwd ?? "",
-            launcher: s?.launcher ?? "",
-            agent: s?.agent ?? "",
-            workspace: d.projectName
-        ))
+            projectId: d.projectId?.nonEmpty,
+            projectName: d.projectName,
+            cwd: s?.cwd ?? ""
+        )
     }
 
     private func focusOnComputer(leaderKey: String, machineName: String) {

@@ -155,18 +155,19 @@ describe("testdata/task-model/vectors.json", () => {
       vector.expected.tasks.map((t) => ({ id: t.id, state: t.state, leaderIds: t.leaderIds })),
     );
     expect(model.doneTasks.map((t) => t.id)).toEqual(vector.expected.doneTasks.map((t) => t.id));
-    for (const expectedNeed of vector.expected.needs) {
-      const allNeeds = [...model.needs.visible, ...model.needs.overflow];
-      expect(allNeeds.some((n) => n.key === expectedNeed.key)).toBe(true);
-    }
+    const keys = vector.expected.needs.map((need) => need.key);
+    expect(model.needs.total).toBe(keys.length);
+    expect(model.needs.visible.map((need) => need.key)).toEqual(keys.slice(0, 3));
+    expect(model.needs.overflow.map((need) => need.key)).toEqual(keys.slice(3));
   });
 });
 
-const stripSynthetic = (id: string) => (id.startsWith("session:") ? id.slice("session:".length) : id);
+// Older phone-home vectors identify synthetic tasks by the bare Leader id.
+const taskId = (task: { id: string; leaderSessionIds: string[] }) =>
+  task.id === task.leaderSessionIds[0] ? `session:${task.id}` : task.id;
 const taskMark = (state: string) => (state === "new" ? "unread" : state);
 
 describe("testdata/task-model/phone-home.json", () => {
-
   test.each(phoneHomeVectors)("$name", (vector) => {
     const snapshot = makeSnapshot(vector.fleet, vector.now);
     const model = buildPhoneHomeModel(snapshot, {
@@ -197,26 +198,12 @@ describe("testdata/task-model/phone-home.json", () => {
         expect(actualProj.name).toBe(expProj.name);
         expect(actualProj.pinned).toBe(expProj.pinned);
         expect(actualProj.keeperSessionId).toBe(expProj.keeperSessionId);
-        // Case 3 sets only doneAtMs (no finishedAtMs/archivedAtMs) on legacy l-old; tasks.ts treats only
-        // finishedAt/archived/Task.done as doneTasks (divergence #6, documented in report-phone-web.md).
-        if (!vector.name.includes("Legacy hub")) {
-          expect(actualProj.doneTaskIds.length).toBe(expProj.finishedTaskCount ?? 0);
-        }
-
-        const actualTasks = actualProj.activeTaskIds
-          .map((id) => model.tasks.find((t) => t.id === id)!)
-          .filter(Boolean);
-        if (vector.name.includes("Legacy hub")) {
-          // Divergence #6: l-old has only doneAtMs (no finishedAtMs/archivedAtMs), so tasks.ts keeps it active.
-          for (const expTask of expProj.tasks) {
-            expect(actualTasks.some((t) => stripSynthetic(t.id) === expTask.id)).toBe(true);
-          }
-        } else {
-          expect(actualTasks.map((t) => stripSynthetic(t.id))).toEqual(expProj.tasks.map((t) => t.id));
-        }
+        expect(actualProj.hasUnread).toBe(expProj.hasUnread || expProj.tasks.some((task) => task.mark === "unread"));
+        expect(actualProj.doneTaskIds.length).toBe(expProj.finishedTaskCount ?? 0);
+        expect(actualProj.activeTaskIds).toEqual(expProj.tasks.map(taskId));
 
         for (const expTask of expProj.tasks) {
-          const actualTask = actualTasks.find((t) => stripSynthetic(t.id) === expTask.id)!;
+          const actualTask = model.tasks.find((t) => t.id === taskId(expTask))!;
           expect(actualTask.title).toBe(expTask.title);
           expect(actualTask.machineId).toBe(expTask.machineId);
           expect(actualTask.projectId).toBe(expTask.projectId);
@@ -226,13 +213,10 @@ describe("testdata/task-model/phone-home.json", () => {
           expect(actualTask.waitingForWorkers).toBe(expTask.waitingForWorkers);
           expect(actualTask.leaderIds).toEqual(expTask.leaderSessionIds);
           expect(actualTask.workers.map((w) => w.id)).toEqual(expTask.workerSessionIds ?? []);
-          // tasks.ts TaskEntry.counts counts Workers only; phone-home.json also counts Worker-less Leaders
-          // in task.waiting/working (divergence #5, documented in report-phone-web.md).
-          if (actualTask.workers.length > 0) {
-            expect(actualTask.counts.error).toBe(expTask.errors);
-            expect(actualTask.counts.needs).toBe(expTask.waiting);
-            expect(actualTask.counts.working).toBe(expTask.working);
-          }
+          const hasWorkers = Boolean(expTask.workerSessionIds?.length);
+          expect(actualTask.counts.error).toBe(hasWorkers ? expTask.errors : 0);
+          expect(actualTask.counts.needs).toBe(hasWorkers ? expTask.waiting : 0);
+          expect(actualTask.counts.working).toBe(hasWorkers ? expTask.working : 0);
           expect(actualTask.previewLine).toBe(expTask.preview);
           if (expTask.branch !== undefined) {
             expect(actualTask.branch).toBe(expTask.branch);
@@ -241,25 +225,22 @@ describe("testdata/task-model/phone-home.json", () => {
       }
     }
 
-    // Cross-computer needs: when not filtered to a single machine, the set of pending items and their fields match.
-    // Known documented divergences vs iOS phone-home.json (reported in report-phone-web.md):
-    // 1. tasks.ts orders needs oldest-first (FIFO), whereas phone-home.json case 1 orders destructive/newest first.
-    // 2. layout 14.1 keeps 待处理 cross-computer when a single machine chip is selected, whereas phone-home.json case 2 filters needs.
-    // 3. tasks.ts prefixes synthetic legacy task ids with "session:".
-    // 4. phoneModel.ts marks project hasUnread when any active task is unread, whereas phone-home.json case 1 expects false when higher-priority needs exist.
-    if (!vector.selectedMachineId || vector.selectedMachineId === "all") {
-      const actualNeeds = [...model.needs.visible, ...model.needs.overflow];
+    if (vector.selectedMachineId && vector.selectedMachineId !== "all") {
+      expect(model.needs).toEqual(buildPhoneHomeModel(snapshot).needs);
+    } else {
       expect(model.needs.total).toBe(vector.expected.needs.total);
-      for (const expNeed of vector.expected.needs.visible) {
-        const hit = actualNeeds.find(
-          (n) => n.interactionId === expNeed.interactionId && n.sessionId === expNeed.interactionSessionId,
-        );
-        expect(hit).toBeDefined();
-        expect(hit?.title).toBe(expNeed.title);
-        expect(hit?.label).toBe(expNeed.stateWord);
-        expect(hit?.context).toBe(expNeed.contextLine);
-        expect(hit?.canAllowOnce).toBe(expNeed.canAllowOnce);
-      }
+      expect(model.needs.visible).toHaveLength(vector.expected.needs.visible.length);
+      expect(model.needs.overflow.map((n) => n.title)).toEqual(vector.expected.needs.overflow.map((n) => n.title));
+    }
+    for (const [index, expNeed] of vector.expected.needs.visible.entries()) {
+      expect(model.needs.visible[index]).toMatchObject({
+        interactionId: expNeed.interactionId,
+        sessionId: expNeed.interactionSessionId,
+        title: expNeed.title,
+        label: expNeed.stateWord,
+        context: expNeed.contextLine,
+        canAllowOnce: expNeed.canAllowOnce,
+      });
     }
   });
 });

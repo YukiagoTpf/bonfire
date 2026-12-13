@@ -319,24 +319,6 @@
       "needs": {
         "visible": [
           {
-            "key": "m1/native/codex:l-audit:plan-audit",
-            "kind": "plan",
-            "label": "计划待批",
-            "title": "补审计日志",
-            "machineId": "m1",
-            "machineName": "my-mac",
-            "context": "my-mac · acme-api",
-            "taskId": "t-audit",
-            "taskTitle": "补审计日志",
-            "projectId": "proj-acme",
-            "projectName": "acme-api",
-            "sessionId": "m1/native/codex:l-audit",
-            "isWorker": false,
-            "since": 1797171840000,
-            "interactionId": "plan-audit",
-            "canAllowOnce": false
-          },
-          {
             "key": "m1/native/codex:w-drop:perm-drop",
             "kind": "approval",
             "label": "待批准",
@@ -353,6 +335,24 @@
             "isWorker": true,
             "since": 1797172130000,
             "interactionId": "perm-drop",
+            "canAllowOnce": false
+          },
+          {
+            "key": "m1/native/codex:l-audit:plan-audit",
+            "kind": "plan",
+            "label": "计划待批",
+            "title": "补审计日志",
+            "machineId": "m1",
+            "machineName": "my-mac",
+            "context": "my-mac · acme-api",
+            "taskId": "t-audit",
+            "taskTitle": "补审计日志",
+            "projectId": "proj-acme",
+            "projectName": "acme-api",
+            "sessionId": "m1/native/codex:l-audit",
+            "isWorker": false,
+            "since": 1797171840000,
+            "interactionId": "plan-audit",
             "canAllowOnce": false
           }
         ],
@@ -671,6 +671,186 @@
       ],
       "doneTasks": [
         { "id": "t1", "projectId": "proj-acme", "projectName": "acme-api", "machineId": "m1", "title": "将被完成", "byKeeper": false, "leaderIds": ["m1/native/claude:l1"], "allLeaderIds": ["m1/native/claude:l1"], "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 }, "state": "done", "waitingForWorkers": false, "previewLine": "", "lastActivityAt": 1797172100000, "done": true }
+      ]
+    }
+  },
+  {
+    "name": "Fire Keeper joins the priority queue and an unread task keeps the project dot beside a doneAt-only Leader",
+    "now": 10000,
+    "fleet": {
+      "full": true,
+      "machines": [{ "machineId": "m1", "name": "my-mac", "online": true }],
+      "projects": [
+        { "id": "p1", "name": "acme-api", "locations": [{ "machineId": "m1", "envId": "native", "dir": "/work/acme-api" }], "createdAtMs": 1000 }
+      ],
+      "sessions": [
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "fk" },
+          "title": "Fire Keeper",
+          "role": "SESSION_ROLE_FIRE_KEEPER",
+          "attention": "ATTENTION_WAITING_ON_YOU",
+          "updatedAtMs": 9000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "review" },
+          "title": "审查迁移",
+          "projectId": "p1",
+          "role": "SESSION_ROLE_LEADER",
+          "attention": "ATTENTION_WAITING_ON_YOU",
+          "updatedAtMs": 5000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "new" },
+          "title": "测试结果",
+          "projectId": "p1",
+          "role": "SESSION_ROLE_LEADER",
+          "attention": "ATTENTION_NEW",
+          "updatedAtMs": 4000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "closed" },
+          "title": "旧任务",
+          "projectId": "p1",
+          "role": "SESSION_ROLE_LEADER",
+          "attention": "ATTENTION_QUIET",
+          "doneAtMs": 2000,
+          "updatedAtMs": 2000
+        }
+      ],
+      "interactions": [
+        {
+          "id": "plan",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "review" },
+          "createdAtMs": 5000,
+          "state": "INTERACTION_STATE_PENDING",
+          "plan": { "planMarkdown": "1. 导入数据" }
+        },
+        {
+          "id": "drop",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "fk" },
+          "createdAtMs": 9000,
+          "state": "INTERACTION_STATE_PENDING",
+          "permission": { "toolName": "Bash", "summary": "删除旧表", "options": [{ "kind": "allow_once", "destructive": true }] }
+        }
+      ]
+    },
+    "expected": {
+      "machines": [
+        {
+          "id": "m1",
+          "name": "my-mac",
+          "online": true,
+          "counts": { "error": 0, "needs": 2, "working": 0 },
+          "projects": [
+            {
+              "id": "p1",
+              "name": "acme-api",
+              "machineId": "m1",
+              "pinned": false,
+              "hasUnread": true,
+              "activeTaskIds": ["session:m1/native/review", "session:m1/native/new"],
+              "doneTaskIds": ["session:m1/native/closed"]
+            }
+          ],
+          "otherSessionIds": [],
+          "lastActivityAt": 5000
+        }
+      ],
+      "selectedMachineId": "all",
+      "visibleMachineIds": ["m1"],
+      "needs": {
+        "visible": [
+          {
+            "key": "m1/native/fk:drop",
+            "kind": "approval",
+            "label": "待批准",
+            "title": "Fire Keeper",
+            "machineId": "m1",
+            "machineName": "my-mac",
+            "context": "my-mac",
+            "sessionId": "m1/native/fk",
+            "isWorker": false,
+            "since": 9000,
+            "interactionId": "drop",
+            "canAllowOnce": false
+          },
+          {
+            "key": "m1/native/review:plan",
+            "kind": "plan",
+            "label": "计划待批",
+            "title": "审查迁移",
+            "machineId": "m1",
+            "machineName": "my-mac",
+            "context": "my-mac · acme-api",
+            "taskId": "session:m1/native/review",
+            "taskTitle": "审查迁移",
+            "projectId": "p1",
+            "projectName": "acme-api",
+            "sessionId": "m1/native/review",
+            "isWorker": false,
+            "since": 5000,
+            "interactionId": "plan",
+            "canAllowOnce": false
+          }
+        ],
+        "overflow": [],
+        "total": 2
+      },
+      "fireKeeper": { "sessionId": "m1/native/fk", "hidden": false, "state": "needs" },
+      "tasks": [
+        {
+          "id": "session:m1/native/review",
+          "projectId": "p1",
+          "projectName": "acme-api",
+          "machineId": "m1",
+          "title": "审查迁移",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/review"],
+          "allLeaderIds": ["m1/native/review"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "needs",
+          "waitingForWorkers": false,
+          "previewLine": "计划待批",
+          "lastActivityAt": 5000,
+          "done": false
+        },
+        {
+          "id": "session:m1/native/new",
+          "projectId": "p1",
+          "projectName": "acme-api",
+          "machineId": "m1",
+          "title": "测试结果",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/new"],
+          "allLeaderIds": ["m1/native/new"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "new",
+          "waitingForWorkers": false,
+          "previewLine": "",
+          "lastActivityAt": 4000,
+          "done": false
+        }
+      ],
+      "doneTasks": [
+        {
+          "id": "session:m1/native/closed",
+          "projectId": "p1",
+          "projectName": "acme-api",
+          "machineId": "m1",
+          "title": "旧任务",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/closed"],
+          "allLeaderIds": ["m1/native/closed"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "done",
+          "waitingForWorkers": false,
+          "previewLine": "",
+          "lastActivityAt": 2000,
+          "done": true
+        }
       ]
     }
   },

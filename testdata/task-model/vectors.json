@@ -542,15 +542,6 @@
           "since": 1797171780000
         },
         {
-          "key": "m1/native/claude:solo-1:worktree",
-          "kind": "worktree",
-          "label": "待回答",
-          "title": "临时排查脚本",
-          "sessionId": "m1/native/claude:solo-1",
-          "isWorker": false,
-          "since": 1797171850000
-        },
-        {
           "key": "m1/native/claude:keeper:q-keeper",
           "kind": "question",
           "label": "待回答",
@@ -559,8 +550,151 @@
           "sessionId": "m1/native/claude:keeper",
           "isWorker": false,
           "since": 1797171890000
+        },
+        {
+          "key": "m1/native/claude:solo-1:worktree",
+          "kind": "worktree",
+          "label": "待回答",
+          "title": "临时排查脚本",
+          "sessionId": "m1/native/claude:solo-1",
+          "isWorker": false,
+          "since": 1797171850000
         }
       ]
+    }
+  },
+  {
+    "name": "A newer destructive approval precedes a plan, ordinary approvals and questions stay in time order, and help comes last",
+    "now": 10000,
+    "fleet": {
+      "full": true,
+      "sessions": [
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "review" },
+          "title": "审查迁移",
+          "attention": "ATTENTION_WAITING_ON_YOU",
+          "updatedAtMs": 9000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "help" },
+          "title": "检查依赖",
+          "attention": "ATTENTION_WAITING_ON_YOU",
+          "escalation": { "text": "缺少测试数据", "atMs": 2000 },
+          "updatedAtMs": 8000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "stall" },
+          "title": "跑测试",
+          "attention": "ATTENTION_WAITING_ON_YOU",
+          "trouble": { "kind": "SESSION_TROUBLE_KIND_STALLED", "sinceMs": 1000 },
+          "updatedAtMs": 7000
+        }
+      ],
+      "interactions": [
+        {
+          "id": "approve",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "review" },
+          "createdAtMs": 6000,
+          "state": "INTERACTION_STATE_PENDING",
+          "permission": { "toolName": "Bash", "summary": "git status" }
+        },
+        {
+          "id": "question",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "review" },
+          "createdAtMs": 5000,
+          "state": "INTERACTION_STATE_PENDING",
+          "question": { "questions": [{ "question": "要保留旧表吗？" }] }
+        },
+        {
+          "id": "plan",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "review" },
+          "createdAtMs": 4000,
+          "state": "INTERACTION_STATE_PENDING",
+          "plan": { "planMarkdown": "1. 导入数据" }
+        },
+        {
+          "id": "drop",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "review" },
+          "createdAtMs": 9000,
+          "state": "INTERACTION_STATE_PENDING",
+          "permission": { "toolName": "Bash", "summary": "删除旧表", "destructive": true }
+        }
+      ]
+    },
+    "expected": {
+      "tasks": [],
+      "doneTasks": [],
+      "needs": [
+        { "key": "m1/native/review:drop", "kind": "approval", "label": "待批准", "title": "审查迁移", "sessionId": "m1/native/review", "isWorker": false, "since": 9000 },
+        { "key": "m1/native/review:plan", "kind": "plan", "label": "计划待批", "title": "审查迁移", "sessionId": "m1/native/review", "isWorker": false, "since": 4000 },
+        { "key": "m1/native/review:question", "kind": "question", "label": "待回答", "title": "审查迁移", "sessionId": "m1/native/review", "isWorker": false, "since": 5000 },
+        { "key": "m1/native/review:approve", "kind": "approval", "label": "待批准", "title": "审查迁移", "sessionId": "m1/native/review", "isWorker": false, "since": 6000 },
+        { "key": "m1/native/stall:trouble", "kind": "trouble", "label": "待回答", "title": "跑测试", "sessionId": "m1/native/stall", "isWorker": false, "since": 1000 },
+        { "key": "m1/native/help:waiting", "kind": "question", "label": "待回答", "title": "检查依赖", "sessionId": "m1/native/help", "isWorker": false, "since": 2000 }
+      ]
+    }
+  },
+  {
+    "name": "A doneAtMs timestamp finishes a Leader while a stopped host alone stays idle",
+    "now": 10000,
+    "fleet": {
+      "full": true,
+      "sessions": [
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "closed" },
+          "title": "已结束",
+          "role": "SESSION_ROLE_LEADER",
+          "hostStatus": "HOST_STATUS_NOT_RUNNING",
+          "attention": "ATTENTION_QUIET",
+          "doneAtMs": 2000,
+          "updatedAtMs": 2000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "offline" },
+          "title": "离线",
+          "role": "SESSION_ROLE_LEADER",
+          "hostStatus": "HOST_STATUS_NOT_RUNNING",
+          "attention": "ATTENTION_QUIET",
+          "updatedAtMs": 3000
+        }
+      ]
+    },
+    "expected": {
+      "tasks": [
+        {
+          "id": "session:m1/native/offline",
+          "machineId": "m1",
+          "title": "离线",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/offline"],
+          "allLeaderIds": ["m1/native/offline"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "idle",
+          "waitingForWorkers": false,
+          "previewLine": "",
+          "lastActivityAt": 3000,
+          "done": false
+        }
+      ],
+      "doneTasks": [
+        {
+          "id": "session:m1/native/closed",
+          "machineId": "m1",
+          "title": "已结束",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/closed"],
+          "allLeaderIds": ["m1/native/closed"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "done",
+          "waitingForWorkers": false,
+          "previewLine": "",
+          "lastActivityAt": 2000,
+          "done": true
+        }
+      ],
+      "needs": []
     }
   },
   {

@@ -92,6 +92,8 @@ export interface TaskModelOptions {
   /** Optimistically hidden during the 5 s Finish undo window (multiplatform 5.1, layout 13.8). */
   finishingTaskIds?: ReadonlySet<string>;
   finishingSessionIds?: ReadonlySet<string>;
+  /** Include this Fire Keeper's asks in the same queue on the phone home screen. */
+  fireKeeperId?: string;
 }
 
 export interface TaskModel {
@@ -99,7 +101,7 @@ export interface TaskModel {
   tasks: TaskEntry[];
   /** Finished tasks ordered lastActivityAt desc, then id asc. */
   doneTasks: TaskEntry[];
-  /** Actionable pending items across active tasks, Keepers, solo sessions, and detached Workers. */
+  /** Actionable items in design-system 4.3 priority order, oldest first within each tier. */
   needs: TaskNeedEntry[];
 }
 
@@ -195,17 +197,24 @@ function lastTurnInterrupted(hub: HubSnapshot, session: SessionView): boolean {
   return lastTurn(hub, session.id)?.state === "interrupted";
 }
 
-export function isSessionFinished(session: SessionView, finishingSessionIds: ReadonlySet<string> = EMPTY_SET): boolean {
+export function isSessionFinished(
+  session: SessionView,
+  finishingSessionIds: ReadonlySet<string> = EMPTY_SET,
+  hub?: HubSnapshot,
+): boolean {
+  // Live snapshots fold done_at_ms and NOT_RUNNING into ended. Only the timestamp finishes a Leader.
+  const doneAt = session.doneAt ?? hub?.homeFleet?.sessions.get(session.id)?.doneAtMs ?? 0;
   return (
     finishingSessionIds.has(session.id) ||
     session.finishedAt != null ||
+    (session.role === "leader" && doneAt > 0) ||
     session.attention === "archived" ||
     Boolean(session.archived)
   );
 }
 
 export function isSessionBusy(session: SessionView): boolean {
-  if (session.ended || session.finishedAt != null || session.attention === "archived" || session.archived) return false;
+  if (session.ended || isSessionFinished(session)) return false;
   return session.attention === "working" || Boolean(session.starting) || Boolean(session.working);
 }
 
@@ -243,7 +252,7 @@ function sessionNeedsNow(
   session: SessionView,
   finishingSessionIds: ReadonlySet<string>,
 ): boolean {
-  if (session.paneUnverified || isSessionFinished(session, finishingSessionIds)) return false;
+  if (session.paneUnverified || isSessionFinished(session, finishingSessionIds, hub)) return false;
   if (hasUserTrouble(hub, session) || hasWorktreeAsk(hub, session)) return true;
   if (session.ended) return false;
   if (pendingInteractionsOf(hub, session.id).length > 0) return true;
@@ -316,7 +325,7 @@ export function leaderWaitingForWorkers(
   leader: SessionView,
   workers?: readonly Pick<TaskWorkerEntry, "parentLeaderId" | "closed" | "live">[],
 ): boolean {
-  if (leader.role !== "leader" || leader.ended || leader.finishedAt != null || leader.attention === "archived" || leader.archived) {
+  if (leader.role !== "leader" || leader.ended || isSessionFinished(leader, EMPTY_SET, hub)) {
     return false;
   }
   if (isSessionBusy(leader)) return false;
@@ -329,9 +338,7 @@ export function leaderWaitingForWorkers(
       s.parentId === leader.id &&
       !s.paneUnverified &&
       !s.ended &&
-      s.finishedAt == null &&
-      s.attention !== "archived" &&
-      !s.archived &&
+      !isSessionFinished(s) &&
       (s.attention === "working" || s.attention === "waiting" || Boolean(s.starting)),
   );
 }
@@ -376,7 +383,7 @@ function taskPreviewLine(
 ): string {
   if (!done) {
     for (const leader of leaders) {
-      if (isSessionFinished(leader, finishingSessionIds)) continue;
+      if (isSessionFinished(leader, finishingSessionIds, hub)) continue;
       const card = pendingInteractionsOf(hub, leader.id)[0];
       if (card) return interactionLabel(card).label;
     }
@@ -416,64 +423,72 @@ function leaderIsKeeperStarted(hub: HubSnapshot, leader: SessionView): boolean {
   return parent?.role === "keeper";
 }
 
+// A destructive approval still opens the ordinary approval UI. Keep priority out of the shared JSON.
+type RankedNeed = { priority: number; entry: TaskNeedEntry };
+
+function needPriority(kind: TaskNeedKind | "error" | "destructive" | "escalation"): number {
+  if (kind === "error" || kind === "destructive") return 0;
+  if (kind === "approval" || kind === "plan" || kind === "question") return 1;
+  if (kind === "escalation" || kind === "trouble" || kind === "worktree") return 2;
+  return 3;
+}
+
 function collectSessionNeeds(
   hub: HubSnapshot,
   session: SessionView,
-  meta: { taskId?: string; taskTitle?: string; projectId?: string; leaderId?: string },
+  meta: { taskId?: string; taskTitle?: string; projectId?: string; leaderId?: string; taskDone?: boolean },
   finishingSessionIds: ReadonlySet<string>,
-  out: TaskNeedEntry[],
+  out: RankedNeed[],
 ) {
-  if (session.paneUnverified || isSessionFinished(session, finishingSessionIds)) return;
+  if (session.paneUnverified || finishingSessionIds.has(session.id)) return;
+  const finished = meta.taskDone || isSessionFinished(session, finishingSessionIds, hub);
+  // A completed Leader can still have a worktree decision (layout 12.11), but no pending turn cards.
+  const worktreeAsk = !session.archived && hasWorktreeAsk(hub, session);
+  if (finished && (session.role !== "leader" || !worktreeAsk)) return;
+
   const isWorker = session.role === "worker";
-  const baseTitle = isWorker ? taskSessionTitle(session) : meta.taskTitle || taskSessionTitle(session);
-  const baseMeta = {
-    ...(meta.taskId ? { taskId: meta.taskId } : {}),
-    ...(meta.taskTitle ? { taskTitle: meta.taskTitle } : {}),
-    ...(meta.projectId ? { projectId: meta.projectId } : {}),
-    ...(meta.leaderId ? { leaderId: meta.leaderId } : {}),
+  const failed = !finished && lastTurnFailed(hub, session);
+  const add = (
+    fields: Pick<TaskNeedEntry, "key" | "kind" | "label" | "since">,
+    source: TaskNeedKind | "destructive" | "escalation" = fields.kind,
+  ) => {
+    out.push({
+      priority: needPriority(failed ? "error" : source),
+      entry: {
+        ...fields,
+        title: isWorker ? taskSessionTitle(session) : meta.taskTitle || taskSessionTitle(session),
+        ...(meta.taskId ? { taskId: meta.taskId } : {}),
+        ...(meta.taskTitle ? { taskTitle: meta.taskTitle } : {}),
+        ...(meta.projectId ? { projectId: meta.projectId } : {}),
+        ...(meta.leaderId ? { leaderId: meta.leaderId } : {}),
+        sessionId: session.id,
+        isWorker,
+      },
+    });
   };
 
-  const cards = pendingInteractionsOf(hub, session.id);
+  const cards = finished ? [] : pendingInteractionsOf(hub, session.id);
   if (cards.length > 0) {
     for (const card of cards) {
       const { kind, label } = interactionLabel(card);
-      out.push({
-        key: `${session.id}:${card.id}`,
-        kind,
-        label,
-        title: baseTitle,
-        ...baseMeta,
-        sessionId: session.id,
-        isWorker,
-        since: cardSince(hub, session, card.id),
-      });
+      add(
+        { key: `${session.id}:${card.id}`, kind, label, since: cardSince(hub, session, card.id) },
+        card.kind === "permission" && card.destructive ? "destructive" : kind,
+      );
     }
     return;
   }
-  if (hasUserTrouble(hub, session)) {
-    out.push({
+  if (!finished && hasUserTrouble(hub, session)) {
+    add({
       key: `${session.id}:trouble`,
       kind: "trouble",
       label: "待回答",
-      title: baseTitle,
-      ...baseMeta,
-      sessionId: session.id,
-      isWorker,
       since: session.trouble?.sinceMs ?? session.updatedAt,
     });
     return;
   }
-  if (hasWorktreeAsk(hub, session)) {
-    out.push({
-      key: `${session.id}:worktree`,
-      kind: "worktree",
-      label: "待回答",
-      title: baseTitle,
-      ...baseMeta,
-      sessionId: session.id,
-      isWorker,
-      since: session.updatedAt,
-    });
+  if (worktreeAsk) {
+    add({ key: `${session.id}:worktree`, kind: "worktree", label: "待回答", since: session.updatedAt });
     return;
   }
   if (!session.ended && (session.attention === "waiting" || (session.pendingCards ?? 0) > 0)) {
@@ -481,16 +496,16 @@ function collectSessionNeeds(
       const cardOwner = hub.sessions.find((s) => s.id === session.escalation?.card?.sessionId);
       if (cardOwner?.role === "worker" && !cardOwner.paneUnverified) return;
     }
-    out.push({
-      key: `${session.id}:waiting`,
-      kind: isWorker ? "approval" : "question",
-      label: isWorker ? "待批准" : "待回答",
-      title: baseTitle,
-      ...baseMeta,
-      sessionId: session.id,
-      isWorker,
-      since: session.escalation?.at ?? session.updatedAt,
-    });
+    const kind = isWorker ? "approval" : "question";
+    add(
+      {
+        key: `${session.id}:waiting`,
+        kind,
+        label: isWorker ? "待批准" : "待回答",
+        since: session.escalation?.at ?? session.updatedAt,
+      },
+      session.escalation ? "escalation" : kind,
+    );
   }
 }
 
@@ -558,14 +573,14 @@ export function buildTaskModel(hub: HubSnapshot, options: TaskModelOptions = {})
 
   const activeTasks: TaskEntry[] = [];
   const doneTasks: TaskEntry[] = [];
-  const needs: TaskNeedEntry[] = [];
+  const needs: RankedNeed[] = [];
   const coveredSessionIds = new Set<string>();
 
   for (const group of rawGroups) {
     const optimisticallyDone = finishingTaskIds.has(group.id);
     const activeLeaders = optimisticallyDone
       ? []
-      : group.leaders.filter((l) => !isSessionFinished(l, finishingSessionIds));
+      : group.leaders.filter((l) => !isSessionFinished(l, finishingSessionIds, hub));
     const displayLeaders = activeLeaders.length > 0 ? activeLeaders : group.leaders;
     const primary = displayLeaders[0] ?? group.leaders[0]!;
     const leaderSet = new Set(group.leaders.map((l) => l.id));
@@ -598,10 +613,7 @@ export function buildTaskModel(hub: HubSnapshot, options: TaskModelOptions = {})
       });
 
     const counts = workerCountsOf(workers);
-    const done =
-      optimisticallyDone ||
-      group.task?.state === "done" ||
-      (activeLeaders.length === 0 && !group.leaders.some((l) => hasUserTrouble(hub, l) || hasWorktreeAsk(hub, l)));
+    const done = group.task?.state === "done" || activeLeaders.length === 0;
 
     const activeWorkerSessions = groupWorkers.filter((w) => {
       const entry = workers.find((e) => e.id === w.id);
@@ -681,11 +693,13 @@ export function buildTaskModel(hub: HubSnapshot, options: TaskModelOptions = {})
           needs,
         );
       }
-      for (const leader of activeLeaders) {
+    }
+    if (!optimisticallyDone) {
+      for (const leader of group.leaders) {
         collectSessionNeeds(
           hub,
           leader,
-          { taskId: entry.id, taskTitle: entry.title, projectId: entry.projectId },
+          { taskId: entry.id, taskTitle: entry.title, projectId: entry.projectId, taskDone: done },
           finishingSessionIds,
           needs,
         );
@@ -694,22 +708,24 @@ export function buildTaskModel(hub: HubSnapshot, options: TaskModelOptions = {})
   }
 
   for (const session of visibleSessions) {
-    if (coveredSessionIds.has(session.id) || session.role === "super") continue;
+    if (coveredSessionIds.has(session.id)) continue;
     if (session.role === "keeper") {
       const projectId = sessionProjectKey(hub, session);
       collectSessionNeeds(hub, session, { projectId }, finishingSessionIds, needs);
-    } else if (session.role === "solo" || session.role === "worker") {
+    } else if (session.role === "solo" || session.role === "worker" || session.id === options.fireKeeperId) {
       // Detached visible Workers (whose parent Leader is hidden/missing) still surface user asks.
       collectSessionNeeds(hub, session, {}, finishingSessionIds, needs);
     }
   }
 
-  needs.sort((a, b) => a.since - b.since || compare(a.key, b.key));
+  needs.sort((a, b) =>
+    a.priority - b.priority || a.entry.since - b.entry.since || compare(a.entry.key, b.entry.key),
+  );
   doneTasks.sort((a, b) => b.lastActivityAt - a.lastActivityAt || compare(a.id, b.id));
 
   return {
     tasks: sortTasksByPriority(activeTasks),
     doneTasks,
-    needs,
+    needs: needs.map(({ entry }) => entry),
   };
 }

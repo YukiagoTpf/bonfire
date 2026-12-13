@@ -122,7 +122,7 @@ func newDeliveryRig(t *testing.T, kind string) *deliveryRig {
 		t.Fatal(err)
 	}
 	env := NewEnv("native", r.host, []agent.Adapter{ad}, nil)
-	r.Actions = NewActions(env, &Config{}, []agent.Adapter{ad}, "", "", nil)
+	r.Actions = NewActions(env, &Config{}, []agent.Adapter{ad}, t.TempDir(), "", nil)
 	env.reconcile(t.Context())
 	return r
 }

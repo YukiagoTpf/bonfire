@@ -756,11 +756,9 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		if running != nil {
 			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: proto.CloneOf(running)}}, nil
 		}
-		reply, err := h.forward(m.MachineId, m.EnvId, req, startTimeout)
-		if s := reply.GetSessionSummary(); s != nil && s.Ref != nil {
-			s.Ref.MachineId = m.MachineId
-		}
-		return reply, err
+		return h.executeCommand("start", "link/"+p.dev.ID, m.RequestId, func(t *transition) error {
+			return h.queueStartLocked(t, proto.CloneOf(m), effectPlan{})
+		})
 	case *pb.Envelope_EndSession:
 		if !owner {
 			return nil, forbidden("end sessions")

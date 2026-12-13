@@ -58,15 +58,23 @@ func (h *Hub) routeUnassignedWorkerCardsLocked(changed []proto.Message, skey str
 	if hd == nil {
 		return changed
 	}
+	for _, ix := range h.unassignedWorkerCardsLocked(skey) {
+		h.handToLocked(ix, hd, now)
+		changed = append(changed, ix)
+	}
+	return changed
+}
+
+func (h *Hub) unassignedWorkerCardsLocked(skey string) []*pb.Interaction {
+	var cards []*pb.Interaction
 	for _, it := range h.ixs {
 		ix := it.ix
 		if ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && ix.HandledBy == nil &&
 			sessionKey(ix.Session) == skey && !danger.Of(ix.GetPermission()) && !h.escalatedLocked(ix.Id) {
-			h.handToLocked(ix, hd, now)
-			changed = append(changed, ix)
+			cards = append(cards, ix)
 		}
 	}
-	return changed
+	return cards
 }
 
 func (h *Hub) handToLocked(ix *pb.Interaction, hd *session, now time.Time) {

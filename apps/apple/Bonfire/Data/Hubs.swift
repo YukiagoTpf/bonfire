@@ -756,6 +756,7 @@ final class Hubs {
     ) -> Envelope {
         Envelope.with {
             $0.startSession = .with {
+                $0.requestID = UUID().uuidString
                 $0.machineID = ref.machineID
                 $0.envID = ref.envID
                 $0.cwd = cwd
@@ -1397,8 +1398,8 @@ extension Hubs {
     /// Tells a project's keeper something ("跟 Keeper 说"): the keeper's
     /// key once it has it, else why not.
     func askKeeper(_ hubId: String, project: String, projectId: String = "", machineId: String, envId: String, cwd: String,
-                   text: String) async -> Result<String, KeeperFailure> {
-        await askKeeper(hubId, project: project, projectId: projectId, machineId: machineId, envId: envId, cwd: cwd, text: text) { h, body, timeout in
+                   text: String, requestID: String = UUID().uuidString) async -> Result<String, KeeperFailure> {
+        await askKeeper(hubId, project: project, projectId: projectId, machineId: machineId, envId: envId, cwd: cwd, text: text, requestID: requestID) { h, body, timeout in
             try await h.link.call(body, timeout: timeout)
         }
     }
@@ -1411,6 +1412,7 @@ extension Hubs {
         envId: String,
         cwd: String,
         text: String,
+        requestID: String = UUID().uuidString,
         send: (Hub, Envelope, Duration) async throws -> Envelope
     ) async -> Result<String, KeeperFailure> {
         guard let h = hub(hubId) else { return .failure(KeeperFailure("没连上 Firelink")) }
@@ -1453,6 +1455,7 @@ extension Hubs {
         do {
             let body = Envelope.with {
                 $0.askKeeper = .with {
+                    $0.requestID = requestID
                     $0.project = project
                     $0.machineID = machineId
                     $0.envID = envId
@@ -1897,6 +1900,7 @@ extension Hubs {
         do {
             let reply = try await h.link.call(.with {
                 $0.startSession = .with {
+                    $0.requestID = UUID().uuidString
                     $0.machineID = machineId
                     $0.envID = envId
                     $0.launcher = launcher

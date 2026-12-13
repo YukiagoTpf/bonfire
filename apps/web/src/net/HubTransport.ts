@@ -1254,6 +1254,7 @@ export class HubTransport implements Transport {
         this.link.call({
           case: "startSession",
           value: create(StartSessionSchema, {
+            requestId: crypto.randomUUID(),
             machineId: s.ref.machineId,
             envId: s.ref.envId,
             cwd: s.cwd,
@@ -1329,6 +1330,7 @@ export class HubTransport implements Transport {
       this.link.call({
         case: "startSession",
         value: create(StartSessionSchema, {
+          requestId: crypto.randomUUID(),
           machineId: s.ref.machineId,
           envId: s.ref.envId,
           cwd: s.cwd,
@@ -1388,7 +1390,7 @@ export class HubTransport implements Transport {
    * (docs/protocol.md §5.7). Always on a computer, as the apps do: the
    * Keeper's, else where the project last ran (docs/layout.md 11.2).
    */
-  async askKeeper(projectId: string, text: string, machineKey?: string): Promise<string | undefined> {
+  async askKeeper(projectId: string, text: string, machineKey?: string, requestId: string = crypto.randomUUID()): Promise<string | undefined> {
     const project = this.fleet.projects.get(projectId);
     const canonicalProjectId = this.caps.ledger && project ? project.id : undefined;
     const inProject = [...this.fleet.sessions.values()].filter((s) =>
@@ -1418,6 +1420,7 @@ export class HubTransport implements Transport {
       this.link.call({
         case: "askKeeper",
         value: create(AskKeeperSchema, {
+          requestId,
           project: where?.workspaceName || project?.name || projectId,
           ...(canonicalProjectId ? { projectId: canonicalProjectId } : {}),
           machineId: runtime?.machineId ?? "",
@@ -1790,6 +1793,7 @@ export class HubTransport implements Transport {
         {
           case: "startSession",
           value: create(StartSessionSchema, {
+            requestId: input.requestId ?? crypto.randomUUID(),
             machineId: input.machineId,
             envId: input.envId,
             launcher: input.launcher,

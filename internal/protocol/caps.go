@@ -28,6 +28,8 @@ const (
 	// The hub runs agent teams (docs/architecture.md §5.8): StopTeam,
 	// AskKeeper, TakeOver from apps, TeamRequest from daemons.
 	CapTeams = "teams"
+	// The daemon persists StartSession and SendMessage effect receipts.
+	CapEffectIDs = "effect_ids"
 	// The hub accepts prompts restored after a terminal interrupt (§8.4).
 	CapRestoreDraft = "restore_draft"
 	// The hub keeps briefs and works out the home page (§5.7):

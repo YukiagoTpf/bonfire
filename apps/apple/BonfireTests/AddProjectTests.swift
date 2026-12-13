@@ -293,6 +293,7 @@ struct AddProjectTests {
             return okReply
         }
         #expect((try? r1.get()) == "m1/native/k1")
+        #expect(UUID(uuidString: sent.last?.askKeeper.requestID ?? "") != nil)
         #expect(sent.last?.askKeeper.projectID == pidForks)
 
         // Subfolder cwd resolves deepest canonical project_id even when projectId omitted.

@@ -276,11 +276,13 @@ enum WelcomeStartRules {
         envSupportsWorktrees: Bool = false,
         worktreeEnabled: Bool = false,
         worktreeBranch: String = "",
-        worktreeBase: String = ""
+        worktreeBase: String = "",
+        requestID: String = UUID().uuidString
     ) -> Bonfire_V1_StartSession {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedCwd = cwd.trimmingCharacters(in: .whitespaces)
         return Bonfire_V1_StartSession.with {
+            $0.requestID = requestID
             $0.machineID = machineId
             $0.envID = envId
             $0.cwd = trimmedCwd

@@ -201,81 +201,6 @@ func (h *Hub) teamBrief(caller string, b *pb.Brief) (*pb.TeamReply, error) {
 	return &pb.TeamReply{Members: []*pb.TeamMember{h.memberLocked(s)}, Message: "brief updated"}, nil
 }
 
-// teamEscalate passes a question, or a worker's card, one level up: to a
-// leader's keeper, else to the user.
-func (h *Hub) teamEscalate(caller string, op *pb.TeamEscalate) (*pb.TeamReply, error) {
-	text := strings.TrimSpace(op.Text)
-	h.mu.Lock()
-	c := h.sessions[caller]
-	now := h.now()
-	up := h.escalationParentLocked(c)
-	name := memberName(c.sum)
-	files := mergeFiles(op.Attachments, h.sharedNowLocked(c, now))
-	if op.InteractionId != "" {
-		it := h.ixs[op.InteractionId]
-		if it == nil || it.ix.State != pb.InteractionState_INTERACTION_STATE_PENDING {
-			h.mu.Unlock()
-			return nil, errNotFound("open card")
-		}
-		ws := h.sessions[sessionKey(it.ix.Session)]
-		if ws == nil || !h.descendantLocked(caller, ws) {
-			h.mu.Unlock()
-			return nil, forbiddenf("that card is not from your team")
-		}
-		if err := h.teamControlLocked(caller, ws); err != nil {
-			h.mu.Unlock()
-			return nil, err
-		}
-		if text != "" {
-			text = fmt.Sprintf("%s 求助：%s", name, text)
-		}
-		changed := h.passUpLocked(it.ix, c.sum.Ref, text, now)
-		switch {
-		case up != nil && len(files) > 0:
-			h.relayLocked(sessionKey(up.sum.Ref), c.sum.Ref, files)
-		case up == nil && c.sum.Escalation != nil:
-			h.withFilesLocked(c, c.sum.Escalation, files, func(from string) bool {
-				return from == sessionKey(it.ix.Session) || from == sessionKey(h.sessions[sessionKey(it.ix.Session)].sum.GetParent())
-			})
-		}
-		h.publishLocked(changed, nil)
-		h.mu.Unlock()
-		if up != nil {
-			return &pb.TeamReply{Message: "passed the card to " + memberName(up.sum)}, nil
-		}
-		return &pb.TeamReply{Message: "passed the card to the user"}, nil
-	}
-	if text == "" {
-		h.mu.Unlock()
-		return nil, invalidf("what is the question?")
-	}
-	if up != nil {
-		uref := cloneRef(up.sum.Ref)
-		upName := memberName(up.sum)
-		uk := sessionKey(uref)
-		var with string
-		if len(files) > 0 {
-			h.relayLocked(uk, c.sum.Ref, files)
-			with = fmt.Sprintf("附件：%s，转给用户时会自动带上。", fileNames(files))
-		}
-		h.mu.Unlock()
-		msg := fmt.Sprintf("%s %s 求助：%s%s（回答用 bonfire team send %s …）", titleWord(roleName(c.sum.Role)), name, text, with, c.sum.Ref.SessionId)
-		if _, err := h.sayForTeam(uref, msg); err != nil {
-			return nil, err
-		}
-		return &pb.TeamReply{Message: "asked " + upName}, nil
-	}
-	e := &pb.Escalation{Text: text, From: cloneRef(c.sum.Ref), AtMs: now.UnixMilli()}
-	if h.withFilesLocked(c, e, files, func(string) bool { return true }) {
-		// A keeper passing a leader's question on: who asked comes along.
-		e.From = cloneRef(e.FilesFrom)
-	}
-	c.sum.Escalation = e
-	h.publishLocked([]proto.Message{c.sum}, nil)
-	h.mu.Unlock()
-	return &pb.TeamReply{Message: "asked the user"}, nil
-}
-
 // relayLocked remembers a question's files for the keeper (or leader) it
 // went to, replacing an earlier one from the same asker.
 func (h *Hub) relayLocked(to string, from *pb.SessionRef, files []*pb.Attachment) {
@@ -317,6 +242,9 @@ func (h *Hub) withFilesLocked(c *session, e *pb.Escalation, own []*pb.Attachment
 func (h *Hub) dropRelay(skey, from string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.dropRelayLocked(skey, from)
+}
+func (h *Hub) dropRelayLocked(skey, from string) {
 	h.team.relay[skey] = slices.DeleteFunc(h.team.relay[skey], func(r relayed) bool { return sessionKey(r.from) == from })
 	if len(h.team.relay[skey]) == 0 {
 		delete(h.team.relay, skey)
@@ -495,43 +423,6 @@ func (h *Hub) stopTeam(ref *pb.SessionRef) error {
 	return err
 }
 
-// askKeeper tells a project's keeper something, starting one if the
-// project has none running (AskKeeper).
-func (h *Hub) askKeeper(m *pb.AskKeeper) (*pb.KeeperReply, error) {
-	if m.ProjectId == "" && strings.TrimSpace(m.Project) == "" && m.Cwd == "" {
-		return nil, invalidf("missing project")
-	}
-	if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
-		return nil, invalidf("nothing to say")
-	}
-	h.ledger.keeperRoute.Lock()
-	defer h.ledger.keeperRoute.Unlock()
-	h.mu.Lock()
-	p, loc, err := h.askedProjectLocked(m)
-	if err != nil {
-		h.mu.Unlock()
-		return nil, err
-	}
-	ref, start := h.keeperTargetLocked(p, loc)
-	h.mu.Unlock()
-	if ref != nil {
-		if _, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: m.Text, Attachments: m.Attachments}); err != nil {
-			return nil, err
-		}
-		h.answeredEscalation(sessionKey(ref))
-		return h.keeperReply(ref, false), nil
-	}
-	start.Prompt, start.Attachments = m.Text, m.Attachments
-	s, err := h.startTeamSession(start, nil)
-	if err != nil {
-		return nil, err
-	}
-	h.mu.Lock()
-	ref = cloneRef(s.sum.Ref)
-	h.mu.Unlock()
-	return h.keeperReply(ref, true), nil
-}
-
 // A ledger project id is authoritative. Older requests identify the project
 // through the legacy field and optional location hints.
 func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocation, error) {
@@ -606,16 +497,6 @@ func (h *Hub) keeperTargetLocked(p *pb.Project, loc *pb.ProjectLocation) (*pb.Se
 	}
 	return nil, &pb.StartSession{MachineId: loc.MachineId, EnvId: loc.EnvId, Cwd: loc.Dir, Workspace: p.Name,
 		Role: pb.SessionRole_SESSION_ROLE_KEEPER, TaskTitle: keeperTitle, Launcher: last.GetLauncher()}
-}
-
-func (h *Hub) keeperReply(ref *pb.SessionRef, started bool) *pb.KeeperReply {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	r := &pb.KeeperReply{Started: started}
-	if s := h.sessions[sessionKey(ref)]; s != nil {
-		r.Keeper = proto.Clone(s.sum).(*pb.SessionSummary)
-	}
-	return r
 }
 
 // endWhenIdle ends a done leader once its turn is over: it runs `bonfire

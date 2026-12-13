@@ -25,7 +25,6 @@ const (
 	pageBytes    = 1 << 20
 	backlogPages = 8
 	maxTurnsPage = 100
-	sentKeep     = 10 * time.Minute
 	startTimeout = 30 * time.Second
 	// Going back walks the agent's list of messages a key at a time.
 	rewindTimeout = 90 * time.Second
@@ -287,11 +286,7 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_MarkSeen:
 		return nil, h.markSeen(b.MarkSeen.GetSession())
 	case *pb.Envelope_SendMessage:
-		r, err := h.sendMessage(b.SendMessage)
-		if err == nil && r.GetDelivery() == pb.Delivery_DELIVERY_YES {
-			// The user answered its question (team.go).
-			h.answeredEscalation(sessionKey(b.SendMessage.GetSession()))
-		}
+		r, err := h.commandMessage(b.SendMessage, true)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: r}}, err)
 	case *pb.Envelope_StartSession:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
@@ -433,7 +428,7 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not start sessions")
 		}
-		r, err := h.askKeeper(b.AskKeeper)
+		r, err := h.commandKeeper(c.dev.ID, b.AskKeeper)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_KeeperReply{KeeperReply: r}}, err)
 	case *pb.Envelope_TakeOver:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
@@ -989,12 +984,6 @@ func (h *Hub) forwardRuntime(machineID, envID string, req *pb.Envelope, timeout 
 	return d.callCtx(ctx, out)
 }
 
-type sentEntry struct {
-	result *pb.SendResult
-	err    error
-	at     time.Time
-}
-
 // sendLock is what keeps a session's typing in order; nil when there is no
 // such session.
 func (h *Hub) sendLock(skey string) *sync.Mutex {
@@ -1024,11 +1013,8 @@ func (h *Hub) queueAction(ref *pb.SessionRef, req *pb.Envelope, timeout time.Dur
 	return h.forward(ref.GetMachineId(), ref.GetEnvId(), req, timeout)
 }
 
-// sendMessage passes messages of a session to its machine one at a time and
-// remembers what was typed, so a retried client_msg_id never types twice
-// (docs/protocol.md §8.1).
 func (h *Hub) sendMessage(m *pb.SendMessage) (*pb.SendResult, error) {
-	return h.sendSessionMessage(m, false)
+	return h.commandMessage(m, false)
 }
 
 func (h *Hub) sendSessionMessage(m *pb.SendMessage, handoffMessage bool) (*pb.SendResult, error) {
@@ -1046,18 +1032,22 @@ func (h *Hub) sendSessionMessage(m *pb.SendMessage, handoffMessage bool) (*pb.Se
 // The caller owns the session's send lock, including when an interrupt
 // and its following message must be serialized with other typing.
 func (h *Hub) sendUnderLock(m *pb.SendMessage, handoffMessage bool, expected *daemonConn) (*pb.SendResult, error) {
+	h.mu.Lock()
+	d, err := h.sendTargetLocked(m, handoffMessage, expected)
+	h.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	reply, err := d.call(&pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: m}})
+	return reply.GetSendResult(), err
+}
+
+func (h *Hub) sendTargetLocked(m *pb.SendMessage, handoffMessage bool, expected *daemonConn) (*daemonConn, error) {
 	ref := m.GetSession()
 	skey := sessionKey(ref)
-	key := skey + "\x00" + m.ClientMsgId
-	if m.ClientMsgId != "" {
-		h.mu.Lock()
-		e, ok := h.sent[key]
-		h.mu.Unlock()
-		if ok {
-			return e.result, e.err
-		}
+	if h.sessions[skey] == nil {
+		return nil, errNotFound("session")
 	}
-	h.mu.Lock()
 	swap := h.ledger.fireSwap
 	swapping := swapActive(swap) && sessionKey(swap.GetRequest().GetPrevious()) == skey
 	s := h.sessions[skey]
@@ -1068,7 +1058,6 @@ func (h *Hub) sendUnderLock(m *pb.SendMessage, handoffMessage bool, expected *da
 	if op := h.headlessMoves[skey]; handoffMessage && op != nil && op.daemon != d {
 		online = false
 	}
-	h.mu.Unlock()
 	if swapping && !handoffMessage {
 		return nil, protocol.Errorf("conflict", "Fire Keeper is being replaced")
 	}
@@ -1081,14 +1070,8 @@ func (h *Hub) sendUnderLock(m *pb.SendMessage, handoffMessage bool, expected *da
 	if !online || (expected != nil && expected != d) {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
 	}
-	reply, err := d.call(&pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: m}})
-	res := reply.GetSendResult()
-	if m.ClientMsgId != "" && remember(res, err) {
-		h.mu.Lock()
-		h.sent[key] = sentEntry{result: res, err: err, at: h.now()}
-		h.mu.Unlock()
-	}
-	return res, err
+
+	return d, nil
 }
 
 // remember reports whether a send outcome must be replayed for a retry:

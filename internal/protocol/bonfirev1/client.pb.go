@@ -1860,10 +1860,14 @@ func (x *ItemFullRequest) GetSeq() uint64 {
 }
 
 type StartSession struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	EnvId     string                 `protobuf:"bytes,2,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
-	Cwd       string                 `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A caller reuses this id when retrying the same start.
+	RequestId string `protobuf:"bytes,30,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Set only by a hub dispatching to an effect_ids daemon.
+	EffectId  string `protobuf:"bytes,31,opt,name=effect_id,json=effectId,proto3" json:"effect_id,omitempty"`
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	EnvId     string `protobuf:"bytes,2,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Cwd       string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	// Must be one of the launchers configured on that machine.
 	Launcher string `protobuf:"bytes,4,opt,name=launcher,proto3" json:"launcher,omitempty"`
 	// Optional first message.
@@ -1943,6 +1947,20 @@ func (x *StartSession) ProtoReflect() protoreflect.Message {
 // Deprecated: Use StartSession.ProtoReflect.Descriptor instead.
 func (*StartSession) Descriptor() ([]byte, []int) {
 	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *StartSession) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *StartSession) GetEffectId() string {
+	if x != nil {
+		return x.EffectId
+	}
+	return ""
 }
 
 func (x *StartSession) GetMachineId() string {
@@ -2481,8 +2499,10 @@ func (x *ImageUpload) GetData() []byte {
 }
 
 type SendMessage struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Session *SessionRef            `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Hub to effect_ids daemon only. Independent of draft and retry ids.
+	EffectId string      `protobuf:"bytes,10,opt,name=effect_id,json=effectId,proto3" json:"effect_id,omitempty"`
+	Session  *SessionRef `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// May be empty when there are attachments.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	// Not used; see attachments.
@@ -2538,6 +2558,13 @@ func (x *SendMessage) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SendMessage.ProtoReflect.Descriptor instead.
 func (*SendMessage) Descriptor() ([]byte, []int) {
 	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *SendMessage) GetEffectId() string {
+	if x != nil {
+		return x.EffectId
+	}
+	return ""
 }
 
 func (x *SendMessage) GetSession() *SessionRef {
@@ -5536,6 +5563,8 @@ func (x *StopTeam) GetLeader() *SessionRef {
 // used on unless machine_id says. Reply: KeeperReply.
 type AskKeeper struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Retry the same question with the same id.
+	RequestId string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// The project: its herdr workspace name.
 	Project   string `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
 	MachineId string `protobuf:"bytes,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -5580,6 +5609,13 @@ func (x *AskKeeper) ProtoReflect() protoreflect.Message {
 // Deprecated: Use AskKeeper.ProtoReflect.Descriptor instead.
 func (*AskKeeper) Descriptor() ([]byte, []int) {
 	return file_bonfire_v1_client_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *AskKeeper) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 func (x *AskKeeper) GetProject() string {
@@ -6598,8 +6634,11 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"more_after\x18\x04 \x01(\bR\tmoreAfter\"U\n" +
 	"\x0fItemFullRequest\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\xc5\x05\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\x81\x06\n" +
 	"\fStartSession\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x1e \x01(\tR\trequestId\x12\x1b\n" +
+	"\teffect_id\x18\x1f \x01(\tR\beffectId\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x10\n" +
@@ -6647,8 +6686,10 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x06cancel\x18\x03 \x01(\bR\x06cancel\"5\n" +
 	"\vImageUpload\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xdb\x02\n" +
-	"\vSendMessage\x120\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xf8\x02\n" +
+	"\vSendMessage\x12\x1b\n" +
+	"\teffect_id\x18\n" +
+	" \x01(\tR\beffectId\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12/\n" +
 	"\x06images\x18\x03 \x03(\v2\x17.bonfire.v1.ImageUploadR\x06images\x12\"\n" +
@@ -6863,8 +6904,10 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\n" +
 	"task_state\x18\x02 \x01(\x0e2\x15.bonfire.v1.TaskStateR\ttaskState\":\n" +
 	"\bStopTeam\x12.\n" +
-	"\x06leader\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x06leader\"\xda\x01\n" +
-	"\tAskKeeper\x12\x18\n" +
+	"\x06leader\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x06leader\"\xf9\x01\n" +
+	"\tAskKeeper\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\b \x01(\tR\trequestId\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x02 \x01(\tR\tmachineId\x12\x15\n" +

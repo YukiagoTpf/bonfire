@@ -1377,23 +1377,3 @@ func mapRuntimeErrorLog(log *slog.Logger, err error) error {
 		return protocol.Errorf(protocol.CodeInternal, "操作失败，请稍后重试")
 	}
 }
-
-// isUnwrittenRefusal reports whether err is a clean refusal where nothing was
-// written to the agent transport and retrying with the same client_msg_id
-// should be allowed (Rule 6).
-func isUnwrittenRefusal(err error) bool {
-	if err == nil {
-		return false
-	}
-	var pe *protocol.Error
-	if !errors.As(err, &pe) {
-		return false
-	}
-	switch pe.Msg.GetCode() {
-	case protocol.CodeRefused:
-		return !pe.Msg.GetInFlight() && pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN
-	case protocol.CodeUnsupported, protocol.CodeForbidden, protocol.CodeInvalid, protocol.CodeNotFound:
-		return true
-	}
-	return false
-}

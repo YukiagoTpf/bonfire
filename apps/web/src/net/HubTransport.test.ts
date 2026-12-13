@@ -152,7 +152,7 @@ describe("HubTransport", () => {
     const started = t.startSession({ machineId: "m1", envId: "runtime", launcher: "claude", cwd: "/home/me/project" });
     const result = expect(started).rejects.toBeInstanceOf(MaybeDoneError);
     await flush();
-    expect(lastBody(last(), "startSession")).toMatchObject({ machineId: "m1", envId: "runtime", role: SessionRole.UNSPECIFIED });
+    expect(lastBody(last(), "startSession")).toMatchObject({ machineId: "m1", envId: "runtime", role: SessionRole.UNSPECIFIED, requestId: expect.stringMatching(/.+/), effectId: "" });
     last().serverClose(1006);
     await result;
     await vi.advanceTimersByTimeAsync(1_000);
@@ -353,7 +353,7 @@ describe("HubTransport", () => {
     await pushEnvs(last(), [runtimeEnv("m1")]);
     void t.askKeeper("acme-api", "ship it").catch(() => undefined);
     await flush();
-    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", projectId: "", machineId: "m1", envId: "runtime", text: "ship it" });
+    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", projectId: "", machineId: "m1", envId: "runtime", text: "ship it", requestId: expect.stringMatching(/.+/) });
   });
 
   it("sets AskKeeper.projectId for canonical projects on ledger hubs and disambiguates same-named projects", async () => {

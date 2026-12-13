@@ -2304,9 +2304,11 @@ func (x *InputIdle) GetIdleMs() uint64 {
 // asked (the session it knows the caller as); the hub checks the caller may
 // do it (only its own descendants) and does it. Reply: TeamReply.
 type TeamRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	EnvId     string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
-	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Reused by the caller for retries of spawn, send and escalate.
+	RequestId string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	EnvId     string `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Types that are valid to be assigned to Op:
 	//
 	//	*TeamRequest_Spawn
@@ -2352,6 +2354,13 @@ func (x *TeamRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use TeamRequest.ProtoReflect.Descriptor instead.
 func (*TeamRequest) Descriptor() ([]byte, []int) {
 	return file_bonfire_v1_daemon_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *TeamRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 func (x *TeamRequest) GetEnvId() string {
@@ -3508,8 +3517,10 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x10InputIdleRequest\":\n" +
 	"\tInputIdle\x12\x14\n" +
 	"\x05known\x18\x01 \x01(\bR\x05known\x12\x17\n" +
-	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs\"\xa9\x04\n" +
-	"\vTeamRequest\x12\x15\n" +
+	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs\"\xc8\x04\n" +
+	"\vTeamRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12-\n" +

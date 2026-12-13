@@ -123,6 +123,8 @@ export interface StartWorktreeInput {
 
 /** Input to start a plain session (StartSession without a role). */
 export interface StartSessionInput {
+  /** Supply the original id to retry the same launch. */
+  requestId?: string;
   machineId: string;
   envId: string;
   launcher: string;
@@ -237,7 +239,7 @@ export interface Transport {
    * Tells a project's Keeper; the hub starts one when the project has none (docs/protocol.md §5.7).
    * Resolves with the Keeper's session id when the hub says which (KeeperReply.keeper).
    */
-  askKeeper(projectId: string, text: string, machineKey?: string): Promise<string | undefined>;
+  askKeeper(projectId: string, text: string, machineKey?: string, requestId?: string): Promise<string | undefined>;
   /** Subscribes to ledger/<projectId> and loads initial entries (20) and notes (docs/layout.md 12.7). */
   watchLedger(projectId: string): () => void;
   /** Refetches initial ledger page and notes (retry after failure or manual reload). */

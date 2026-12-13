@@ -375,6 +375,8 @@ message InputIdle {
 // asked (the session it knows the caller as); the hub checks the caller may
 // do it (only its own descendants) and does it. Reply: TeamReply.
 message TeamRequest {
+  // Reused by the caller for retries of spawn, send and escalate.
+  string request_id = 3;
   string env_id = 1;
   string session_id = 2;
   oneof op {

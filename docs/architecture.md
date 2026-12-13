@@ -436,7 +436,14 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 ### 5.8 Agent 队伍
 
-2026-11-05 定。2026-12-13 定了新方向（未实施）：用户开的是 Leader、Leader 开的是 Worker，用户也能手动开 Worker；控制面改成「命令、待办和唤醒」，Worker 做完或要人时叫醒 Leader，见 [编排](orchestration.md)。下文是现在的做法。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
+2026-11-05 定。2026-12-13 在 `wt/orch-1` 完成[编排](orchestration.md)第 1 步。队伍关系迁移、定时器和唤醒留到后续。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
+
+**命令和执行顺序**（[协议 2.5](protocol.md#25-命令回执和待办)）
+
+- hub 在 `hub.db` 存命令回执、当前对象、变更和待办。已有库升级前先做完整备份。每次状态变更只提交一个事务。提交成功才通知订阅者。
+- 每个会话只执行队首，其他会话可同时进行。执行器在事务外调用 daemon。重启时恢复启动中的占位，等相应电脑上线再处理。结果用 `result/<待办 id>` 回写。
+- 例如 Leader 开 Worker。第一笔事务记下启动请求。第二笔登记 Worker 和上级，同时放入首条任务。第三笔处理发送结果。重试原请求会拿到同一个 Worker。
+- 客户端、队伍和 daemon 各自的请求编号作用域见协议。外部程序已经动过而回执没写完时，daemon 保留不确定结果，防止重打。
 
 **三种角色**（`SessionSummary.role`）：
 
@@ -584,7 +591,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 - **并发、幂等与空闲释放**：
   - 运行时环境内，同一 `<agent>:<native_id>` 会话强制单写互斥，并发打开返 `REFUSAL_OPEN_ELSEWHERE`。终端切到无头时，hub 等 herdr 报旧会话已停再启动运行时会话；
   - 交互维护 `pending -> resolving -> closed` 状态机防重答，支持 `ExpiresAt` 按时间收卡；
-  - `SendMessage.client_msg_id` 保留 10 分钟幂等表，未写入传输层的拒绝不缓存；遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次；
+  - `SendMessage.client_msg_id` 对应持久回执。明确没有写入的拒绝可重试。遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次。
   - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。有排队消息的会话不释放。
 - **排队（合同 v4）**：agent 忙时发的话进 `runtimeenv` 自己的队列，不交给 agent。
   - Agy ACP 有待答提问时拒绝写入插话。插话留在 daemon 队列里，等当前轮结束再发。
@@ -751,7 +758,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
 
 - 详见 `protocol.md` 第 8 节。
 - 要点：
-  - 每条消息带 `client_msg_id`，保证只打一次；
+  - 每条消息带 `client_msg_id`，重试沿用原编号。结果不确定时先查对话。
   - 打字前读屏，检查对话框和草稿。画面无法识别时，用户可选「仍然发送」或「看终端」。
   - 按回车后继续持有会话的打字锁，最多核对约 5 秒。对话记录出现原话、agent 开始工作，或输入框可见且原话已离开，才回送达。按未知画面发送时只采信前两项。重发先查记录，原话还在框里就只按回车。
   - agent 在忙时照样能发，由 agent 自己排队（三种 agent 都支持）。

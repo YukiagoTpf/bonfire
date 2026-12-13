@@ -244,6 +244,10 @@ message ItemFullRequest {
 // Session actions
 
 message StartSession {
+  // A caller reuses this id when retrying the same start.
+  string request_id = 30;
+  // Set only by a hub dispatching to an effect_ids daemon.
+  string effect_id = 31;
   string machine_id = 1;
   string env_id = 2;
   string cwd = 3;
@@ -377,6 +381,8 @@ message ImageUpload {
 }
 
 message SendMessage {
+  // Hub to effect_ids daemon only. Independent of draft and retry ids.
+  string effect_id = 10;
   SessionRef session = 1;
   // May be empty when there are attachments.
   string text = 2;
@@ -852,6 +858,8 @@ message StopTeam {
 // keeper when the project has none, on the machine the project was last
 // used on unless machine_id says. Reply: KeeperReply.
 message AskKeeper {
+  // Retry the same question with the same id.
+  string request_id = 8;
   // The project: its herdr workspace name.
   string project = 1;
   string machine_id = 2;

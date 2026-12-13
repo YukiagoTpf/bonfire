@@ -28,6 +28,7 @@ import { SessionTroubleNotice } from "../../session/TroubleNotice";
 import { useMarkSeen } from "../../session/WorkerPane";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
+import { CreateSessionPopover } from "./CreateSessionPopover";
 import { desktopAgentLabel } from "./DesktopStartControls";
 import { PinnedAsk, pinnedItems } from "./PinnedAsk";
 import { SendBox, type SendBoxHandle } from "./SendBox";
@@ -69,6 +70,8 @@ export function WorkerPanel({
   onFocus,
   onClose,
   onAddWorker,
+  onWorkerCreated,
+  defaultOwnerLeaderId,
   onFinishWorker,
   onOpenSession,
   onReplaceSession,
@@ -84,7 +87,9 @@ export function WorkerPanel({
   onFocus?: () => void;
   onClose: () => void;
   onAddWorker?: () => void;
-  onFinishWorker?: (workerId: string) => void;
+  onWorkerCreated?: (session: Session) => void;
+  defaultOwnerLeaderId?: string;
+  onFinishWorker?: (workerId: string, anchor?: HTMLElement | null) => void;
   onOpenSession: (id: string) => void;
   onReplaceSession?: (id: string) => void;
   defaultContextOpen?: boolean;
@@ -154,7 +159,25 @@ export function WorkerPanel({
         <h2 className="text-sm font-medium text-text">Worker</h2>
         <span className="text-xs text-secondary tabular-nums">{task.workers.length}</span>
         <span className="flex-1" />
-        {caps.canAddWorker && onAddWorker ? (
+        {caps.canAddWorker && onWorkerCreated ? (
+          <CreateSessionPopover
+            kind="worker"
+            task={task}
+            defaultOwnerLeaderId={defaultOwnerLeaderId}
+            tooltip="新建 Worker"
+            onCreated={onWorkerCreated}
+            trigger={
+              <IconButton
+                icon={AddIcon}
+                size="sm"
+                variant="ghost"
+                label="新建 Worker"
+                noTooltip
+                data-panel-add-worker=""
+              />
+            }
+          />
+        ) : caps.canAddWorker && onAddWorker ? (
           <IconButton
             icon={AddIcon}
             size="sm"
@@ -233,7 +256,7 @@ function WorkerConversationBody({
   onBack: () => void;
   onOpenWorker: (workerId: string) => void;
   onClose: () => void;
-  onFinishWorker?: (workerId: string) => void;
+  onFinishWorker?: (workerId: string, anchor?: HTMLElement | null) => void;
   onOpenSession: (id: string) => void;
   onReplaceSession?: (id: string) => void;
   defaultContextOpen?: boolean;
@@ -331,7 +354,7 @@ function WorkerConversationBody({
             variant="ghost"
             label="完成 Worker"
             data-finish-worker={worker.id}
-            onClick={() => onFinishWorker(worker.id)}
+            onClick={(e) => onFinishWorker(worker.id, e.currentTarget)}
           />
         ) : null}
         <IconButton
@@ -450,6 +473,7 @@ function WorkerConversationBody({
                   session={session}
                   name={worker.title}
                   placeholder="跟 Worker 说…"
+                  stacked
                   files={files}
                   showOutgoing
                   needs={hasPinnedAsk || session.attention === "waiting"}

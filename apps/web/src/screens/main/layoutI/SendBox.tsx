@@ -14,6 +14,8 @@ import type { ComposerHandle } from "@/ui/Composer";
 import {
   AttachmentPicker,
   AttachmentStrip,
+  composerActions,
+  composerField,
   composerFieldLine,
   composerFieldRow,
   composerRow,
@@ -68,6 +70,8 @@ export const SendBox = forwardRef<SendBoxHandle, {
   /** Optional custom placeholder when idle (e.g. 「跟 Leader 说…」 or 「跟 Worker 说…」). */
   placeholder?: string;
   line?: boolean;
+  /** Place controls on a bottom row below the textarea (for narrow panes such as the 380-460 px Worker panel). */
+  stacked?: boolean;
   focusOnMount?: boolean;
   defaultContextOpen?: boolean;
   compactRing?: ReturnType<typeof useSessionCompact>["ring"];
@@ -79,7 +83,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   onCancel?: () => void;
   onOpenTerminal?: () => void;
   files?: ReturnType<typeof useSessionAttachments>;
-}>(function SendBox({ session, name, placeholder: customPlaceholder, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, needs = false, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, onOpenTerminal, files }, ref) {
+}>(function SendBox({ session, name, placeholder: customPlaceholder, line = false, stacked = false, focusOnMount = false, defaultContextOpen = false, compactRing, needs = false, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, onOpenTerminal, files }, ref) {
   const transport = useTransport();
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
@@ -284,52 +288,75 @@ export const SendBox = forwardRef<SendBoxHandle, {
     <SessionPermissionPill session={session} onPermission={setSessionOption("permissionMode")} />
   ) : null;
 
+  const useStacked = stacked && !line;
+  const textareaNode = (
+    <textarea
+      ref={field}
+      rows={1}
+      value={value}
+      aria-label={line ? `插话给「${name}」` : `给「${name}」的话`}
+      placeholder={placeholder}
+      onChange={(event) => {
+        composition.markEdit(event.currentTarget.value);
+        setValue(event.currentTarget.value);
+      }}
+      onPaste={(event) => pasteAttachments(event, files?.onAddFiles && ((picked) => add(picked, "paste")))}
+      {...composition.handlers}
+      onKeyDown={(event) => {
+        // ⌘↩ (Ctrl+Enter elsewhere) and ⌥↩ both steer.
+        const key = composition.keyDown(event, event.altKey || event.metaKey || event.ctrlKey);
+        if (event.key === "Escape") {
+          const esc = escapeAction(key, { line, canStop: interrupt.canEscInterrupt, canFold: onCancel !== undefined });
+          if (esc) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          if (esc === "interrupt") interrupt.trigger();
+          else if (esc === "fold") onCancel?.();
+          return;
+        }
+        const action = enterAction(key, true);
+        if (!action) return;
+        event.preventDefault();
+        send(action === "send-other");
+      }}
+      className={line ? composerFieldLine : useStacked ? composerField : composerFieldRow}
+    />
+  );
+
   return (
     <div className="flex flex-col gap-1.5">
       {feedback}
       <div className={cn(line ? composerShellLine : composerShell, "border-border")}>
         {!line ? <HearthFilament state={needs ? "needs" : working ? "working" : "idle"} /> : null}
         <AttachmentStrip attachments={attachments} onRemove={files && ((id) => { files.onRemoveAttachment(id); focus(); })} onRetry={files?.onRetryAttachment} />
-        <div className={line ? "flex items-end gap-1 p-1" : composerRow}>
-          {files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
-          <textarea
-            ref={field}
-            rows={1}
-            value={value}
-            aria-label={line ? `插话给「${name}」` : `给「${name}」的话`}
-            placeholder={placeholder}
-            onChange={(event) => {
-              composition.markEdit(event.currentTarget.value);
-              setValue(event.currentTarget.value);
-            }}
-            onPaste={(event) => pasteAttachments(event, files?.onAddFiles && ((picked) => add(picked, "paste")))}
-            {...composition.handlers}
-            onKeyDown={(event) => {
-              // ⌘↩ (Ctrl+Enter elsewhere) and ⌥↩ both steer.
-              const key = composition.keyDown(event, event.altKey || event.metaKey || event.ctrlKey);
-              if (event.key === "Escape") {
-                const esc = escapeAction(key, { line, canStop: interrupt.canEscInterrupt, canFold: onCancel !== undefined });
-                if (esc) event.preventDefault();
-                if (esc === "interrupt") interrupt.trigger();
-                else if (esc === "fold") onCancel?.();
-                return;
-              }
-              const action = enterAction(key, true);
-              if (!action) return;
-              event.preventDefault();
-              send(action === "send-other");
-            }}
-            className={line ? composerFieldLine : composerFieldRow}
-          />
-          {!line && (modelPill || permissionPill || contextRing) ? (
-            <div className="flex shrink-0 items-center gap-1.5">
-              {modelPill}
-              {permissionPill}
-              {contextRing}
+        {useStacked ? (
+          <>
+            {textareaNode}
+            <div className={composerActions}>
+              {files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                {modelPill}
+                {permissionPill}
+                {contextRing}
+              </div>
+              {sendOrStop}
             </div>
-          ) : null}
-          {sendOrStop}
-        </div>
+          </>
+        ) : (
+          <div className={line ? "flex items-end gap-1 p-1" : composerRow}>
+            {files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
+            {textareaNode}
+            {!line && (modelPill || permissionPill || contextRing) ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {modelPill}
+                {permissionPill}
+                {contextRing}
+              </div>
+            ) : null}
+            {sendOrStop}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -43,6 +43,7 @@ import { useMarkSeen } from "../../session/WorkerPane";
 import { WorktreeAskCard } from "../../session/WorktreeCard";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
+import { CreateSessionPopover } from "./CreateSessionPopover";
 import { desktopAgentLabel } from "./DesktopStartControls";
 import { MOD } from "./keys";
 import { PinnedAsk, pinnedItems } from "./PinnedAsk";
@@ -112,6 +113,9 @@ export function TaskWorkspace({
   onReplaceSession,
   onAddLeader,
   onAddWorker,
+  onLeaderCreated,
+  onWorkerCreated,
+  defaultCreateOpen,
   onFinishTask,
   onFinishLeader,
   onInspector,
@@ -133,8 +137,11 @@ export function TaskWorkspace({
   onReplaceSession?: (id: string) => void;
   onAddLeader?: () => void;
   onAddWorker?: () => void;
-  onFinishTask?: () => void;
-  onFinishLeader?: (leaderId: string) => void;
+  onLeaderCreated?: (session: Session) => void;
+  onWorkerCreated?: (session: Session) => void;
+  defaultCreateOpen?: "leader" | "worker";
+  onFinishTask?: (anchor?: HTMLElement | null) => void;
+  onFinishLeader?: (leaderId: string, anchor?: HTMLElement | null) => void;
   onInspector?: () => void;
   defaultContextOpen?: boolean;
   composerStopping?: boolean;
@@ -184,14 +191,16 @@ export function TaskWorkspace({
 
   const primaryTerminal = useTerminalActions(primaryLeader, (tone, text) => setHeaderNotice({ tone, text }));
   const canRenamePrimary = Boolean(primaryLeader && sessionActions(hub.hub, primaryLeader).rename);
-  const isLocalTask = Boolean(
-    localMachineId &&
-      primaryLeader &&
-      (primaryLeader.machineId === localMachineId || runsOnMachine(primaryLeader.id, localMachineId)),
-  );
   const taskMachine = primaryLeader
     ? hub.machines.find((m) => m.id === primaryLeader.machineId || m.name === primaryLeader.machine)
     : undefined;
+  const isLocalTask = Boolean(
+    localMachineId &&
+      primaryLeader &&
+      (primaryLeader.machineId === localMachineId ||
+        taskMachine?.id === localMachineId ||
+        runsOnMachine(primaryLeader.id, localMachineId)),
+  );
   const showMachineChip = Boolean(primaryLeader?.machine && !isLocalTask);
 
   const activeTabLeader = leaders.find((l) => l.id === activeLeaderId) ?? primaryLeader;
@@ -229,7 +238,21 @@ export function TaskWorkspace({
             {task.counts.total > 0 && onToggleWorkerPanel ? (
               <WorkerCountPill counts={task.counts} active={workerPanelOpen} onClick={onToggleWorkerPanel} />
             ) : null}
-            {caps.canAddLeader && onAddLeader ? (
+            {caps.canAddLeader && onLeaderCreated ? (
+              <CreateSessionPopover
+                kind="leader"
+                task={task}
+                tooltip="新建 Leader"
+                defaultOpen={defaultCreateOpen === "leader"}
+                onCreated={onLeaderCreated}
+                trigger={
+                  <button type="button" data-add-leader="" className={headerActionBtn}>
+                    <AddIcon aria-hidden className="size-3.5" />
+                    <span>Leader</span>
+                  </button>
+                }
+              />
+            ) : caps.canAddLeader && onAddLeader ? (
               <Tooltip label="新建 Leader">
                 <button
                   type="button"
@@ -242,7 +265,22 @@ export function TaskWorkspace({
                 </button>
               </Tooltip>
             ) : null}
-            {caps.canAddWorker && onAddWorker ? (
+            {caps.canAddWorker && onWorkerCreated ? (
+              <CreateSessionPopover
+                kind="worker"
+                task={task}
+                defaultOwnerLeaderId={activeLeaderId}
+                tooltip="新建 Worker"
+                defaultOpen={defaultCreateOpen === "worker"}
+                onCreated={onWorkerCreated}
+                trigger={
+                  <button type="button" data-add-worker="" className={headerActionBtn}>
+                    <AddIcon aria-hidden className="size-3.5" />
+                    <span>Worker</span>
+                  </button>
+                }
+              />
+            ) : caps.canAddWorker && onAddWorker ? (
               <Tooltip label="新建 Worker">
                 <button
                   type="button"
@@ -262,7 +300,7 @@ export function TaskWorkspace({
                 variant="ghost"
                 label="完成任务"
                 data-finish-task={task.id}
-                onClick={onFinishTask}
+                onClick={(e) => onFinishTask(e.currentTarget)}
               />
             ) : null}
             <Menu
@@ -353,6 +391,7 @@ export function TaskWorkspace({
                     size="sm"
                     variant="ghost"
                     label={`${leaderShortName(activeTabLeader, task.title)}的更多操作`}
+                    data-leader-menu={activeTabLeader.id}
                     noTooltip
                   />
                 }
@@ -372,7 +411,15 @@ export function TaskWorkspace({
                   </MenuItem>
                 ) : null}
                 {caps.canFinish && !activeTabLeader.ended && onFinishLeader ? (
-                  <MenuItem icon={CompleteIcon} onSelect={() => onFinishLeader(activeTabLeader.id)}>
+                  <MenuItem
+                    icon={CompleteIcon}
+                    onSelect={() => {
+                      const anchor = document.querySelector<HTMLElement>(
+                        `[data-leader-menu="${CSS.escape(activeTabLeader.id)}"]`,
+                      );
+                      onFinishLeader(activeTabLeader.id, anchor);
+                    }}
+                  >
                     完成 Leader
                   </MenuItem>
                 ) : null}
@@ -405,7 +452,11 @@ export function TaskWorkspace({
               onFocusWorker={onFocusWorker}
               onOpenSession={onOpenSession}
               onReplaceSession={onReplaceSession}
-              onFinishLeader={onFinishLeader ? () => onFinishLeader(leader.id) : undefined}
+              onFinishLeader={
+                onFinishLeader
+                  ? (anchor) => onFinishLeader(leader.id, anchor)
+                  : undefined
+              }
               defaultContextOpen={defaultContextOpen}
               composerStopping={composerStopping}
             />
@@ -453,7 +504,7 @@ function LeaderColumn({
   onFocusWorker?: () => void;
   onOpenSession: (id: string) => void;
   onReplaceSession?: (id: string) => void;
-  onFinishLeader?: () => void;
+  onFinishLeader?: (anchor?: HTMLElement | null) => void;
   defaultContextOpen?: boolean;
   composerStopping?: boolean;
 }) {
@@ -515,7 +566,7 @@ function LeaderColumnBody({
   onFocusWorker?: () => void;
   onOpenSession: (id: string) => void;
   onReplaceSession?: (id: string) => void;
-  onFinishLeader?: () => void;
+  onFinishLeader?: (anchor?: HTMLElement | null) => void;
   defaultContextOpen?: boolean;
   composerStopping?: boolean;
 }) {
@@ -608,6 +659,7 @@ function LeaderColumnBody({
                 size="sm"
                 variant="ghost"
                 label={`${label}的更多操作`}
+                data-leader-menu={leader.id}
                 noTooltip
               />
             }
@@ -623,7 +675,15 @@ function LeaderColumnBody({
               </MenuItem>
             ) : null}
             {canFinish && onFinishLeader ? (
-              <MenuItem icon={CompleteIcon} onSelect={onFinishLeader}>
+              <MenuItem
+                icon={CompleteIcon}
+                onSelect={() => {
+                  const anchor = document.querySelector<HTMLElement>(
+                    `[data-leader-menu="${CSS.escape(leader.id)}"]`,
+                  );
+                  onFinishLeader(anchor);
+                }}
+              >
                 完成 Leader
               </MenuItem>
             ) : null}

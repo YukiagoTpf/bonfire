@@ -150,6 +150,8 @@ export function usePhoneFinish(
     findTask?: (taskId: string) => TaskEntry | undefined;
     /** Called immediately when a finish enters the 5 s undo window; may return a restore callback for Undo. */
     onOptimisticHide?: (target: FinishTarget) => (() => void) | void;
+    /** Preview helper: start with a confirmation state already open on mount. */
+    initialConfirm?: FinishConfirmState | (() => FinishConfirmState | null) | null;
     undoMs?: number;
   },
 ) {
@@ -160,7 +162,10 @@ export function usePhoneFinish(
 
   const [finishingTaskIds, setFinishingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const [finishingSessionIds, setFinishingSessionIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [confirmState, setConfirmState] = useState<FinishConfirmState | null>(null);
+  const [confirmState, setConfirmState] = useState<FinishConfirmState | null>(() => {
+    const init = options?.initialConfirm;
+    return typeof init === "function" ? init() : (init ?? null);
+  });
   const [activeUndo, setActiveUndo] = useState<ActiveFinishUndo | null>(null);
 
   const pendingRef = useRef<Map<string, PendingFinishEntry>>(new Map());

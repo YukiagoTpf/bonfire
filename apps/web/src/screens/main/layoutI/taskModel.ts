@@ -28,6 +28,7 @@ import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { HubSnapshot, SessionView as Session, TaskView } from "@/model/types";
 import type { RhythmBar } from "@/ui/agent";
 
+import { desktopAgentLabel } from "./DesktopStartControls";
 import { sessionRhythmBars } from "./localOverview";
 import { machineGroupsOf, soloSessionsOf, treeReposOf, type MachineGroup, type Repo } from "./model";
 
@@ -148,10 +149,15 @@ function hydrateTask(
       const session = sessionById(hub, w.id);
       if (!session) return undefined;
       const parent = sessionById(hub, w.parentLeaderId);
+      const rawParentName = parent ? sessionName(parent) : "";
+      const parentLeaderName =
+        parent && (!rawParentName || rawParentName === entry.title)
+          ? desktopAgentLabel(parent.agent)
+          : rawParentName;
       return {
         ...w,
         session,
-        parentLeaderName: parent ? sessionName(parent) : "",
+        parentLeaderName,
         toolCount: sessionToolCount(hub, w.id),
       };
     })

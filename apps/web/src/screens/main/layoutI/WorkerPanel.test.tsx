@@ -242,7 +242,7 @@ describe("WorkerPanel & PcI right-panel integration (layout 13.6)", () => {
     act(() => {
       panel.querySelector<HTMLButtonElement>(`[data-finish-worker="${w1.id}"]`)!.click();
     });
-    expect(finished).toHaveBeenCalledWith(w1.id);
+    expect(finished).toHaveBeenCalledWith(w1.id, expect.any(HTMLElement));
 
     // Back button returns to list mode.
     act(() => {

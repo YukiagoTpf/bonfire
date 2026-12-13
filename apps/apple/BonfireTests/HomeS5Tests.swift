@@ -101,7 +101,7 @@ struct HomeS5Tests {
         let model = buildHomeModel(f, now: 1_700_000_010_000, ledger: true, owner: true, worktrees: true, trouble: true)
         #expect(HomeLayoutRules.sections(model: model, banner: nil) == [.fireKeeper, .machine("my-mac")])
 
-        let banner = HomeBanner.pluginApproval(hubId: "h1", text: "Firelink 插件要你批准 1 个操作")
+        let banner = HomeBanner.pluginApproval(hubId: "h1", text: "Firelink 插件有 1 个操作待批准")
         #expect(HomeLayoutRules.sections(model: model, banner: banner) == [.banner, .fireKeeper, .machine("my-mac")])
     }
 
@@ -111,13 +111,13 @@ struct HomeS5Tests {
         #expect(model.needYou.visible.count == 3)
         #expect(model.needYou.overflow.count == 2)
         #expect(HomeLayoutRules.sections(model: model, banner: nil) == [.needYou, .fireKeeper, .machine("my-mac")])
-        #expect(HomeLayoutRules.fireKeeperSummary(model.fireKeeper) == "1 个在跑 · 5 个等你")
-        #expect(HomeLayoutRules.machineMeta(model.machines[0]) == "1 项目 · 1 在跑")
+        #expect(HomeLayoutRules.fireKeeperSummary(model.fireKeeper) == "1 个工作中、5 个待处理")
+        #expect(HomeLayoutRules.machineMeta(model.machines[0]) == "1 项目 · 1 个工作中")
     }
 
     @Test func onlyDispatchIsProminentOnHomeScreen() {
         // design-system 2.3 & 7.1: 「派活」 is the single prominent button on Home.
-        #expect(HomeLayoutRules.prominentButtons == ["派活"])
+        #expect(HomeLayoutRules.prominentButtons == ["新建任务"])
         // Static verification against HHomePage.swift: exactly one `.borderedProminent` call exists.
         let srcURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -482,12 +482,12 @@ struct HomeS5Tests {
             return
         }
         #expect(row.targetSessionId == envKey)
-        #expect(row.subtitle == "2 件等你")
+        #expect(row.subtitle == "2 项待处理")
 
         let display = HomeLayoutRules.needDisplay(row, fleet: f, ledger: true)
         #expect(display.title == "plaza")
         #expect(display.whereLabel == "看板")
-        #expect(display.subtitle == "2 件等你")
+        #expect(display.subtitle == "2 项待处理")
         #expect(HomeLayoutRules.needActionLabel(for: .board) == "查看")
 
         let hubs = Hubs(testHubs: [makeHub(id: "h1", name: "Home", fleet: f)], defaults: makeDefaults())
@@ -504,7 +504,7 @@ struct HomeS5Tests {
         f.sessions.removeValue(forKey: s2.key)
         let model2 = buildHomeModel(f, now: 1_700_000_011_000, ledger: true, owner: true, worktrees: true, trouble: true)
         let row2 = model2.needYou.visible.first(where: { $0.kind == .board })!
-        #expect(row2.subtitle == "1 件等你")
+        #expect(row2.subtitle == "1 项待处理")
         #expect(row.answeredKey != row2.answeredKey)
         store.prune(against: model2.needYou.visible)
         #expect(store.keys.isEmpty)
@@ -530,7 +530,7 @@ struct HomeS5Tests {
             $0.hostStatus = .notRunning
             $0.state = .needsYou
             $0.attention = .waitingOnYou
-            $0.title = "中断的独行脚本"
+            $0.title = "其他会话中断的脚本"
             $0.updatedAtMs = 1_700_000_006_000
             $0.trouble = .with {
                 $0.kind = .interrupted

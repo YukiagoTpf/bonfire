@@ -169,7 +169,7 @@ struct RemoveProjectTests {
     @Test func confirmationCopyMatchesSpec() {
         #expect(ProjectRemoval.confirmTitle(projectName: "bonfire") == "移除项目「bonfire」？")
         #expect(ProjectRemoval.confirmTitle(projectName: "") == "移除项目「其它」？")
-        #expect(ProjectRemoval.confirmMessage == "只从列表里拿掉，文件夹不动。会话会归到上一级项目或独行；任务和账本保留，再添加这个文件夹就会回来。")
+        #expect(ProjectRemoval.confirmMessage == "只从列表里拿掉，文件夹不动。会话会归到上一级项目或「其他会话」；任务和账本保留，再添加这个文件夹就会回来。")
     }
 
     // MARK: - Navigation back when showing removed project

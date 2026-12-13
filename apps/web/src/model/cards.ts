@@ -13,7 +13,7 @@ import { keeperState, keeperWhere, lastWords, leadersOf, sessionById, sessionNam
 import { hasParentToldTrouble, hasUserTrouble, parentToldLabel, stalledParentToldText } from "./trouble";
 import type { Resolution, Transport } from "./transport";
 import type { AgentKind, HubSnapshot, InteractionView, SessionView } from "./types";
-import { ATTENTION_TONE, ATTENTION_WORD, permissionToolWords } from "./words";
+import { ATTENTION_TONE, ATTENTION_WORD, pendingWord, permissionToolWords } from "./words";
 
 /** A time on a card: never cut (ui-guidelines 7.8); one that runs goes by the minute. */
 export type CardTime = { text: string } | { since: number; now: number; style: "for" | "ago" };
@@ -202,23 +202,23 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
   const where = keeperWhere(snapshot, session);
   const title = isKeeper ? `${NAMES.keeper(session.project)}${where ? ` · ${where}` : ""}` : sessionName(session);
   if (trouble) {
-    const detail = [session.role === "solo" ? "独行" : null].filter(Boolean).join(" · ") || undefined;
+    const detail = [session.role === "solo" ? "其他会话" : null].filter(Boolean).join(" · ") || undefined;
     const troubleTime: CardTime | undefined = trouble.kind === "interrupted" ? { since: trouble.sinceMs, now: snapshot.now, style: "ago" } : undefined;
     return {
       emoji: session.emoji,
       title,
-      ask: trouble.kind === "stalled" ? stalledProgressText(Math.max(0, snapshot.now - trouble.sinceMs)) : "工作中中断了",
+      ask: trouble.kind === "stalled" ? stalledProgressText(Math.max(0, snapshot.now - trouble.sinceMs)) : "已中断",
       meta:
         place === "home"
           ? { text: session.project || sessionName(session), detail, ...(troubleTime ? { time: troubleTime } : {}) }
-          : { tone: "waiting", text: ATTENTION_WORD.waiting, ...(troubleTime ? { time: troubleTime } : {}) },
+          : { tone: "waiting", text: "待处理", ...(troubleTime ? { time: troubleTime } : {}) },
       files: [],
       answer: { kind: "open", label: "打开会话" },
     };
   }
   const at = session.escalation?.at ?? session.updatedAt;
   const from = sessionById(snapshot, session.escalation?.fromId);
-  const detail = [isKeeper && from ? `来自 Leader ${sessionName(from)}` : null, session.role === "solo" ? "独行" : null].filter(Boolean).join(" · ") || undefined;
+  const detail = [isKeeper && from ? `来自 Leader ${sessionName(from)}` : null, session.role === "solo" ? "其他会话" : null].filter(Boolean).join(" · ") || undefined;
   const card = escalationCard(snapshot, session);
   const permission = card?.kind === "permission" && card.state === "pending" ? card : undefined;
   return {
@@ -232,7 +232,7 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
     meta:
       place === "home"
         ? { text: session.project || sessionName(session), detail, time: { since: at, now: snapshot.now, style: "ago" } }
-        : { tone: "waiting", text: ATTENTION_WORD.waiting, time: { since: at, now: snapshot.now, style: "ago" } },
+        : { tone: "waiting", text: pendingWord(card?.state === "pending" ? card.kind : "question"), time: { since: at, now: snapshot.now, style: "ago" } },
     files: filesOf(session),
     answer: answerData(snapshot, session),
   };

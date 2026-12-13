@@ -14,7 +14,7 @@ export function removeProjectConfirmTitle(name: string): string {
 
 /** Confirmation dialog description matching docs/ui-guidelines.md and protocol §5.9. */
 export const REMOVE_PROJECT_CONFIRM_BODY =
-  "只从列表里拿掉，文件夹不动。会话会归到上一级项目或独行；任务和账本保留，再添加这个文件夹就会回来。";
+  "只从列表里拿掉，文件夹不动。会话会归到上一级项目或「其他会话」；任务和账本保留，再添加这个文件夹就会回来。";
 
 /**
  * Owner-only action hidden when the hub does not advertise both `ledger` and

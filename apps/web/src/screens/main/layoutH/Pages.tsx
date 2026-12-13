@@ -40,10 +40,10 @@ export function SoloPage({
     .map((attention) => ({ attention, list: solo.filter((s) => s.attention === attention) }))
     .filter((g) => g.list.length);
   return (
-    <SubPage title="独行" onBack={onBack} backLabel={backLabel} scrollKey="solo" short={short}>
+    <SubPage title="其他会话" onBack={onBack} backLabel={backLabel} scrollKey="solo" short={short}>
       <div className="flex flex-col gap-4">
         {groups.map((g) => (
-          <section key={g.attention} aria-label={g.attention === "waiting" ? "要你回答" : ATTENTION_WORD[g.attention]} className="flex flex-col gap-1.5">
+          <section key={g.attention} aria-label={g.attention === "waiting" ? "待处理" : ATTENTION_WORD[g.attention]} className="flex flex-col gap-1.5">
             {/* The ones asking need no title: their red dots say it. */}
             {g.attention === "waiting" ? null : <SectionHeader title={ATTENTION_WORD[g.attention]} inset />}
             <div className="rounded-lg bg-surface-sunken py-1">

@@ -2155,6 +2155,9 @@ func TestR5CompatRule2HonestyAndR8EnvIsolation(t *testing.T) {
 			t.Fatalf("default launcher[%d] = %+v, want %s", i, defaults[i], name)
 		}
 	}
+	if defaults[3].Description != "Antigravity (ACP)" || defaults[3].Command[0] != "agy" {
+		t.Fatalf("unexpected Antigravity launcher: %+v", defaults[3])
+	}
 	if defaults[4].Env["GROK_DISABLE_AUTOUPDATER"] != "1" {
 		t.Fatalf("grok default launcher missing GROK_DISABLE_AUTOUPDATER=1: %+v", defaults[4].Env)
 	}

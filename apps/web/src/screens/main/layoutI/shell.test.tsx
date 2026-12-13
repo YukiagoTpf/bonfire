@@ -22,7 +22,7 @@ function makeTransport() {
 }
 
 describe("Layout I shell & desktop title bar", () => {
-  it("renders RepoSidebar as a 248 px card project tree with pinned local machine, TeamTree compact, 独行, 其他电脑 and settings", () => {
+  it("renders RepoSidebar as a 248 px card project tree with pinned local machine, TeamTree compact, 其他会话, 其他电脑 and settings", () => {
     const transport = makeTransport();
     const html = renderToStaticMarkup(
       <LocalMachine value={{ spaceId: "test", machineId: "m-1" }}>
@@ -42,14 +42,14 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toContain("min-h-ctl-row");
     expect(html).toContain("mx-2");
     expect(html).toContain("text-base");
-    expect(html).toContain("新建会话");
-    expect(html).toContain("需要你");
+    expect(html).toContain("新建任务");
+    expect(html).toContain("待处理");
     expect(html).toContain("本机 · my-mac");
     expect(html).toContain("其他电脑");
     expect(html).toContain('data-team-tree="compact"');
     expect(html).toContain("acme-api");
     expect(html).toContain("修登录超时");
-    expect(html).toContain("独行");
+    expect(html).toContain("其他会话");
     expect(html).toContain("重写限流中间件");
     expect(html).toContain("设置");
 
@@ -114,7 +114,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).not.toContain(">回 Keeper<");
     expect(leaderHtml).not.toContain(">中断<");
     expect(leaderHtml).toContain("展开");
-    expect(leaderHtml).toContain("2 个 Worker · 1 个要你回答 · 1 个在跑");
+    expect(leaderHtml).toContain("2 个 Worker · 1 个待处理 · 1 个工作中");
     expect(leaderHtml).not.toContain('role="tablist"');
   });
 
@@ -212,7 +212,7 @@ describe("Layout I shell & desktop title bar", () => {
         return snap;
       },
     });
-    // The open solo session unfolds its computer's 「独行」 row (docs/layout.md 12.1).
+    // The open solo session unfolds its computer's 「其他会话」 row (docs/layout.md 12.1).
     const html = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <RepoSidebar
@@ -233,7 +233,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toContain("草稿");
   });
 
-  it("folds each computer's solo sessions into one project-like 「独行」 row, rolled up while closed (layout.md 12.1)", () => {
+  it("folds each computer's solo sessions into one project-like 「其他会话」 row, rolled up while closed (layout.md 12.1)", () => {
     const html = renderToStaticMarkup(
       <TransportProvider transport={makeTransport()}>
         <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} />
@@ -245,15 +245,15 @@ describe("Layout I shell & desktop title bar", () => {
     expect(first).toContain('aria-expanded="false"');
     expect(first).toContain("data-solo-avatar");
     expect(first).not.toContain("data-project-avatar");
-    expect(first).toContain('aria-label="独行，5 个会话，有 2 件要你回答"');
-    expect(first).toContain("2 等你");
+    expect(first).toContain('aria-label="其他会话，5 个会话，有 2 项待处理"');
+    expect(first).toContain(">2</span>");
     expect(first).toContain('data-status-mark="needs"');
-    // Closed: its sessions are not listed in the tree (the asking one is still in 需要你).
+    // Closed: its sessions are not listed in the tree (the asking one is still in 待处理).
     expect(html).not.toContain('data-tree-session="claude:s-plan"');
     expect(html).toContain('data-need-you="claude:s-plan"');
   });
 
-  it("leaves out the 「独行」 row on a computer without solo sessions", () => {
+  it("leaves out the 「其他会话」 row on a computer without solo sessions", () => {
     const transport = new FakeTransport({
       title: "no-solo",
       snapshot: () => {

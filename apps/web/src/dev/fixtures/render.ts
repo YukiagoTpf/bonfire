@@ -297,7 +297,7 @@ export const RENDER_SCENARIOS = {
   claude: agentScene("claude", "Claude Code"),
   codex: agentScene("codex", "Codex"),
   pi: agentScene("pi", "Pi"),
-  agy: agentScene("agy", "Agy"),
+  agy: agentScene("agy", "Antigravity"),
   grok: agentScene("grok", "Grok"),
   elements,
   "streaming-claude": streamingScene("claude"),

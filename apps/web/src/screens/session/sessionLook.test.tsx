@@ -155,7 +155,7 @@ describe("Session screens restyling", () => {
         />
       </TransportProvider>,
     );
-    expect(batchFoldedHtml).toContain("在跑");
+    expect(batchFoldedHtml).toContain("工作中");
 
     const wfHtml = renderToStaticMarkup(
       <WorkflowProgress
@@ -274,7 +274,7 @@ describe("Session screens restyling", () => {
     expect(customHtml).toContain("<bdi dir=\"ltr\">a.ts</bdi>");
     // Open running batch omits duplicate header 在跑; activity line uses 查看 2 个文件.
     expect(customHtml).toContain("查看 2 个文件");
-    expect(customHtml.match(/在跑/gu)?.length ?? 0).toBe(1);
+    expect(customHtml.match(/工作中/gu)?.length ?? 0).toBe(1);
   });
 
   it("renders BackgroundTasks compact rows without grey box and QueuedList soft muted rounded-bubble without dashed outline", () => {
@@ -292,7 +292,7 @@ describe("Session screens restyling", () => {
     expect(bgHtml).not.toContain("bg-surface-sunken");
     expect(bgHtml).toContain("group-hover/bg:opacity-100");
     expect(bgHtml).toContain("停止 ");
-    expect(bgHtml).toContain("后台任务 · 1 个在跑");
+    expect(bgHtml).toContain("后台任务 · 1 个工作中");
     expect(bgHtml).not.toContain("k6 压测");
 
     const keeper = snap.sessions.find((s) => s.id === "claude:k-acme");
@@ -331,7 +331,7 @@ describe("Session screens restyling", () => {
     expect(html).not.toContain("ring-waiting");
     expect(html).toContain('data-status-mark="needs"');
     expect(html).toContain("border-needs");
-    expect(html).toContain("要你回答");
+    expect(html).toContain("待批准");
     expect(html).toContain("text-base font-medium");
     expect(html).toContain("$ ");
     expect(html).toContain("npm test");
@@ -398,8 +398,8 @@ describe("Session screens restyling", () => {
       </TransportProvider>,
     );
     expect(pinnedHtml).toContain("data-edge-fade");
-    // Only the card's own header cue is shown (no duplicate outer "要你回答" header line).
-    expect(pinnedHtml.match(/>要你回答</gu)?.length).toBe(1);
+    // Only the card's own header cue is shown (no duplicate outer "计划待批" header line).
+    expect(pinnedHtml.match(/>计划待批</gu)?.length).toBe(1);
   });
 
   it("wires ScrollToBottomButton and soft fade in layout I SessionPane and WorkerPane", () => {

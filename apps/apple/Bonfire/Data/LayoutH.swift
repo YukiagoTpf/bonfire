@@ -20,15 +20,15 @@ enum HNames {
     /// The home page: in English in every language, like the Fire Keeper.
     static let agents = "Agents"
 
-    static let waiting = "要你回答"
+    static let waiting = "待回答"
 
     /// A card-specific headline, or nil to use the default (ui-guidelines 11.10).
     static func cardHeadline(_ kind: String, agent: String) -> String? {
         let who = agentLabel(agent).isEmpty ? "agent" : agentLabel(agent)
         switch kind {
-        case "plan": return "计划要你批"
-        case "dialog": return "\(who) 要你选择"
-        case "form": return "\(who) 要你填写"
+        case "plan": return "计划待批"
+        case "dialog": return "\(who) 选择题待回答"
+        case "form": return "\(who) 表单待回答"
         case "question", "permission": return nil
         default: return waiting
         }
@@ -49,7 +49,7 @@ enum HNames {
 
     static func whereLabel(_ s: HubSession) -> String {
         let isSolo = s.role != .keeper && s.role != .leader && !(s.role == .worker && !s.project.isEmpty)
-        return isSolo ? "独行" : projectTitle(s.project)
+        return isSolo ? "其他会话" : projectTitle(s.project)
     }
 }
 
@@ -278,7 +278,7 @@ struct ReplyDraft: Equatable {
 func cardLine(_ card: Interaction) -> String {
     if case .plan(let p)? = card.content {
         let title = planTitle(p.planMarkdown)
-        return title.isEmpty ? "计划要你批" : "计划要你批：\(title)"
+        return title.isEmpty ? "计划待批" : "计划待批：\(title)"
     }
     if case .permission(let p)? = card.content { return "\(permissionVerb(p)) \(permissionSubject(p))" }
     return firstLine(cardText(card))
@@ -358,7 +358,7 @@ func asksUser(_ s: HubSession, children: [HubSession] = []) -> Bool {
 }
 
 /// What a red dot says to VoiceOver: 「有 1 件要你回答」.
-func askSpoken(_ count: Int = 1) -> String { "有 \(count) 件要你回答" }
+func askSpoken(_ count: Int = 1) -> String { "有 \(count) 项待处理" }
 
 /// What a Leader is on, for its second line: 「在比对两种去重办法 · 3/5 ·
 /// +58 −12 · 2W」. The words are cut first; numbers and time never are
@@ -452,11 +452,11 @@ struct HSoloGroup: Equatable {
         sessions.contains { $0.hubId == hubId && $0.session.ref.key == key }
     }
 
-    /// VoiceOver label: 「独行，N 个会话[，M 件等你][，<state label>]」 (ui-guidelines 0.4, 4.3, 10.2).
+    /// VoiceOver label: 「其他会话，N 个会话[，M 项待处理][，<state label>]」 (ui-guidelines 0.4, 4.3, 10.2).
     var accessibilityLabel: String {
-        var parts = ["独行", "\(count) 个会话"]
+        var parts = ["其他会话", "\(count) 个会话"]
         if askingCount > 0 {
-            parts.append("\(askingCount) 件等你")
+            parts.append("\(askingCount) 项待处理")
         } else if state != .idle {
             parts.append(state.label)
         }
@@ -464,11 +464,11 @@ struct HSoloGroup: Equatable {
     }
 
     /// Trailing badge text for `HSoloGroupRow`: when collapsed with waiting
-    /// sessions, shows 「N 等你」 in place of the total count; otherwise shows
+    /// sessions, shows the pending count in place of the total count; otherwise shows
     /// the session count (aligned with web; ui-guidelines 0.3, 4.3).
     func trailingText(expanded: Bool) -> (text: String, isWaiting: Bool) {
         if !expanded && askingCount > 0 {
-            return ("\(askingCount) 等你", true)
+            return ("\(askingCount)", true)
         }
         return ("\(count)", false)
     }
@@ -533,7 +533,7 @@ struct HProjectParts: Equatable {
 
     /// Subtitle for the project row on Agents / iPad sidebar: 「2 个任务在跑」, 「Keeper 工作中」, or 「空闲」.
     var subtitle: String {
-        if !runningLeaders.isEmpty { return "\(runningLeaders.count) 个任务在跑" }
+        if !runningLeaders.isEmpty { return "\(runningLeaders.count) 个任务工作中" }
         if runningSmiths.contains(where: { $0.state == .working }) { return "Keeper 工作中" }
         return "空闲"
     }
@@ -582,7 +582,7 @@ struct HHome: Equatable {
             let ask = HAsk(item: s, card: card, worker: worker)
             let whereLabel = HNames.whereLabel(s)
             let raw = ask.line.trimmed
-            let question = (raw.isEmpty || raw.hasSuffix("：")) ? (s.nowLine.isEmpty ? "等你确认" : s.nowLine) : raw
+            let question = (raw.isEmpty || raw.hasSuffix("：")) ? (s.nowLine.isEmpty ? "待处理" : s.nowLine) : raw
             seenIds.insert(s.id)
             items.append(HNeedYouItem(
                 session: s,
@@ -642,7 +642,7 @@ struct HHome: Equatable {
         let leaders = home.sections.leaderCount
         return [
             smiths > 0 ? "\(smiths) 个 Keeper" : "",
-            leaders > 0 ? "\(leaders) 个 Leader 在跑" : "",
+            leaders > 0 ? "\(leaders) 个 Leader 工作中" : "",
         ].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

@@ -46,16 +46,16 @@ export function stalledParentToldText(ms: number, parentRole: "Keeper" | "Leader
   return `${stalledProgressText(ms)} · 已告诉 ${parentRole}`;
 }
 
-/** Summary line for a user-facing trouble ask (`12 分钟没有进展` / `工作中中断了 · N 分钟前`). */
+/** Summary line for a user-facing trouble ask (`12 分钟没有进展` / `已中断 · N 分钟前`). */
 export function troubleLineText(trouble: TroubleView, now: number): string {
   const elapsedMs = Math.max(0, now - trouble.sinceMs);
   if (trouble.kind === "stalled") return stalledProgressText(elapsedMs);
-  return `工作中中断了 · ${agoFor(elapsedMs)}`;
+  return `已中断 · ${agoFor(elapsedMs)}`;
 }
 
 /** Heading when multiple sessions interrupted together (`batch_size > 1`). */
 export function batchInterruptedTitle(count: number): string {
-  return `herdr 重启，${count} 个会话中断了`;
+  return `herdr 重启，${count} 个会话已中断`;
 }
 
 /** Stable batch key for an interrupted trouble when it belongs to a multi-session restart batch. */

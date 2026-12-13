@@ -5,17 +5,17 @@ import { ATTENTION_WORD, SUPERAGENT_NAME } from "./words";
  * What the screens call the user's own agent and a project's Keeper
  * (docs/layout.md section 12, ui-guidelines 11.8): 「Fire Keeper」 in every
  * language, a project's Keeper 「acme-api Keeper」. Leader and Worker keep
- * theirs. A session waiting on the user is a red dot and 「要你回答」, never
- * 「等你」. Only the words on screen: code, fields and the protocol keep
+ * theirs. Pending actions share a red ring and the heading 「待处理」.
+ * Only the words on screen change. Code, fields and the protocol keep
  * `super` and `keeper`.
  */
 export interface Names {
   superAgent: string;
   /** 「acme-api Keeper」. */
   keeper: (project: string) => string;
-  /** The role alone: 「Keeper 派的任务」. */
+  /** The role alone: 「Keeper 开的任务」. */
   keeperWord: string;
-  /** The state word of a session waiting on the user: 「要你回答」. */
+  /** The state word of a session waiting on the user: 「待回答」. */
   waiting: string;
   /**
    * The line above the input when a card waiting on the user is out of
@@ -26,15 +26,15 @@ export interface Names {
 
 export const NAMES: Names = {
   superAgent: SUPERAGENT_NAME,
-  keeper: (project) => (project ? `${project} Keeper` : "独行 Keeper"),
+  keeper: (project) => (project ? `${project} Keeper` : "Keeper"),
   keeperWord: "Keeper",
   waiting: ATTENTION_WORD.waiting,
   pending: {
-    permission: "有一个权限要你定",
-    question: "有一个提问要你回答",
-    plan: "计划要你批",
-    dialog: "有一个选择要你定",
-    form: "有一个表单要你填写",
+    permission: "有一个命令待批准",
+    question: "有一个提问待回答",
+    plan: "计划待批",
+    dialog: "有一道选择题待回答",
+    form: "有一个表单待回答",
   },
 };
 

@@ -98,7 +98,7 @@ struct HeadlessMoveConfirmSpec: Equatable {
             lead: lead,
             steps: steps,
             smallPrint: smallPrint,
-            commonNote: "终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话照旧在跑。",
+            commonNote: "终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话继续运行。",
             buttons: buttons
         )
     }
@@ -171,7 +171,7 @@ enum HeadlessMoveRules {
 
     /// Second clause for `FAILED` based on whether the terminal session is still running.
     static func failureOldSessionClause(oldRunning: Bool) -> String {
-        oldRunning ? "旧会话照旧在跑" : "旧会话已结束，可以恢复"
+        oldRunning ? "旧会话继续运行" : "旧会话已结束，可以恢复"
     }
 
     /// Builds the step indicator `(current, total)` for an active move phase.

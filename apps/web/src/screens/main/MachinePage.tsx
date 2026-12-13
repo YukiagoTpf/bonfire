@@ -250,10 +250,10 @@ export function MachinePage({
           </section>
         ) : null}
 
-        {here.length === 0 && boardsHere.length === 0 ? <EmptyState icon={ComputerIcon} title="这台电脑上没有在跑的会话" /> : null}
+        {here.length === 0 && boardsHere.length === 0 ? <EmptyState icon={ComputerIcon} title="这台电脑上没有工作中的会话" /> : null}
         <SessionGroup title="Keeper" sessions={here.filter((s) => s.role === "keeper")} {...shared} />
         <SessionGroup title="Leader" sessions={here.filter((s) => s.role === "leader")} {...shared} />
-        <SessionGroup title="独行" sessions={here.filter((s) => s.role === "solo")} {...shared} />
+        <SessionGroup title="其他会话" sessions={here.filter((s) => s.role === "solo")} {...shared} />
         <HiddenSessionsLine sessions={hiddenHere} />
       </div>
     </SubPage>

@@ -11,7 +11,7 @@ test("subagent rows: visible outside the fold, background and progress shown, ic
   await expect(background).toContainText("Explore");
   await expect(background).toContainText("后台");
   await expect(background).toContainText("Reading docs/replay.md");
-  await expect(background).toContainText(/在跑 · /u);
+  await expect(background).toContainText(/工作中 · /u);
   const running = rows.filter({ hasText: "核对回放时钟和测试样本" });
   await expect(running).toContainText("6 次工具");
   const xs = await rows.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));

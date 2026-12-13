@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 // Layout I (desktop) & H (narrow): in IA-1 a project row opens its Keeper chat directly;
 // without a running Keeper, the bottom composer starts one; an ended Keeper can also resume;
-// 「新建会话」 is beside Fire Keeper; Workers fold under a Leader's header.
+// 「新建任务」 is beside Fire Keeper; Workers fold under a Leader's header.
 
 const wide = async (page: Page, path: string) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -23,10 +23,10 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await expect(page.getByRole("textbox", { name: /^跟 Keeper/u })).toBeVisible();
   });
 
-  test("「新建会话」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
+  test("「新建任务」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
-    await page.getByRole("navigation").getByRole("button", { name: "新建会话" }).click();
-    const dispatch = page.getByRole("dialog", { name: "派活" });
+    await page.getByRole("navigation").getByRole("button", { name: "新建任务" }).click();
+    const dispatch = page.getByRole("dialog", { name: "新建任务" });
     await dispatch.getByRole("tab", { name: "自己开", exact: true }).click();
     await expect(dispatch.getByRole("button", { name: /选择电脑和项目.*notes/u })).toBeVisible();
     const composer = dispatch.getByRole("textbox", { name: "输入首条消息" });
@@ -102,8 +102,8 @@ for (const width of [402, 1440]) {
 test("the phone root still opens the dispatch sheet", async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   await page.goto("/dev/frame/main/default?theme=light");
-  await page.getByRole("button", { name: "派活", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "派活" })).toBeVisible();
+  await page.getByRole("button", { name: "新建任务", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "新建任务" })).toBeVisible();
 });
 
 test("add project sheet avoids focusing input or close button on touch devices", async ({ browser }) => {

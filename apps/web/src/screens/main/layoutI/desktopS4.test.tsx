@@ -151,7 +151,7 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     expect(html).toContain("data-task-ring=");
     expect(html).toContain("data-activity-timeline=");
     expect(html).toContain("最近文件夹");
-    expect(html).toContain("在这里开会话");
+    expect(html).toContain("在这里新建任务");
     expect(html).not.toContain("bg-ink text-on-ink");
     // Rev1 #12: needs-you cards keep normal border (no full red border).
     expect(html).not.toContain("border-waiting/");
@@ -174,7 +174,7 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
         </TransportProvider>
       </LocalMachine>,
     );
-    expect(idleHtml).toContain("本机现在没有在跑的会话");
+    expect(idleHtml).toContain("本机没有工作中的会话");
 
     // 2. Daemon offline
     const offlineTransport = new FakeTransport({
@@ -367,7 +367,7 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
           canAllowOnce: false,
         },
       ],
-      { session: loginWorker, worker: loginWorker, title: loginWorker.title, where: "acme-api · Worker", question: "要你允许" },
+      { session: loginWorker, worker: loginWorker, title: loginWorker.title, where: "acme-api · Worker", question: "待批准" },
     );
     expect(keyFromWorker).toBe("ix:ix-worker-perm");
 
@@ -452,7 +452,7 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     tDetached.dispose();
   });
 
-  it("carries folder dir and WSL env from 「在这里开会话」 into StartPageSeed and startModel (rev1 #3)", () => {
+  it("carries folder dir and WSL env from 「在这里新建任务」 into StartPageSeed and startModel (rev1 #3)", () => {
     const snap = SCENARIOS.default.snapshot();
     snap.envs.push({
       machineId: "m-1",

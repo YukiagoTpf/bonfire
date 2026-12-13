@@ -253,12 +253,12 @@ export function DispatchSheet({
       header={
         <div className="flex h-12 shrink-0 items-center gap-2 border-b-hairline border-border px-4">
           <span className="shrink-0 text-lg font-medium text-text">
-            <OverlaySheetTitle>派活</OverlaySheetTitle>
+            <OverlaySheetTitle>新建任务</OverlaySheetTitle>
           </span>
           <div className="flex min-w-0 flex-1 justify-end">
             {canLaunch ? (
               <Tabs
-                label="派活方式"
+                label="新建任务方式"
                 variant="segmented"
                 value={mode}
                 onChange={(next) => {
@@ -269,7 +269,7 @@ export function DispatchSheet({
             ) : null}
           </div>
           <OverlaySheetClose
-            render={<IconButton icon={CloseIcon} label="关闭派活" size="sm" shape="round" variant="ghost" noTooltip />}
+            render={<IconButton icon={CloseIcon} label="关闭新建任务" size="sm" shape="round" variant="ghost" noTooltip />}
           />
         </div>
       }
@@ -536,7 +536,7 @@ function DispatchSheetBody({
     : runtimeIssue === "offline"
       ? RUNTIME_OFFLINE_MESSAGE
       : !keeper && activeTarget && !activeTarget.online
-        ? `${activeTarget.machineLabel} 现在不在线，等它上线后再派活。`
+        ? `${activeTarget.machineLabel} 现在不在线，等它上线后再新建任务。`
         : undefined;
 
   const canAttachKeeper = Boolean(keeper && transport.canUpload(keeper.id));
@@ -547,7 +547,7 @@ function DispatchSheetBody({
   const hasStaleSessionFiles = Boolean(keeper && keeperFiles.some((f) => f.sessionId !== keeper.id));
   const keeperFileDeliveryBlock = keeperFiles.length > 0
     ? !keeper
-      ? "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件"
+      ? "当前目标没有工作中的 Keeper，无法随消息发送附件，请先移除附件"
       : hasStaleSessionFiles
         ? "Keeper 已重启，原有附件无法直接发送，请重新添加附件"
         : undefined
@@ -629,7 +629,7 @@ function DispatchSheetBody({
         tone: "error",
         text: keeper
           ? "Keeper 已重启，原有附件无法直接发送，请重新添加附件"
-          : "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件",
+          : "当前目标没有工作中的 Keeper，无法随消息发送附件，请先移除附件",
       });
       return;
     }
@@ -676,7 +676,7 @@ function DispatchSheetBody({
       <EmptyState
         icon={AskKeeperIcon}
         title="还没有项目"
-        detail="先添加一个项目文件夹，就能在这里派活或开会话。"
+        detail="先添加一个项目文件夹，就能在这里新建任务或会话。"
         action={
           onOpenAddProject ? (
             <Button variant="secondary" onClick={onOpenAddProject}>

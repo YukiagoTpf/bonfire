@@ -211,7 +211,7 @@ export function keeperWhere(snapshot: HubSnapshot, keeper: SessionView): string 
  */
 export function keeperState(snapshot: HubSnapshot, keeper: SessionView): { tone: "waiting" | "working" | "idle"; text: string } {
   const working = leadersOf(snapshot, keeper.id).filter((l) => l.attention === "working").length;
-  const busy = working ? `${working} 个 Leader 在干` : "";
+  const busy = working ? `${working} 个 Leader 工作中` : "";
   if (keeper.attention === "waiting" || hasUserTrouble(snapshot, keeper)) return { tone: "waiting", text: [ATTENTION_WORD.waiting, busy].filter(Boolean).join(" · ") };
   if (busy) return { tone: "working", text: busy };
   if (keeper.attention === "working") return { tone: "working", text: ATTENTION_WORD.working };

@@ -56,9 +56,10 @@ enum WelcomeStartRules {
     }
 
     /// Heading above the welcome controls.
-    static func heading(projectName: String) -> String {
+    static func heading(projectName: String, role: StartRole) -> String {
         let trimmed = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "新建会话" : "在 \(trimmed) 里做什么？"
+        if trimmed.isEmpty { return role == .leader ? "新建任务" : "新建会话" }
+        return "在 \(trimmed) 里做什么？"
     }
 
     /// One short explanatory line under the heading.

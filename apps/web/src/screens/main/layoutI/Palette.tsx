@@ -156,7 +156,7 @@ function PaletteContent({
         key: s.id,
         group: "sessions",
         label: nameOf(s),
-        where: s.project ? `${s.project} · 独行` : "独行",
+        where: s.project ? `${s.project} · 其他会话` : "其他会话",
         state: sessionState(hub, s),
         go: () => onSession(s.id),
       }),
@@ -173,7 +173,7 @@ function PaletteContent({
   const groups = [
     { id: "workspaces", title: hasLedger ? "项目" : "仓库", items: workspaces },
     { id: "actions", title: "开始", items: actions },
-    { id: "sessions", title: "Leader 与独行", items: sessions },
+    { id: "sessions", title: "Leader 与其他会话", items: sessions },
   ].filter((g) => g.items.length > 0);
   const indexByKey = new Map(found.map((e, i) => [e.key, i]));
 
@@ -221,7 +221,7 @@ function PaletteContent({
             setQuery(e.target.value);
             setActiveIndex(0);
           }}
-          placeholder="项目、项目页、Leader 或独行会话的名字"
+          placeholder="项目、项目页、Leader 或其他会话的名字"
           aria-label="搜索项目、Leader 或会话"
           className="h-full min-w-0 flex-1 bg-transparent text-md text-text outline-none placeholder:text-placeholder"
         />

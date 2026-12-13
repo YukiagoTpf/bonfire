@@ -496,7 +496,7 @@ struct HAddProjectSheet: View {
         var parts = [entry.name]
         if entry.git { parts.append("git 检出") }
         if !entry.branch.isEmpty { parts.append("分支 \(entry.branch)") }
-        if entry.source == "running", !entry.agent.isEmpty { parts.append("在跑 \(agentLabel(entry.agent))") }
+        if entry.source == "running", !entry.agent.isEmpty { parts.append("\(agentLabel(entry.agent)) 工作中") }
         if isAdded { parts.append("已添加，打开项目") }
         if isDuplicateRemote { parts.append("同一仓库的另一个检出") }
         parts.append(displayPath)

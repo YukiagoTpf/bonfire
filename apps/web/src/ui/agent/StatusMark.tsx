@@ -16,7 +16,7 @@ export type StatusMarkState =
   | "idle";
 
 export const STATUS_MARK_LABEL: Record<StatusMarkState, string> = {
-  needs: "需要你",
+  needs: "待处理",
   error: "出错",
   working: "工作中",
   unread: "新进展",

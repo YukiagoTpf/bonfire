@@ -53,7 +53,7 @@ struct SessionView: View {
     @State private var viewportHeight: CGFloat = 800
     /// Delivery mode when sending while the agent is working (after_turn vs steer).
     @State private var busyMode: ComposerBusyMode = .afterTurn
-    /// Scroll straight to the pending question card (or escalated brief) when opened from 「需要你」.
+    /// Scroll straight to the pending question card (or escalated brief) when opened from 「待处理」.
     @State private var pendingAskScroll = false
     @State private var handledAskToken = 0
     @State private var confirmInterrupt = false
@@ -1059,7 +1059,7 @@ struct SessionView: View {
     @ViewBuilder
     private func commonMenuSections(running: Bool, newSession: ((NewSessionSeed) -> Void)?) -> some View {
         if let onNewSession = newSession, let s = summary {
-            Button("新建会话", systemImage: "plus") {
+            Button(hub.hasUserLeaders ? "新建任务" : "新建会话", systemImage: "plus") {
                 // R2 + WSL: target the runtime sharing this session's filesystem
                 // (native or its WSL distro); empty env -> NewSessionSheet R3 row.
                 let fsKey = MachineFilesystem.key(forEnvID: s.ref.envID)
@@ -1869,7 +1869,7 @@ private struct Composer: View {
             Button("仍然发送") { interruptAgreed = true; send() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("这个 Worker 是 Leader 派的。你的话会直接发给它，Leader 不知道。要自己管它，先点上面的「接管」")
+            Text("这个 Worker 是 Leader 开的。你的话会直接发给它，Leader 不知道。要自己管它，先点上面的「接管」")
         }
         .alert("电脑上有没发出去的字", isPresented: Binding(get: { draft != nil }, set: { if !$0 { draft = nil } }), presenting: draft) { d in
             Button("清空并发送", role: .destructive) { send(clear: d.clearable) }
@@ -1904,7 +1904,7 @@ private struct Composer: View {
             .bonfireCard(cornerRadius: Radius.composer)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("后台任务 \(count) 个在跑")
+        .accessibilityLabel("后台任务 \(count) 个工作中")
         .popover(isPresented: $showBackground) {
             BackgroundPanel(session: s, model: model, taskStop: taskStop)
                 .presentationCompactAdaptation(.sheet)

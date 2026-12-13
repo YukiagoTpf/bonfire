@@ -35,7 +35,7 @@ enum ProcessFormat {
 
     static func running(ms: Int64) -> String {
         let s = processTime(ms)
-        return s.isEmpty ? "在跑" : "在跑 · \(s)"
+        return s.isEmpty ? "工作中" : "工作中 · \(s)"
     }
 }
 
@@ -425,7 +425,7 @@ private struct ProcessBatchRow: View {
                         .font(.caption)
                         .foregroundStyle(Color.danger)
                     } else if batch.running {
-                        Text("在跑")
+                        Text("工作中")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else if !batch.time.isEmpty {

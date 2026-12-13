@@ -259,7 +259,7 @@ function attention(
     if (trouble && !trouble.parentTold && (interrupted || (live && waiting))) {
       offer({
         kind: "error", since: Number(trouble.sinceMs) || updated(session),
-        subtitle: interrupted ? "工作中中断了" : "没有进展", canAllowOnce: false,
+        subtitle: interrupted ? "已中断" : "没有进展", canAllowOnce: false,
       });
     }
     for (const card of pending) {
@@ -282,7 +282,7 @@ function attention(
     if (fallback) {
       offer({
         kind: "question", since: updated(session),
-        subtitle: singleLine(session.brief?.ask ?? "") ?? "要你回答", canAllowOnce: false,
+        subtitle: singleLine(session.brief?.ask ?? "") ?? "待回答", canAllowOnce: false,
       });
     }
   }
@@ -325,7 +325,7 @@ export function buildHomeModel(fleet: Fleet, options: HomeOptions): HomeModel {
     targetSessionId: boardId,
     kind: "board",
     since: info.since,
-    subtitle: `${info.count} 件等你`,
+    subtitle: `${info.count} 项待处理`,
     canAllowOnce: false,
   }));
   const rows = [...sessionRows, ...boardRows].sort(compareRows);

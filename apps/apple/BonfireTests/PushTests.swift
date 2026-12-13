@@ -13,7 +13,7 @@ struct PushTests {
     @Test func wordsCardsAndTurns() {
         let c = UNMutableNotificationContent()
         PushContent.dress(c, card)
-        #expect(c.subtitle == "Claude 等你选择 · my-mac")
+        #expect(c.subtitle == "Claude 选择题待回答 · my-mac")
 
         let t = UNMutableNotificationContent()
         PushContent.dress(t, ["kind": "turn_done", "machine": "my-mac", "duration_ms": "257000"])
@@ -41,7 +41,7 @@ struct PushTests {
         #expect(PushContent.cardCategory(["ix": "ix4", "ix_kind": "permission_open"]) == nil)
         let c = UNMutableNotificationContent()
         PushContent.dress(c, ["kind": "needs_you", "ix_kind": "permission_open", "agent": "claude", "machine": "my-mac"])
-        #expect(c.subtitle == "Claude 请求授权 · my-mac")
+        #expect(c.subtitle == "Claude 待批准 · my-mac")
     }
 
     /// What cannot be undone has no allow button on a notification.
@@ -52,6 +52,6 @@ struct PushTests {
         #expect(fixed["permission_destructive"] == ["o:deny"])
         let c = UNMutableNotificationContent()
         PushContent.dress(c, ["kind": "needs_you", "ix_kind": "permission_destructive", "agent": "claude", "machine": "my-mac"])
-        #expect(c.subtitle == "Claude 请求授权，改不回来 · my-mac")
+        #expect(c.subtitle == "Claude 待批准，改不回来 · my-mac")
     }
 }

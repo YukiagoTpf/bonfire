@@ -57,7 +57,7 @@ struct GlanceActivityWidget: Widget {
                 if let first = kinds.first {
                     Text("\(first.count)").font(.caption.weight(.bold)).monospacedDigit()
                         .foregroundStyle(first.kind.dot)
-                        .accessibilityLabel("\(first.kind.label) \(first.count)")
+                        .accessibilityLabel("\(first.count) 个\(first.kind.label)")
                 } else {
                     Mark()
                 }

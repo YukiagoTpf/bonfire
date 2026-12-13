@@ -214,12 +214,12 @@ function PendingCard({
 }
 
 /** Single red ring waiting cue with screen-reader label; neutral card header. */
-function CardHeader({ title, header }: { title: string; header?: InteractionHeader }) {
+function CardHeader({ title, header, isPlan = false }: { title: string; header?: InteractionHeader; isPlan?: boolean }) {
   const names = useNames();
   return (
     <div className="flex items-center gap-2">
       <StatusMark state="needs" />
-      <span className="sr-only">{names.waiting}</span>
+      {!isPlan && !header?.title ? <span className="sr-only">{names.waiting}</span> : null}
       <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{header?.title ?? title}</h3>
       {header?.action}
       {header?.trailing}
@@ -681,7 +681,7 @@ function PlanCard({
   }, [draftStore, feedback, interaction.id, rejecting]);
   return (
     <Card padding="sm">
-      <CardHeader title={names.pending.plan} header={header} />
+      <CardHeader title={names.pending.plan} header={header} isPlan />
       <PlanBody markdown={interaction.markdown} />
       {rejecting ? (
         <div className="mt-3 flex flex-col gap-2">

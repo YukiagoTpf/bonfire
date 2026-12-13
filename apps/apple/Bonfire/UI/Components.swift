@@ -54,7 +54,7 @@ enum HStateMarkKind: Int, Equatable, Comparable {
     /// Spoken label for VoiceOver (ui-guidelines 4.3, layout.md 12.1, design-system 4.2).
     var label: String {
         switch self {
-        case .asks: "要你回答"
+        case .asks: "待处理"
         case .error: "出错了"
         case .working: "工作中"
         case .unseen: "做完了，还没看"

@@ -19,7 +19,7 @@ describe("StateMark", () => {
     expect(html).not.toContain("!");
   });
 
-  it("keeps red for 要你回答 only, as a ring: a shape of its own, not one more filled dot (4.3)", () => {
+  it("keeps red for 待处理 only, as a ring: a shape of its own, not one more filled dot (4.3)", () => {
     const html = mark("asks");
     expect(html).toContain("border-needs");
     expect(html).not.toMatch(/bg-needs|bg-waiting|bg-ember|bg-working|bg-ink/u);

@@ -146,7 +146,7 @@ enum HomeSectionKind: Equatable {
 /// prominent-button invariants stay covered by unit tests.
 enum HomeLayoutRules {
     /// The single prominent button allowed on Home (design-system 2.3, 7.1).
-    static let prominentButtons: [String] = ["派活"]
+    static let prominentButtons: [String] = ["新建任务"]
 
     /// Selects at most one banner in priority order:
     /// offline/cache > pending login request > plugin write approval (design-system 7.1).
@@ -387,7 +387,7 @@ enum HomeLayoutRules {
         return hub.status.isOffline ? "离线" : "重连中"
     }
 
-    /// Live 1-line summary for the Fire Keeper row: 「3 个在跑 · 1 个等你」 (design-system 7.1).
+    /// Spoken summary for the Fire Keeper row: 「3 个工作中、1 个待处理」 (design-system 7.1).
     /// When the Fire Keeper is running but hidden (`paneUnverified`), shows the quiet hidden line
     /// with no working/waiting counts (matching web parity, F19).
     static func fireKeeperSummary(_ fk: HomeModel.FireKeeper, fleet: Fleet? = nil) -> String {
@@ -395,9 +395,9 @@ enum HomeLayoutRules {
             return HiddenPaneSessions.fireKeeperHiddenSummary
         }
         var parts: [String] = []
-        if fk.working > 0 { parts.append("\(fk.working) 个在跑") }
-        if fk.waiting > 0 { parts.append("\(fk.waiting) 个等你") }
-        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        if fk.working > 0 { parts.append("\(fk.working) 个工作中") }
+        if fk.waiting > 0 { parts.append("\(fk.waiting) 个待处理") }
+        if !parts.isEmpty { return parts.joined(separator: "、") }
         return fk.sessionId == nil ? "未开启" : "空闲"
     }
 
@@ -423,10 +423,10 @@ enum HomeLayoutRules {
             parts.append("\(m.projects.count) 项目")
         }
         if m.working > 0 {
-            parts.append("\(m.working) 在跑")
+            parts.append("\(m.working) 个工作中")
         }
         if parts.isEmpty {
-            return m.soloCount > 0 ? "\(m.soloCount) 独行" : "空闲"
+            return m.soloCount > 0 ? "\(m.soloCount) 个其他会话" : "空闲"
         }
         return parts.joined(separator: " · ")
     }
@@ -450,7 +450,7 @@ enum HomeLayoutRules {
             if let line { return line }
         }
         if p.runningLeaders > 0 {
-            return "\(p.runningLeaders) 个任务在跑"
+            return "\(p.runningLeaders) 个任务工作中"
         }
         if let keeperKey = p.keeperSessionId, let keeper = fleet.sessions[keeperKey] {
             if keeper.state == .working {
@@ -458,7 +458,7 @@ enum HomeLayoutRules {
             }
             if let now = keeper.brief.now.trimmed.nonEmpty { return now }
         }
-        if p.mark == .needs { return "要你回答" }
+        if p.mark == .needs { return "待处理" }
         if p.mark == .error { return "出错" }
         if p.mark == .unread { return "新进展" }
         return "空闲"
@@ -487,15 +487,15 @@ enum HomeLayoutRules {
             return s.brief.goal.trimmed.nonEmpty ?? s.title.trimmed.nonEmpty ?? s.ref.sessionID
         }()
         let whereLabel: String = {
-            guard let s = session else { return "独行" }
+            guard let s = session else { return "其他会话" }
             let pname = canonicalProjectName(for: s, fleet: fleet, ledger: ledger)
-            return pname.isEmpty ? "独行" : pname
+            return pname.isEmpty ? "其他会话" : pname
         }()
         let sub: String = {
             if row.kind == .error, let t = session?.activeTrouble, t.kind == .interrupted {
                 return troubleInterruptedLine(sinceMs: t.sinceMs, now: now)
             }
-            return row.subtitle?.trimmed.nonEmpty ?? "要你回答"
+            return row.subtitle?.trimmed.nonEmpty ?? "待回答"
         }()
         return (title, whereLabel, sub)
     }

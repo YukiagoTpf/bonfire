@@ -63,7 +63,7 @@ enum DemoFleet {
 
         // quiz-plugin: a keeper, a leader waiting on you, one working, one done.
         let quizKeeper = add("kq", .idle, .quiet, project: "quiz-plugin", title: "quiz-plugin keeper",
-                             now: "#22 有一题要你定，#23 在比对", role: .keeper, at: 4) {
+                             now: "#22 有一题待回答，#23 在比对", role: .keeper, at: 4) {
             $0.team = .with { $0.leaders = 2; $0.leadersWorking = 1 }
         }
         let jp = add("l22", .idle, .waitingOnYou, project: "quiz-plugin", title: "Japanese stock question types",
@@ -106,7 +106,7 @@ enum DemoFleet {
                            now: "团队页的 hub 快好了", role: .keeper, at: 2) {
             $0.team = .with { $0.leaders = 2; $0.leadersWorking = 2 }
             // Queued while it works: a leader's report (the team's) and the user's.
-            $0.queued = ["Leader「herdr 页签布局」：split 做完了，等你看", "做完记得把 layout.md 也改了"]
+            $0.queued = ["Leader「herdr 页签布局」：split 做完了，待检查", "做完记得把 layout.md 也改了"]
             $0.teamQueued = [0]
             $0.permissionMode = "bypassPermissions"
         }
@@ -285,7 +285,7 @@ enum DemoFleet {
                 $0.brief = .with {
                     $0.goal = goal
                     if i == 12 { $0.now = "第 3/5 步：改阈值" }
-                    if waits { $0.ask = col == "review" ? "要你审：合到 main？" : "要你定：先关掉旧的告警吗？" }
+                    if waits { $0.ask = col == "review" ? "待批准：合到 main？" : "待回答：先关掉旧的告警吗？" }
                 }
             }
             f.sessions[s.ref.key] = s
@@ -469,11 +469,11 @@ enum DemoFleet {
         if leader { interject(&asked, "Worker「改文档」问：日股的题型说明放 README 还是单独一页？", team: true) }
         return [
             // The keeper's task: the leader's first turn, an event of its own.
-            turn(1, "Keeper 派的任务：做 #22，格式照港股题", "定了计划：拆成 4 件，开了 4 个 Worker。", digest: "拆成 4 件，开了 4 个 Worker", at: 180, team: leader),
+            turn(1, "Keeper 开的任务：做 #22，格式照港股题", "定了计划：拆成 4 件，开了 4 个 Worker。", digest: "拆成 4 件，开了 4 个 Worker", at: 180, team: leader),
             turn(2, "Worker「写测试」做完", "看过测试，22 个都过。", digest: "看过测试，22 个都过", at: 110, team: leader),
             turn(3, "Worker「查兼容」问港股", "拿不准，转给你了。", digest: "拿不准，转给你", at: 60, team: leader),
             asked,
-            turn(5, "Worker「改文档」做完了，等你审",
+            turn(5, "Worker「改文档」做完了，待检查",
                  "文档改了 README 和题型说明，我在对照解析器的字段核对。「查兼容」出错是 CI 镜像缺 tzdata，已经让它换镜像重跑。",
                  digest: "", at: 4, team: leader),
         ]

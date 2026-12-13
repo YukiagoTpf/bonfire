@@ -6,7 +6,7 @@ import { workersOf } from "@/model/selectors";
 import { buildLeaderTeamTree, buildTeamActivity, summarizeWorkersSubbar } from "./teamActivity";
 
 describe("teamActivity helpers", () => {
-  it("formats the Leader Workers sub-bar as 「N 个 Worker 在跑 · M 个等你」", () => {
+  it("formats the Leader Workers sub-bar as 「N 个 Worker 工作中 · M 个待处理」", () => {
     const snap = SCENARIOS.default.snapshot();
     const workers = workersOf(snap, "claude:l-login");
     expect(workers.length).toBe(2);
@@ -15,13 +15,13 @@ describe("teamActivity helpers", () => {
     const oneWait = summarizeWorkersSubbar(snap, workers);
     expect(oneWait.running).toBe(1);
     expect(oneWait.needs).toBe(1);
-    expect(oneWait.label).toBe("1 个 Worker 在跑 · 1 个等你");
+    expect(oneWait.label).toBe("1 个 Worker 工作中 · 1 个待处理");
     expect(oneWait.mark).toBe("needs");
 
     // 2 running + 1 waiting -> exact spec copy 「2 个 Worker 在跑 · 1 个等你」.
     const extraRunning = { ...workers[1]!, id: "claude:w-login-3", attention: "working" as const };
     const twoRunningOneWait = summarizeWorkersSubbar(snap, [workers[0]!, workers[1]!, extraRunning]);
-    expect(twoRunningOneWait.label).toBe("2 个 Worker 在跑 · 1 个等你");
+    expect(twoRunningOneWait.label).toBe("2 个 Worker 工作中 · 1 个待处理");
     expect(twoRunningOneWait.mark).toBe("needs");
 
     // All idle -> 「2 个 Worker」.

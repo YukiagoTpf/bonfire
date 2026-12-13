@@ -99,9 +99,9 @@ func (p *pusher) pushTroubleLocked(s *pb.SessionSummary) {
 		data["text"] = fmt.Sprintf("%d 分钟没有进展", stallMinutes(tr, p.h.now()))
 	} else {
 		data["trouble_kind"] = "interrupted"
-		data["text"] = "工作中中断了"
+		data["text"] = "已中断"
 		if size > 1 {
-			data["text"] = fmt.Sprintf("%d 个会话中断", size)
+			data["text"] = fmt.Sprintf("%d 个会话已中断", size)
 			if tr.BatchId != "" {
 				collapse = "b:" + tr.BatchId
 			}

@@ -129,7 +129,7 @@ export function SurfacesShowcase() {
         </Group>
 
         <Group title="Tray + Card：托盘（rounded-tray 18）配卡片（rounded-lg 12、发丝边、顶边 1px 高光与轻阴影）">
-          <Tray title="本机 · my-mac" trailing={<span className="tabular-nums">2 个项目在跑</span>}>
+          <Tray title="本机 · my-mac" trailing={<span className="tabular-nums">2 个项目工作中</span>}>
             <Card>
               <div className="flex flex-col gap-1">
                 <p className="text-base font-medium text-text">托盘里的默认卡片</p>
@@ -178,7 +178,7 @@ export function SurfacesShowcase() {
                   <span>要运行命令：清理过期索引</span>
                 </p>
                 <p className="text-sm text-secondary">
-                  <StatusDot tone="waiting" /> 要你回答 · acme-api · 2 分钟前
+                  <StatusDot tone="waiting" /> 待回答 · acme-api · 2 分钟前
                 </p>
               </div>
             </Card>
@@ -204,11 +204,11 @@ export function SurfacesShowcase() {
                     leadingSlot="mark"
                     leading={<StatusDot tone="waiting" />}
                     title="修登录超时"
-                    subtitle="要你回答 · 允许运行测试"
+                    subtitle="待批准 · 允许运行测试"
                     time="刚刚"
                     chevron
                     selected={selectedRow === "acme"}
-                    label="修登录超时，要你回答"
+                    label="修登录超时，待批准"
                     onOpen={() => setSelectedRow("acme")}
                   />
                 </li>
@@ -250,7 +250,7 @@ export function SurfacesShowcase() {
                       avatar={<ProjectAvatar project="acme-api" repoAvatar={SAMPLE_PNG_BLUE} />}
                       title="acme-api Keeper"
                       qualifier="my-mac"
-                      subtitle={<StateLabel tone="working">2 个 Leader 在跑</StateLabel>}
+                      subtitle={<StateLabel tone="working">2 个 Leader 工作中</StateLabel>}
                       detail="正在修登录超时，并检查连接池配置"
                       aside={<StateCounts waiting={1} working={2} fresh={0} />}
                       label="acme-api Keeper · my-mac"
@@ -278,7 +278,7 @@ export function SurfacesShowcase() {
                     />
                   </li>
                   <li>
-                    <ListRow leadingSlot="avatar" title="独行 · 3 个会话" chevron label="独行，3 个会话" onOpen={() => {}} />
+                    <ListRow leadingSlot="avatar" title="其他会话 · 3 个会话" chevron label="其他会话，3 个会话" onOpen={() => {}} />
                   </li>
                 </ul>
               </Card>

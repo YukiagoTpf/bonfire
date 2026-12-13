@@ -28,9 +28,19 @@ for (const [rule, bad, good] of [
   ["term.copy", ["拷贝命令"], ["复制命令"]],
   ["term.delete", ["删掉文件"], ["删除文件"]],
   ["term.new-session", ["开新会话", "新对话"], ["新建会话", "自己开一个会话", "打开新会话"]],
+  ["term.new-task", ["派活", "关闭派活"], ["新建任务", "新建会话"]],
+  ["term.needs-you", ["需要你", "{} 件等你"], ["待处理", "有 {} 项待处理"]],
+  ["term.answer", ["要你回答", "有一个表单要你填写", "要你选择"], ["待回答", "有一个提问待回答"]],
+  ["term.approve", ["要你批准", "要你允许", "等你批准"], ["有一个命令待批准"]],
+  ["term.plan-approval", ["计划要你批", "计划等你批准"], ["计划待批"]],
+  ["term.interrupted", ["工作中中断了 · 3 分钟前"], ["已中断 · 3 分钟前"]],
+  ["term.working", ["在跑", "在跑的 Keeper", "{} 个 Worker 在跑"], ["工作中", "在跑的命令", "正在跑单测"]],
+  ["term.solo", ["独行", "独行会话"], ["其他会话"]],
+  ["term.keeper-started", ["Keeper 派的"], ["Keeper 开的"]],
+  ["term.antigravity", ["Agy"], ["Antigravity", "运行 agy"]],
   ["term.firelink", ["连接 hub", "添加 Hub", "Firelink（Firelink）"], ["连接 Firelink", "GitHub", "查看 https://hub.example.org"]],
   ["term.project-keeper", ["{} 的 Keeper", "示例的 Keeper", "acme-api 的 Keeper"],
-    ["{} Keeper", "3 个 Keeper", "在跑的 Keeper", "电脑上的 Keeper"]],
+    ["{} Keeper", "3 个 Keeper", "工作中的 Keeper", "电脑上的 Keeper"]],
 ]) {
   test(rule, () => {
     for (const text of bad) {
@@ -121,6 +131,17 @@ function fixture(t) {
   write("copy/baseline.json", "[]");
   return { dir, write };
 }
+
+test("agent name tables use display names and keep protocol IDs", t => {
+  const { dir, write } = fixture(t);
+  write("apps/web/src/words.ts", 'const names = { agy: "Agy" };');
+  assert.throws(() => checkCopy(dir, []), /term.antigravity/);
+  write("apps/apple/Bonfire/Words.swift", 'case "agy": "Agy"');
+  assert.throws(() => checkCopy(dir, ["--ios"]), /term.antigravity/);
+  write("apps/web/src/words.ts", 'const names = { agy: "Antigravity" };');
+  write("apps/apple/Bonfire/Words.swift", 'case "agy": "Antigravity"');
+  checkCopy(dir, []);
+});
 
 test("baseline counts duplicates, ignores line moves and never swaps or grows silently", t => {
   const { dir, write } = fixture(t);

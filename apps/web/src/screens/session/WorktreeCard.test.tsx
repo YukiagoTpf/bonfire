@@ -121,7 +121,7 @@ describe("WorktreeAskCard and post-session worktree model", () => {
     expect(worktreeDeletedNotice({ branchKept: false })).toBe("已删掉 worktree");
   });
 
-  it("surfaces ASK ended sessions in 需要你 with 「worktree 留着还是删？」 and gates ⋯ menu deleteWorktree to KEPT only", () => {
+  it("surfaces ASK ended sessions in 待处理 with 「worktree 留着还是删？」 and gates ⋯ menu deleteWorktree to KEPT only", () => {
     const snap = WORKTREE_ASK_SCENARIO.snapshot();
     const session = snap.sessions.find((s) => s.id === WORKTREE_ASK_SESSION_ID)!;
 

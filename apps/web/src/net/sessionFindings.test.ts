@@ -66,7 +66,7 @@ describe("runtime session mapping", () => {
     else expect(block).not.toHaveProperty("interaction.acceptEditsMode");
   });
 
-  it("encodes Agy's accept-edits as the accept-edits plan decision", () => {
+  it("encodes Antigravity's accept-edits as the accept-edits plan decision", () => {
     const decision = resolutionOf(create(InteractionSchema), { kind: "plan", approve: true, mode: "accept-edits" });
     expect(decision.decision).toMatchObject({ case: "plan", value: { mode: PlanMode.ACCEPT_EDITS } });
   });

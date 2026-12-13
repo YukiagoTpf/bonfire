@@ -46,7 +46,7 @@ func TestR8LegacyAppSeesNoFailedRuntimeQueue(t *testing.T) {
 	report(pb.HostStatus_HOST_STATUS_IDLE)
 	waitFor(t, "idle", func() bool { return th.fleet.session(key).GetHostStatus() == pb.HostStatus_HOST_STATUS_IDLE })
 	items("2",
-		&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, Text: "排队的消息没发出去：会话没能恢复。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发", IsError: true},
+		&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, Text: "排队的消息没发出去：会话没能恢复。可以撤回，或点立即发送重试；处理后继续发送排队的消息", IsError: true},
 		&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: "queue_take", Text: "next"},
 		&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: "queue_add", Text: "next"})
 	waitFor(t, "hub keeps the failed queue", func() bool { return len(th.fleet.session(key).GetQueued()) == 1 })

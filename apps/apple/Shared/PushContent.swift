@@ -86,7 +86,7 @@ enum PushContent {
                 if let text = d["text"], !text.isEmpty {
                     c.body = text
                 } else if let n = Int(d["waiting"] ?? ""), n > 0 {
-                    c.body = "有 \(n) 件事要你回答"
+                    c.body = "有 \(n) 项待处理"
                 }
             }
             return
@@ -130,7 +130,7 @@ enum PushContent {
         case "trouble":
             let lead = switch d["trouble_kind"] {
             case "stalled": "卡住了"
-            case "interrupted": "中断了"
+            case "interrupted": "已中断"
             default: ""
             }
             c.subtitle = joined(lead, machine)

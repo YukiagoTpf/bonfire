@@ -305,7 +305,7 @@ struct SessionCardDockView: View {
         VStack(alignment: .leading, spacing: Space.lg) {
             HStack(spacing: Space.md) {
                 HStateMark(kind: .asks, size: 10, slot: true)
-                Text(askerTitle.map { "来自 \($0) 的求助" } ?? "需要你决定")
+                Text(askerTitle.map { "来自 \($0) 的求助" } ?? "待处理")
                     .font(.dsBaseMedium)
                     .foregroundStyle(Color.textPrimary)
                 Spacer(minLength: 0)

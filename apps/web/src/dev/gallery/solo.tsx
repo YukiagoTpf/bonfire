@@ -59,8 +59,8 @@ function scene(title: string, space: string, open: boolean, tweak?: (hub: HubSna
 }
 
 export const SOLO_STATES: Record<string, GalleryState> = {
-  folded: scene("独行收起：等你的红圈和件数", "folded", false),
-  open: scene("独行展开：会话缩进一级", "open", true),
-  working: scene("独行收起：没有等你，只有在跑的", "working", false, noneAsking),
-  none: scene("没有独行会话：不出这一行", "none", false, noSolo),
+  folded: scene("其他会话收起：待处理红圈和计数", "folded", false),
+  open: scene("其他会话展开：会话缩进一级", "open", true),
+  working: scene("其他会话收起：没有待处理事项，只有工作中的会话", "working", false, noneAsking),
+  none: scene("没有其他会话：不出这一行", "none", false, noSolo),
 };

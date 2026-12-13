@@ -50,7 +50,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
       <section
         ref={panel}
         data-ask={ask.session.id}
-        aria-label={`${data.title}需要你处理`}
+        aria-label={`${data.title}，待处理`}
         className={
           inset
             ? "mx-1 mt-1 mb-2 flex flex-col gap-2 rounded-lg border border-border bg-surface p-3 in-[[data-card]]:mx-0 in-[[data-card]]:mt-0 in-[[data-card]]:mb-0 in-[[data-card]]:rounded-none in-[[data-card]]:border-0 in-[[data-card]]:bg-transparent in-[[data-card]]:px-4 in-[[data-card]]:pt-1 in-[[data-card]]:pb-3"
@@ -61,7 +61,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
           <div className="min-w-0 flex-1">
             <TroubleActions session={ask.session} onOpenSession={onOpen} />
           </div>
-          <IconButton data-close="" icon={CloseIcon} size="sm" label={`收起「${data.title}」需要你处理的事`} onClick={onClose} />
+          <IconButton data-close="" icon={CloseIcon} size="sm" label={`收起「${data.title}」的待处理事项`} onClick={onClose} />
         </div>
       </section>
     );
@@ -109,7 +109,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
     <section
       ref={panel}
       data-ask={ask.session.id}
-      aria-label={`${data.title}要你回答的事`}
+      aria-label={`${data.title}，待处理`}
       className={
         inset
           ? "mx-1 mt-1 mb-2 flex flex-col gap-2 rounded-lg border border-border bg-surface p-3 in-[[data-card]]:mx-0 in-[[data-card]]:mt-0 in-[[data-card]]:mb-0 in-[[data-card]]:rounded-none in-[[data-card]]:border-0 in-[[data-card]]:bg-transparent in-[[data-card]]:px-4 in-[[data-card]]:pt-1 in-[[data-card]]:pb-3"
@@ -129,7 +129,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
         ) : (
           <p className="min-w-0 flex-1 text-sm whitespace-pre-wrap text-text select-text">{data.ask}</p>
         )}
-        <IconButton data-close="" icon={CloseIcon} size="sm" label={`收起「${data.title}」要你回答的事`} onClick={onClose} />
+        <IconButton data-close="" icon={CloseIcon} size="sm" label={`收起「${data.title}」的待处理事项`} onClick={onClose} />
       </div>
       {state.kind !== "done" && permission ? (
         <>

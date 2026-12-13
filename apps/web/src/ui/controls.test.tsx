@@ -331,14 +331,14 @@ describe("Spinner, CountBadge, StatusDot, StateCounts & Skeleton", () => {
     expect(dot).toContain("size-2");
     expect(dot).toContain("rounded-full");
 
-    const label = renderToStaticMarkup(<StateLabel tone="working">2 个在跑</StateLabel>);
+    const label = renderToStaticMarkup(<StateLabel tone="working">2 个工作中</StateLabel>);
     expect(label).toContain("text-xs");
     expect(label).toContain("tabular-nums");
     expect(label).toContain("text-working-text");
 
     const counts = renderToStaticMarkup(<StateCounts waiting={1} working={0} fresh={2} />);
     expect(counts).toContain("tabular-nums");
-    expect(counts).toContain("件要你回答");
+    expect(counts).toContain("个待处理");
     expect(counts).not.toContain("个工作中");
     expect(counts).toContain("个新进展");
   });

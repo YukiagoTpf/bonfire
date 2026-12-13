@@ -108,7 +108,7 @@ Antigravity CLI 的 herdr 会话支持读对话和工具记录、看状态、发
 | 压缩上下文 | `/compact` | `/compact` | `/compact` | 有（2026-11-01）：用量弹层里的「压缩上下文」；上下文到 90% 时控制条上多一个「压缩」。只在空闲时做 | 完成，见第 3.10 节 |
 | 恢复已结束的会话 | `claude --resume` | `codex resume` | `pi --session` | 有：结束的会话页输入框处换成「恢复会话」按钮，用原来的启动配置带 `--resume` 在新标签页里重开，会话 id 不变（2026-11-01）。原来那个空窗格不复用（2026-11-01 用户定）。错误提示也去掉了 | 完成 |
 | 退出 agent | `/exit` | `/quit` | `/quit` | 有：会话页菜单「结束会话」，agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），见第 2.2 节（2026-11-01） | 完成 |
-| 后台任务 | Ctrl+B、`/tasks`（选中按 x 停掉） | `/ps` 列出后台终端，`/stop` 全部停掉，不能只停一个 | 无 | Claude、Codex 有：控制条上「后台 N」，点开列出在跑的和结束了的。Codex 列这一轮结束时还在跑的后台终端。在跑的可以停：Claude 一个一个停，Codex 只能「全部停掉」（`protocol.md` 第 6.7 节） | 完成 |
+| 后台任务 | Ctrl+B、`/tasks`（选中按 x 停掉） | `/ps` 列出后台终端，`/stop` 全部停掉，不能只停一个 | 无 | Claude、Codex 有：控制条上「后台 N」，点开列出工作中和已结束的任务。Codex 列这一轮结束时仍在运行的后台终端。工作中的任务可以停：Claude 一个一个停，Codex 只能「全部停掉」（`protocol.md` 第 6.7 节） | 完成 |
 
 ### 3.4 模式和设置
 
@@ -259,7 +259,7 @@ agent 一轮里常常是「说一段 → 跑几个工具 → 再说一段」，�
 | --- | --- | --- | --- |
 | 换模型、强度 | 第 3.9 节 | 第 3.9 节 | 第 3.9 节 |
 | 压缩 | `/compact [说明]` | `/compact` | `/compact [说明]` |
-| 权限模式 | 按一次 Shift+Tab，读一次底栏，直到目标（最多转一圈）。驱动期间不报「需要你」 | `/permissions` 选择器，移到目标按回车，只改这个会话（2026-11-01 实测并做了） | 无 |
+| 权限模式 | 按一次 Shift+Tab，读一次底栏，直到目标（最多转一圈）。驱动期间不报「待处理」 | `/permissions` 选择器，移到目标按回车，只改这个会话（2026-11-01 实测并做了） | 无 |
 | 新对话 | `/clear` | `/new` | `/new` |
 | 新建会话时的权限模式 | `--permission-mode` | `-a`、`-s`；Approve for me 是 `--approve-for-me` | 无 |
 
@@ -359,14 +359,14 @@ Android：
 
 | 部分 | 做法 |
 | --- | --- |
-| 入口 | 「现在」「项目」右上角的「+」（2026-11-06 起，hub 支持队伍时「+」先给「跟 Keeper 说」，下面是「自己开一个会话」，`layout.md` 第 11 节）；会话页右上角菜单的「新对话」，预选同一台机器、同一个项目、同一个 agent；搜索里的「在 某台电脑 上新建会话」（2026-11-02）；项目页的「在这个项目里开新会话」（电脑、目录、工作区用这个项目最近的会话的）和电脑页的「在这台电脑上新建会话」（2026-11-03 布局重构，`layout.md` 第 3.3、3.4 节；Android 先做完）。2026-12-09 起，iOS 在支持 `user_leaders` 时于项目页「⋯」与项目长按菜单新增「开 Leader」（预填该项目、角色默认 Leader），顶栏「新任务」保持给 Keeper 派活。原来首页工作区分组的标题上没有「+」，分组已经换成「项目」 |
-| 页面 | 上面留白，只有一个淡淡的火苗。底部三行选择：机器（含环境）、项目、agent（启动配置），每行「图标 + 名字 + ⇕」，点了弹菜单。下面是输入框「输入首条消息」，输入框上方三个胶囊：Model、Effort、Permissions。2026-12-09 起，iOS 欢迎页升级为「在 `<项目>` 里做什么？」标题与角色说明行，底部三行依次为电脑·项目（点开「电脑与项目」面板）、角色「Leader ｜ 会话」分段胶囊、agent；下方胶囊列加入 worktree 胶囊（默认 Leader 开、会话关，按项目记住；关显「主目录」，开显「新开 worktree · `<分支>`」，点开小面板可改开关、分支名、基于分支与路径预览 `<repo>/.bonfire/worktrees/<name>`；非 git 目录禁用并注明原因）。旧 hub 无 `user_leaders` 时不显示角色与 worktree 胶囊，仅保留新标题；环境无 `worktrees` 时不显示 worktree 胶囊。选 Leader、关着 worktree 且该项目主目录已有在跑 Leader 时，输入框上方显示一行提醒并带浅色「开 worktree」按钮，不拦发送。按项目记住角色、worktree 与草稿，按 agent+电脑记住模型与思考强度 |
+| 入口 | 首页与开始任务的入口统一叫「新建任务」。直接启动无角色会话的表单叫「新建会话」（`layout.md` 第 12.11、13、14 节）。此前，「现在」「项目」右上角的「+」（2026-11-06 起，hub 支持队伍时「+」先给「跟 Keeper 说」，下面是「自己开一个会话」，`layout.md` 第 11 节）；会话页右上角菜单的「新对话」，预选同一台机器、同一个项目、同一个 agent；搜索里的「在 某台电脑 上新建会话」（2026-11-02）；项目页的「在这个项目里开新会话」（电脑、目录、工作区用这个项目最近的会话的）和电脑页的「在这台电脑上新建会话」（2026-11-03 布局重构，`layout.md` 第 3.3、3.4 节；Android 先做完）。2026-12-09 起，iOS 在支持 `user_leaders` 时于项目页「⋯」与项目长按菜单新增「新建 Leader」（预填该项目、角色默认 Leader），顶栏「新建任务」仍交给 Keeper。原来首页工作区分组的标题上没有「+」，分组已经换成「项目」 |
+| 页面 | 上面留白，只有一个淡淡的火苗。底部三行选择：机器（含环境）、项目、agent（启动配置），每行「图标 + 名字 + ⇕」，点了弹菜单。下面是输入框「输入首条消息」，输入框上方三个胶囊：Model、Effort、Permissions。2026-12-09 起，iOS 欢迎页升级为「在 `<项目>` 里做什么？」标题与角色说明行，底部三行依次为电脑·项目（点开「电脑与项目」面板）、角色「Leader ｜ 会话」分段胶囊、agent；下方胶囊列加入 worktree 胶囊（默认 Leader 开、会话关，按项目记住；关显「主目录」，开显「新开 worktree · `<分支>`」，点开小面板可改开关、分支名、基于分支与路径预览 `<repo>/.bonfire/worktrees/<name>`；非 git 目录禁用并注明原因）。旧 hub 无 `user_leaders` 时不显示角色与 worktree 胶囊，仅保留新标题；环境无 `worktrees` 时不显示 worktree 胶囊。选 Leader、关着 worktree 且该项目主目录已有工作中的 Leader 时，输入框上方显示一行提醒并带浅色「开 worktree」按钮，不拦发送。按项目记住角色、worktree 与草稿，按 agent+电脑记住模型与思考强度 |
 | 两端 | iOS：全高的弹层，左上角关闭，下拉关掉也行；菜单项带一行说明。Android：一整页，左上角返回；展开的折叠屏上出现在右栏 |
 | Web / 桌面 / Android 外壳 | 统一的「开始页」（`layout.md` 第 12.11 节）：同一页切换「Leader \| 会话」与「新开 worktree」，接 `ListLaunchers`（含 `takes_files`）、`ListModels`、`POST /v1/uploads?env=`、`StartSession`（`role = LEADER` / `worktree`）与结束后 `ResolveWorktree` 留删卡及强删确认；按 `user_leaders` 与 `worktrees` 能力门控 |
-| 项目从哪来 | 「添加项目」取用户在一台电脑、一个环境里选中的文件夹为项目根（`ledger.md` 第 2 节）。daemon 依次列出正在跑 agent 的目录、herdr 工作区、最近会话目录和主目录下浅层找到的 Git 检出。可以按路径搜索，也可以输入绝对路径或 `~/` 补全子目录。选子目录时保留子目录本身，并显示所在检出的分支和远端。原生 herdr、runtime 和 WSL 各自检查目录可读且符合 `allowed_dirs` |
+| 项目从哪来 | 「添加项目」取用户在一台电脑、一个环境里选中的文件夹为项目根（`ledger.md` 第 2 节）。daemon 依次列出工作中的 agent 所在目录、herdr 工作区、最近会话目录和主目录下浅层找到的 Git 检出。可以按路径搜索，也可以输入绝对路径或 `~/` 补全子目录。选子目录时保留子目录本身，并显示所在检出的分支和远端。原生 herdr、runtime 和 WSL 各自检查目录可读且符合 `allowed_dirs` |
 | 模型、强度、权限 | 每样第一项是「默认」（电脑上的设置）。模型：`ListModels{machine, env, launcher}`，名字照会话页的写法（Opus 5.5），下面一行是说明；也能自己输入名字。强度：模型说了支持哪些就用那些，没说就列 agent 的全部级别。权限：Claude 是 manual、accept edits、plan、auto、bypass，Codex 是 read-only、auto、full access，Pi 没有。都作为启动参数（第 3.9 节「新建会话」那一行，`protocol.md` 第 8.3 节），只作用于这个进程 |
 | 发送 | 要有首条消息才能发。按发送才开始：在这个项目的 herdr 工作区里新开标签页，启动 agent，带上首条消息，马上进新会话的页面：先是「正在启动 Claude…」，首条消息进了对话记录（或 agent 先问了事）再换成会话页，气泡不动（`ui-polish.md` F22）。iOS 选 Leader 发送时带 `role = LEADER`、`task_title`（首行最多 12 字）及展示的 `worktree` 分支与基础分支。发送之前退出，什么都不留下（草稿按项目保留；已经传上去的文件留在 hub 和电脑的暂存目录里，7 天后删） |
-| 结束后的 worktree（iOS，2026-12-09） | 带 worktree 的会话结束后状态为 `ASK` 时，在布局 H「需要你」里显示「worktree 留着还是删？」，点开会话定位到「worktree 留着还是删掉？」卡片（等宽分支名、短路径、「留着」「删掉」）。「删掉」先不带 `force` 请求；返回 `done = false` 时弹出确认框列明未提交文件数与未合并提交数（如「有 3 个文件没提交、2 个提交没合进 main，删掉就没了」），只有点红色「仍然删掉」才带 `force` 重发。选择「留着」（`KEPT`）后，会话右上角「⋯」菜单仍提供「删掉 worktree」走同一确认流程 |
+| 结束后的 worktree（iOS，2026-12-09） | 带 worktree 的会话结束后状态为 `ASK` 时，在布局 H「待处理」里显示「worktree 留着还是删？」，点开会话定位到「worktree 留着还是删掉？」卡片（等宽分支名、短路径、「留着」「删掉」）。「删掉」先不带 `force` 请求；返回 `done = false` 时弹出确认框列明未提交文件数与未合并提交数（如「有 3 个文件没提交、2 个提交没合进 main，删掉就没了」），只有点红色「仍然删掉」才带 `force` 重发。选择「留着」（`KEPT`）后，会话右上角「⋯」菜单仍提供「删掉 worktree」走同一确认流程 |
 | 图片、文件 | 2026-11-04 补上（用户问「第一次新建会话怎么没加图片功能」）：输入框左边的「+」和会话页一样，照片、拍照、文件，一选好就传（第 4.2 节）。这时还没有会话，按电脑传（`protocol.md` 第 3.4 节）；换了电脑，已选的文件重新传到新电脑。只有图片没有字也能发。电脑上的 daemon 太旧（`LauncherList.takes_files` 为 false）时不显示「+」，免得图被悄悄丢掉 |
 | 旧会话 | 不动，继续在原来的窗格里 |
 | 启动时的对话框 | 信任目录之类照常变成卡片，出现在新会话页上 |
@@ -548,7 +548,7 @@ P0 里的每一项 iOS 和 Android 一起做，界面各按各的平台（`archi
   - 欢迎页的首条消息能带图片和文件（第 3.11 节）；改会话名字（第 2.2 节）；`ui-polish.md` F17–F25；
   - 插件：给电脑多报一个环境（`architecture.md` 第 5.7 节，`examples/echo-plugin`）；插件看板（列、卡片、`MoveCard`，`layout.md` 第 6 节）；
   - 指挥台（瓦片墙和看板）2026-11-05 做了，第二天用户换成下面的做法，瓦片、仪表随之拿掉；
-  - Agent 队伍：Keeper、Leader、Worker，`bonfire team`、`bonfire keeper`，每轮的简报，首页按 Keeper 和在跑的 Leader 列，首页规则（`architecture.md` 第 5.8 节，`layout.md` 第 11 节）；
+  - Agent 队伍：Keeper、Leader、Worker，`bonfire team`、`bonfire keeper`，每轮的简报，首页按 Keeper 和工作中的 Leader 列，首页规则（`architecture.md` 第 5.8 节，`layout.md` 第 11 节）；
   - 首次配置：一键装的脚本、`bonfire doctor` 和 App 电脑页的就绪清单、App 里「添加电脑」「添加设备」（`CreateInvite`，`deploy.md` 第 2 节）；
   - 「hub」在界面上叫 Firelink（`ui-guidelines.md` 第 11.8 节）。
   - 装 hub（2026-11-06）：一行装、`firelink setup`（有域名直连或 Cloudflare Tunnel，没域名 IP 证书或自签）、发布签名、hub 有新版时 App 提示、`firelink update`（`deploy.md` 第 1、8 节）。

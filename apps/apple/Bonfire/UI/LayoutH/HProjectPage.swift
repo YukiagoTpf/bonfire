@@ -281,7 +281,7 @@ struct HProjectPage: View {
                 .disabled(!canDispatch && (actions.newSession == nil || seed == nil))
 
                 if let new = actions.newSession, let seed {
-                    Button("新建会话", systemImage: "plus") { new(seed) }
+                    Button(resolvedHub?.hasUserLeaders == true ? "新建任务" : "新建会话", systemImage: "plus") { new(seed) }
                         .buttonStyle(.bordered)
                         .listRowSeparator(.hidden)
                 }
@@ -338,28 +338,28 @@ struct HProjectPage: View {
         let hasMenu = canDispatch || (actions.newSession != nil && seed != nil) || pins != nil || !p.directories.isEmpty || canRemove
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canDispatch {
-                Button("新任务", systemImage: "plus") {
+                Button("新建任务", systemImage: "plus") {
                     actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                 }
             } else if let new = actions.newSession, let seed {
-                Button("新建会话", systemImage: "plus") { new(seed) }
+                Button(resolvedHub?.hasUserLeaders == true ? "新建任务" : "新建会话", systemImage: "plus") { new(seed) }
             }
             if hasMenu {
                 Menu("更多项目操作", systemImage: "ellipsis.circle") {
                     if canDispatch {
-                        Button("派活给 \(HNames.projectKeeper(p.name))", systemImage: "bubble.left") {
+                        Button("交给 \(HNames.projectKeeper(p.name))", systemImage: "bubble.left") {
                             actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                         }
                     }
                     if let new = actions.newSession, let seed {
                         if resolvedHub?.hasUserLeaders == true {
-                            Button("开 Leader", systemImage: "person.3") {
+                            Button("新建 Leader", systemImage: "person.3") {
                                 var leaderSeed = seed
                                 leaderSeed.role = .leader
                                 new(leaderSeed)
                             }
                         }
-                        Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
+                        Button(resolvedHub?.hasUserLeaders == true ? "在这个项目里新建任务" : "在这个项目里新建会话", systemImage: "plus") { new(seed) }
                     }
                     if let pins {
                         let pinned = pins.contains(p.name)
@@ -476,7 +476,7 @@ struct HFinishedLeaderRow: View {
     }
 }
 
-/// Full solo sessions page in Layout H (behind 「全部 N 个独行会话 ›」).
+/// Full solo sessions page in Layout H (behind 「全部 N 个其他会话 ›」).
 struct HSoloAllPage: View {
     let hubs: Hubs
     var spaceId: String? = nil
@@ -507,7 +507,7 @@ struct HSoloAllPage: View {
         .listStyle(.insetGrouped)
         .overlay {
             if home.solo.isEmpty {
-                ContentUnavailableView("没有独行的会话", systemImage: "person")
+                ContentUnavailableView("没有其他会话", systemImage: "person")
             }
         }
         .holdsFleets(hold, hubs)
@@ -523,7 +523,7 @@ struct HSoloAllPage: View {
                     .padding(.bottom, 8)
             }
         }
-        .navigationTitle("独行")
+        .navigationTitle("其他会话")
         .navigationSubtitle("\(home.soloCount) 个会话")
         .environment(board)
         .environment(activeAsks)

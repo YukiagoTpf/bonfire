@@ -193,7 +193,7 @@ describe("splitFinishedTurn", () => {
       visible: ["answer", "compaction"],
     },
     {
-      agent: "Agy",
+      agent: "Antigravity",
       trailing: [{
         kind: "interaction", id: "permission",
         interaction: { kind: "permission", id: "permission", tool: "shell", summary: "make check", scopes: ["once"], state: "allowed" },

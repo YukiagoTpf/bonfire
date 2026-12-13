@@ -180,7 +180,7 @@ export function ProjectPage({
             ) : null}
             {hub.hub.caps.teams && canWrite && onDispatch ? (
               <MenuItem icon={AskKeeperIcon} onSelect={() => onDispatch(project.id)}>
-                {`派活给 ${NAMES.keeper(project.name)}`}
+                {`交给 ${NAMES.keeper(project.name)}`}
               </MenuItem>
             ) : null}
           </>

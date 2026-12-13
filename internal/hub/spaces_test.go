@@ -90,7 +90,7 @@ func TestHubLinkAttentionToLinkedSpace(t *testing.T) {
 	})
 	waitFor(t, "space push", func() bool { return len(fs.kinds()) >= 1 })
 	m := fs.last()
-	if d := m.Data; d["kind"] != "space_waiting" || d["hub"] != r.ID || d["text"] != "有 1 件事要你回答" ||
+	if d := m.Data; d["kind"] != "space_waiting" || d["hub"] != r.ID || d["text"] != "有 1 项待处理" ||
 		d["link"] != "bonfire://space/"+r.ID || strings.Contains(d["text"], "Pick a color") || m.CollapseKey != "space:"+r.ID {
 		t.Fatalf("space push %+v", m)
 	}

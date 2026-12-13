@@ -168,8 +168,8 @@ test.describe("Machine plugins UI (docs/layout.md 12.8)", () => {
     await expect(page.getByText(/hello from Fire Keeper/)).toBeVisible({ timeout: 4000 });
 
     await page.goto("/dev/frame/plugins/approvals-notice");
-    await expect(page.getByRole("button", { name: /Firelink 插件 hub-echo 要你批准 1 个操作/ })).toBeVisible();
-    await page.getByRole("button", { name: /Firelink 插件 hub-echo 要你批准 1 个操作/ }).click();
+    await expect(page.getByRole("button", { name: /Firelink 插件 hub-echo 有 1 个操作待批准/ })).toBeVisible();
+    await page.getByRole("button", { name: /Firelink 插件 hub-echo 有 1 个操作待批准/ }).click();
     await expect(page.getByText(/hello from Fire Keeper/)).toBeVisible();
   });
 });

@@ -452,7 +452,7 @@
       "react": "AskKeeperIcon",
       "status": "ok",
       "basic": false,
-      "notes": "布局 H、I 叫「派活」。"
+      "notes": "布局 H、I 的任务面板叫「新建任务」。直接交给指定的 Keeper 时写「交给 <项目> Keeper」。"
     },
     {
       "id": "homeRules",

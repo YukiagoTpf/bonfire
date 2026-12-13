@@ -33,8 +33,8 @@ export function summarizeWorkersSubbar(hub: HubSnapshot, workers: readonly Sessi
   }
 
   const parts: string[] = [];
-  if (running > 0) parts.push(`${running} 个 Worker 在跑`);
-  if (needs > 0) parts.push(parts.length > 0 ? `${needs} 个等你` : `${needs} 个 Worker 等你`);
+  if (running > 0) parts.push(`${running} 个 Worker 工作中`);
+  if (needs > 0) parts.push(parts.length > 0 ? `${needs} 个待处理` : `${needs} 个 Worker 待处理`);
   if (errors > 0) parts.push(parts.length > 0 ? `${errors} 个出错` : `${errors} 个 Worker 出错`);
 
   const label = parts.length > 0 ? parts.join(" · ") : `${workers.length} 个 Worker`;
@@ -116,7 +116,7 @@ export function buildTeamActivity(
               const at = call.endedAt ?? call.startedAt ?? turn.endedAt ?? turn.startedAt;
               const tone: ActivityTone = call.failed ? "error" : call.running ? "working" : "neutral";
               const target = call.summary ? relativeToCwd(call.summary, member.cwd) : undefined;
-              const suffix = call.failed ? "· 失败" : call.running ? "· 在跑" : undefined;
+              const suffix = call.failed ? "· 失败" : call.running ? "· 工作中" : undefined;
               entries.push({
                 at,
                 item: {
@@ -173,7 +173,7 @@ export function buildTeamActivity(
           item: {
             id: `${member.id}:summary`,
             actor,
-            action: status === "needs" ? "等你决定" : status === "error" ? "遇到出错" : status === "working" ? "正在处理" : "最近进展",
+            action: status === "needs" ? "待处理" : status === "error" ? "遇到出错" : status === "working" ? "工作中" : "最近进展",
             target: summary,
             tone,
             time: formatActivityTime(at, hub.now),

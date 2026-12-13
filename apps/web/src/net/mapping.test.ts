@@ -139,7 +139,7 @@ describe("sessions", () => {
       machine: "my-mac",
       role: "leader",
       attention: "working",
-      activity: "正在跑 npm test",
+      activity: "正在运行 npm test",
       brief: { goal: "Fix the login", now: "Running the tests" },
       workers: { total: 2, working: 1, waiting: 0, failed: 1 },
       parentId: "m1/native/claude:k",

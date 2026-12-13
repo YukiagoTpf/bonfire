@@ -109,7 +109,7 @@ export type StreamChunk = { afterMs: number; text: string } & (
   | { target: "output"; command: string }
 );
 
-const LONG_ZH = "把整个结账流程从旧的多页表单迁到单页，同时保留旧地址的跳转、埋点和所有 A/B 实验的分流逻辑，不能影响正在跑的大促活动";
+const LONG_ZH = "把整个结账流程从旧的多页表单迁到单页，同时保留旧地址的跳转、埋点和所有 A/B 实验的分流逻辑，不能影响正在进行的大促活动";
 const LONG_EN = "Migrate the entire checkout flow from the legacy multi-page form to a single page while keeping redirects, analytics and A/B buckets";
 
 function long(s: SessionView, title: string) {
@@ -175,7 +175,7 @@ function withAvatarsAndPersonas(): HubSnapshot {
 }
 
 const FIRE_KEEPER_STREAM =
-  "三个项目都在动：\n\n- **acme-api**：登录超时在修，CI 和索引两件等你定；\n- **web-shop**：优惠券规则问到一半；\n- **notes**：读书清单整理好了。\n\n要先看哪个？";
+  "三个项目都在动：\n\n- **acme-api**：登录超时在修，CI 和索引两项待处理；\n- **web-shop**：优惠券规则问到一半；\n- **notes**：读书清单整理好了。\n\n要先看哪个？";
 
 /** The Fire Keeper was just asked something and is about to answer (a chat's spinner bubble, then the words). */
 function fireKeeperAsked(): HubSnapshot {
@@ -243,7 +243,7 @@ const AGENTS: AgentKind[] = ["claude", "codex", "pi", "grok", "agy"];
 const ATTENTION = ["working", "quiet", "quiet", "new", "quiet", "waiting", "quiet"] as const;
 const LEADER_ATTENTION = ["working", "working", "quiet", "working", "new", "working", "waiting"] as const;
 const LEADER_WORK = ["加缓存层", "迁到新的消息队列", "修分页的边界", "升级依赖", "补监控告警", "拆开太大的文件", "重写导出 CSV", "清理废弃接口", "加快冷启动", "修时区换算", "补齐接口文档", "给上传加断点续传"];
-const RECENT = ["Read src/index.ts", "Edit src/handlers.ts", "Bash npm test", "Grep TODO", "Bash git diff --stat", "改完了，在跑全量测试"];
+const RECENT = ["Read src/index.ts", "Edit src/handlers.ts", "Bash npm test", "Grep TODO", "Bash git diff --stat", "改完了，正在运行全量测试"];
 
 function generated(fields: Partial<SessionView> & Pick<SessionView, "id" | "title" | "project" | "machine" | "agent" | "role" | "attention">): SessionView {
   return {
@@ -344,7 +344,7 @@ function manySessions(): HubSnapshot {
         agent,
         role: "keeper",
         attention: "quiet",
-        brief: { goal: `${name} Keeper`, now: "几个 Leader 在跑" },
+        brief: { goal: `${name} Keeper`, now: "几个 Leader 工作中" },
         startedAt: NOW - (p + 20) * 3_600_000,
       }),
     );
@@ -375,7 +375,7 @@ function manySessions(): HubSnapshot {
         attention,
         brief: {
           goal: work,
-          now: attention === "working" ? "在跑测试" : attention === "waiting" ? "两种做法，等你选" : "改完了",
+          now: attention === "working" ? "正在运行测试" : attention === "waiting" ? "两种做法待选择" : "改完了",
           ask: attention === "waiting" ? "先做简单的那种？" : undefined,
         },
         escalation: attention === "waiting" ? { text: `${work}：先做简单的那种，还是一次做完？`, options: ["先做简单的", "一次做完"], at: NOW - (i + 1) * 60_000 } : undefined,
@@ -424,7 +424,7 @@ function manySessions(): HubSnapshot {
         agent,
         role: "solo",
         attention,
-        brief: { goal: `修 ${project} 的小问题 #${i + 1}`, now: attention === "working" ? "在跑测试" : "改完了" },
+        brief: { goal: `修 ${project} 的小问题 #${i + 1}`, now: attention === "working" ? "正在运行测试" : "改完了" },
         startedAt: NOW - (i + 10) * 7 * 60_000,
         updatedAt: NOW - (i + 1) * 5 * 60_000,
       }),
@@ -551,7 +551,7 @@ const EARLIER_PAGES: TurnView[][] = [
     {
       id: "turn-earlier-1",
       cause: "team",
-      prompt: "Keeper 派的任务：排查登录接口超时并给出修复方案。",
+      prompt: "Keeper 开的任务：排查登录接口超时并给出修复方案。",
       digest: "排查登录超时 → 从入口日志开始排查",
       startedAt: minutesAgo(180),
       endedAt: minutesAgo(176),
@@ -818,7 +818,7 @@ function withFormCard(): HubSnapshot {
       startedAt: minutesAgo(2),
       state: "running",
       blocks: [
-        { kind: "text", id: "b-form-intro", text: "改动都测过了，发布前需要你确认几个参数：" },
+        { kind: "text", id: "b-form-intro", text: "改动都测过了，发布前有几个参数待确认：" },
         {
           kind: "interaction",
           id: "b-form-card",
@@ -1070,8 +1070,8 @@ export const SCENARIOS = {
     snapshot: fireKeeperAsked,
     fake: { streamInto: "claude:l-login", alsoStream: { sessionId: "claude:super", afterMs: 2000, text: FIRE_KEEPER_STREAM } },
   },
-  waiting: { title: "很多要你回答的", snapshot: waitingEverywhere },
-  calm: { title: "没有要你回答的", snapshot: nothingWaiting },
+  waiting: { title: "多项待处理", snapshot: waitingEverywhere },
+  calm: { title: "没有待处理事项", snapshot: nothingWaiting },
   empty: { title: "没有会话", snapshot: emptyHub },
   disconnected: { title: "没连上 Firelink（显示缓存）", snapshot: disconnected },
   "long-titles": { title: "很长的标题（中英各一）", snapshot: withLongTitles },
@@ -1080,9 +1080,9 @@ export const SCENARIOS = {
   "context-warning": { title: "上下文 84%（警戒色圆环，可压缩）", snapshot: () => withContextLevel(168_000) },
   "context-danger": { title: "上下文 97%（危险色圆环，接近上限）", snapshot: () => withContextLevel(194_000) },
   "composer-text": { title: "工作中、框里有字（发送为主，左侧小圆停止）", snapshot: workingLeaderWithDraft },
-  busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
+  busy: { title: "Codex 工作中：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
-  "no-smith": { title: "项目没有在跑的 Keeper（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },
+  "no-smith": { title: "项目没有工作中的 Keeper（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },
   "no-fire-keeper": { title: "还没有 Fire Keeper（owner 且有运行时）", snapshot: noFireKeeperWithEnded },
   "no-fire-keeper-no-runtime": { title: "还没有 Fire Keeper（无在线运行时）", snapshot: noFireKeeperNoRuntime },
   "machine-groups": { title: "机器优先分组：两台在线、WSL、离线、无运行时", snapshot: machineGroupsShowcase },
@@ -1188,7 +1188,7 @@ export const SCENARIOS = {
     snapshot: withFormCard,
   },
   arrives: {
-    title: "过 4 秒来一件要你回答的（读屏念一次；按着、滚着时先不进来）",
+    title: "过 4 秒新增一项待处理事项（读屏念一次；按着、滚着时先不进来）",
     snapshot: baseSnapshot,
     fake: { arrive: { sessionId: "grok:l-reading", afterMs: 4000, text: "Leader 求助：闲书那组要不要拆成小说和散文？", options: ["拆开", "不拆"] } },
   },
@@ -1242,7 +1242,7 @@ export const SCENARIOS = {
     },
   },
   "headless-offer": {
-    title: "切到无头 · 终端会话可切（Keeper / 忙 Leader / 独行）",
+    title: "切到无头 · 终端会话可切（Keeper / 忙 Leader / 其他会话）",
     snapshot: headlessMoveOfferSnapshot,
   },
   "headless-waiting": {
@@ -1266,7 +1266,7 @@ export const SCENARIOS = {
     snapshot: () => headlessMovePhaseSnapshot("unknown"),
   },
   "headless-failed-running": {
-    title: "切到无头 · 失败（旧会话照旧在跑，可再试）",
+    title: "切到无头 · 失败（旧会话继续运行，可再试）",
     snapshot: () => headlessMoveFailedSnapshot(true),
   },
   "headless-failed-ended": {

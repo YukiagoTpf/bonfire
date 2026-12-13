@@ -296,7 +296,7 @@ export function FireKeeperPage({
 export function fleetLine(hub: HubSnapshot): string {
   const smiths = keeperHome(hub).keepers.length;
   const leaders = leaderGroups(hub).reduce((n, g) => n + g.leaders.filter((l) => !l.ended).length, 0);
-  return [smiths ? `${smiths} 个 ${NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 在跑` : ""].filter(Boolean).join(" · ");
+  return [smiths ? `${smiths} 个 ${NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 工作中` : ""].filter(Boolean).join(" · ");
 }
 
 function FireKeeperIntro({ empty, children }: { empty: boolean; children?: React.ReactNode }) {
@@ -349,4 +349,4 @@ function FireKeeperSwapLine({ swap, pending }: { swap?: FireKeeperSwapView; pend
 }
 
 /** Layout H's line when there is no Fire Keeper: dispatching goes through a project's Keeper (docs/layout.md 12.3). */
-export const NO_FIRE_KEEPER_H = { detail: `还没有 ${NAMES.superAgent}。要派活，打开项目找它的 ${NAMES.keeperWord}。`, label: "去项目" };
+export const NO_FIRE_KEEPER_H = { detail: `${NAMES.superAgent} 未开启。可在项目里新建任务，交给 ${NAMES.keeperWord}。`, label: "去项目" };

@@ -24,9 +24,9 @@ import { useTerminalActions } from "../terminal/TerminalOverlay";
 
 type ActionKind = "nudge" | "end" | "resume" | "dismiss" | "done" | "abandon";
 
-const interruptedElapsedText = (ms: number) => `工作中中断了 · ${agoFor(ms)}`;
+const interruptedElapsedText = (ms: number) => `已中断 · ${agoFor(ms)}`;
 
-/** Live minute-ticking trouble line (`12 分钟没有进展` / `工作中中断了 · 5 分钟前`). */
+/** Live minute-ticking trouble line (`12 分钟没有进展` / `已中断 · 5 分钟前`). */
 export function TroubleText({ trouble }: { trouble: TroubleView }) {
   const hub = useHub();
   if (trouble.kind === "stalled") {
@@ -213,7 +213,7 @@ export function TroubleActions({
         open={confirmAbandon}
         onOpenChange={setConfirmAbandon}
         title="放弃这个任务？"
-        description="任务会标为失败并退出「需要你」。对话记录还在。"
+        description="任务会标为失败并移出「待处理」。对话记录还在。"
         confirmLabel="放弃"
         onConfirm={async () => {
           await run("abandon", () => transport.resolveTrouble(session.id, "failed"), "没放弃成");
@@ -229,7 +229,7 @@ export function SessionTroubleNotice({ session }: { session: Session }) {
   if (!hasUserTrouble(hub, session) || !session.trouble) return null;
   const name = nameOf(session);
   return (
-    <section data-trouble-notice={session.id} aria-label={`${name}需要你处理`}>
+    <section data-trouble-notice={session.id} aria-label={`${name}，待处理`}>
       <div className="motion-card-needs">
         <Card padding="sm">
           <div className="flex flex-col gap-2">

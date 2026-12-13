@@ -291,7 +291,7 @@ private func homeAttention(
 
         if let trouble, !trouble.parentTold, trouble.kind == .interrupted || (live && waiting) {
             offer(.error, since: trouble.sinceMs == 0 ? session.homeUpdated : trouble.sinceMs,
-                  subtitle: trouble.kind == .interrupted ? "工作中中断了" : "没有进展")
+                  subtitle: trouble.kind == .interrupted ? "已中断" : "没有进展")
         }
         // Only the hub can hand a team card to the user (including on timeout).
         for card in cards where live && card.handledBy.sessionID.isEmpty && session.state != .offline {
@@ -308,7 +308,7 @@ private func homeAttention(
         if worktree { offer(.worktree, since: session.homeUpdated, subtitle: WorktreeRules.needYouQuestion) }
         // WAITING alone does not distinguish a failure from a blocked host or a missing card.
         if fallback {
-            offer(.question, since: session.homeUpdated, subtitle: homeLine(session.brief.ask) ?? "要你回答")
+            offer(.question, since: session.homeUpdated, subtitle: homeLine(session.brief.ask) ?? "待回答")
         }
     }
     return (rows.values.sorted(by: HomeModel.NeedRow.before), marks)
@@ -361,7 +361,7 @@ func buildHomeModel(
     }
     let boardRows: [HomeModel.NeedRow] = boardWaiting.map { boardId, info in
         HomeModel.NeedRow(
-            targetSessionId: boardId, kind: .board, since: info.since, subtitle: "\(info.count) 件等你",
+            targetSessionId: boardId, kind: .board, since: info.since, subtitle: "\(info.count) 项待处理",
             worker: nil, interactionId: nil, interactionSessionId: nil, canAllowOnce: false
         )
     }

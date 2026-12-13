@@ -100,8 +100,8 @@ object Notifier {
 
     fun channels(ctx: Context) {
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
-            NotificationChannel(NEEDS_YOU, "等你", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "agent 在等你回答"
+            NotificationChannel(NEEDS_YOU, "待处理", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "有提问或请求待处理"
             },
             NotificationChannel(TURN_DONE, "做完了", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "agent 做完了一轮"
@@ -209,7 +209,7 @@ object Notifier {
         val session = d["session"] ?: return
         val ix = d["ix"] ?: return
         val kind = d["ix_kind"].orEmpty()
-        val title = d["title"].orEmpty().ifBlank { "等你" }
+        val title = d["title"].orEmpty().ifBlank { "待处理" }
         val text = d["text"].orEmpty()
         val b = base(ctx, NEEDS_YOU, hub, session, d)
             .setContentTitle(title)

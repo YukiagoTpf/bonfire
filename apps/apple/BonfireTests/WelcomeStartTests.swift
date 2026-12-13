@@ -4,6 +4,12 @@ import Testing
 
 @MainActor
 struct WelcomeStartTests {
+    @Test func creationHeadingFollowsRole() {
+        #expect(WelcomeStartRules.heading(projectName: "", role: .leader) == "新建任务")
+        #expect(WelcomeStartRules.heading(projectName: " ", role: .session) == "新建会话")
+        #expect(WelcomeStartRules.heading(projectName: "Lab", role: .leader) == "在 Lab 里做什么？")
+    }
+
     @Test func workerTransportNegotiatesCapability() {
         #expect(HubLink.clientCapabilities.contains("user_workers"))
     }

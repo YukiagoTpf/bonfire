@@ -237,7 +237,7 @@ object Spaces {
             ?: d["title"]?.trim()?.takeIf { it.isNotEmpty() }
             ?: hubId
         val rawText = d["text"].orEmpty()
-        val text = rawText.ifBlank { waiting?.let { "有 $it 件事要你回答" } ?: "有待处理事项" }
+        val text = rawText.ifBlank { waiting?.let { "有 $it 项待处理" } ?: "有待处理事项" }
         val defaultLink = URI("bonfire", "space", "/$hubId", null).toASCIIString()
         val rawLink = d["link"]?.trim()?.takeIf { it.isNotEmpty() }
         val route = rawLink?.let { parseNotificationRoute(it) }

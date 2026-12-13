@@ -24,12 +24,12 @@ func stallParentToldLine(sinceMs: Int64, now: Int64 = nowMs()) -> String {
 /// Headline for a non-worker session whose agent went away mid-turn.
 func troubleInterruptedLine(sinceMs: Int64, now: Int64 = nowMs()) -> String {
     let rel = ago(sinceMs, now: now)
-    return rel.isEmpty ? "工作中中断了" : "工作中中断了 · \(rel)"
+    return rel.isEmpty ? "已中断" : "已中断 · \(rel)"
 }
 
 /// Grouped notice headline when more than one session in an environment was interrupted together.
 func troubleBatchTitle(count: Int) -> String {
-    "herdr 重启，\(max(2, count)) 个会话中断了"
+    "herdr 重启，\(max(2, count)) 个会话已中断"
 }
 
 /// Single headline for a trouble record (without parentTold suffix).

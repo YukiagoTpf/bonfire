@@ -1,4 +1,4 @@
-import type { AgentKind, Attention, Delivery, LedgerNoteKind, LedgerSource, TaskState } from "./types";
+import type { AgentKind, Attention, Delivery, InteractionView, LedgerNoteKind, LedgerSource, TaskState } from "./types";
 import type { StateTone } from "@/ui/StatusDot";
 
 // The words the screens use for states and agents (ui-guidelines 11.8).
@@ -11,7 +11,7 @@ export const AGENT_NAME: Record<AgentKind, string> = {
   codex: "Codex",
   pi: "Pi",
   grok: "Grok",
-  agy: "Agy",
+  agy: "Antigravity",
 };
 
 /** An agent's name; one the screens do not know (a plugin's) keeps its own. */
@@ -20,12 +20,19 @@ export function agentName(agent: AgentKind): string {
 }
 
 export const ATTENTION_WORD: Record<Attention, string> = {
-  waiting: "要你回答",
+  waiting: "待回答",
   new: "新进展",
   working: "工作中",
   quiet: "空闲",
   archived: "已归档",
 };
+
+/** Use the same state for a card's visible and spoken labels. */
+export function pendingWord(kind: InteractionView["kind"]): string {
+  if (kind === "permission") return "待批准";
+  if (kind === "plan") return "计划待批";
+  return ATTENTION_WORD.waiting;
+}
 
 export const ATTENTION_TONE: Record<Attention, StateTone> = {
   waiting: "waiting",
@@ -133,5 +140,5 @@ export const SEND_WHILE_WORKING: Record<Delivery, string> = {
   steer: "立即发送",
 };
 
-/** Attention order on lists: 要你回答 → 新进展 → 工作中 → 空闲 (docs/layout.md 3.3). */
+/** Attention order on lists: 待回答 → 新进展 → 工作中 → 空闲 (docs/layout.md 3.3). */
 export const ATTENTION_RANK: Record<Attention, number> = { waiting: 0, new: 1, working: 2, quiet: 3, archived: 4 };

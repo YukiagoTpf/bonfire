@@ -1313,7 +1313,7 @@ export class HubTransport implements Transport {
     try {
       await this.link.call({ case: "stopBackgroundTask", value: create(StopBackgroundTaskSchema, { session: refOf(sessionId), toolUseId: taskId }) });
     } catch (e) {
-      if (e instanceof HubError && e.code === "not_found") throw new Error("已经不在跑了", { cause: e });
+      if (e instanceof HubError && e.code === "not_found") throw new Error("后台任务已结束", { cause: e });
       throw new Error(reasonOf(e), { cause: e });
     }
   }

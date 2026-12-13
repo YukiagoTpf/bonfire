@@ -409,7 +409,7 @@ function AddProjectBody({
     const isAdded = Boolean(entry.projectId);
     const showSharedRemote = Boolean(entry.remote && sharedRemotes.has(entry.remote) && !isAdded);
     const metaParts: string[] = [];
-    if (entry.source === "running" && entry.agent) metaParts.push(`${agentName(entry.agent as AgentKind)} 在跑`);
+    if (entry.source === "running" && entry.agent) metaParts.push(`${agentName(entry.agent as AgentKind)} 工作中`);
     if (showSharedRemote) metaParts.push("同一仓库的另一个检出");
     const secondaryLine = metaParts.join(" · ");
 

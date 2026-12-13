@@ -20,7 +20,7 @@ import { SectionHeader } from "@/ui/SectionHeader";
 import { Tooltip } from "@/ui/Tooltip";
 
 export const TASK_WORD: Record<BackgroundTaskView["state"], string> = {
-  running: "在跑",
+  running: "工作中",
   completed: "完成",
   failed: "出错",
   stopped: "已停止",

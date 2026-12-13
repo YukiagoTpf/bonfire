@@ -11,11 +11,11 @@ export function productionFile(file) {
 const visibleName = /^(?:title|label|children|placeholder|alt|aria-label|ariaLabel|description|detail|message|body|tooltip|text|buttons|.*Label|.*Title)$/;
 const buttonName = /(?:[Bb]utton|MenuItem)$|^(?:confirm|cancel|submit|action)(?:Label|Text|Title)?$/;
 
-function collector(source) {
+function collector(source, names) {
   const rows = [];
   function add(value, start, visible, button) {
     const text = value.trim().replace(/\s+/g, " ");
-    if (!text || !(visible || button || /\p{Script=Han}/u.test(text))) return;
+    if (!text || !(visible || button || names?.has(text) || /\p{Script=Han}/u.test(text))) return;
     const line = source.slice(0, start).split("\n").length;
     rows.push({ text, line, button });
   }
@@ -26,12 +26,12 @@ function collector(source) {
 // must work without node_modules, Xcode, or a generated project.
 const webRequire = createRequire(new URL("../../apps/web/package.json", import.meta.url));
 
-export function extractJS(file, source) {
+export function extractJS(file, source, names) {
   const { parseSync } = webRequire("vite");
   const { decodeHTMLStrict } = webRequire("entities");
   const { errors, program } = parseSync(file, source);
   if (errors.length) throw new Error(file + ": " + errors[0].message);
-  const { rows, add } = collector(source);
+  const { rows, add } = collector(source, names);
 
   function visit(node, visible = false, button = false) {
     if (!node || typeof node !== "object") return;
@@ -119,9 +119,9 @@ function releaseSource(source) {
 
 // Swift strings can contain expressions with comments, balanced calls and
 // more strings. Scan the expression separately and use {} in the outer text.
-export function extractSwift(source) {
+export function extractSwift(source, names) {
   source = releaseSource(source);
-  const { rows, add } = collector(source);
+  const { rows, add } = collector(source, names);
   walkSwift(source, (value, start) => {
     const before = source.slice(Math.max(0, start - 160), start);
     const call = before.match(/(\w+)\s*[(:]\s*$/)?.[1] ?? "";

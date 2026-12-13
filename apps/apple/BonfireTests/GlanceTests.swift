@@ -24,7 +24,7 @@ struct GlanceTests {
         #expect(g.needsYou == 1 && g.working == 2 && g.isActive)
         #expect(g.kinds.map(\.kind) == [.needsYou, .working])
         let s = try #require(g.sessions.first)
-        #expect(s.kind == .needsYou && s.line == "Claude 请求授权：Bash: rm -rf build")
+        #expect(s.kind == .needsYou && s.line == "Claude 待批准：Bash: rm -rf build")
         #expect(s.sinceDate == Date(timeIntervalSince1970: 1_800_000_000))
         // A tap opens the session.
         let inbox = Inbox()

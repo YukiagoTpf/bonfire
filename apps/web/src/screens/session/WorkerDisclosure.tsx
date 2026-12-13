@@ -48,8 +48,8 @@ export function WorkerDisclosure({
   const what = lead?.brief?.now || (lead ? nameOf(lead) : "");
 
   const parts = [`${workers.length} 个 Worker`];
-  if (asking.length > 0) parts.push(`${asking.length} 个要你回答`);
-  if (running.length > 0) parts.push(`${running.length} 个在跑`);
+  if (asking.length > 0) parts.push(`${asking.length} 个待处理`);
+  if (running.length > 0) parts.push(`${running.length} 个工作中`);
   const summary = what ? `${parts.join(" · ")}：${what}` : parts.join(" · ");
 
   return (

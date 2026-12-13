@@ -341,7 +341,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
           openProjectPicker: true,
         },
       }),
-      "leader-running": startState("主目录已有 Leader 在跑（提醒行 + 开 worktree）", START_SCENARIO, {
+      "leader-running": startState("主目录已有 Leader 工作中（提醒行 + 开 worktree）", START_SCENARIO, {
         page: "agents",
         start: {
           projectId: "acme-api",
@@ -364,7 +364,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       destructive: sessionState("权限卡：改数据库的命令不给「以后都允许」", "default", "codex:w-index"),
       pi: sessionState("Pi：没有权限模式，扩展的对话框", "default", AGENT_SHOWCASE.pi),
       grok: sessionState("Grok：Leader，提问卡，权限模式不能中途换", "default", AGENT_SHOWCASE.grok),
-      agy: sessionState("Agy：只能等这轮结束再发（没有胶囊），定时唤醒", "default", AGENT_SHOWCASE.agy),
+      agy: sessionState("Antigravity：只能等这轮结束再发（没有胶囊），定时唤醒", "default", AGENT_SHOWCASE.agy),
       plan: sessionState("计划卡", "default", "claude:s-plan"),
       questions: sessionState("提问卡：三道题一次一题，推荐项在前，「自己写…」", "default", "claude:s-onboard"),
       "question-preview": sessionFixture(
@@ -417,11 +417,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "headless-ending": sessionState("切到无头：结束旧的（3 步）", "headless-ending", "claude:k-acme"),
       "headless-starting": sessionState("切到无头：启动新的（3 步）", "headless-starting", "claude:k-acme"),
       "headless-unknown": sessionState("切到无头：结果不明", "headless-unknown", "claude:k-acme"),
-      "headless-failed-running": sessionState("切到无头：失败（旧会话照旧在跑 + 再试）", "headless-failed-running", "claude:k-acme"),
+      "headless-failed-running": sessionState("切到无头：失败（旧会话继续运行 + 再试）", "headless-failed-running", "claude:k-acme"),
       "headless-failed-ended": sessionState("切到无头：失败（旧会话已结束，可以恢复）", "headless-failed-ended", "claude:l-login"),
       "headless-succeeded": sessionState("切到无头：旧会话「已切到无头 ›」", "headless-completed", "claude:k-acme"),
       "headless-moved-from": sessionState("切到无头：新会话「从终端切过来 ›」", "headless-completed", HEADLESS_REPLACEMENT_KEEPER_ID),
-      "worktree-ask": startState("会话结束：worktree 留着还是删掉（含需要你行）", WORKTREE_ASK_SCENARIO, {
+      "worktree-ask": startState("会话结束：worktree 留着还是删掉（含待处理行）", WORKTREE_ASK_SCENARIO, {
         page: "agents",
         session: WORKTREE_ASK_SESSION_ID,
       }),
@@ -715,7 +715,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
     },
   },
   solo: {
-    title: "每台电脑的独行",
+    title: "每台电脑的其他会话",
     states: SOLO_STATES,
   },
   spaces: {
@@ -776,11 +776,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "spaces-offline": showcase("两个空间：公司连不上（经个人中转，显示 14:15 的缓存）", () => (
         <DesktopDemo paired spaces={{ active: "company", relayed: true, companyOffline: true }} />
       )),
-      "local-empty": showcase("本机页：无在跑会话空态", () => (
+      "local-empty": showcase("本机页：没有工作中的会话空态", () => (
         <DesktopDemo
           paired
           scenario={{
-            title: "本机无在跑会话",
+            title: "本机没有工作中的会话",
             snapshot: () => {
               const snap = SCENARIOS.default.snapshot();
               snap.sessions = snap.sessions.filter((s) => s.machine !== "my-mac" || s.role === "super");
@@ -830,7 +830,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
   cards: {
     title: "卡片（只收数据）",
     states: {
-      home: showcase("Leader、要你回答", () => <HomeCardsShowcase />),
+      home: showcase("Leader、待回答", () => <HomeCardsShowcase />),
     },
   },
   motion: {

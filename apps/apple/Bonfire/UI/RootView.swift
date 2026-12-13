@@ -327,7 +327,7 @@ struct RootView: View {
             AppRouting.apply(target, hubs: hubs, memory: spaceMemory, wide: sizeClass == .regular)
             inbox.projectLink = nil
         }
-        // Content-free relayed push ("公司有 N 件事要你回答"): switch to that space and show Home.
+        // Content-free relayed push ("公司有 N 项待处理"): switch to that space and show Home.
         .onChange(of: inbox.spaceSwitch, initial: true) { _, targetHub in
             guard let targetHub else { return }
             sheet = nil

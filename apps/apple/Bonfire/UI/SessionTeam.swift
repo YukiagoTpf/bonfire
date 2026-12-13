@@ -229,7 +229,7 @@ struct ClearLine: View {
 struct BriefHeader: View {
     let item: HubSession
     let card: Interaction?
-    /// Whether to show the inline 「要你定」 row; false when the bottom card zone already presents it.
+    /// Whether to show the inline 「待处理」 row; false when the bottom card zone already presents it.
     var showAsk: Bool = true
     /// Scrolls to the card on the page; nil when it is not on it.
     var toCard: (() -> Void)?
@@ -297,10 +297,10 @@ struct BriefHeader: View {
         }
     }
 
-    /// "要你定：…", unless what is asked says it already.
+    /// "待处理：…", unless what is asked says it already.
     private var ask: String? {
         guard item.waitsOnYou, let a = item.askLine ?? card.map({ firstLine(cardText($0)) }), !a.isEmpty else { return nil }
-        return a.hasPrefix("要你") || a.hasPrefix("Leader 求助") ? a : "要你定：" + a
+        return a.hasPrefix("待") || a.hasPrefix("计划待批") || a.hasPrefix("Leader 求助") ? a : "待处理：" + a
     }
 }
 

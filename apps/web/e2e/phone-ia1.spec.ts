@@ -7,7 +7,7 @@ import { expect, test } from "@playwright/test";
 // - Bottom sheet inspector for Keeper & Leader
 
 test.describe("phone IA-1 navigation", () => {
-  test("root renders Fire Keeper, 需要你, 项目, 独行 and jumping from 需要你 scrolls to the question", async ({
+  test("root renders Fire Keeper, 待处理, 项目, 其他会话 and jumping from 待处理 scrolls to the question", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 402, height: 874 });
@@ -17,7 +17,7 @@ test.describe("phone IA-1 navigation", () => {
     await expect(root).toBeVisible();
     await expect(root.getByRole("heading", { name: "Bonfire" })).toBeVisible();
     await expect(root.getByRole("region", { name: "Fire Keeper" })).toBeVisible();
-    const needYou = root.getByRole("region", { name: "需要你" });
+    const needYou = root.getByRole("region", { name: "待处理" });
     await expect(needYou).toBeVisible();
     await expect(root.getByRole("region", { name: "项目" })).toBeVisible();
     await expect(root.locator("[data-solo-branch]").first()).toBeVisible();

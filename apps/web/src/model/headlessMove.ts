@@ -54,7 +54,7 @@ export function headlessMoveFailureReason(problem: string | undefined): string {
 /** Full main line for FAILED phase: 「没切成：<reason>。<old_running clause>」. */
 export function headlessMoveFailureText(hm: HeadlessMoveView): string {
   const reason = headlessMoveFailureReason(hm.problem);
-  const oldClause = hm.oldRunning ? "旧会话照旧在跑" : "旧会话已结束，可以恢复";
+  const oldClause = hm.oldRunning ? "旧会话继续运行" : "旧会话已结束，可以恢复";
   return `没切成：${reason}。${oldClause}`;
 }
 
@@ -100,7 +100,7 @@ export interface HeadlessMoveConfirmCopy {
   assurance: string;
 }
 
-const SHARED_ASSURANCE = "终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话照旧在跑。";
+const SHARED_ASSURANCE = "终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话继续运行。";
 
 /** Confirm sheet copy driven by HeadlessMove.offerMethod. */
 export function headlessMoveConfirmCopy(method: HeadlessMoveMethod | undefined): HeadlessMoveConfirmCopy {

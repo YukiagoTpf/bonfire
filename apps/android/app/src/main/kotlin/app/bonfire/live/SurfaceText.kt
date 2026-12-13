@@ -2,16 +2,16 @@ package app.bonfire.live
 
 import bonfire.v1.SessionSummary
 
-/** How many need you, work, finished unseen: "1 件等你 · 2 个工作中 · 1 个新进展"; none left out, "" for none at all. */
+/** How many need you, work, finished unseen: "1 项待处理 · 2 个工作中 · 1 个新进展"; none left out, "" for none at all. */
 internal fun stateCounts(needsYou: Int, working: Int, unread: Int): String =
-    listOf(needsYou to "件等你", working to "个工作中", unread to "个新进展")
+    listOf(needsYou to "项待处理", working to "个工作中", unread to "个新进展")
         .filter { it.first > 0 }.joinToString(" · ") { "${it.first} ${it.second}" }
 
 internal fun agentLabel(agent: String): String = when (agent) {
     "claude" -> "Claude"
     "codex" -> "Codex"
     "pi" -> "Pi"
-    "agy" -> "Antigravity CLI"
+    "agy" -> "Antigravity"
     else -> agent
 }
 

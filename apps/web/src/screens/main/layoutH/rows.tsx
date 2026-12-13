@@ -143,7 +143,7 @@ export function SmithRow({
         trailing={
           <IconButton
             icon={dispatching ? CloseIcon : AskKeeperIcon}
-            label={dispatching ? `收起派活给 ${name} 的输入框` : `派活给 ${name}`}
+            label={dispatching ? `收起交给 ${name} 的输入框` : `交给 ${name}`}
             aria-expanded={dispatching}
             size={compact ? "sm" : "md"}
             onClick={() => onDispatch(!dispatching)}
@@ -201,7 +201,7 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
         onChange={setDraft}
         onCompositionChange={setDraftComposing}
         focusOnMount
-        placeholder={`派活给 ${name}`}
+        placeholder={`交给 ${name}`}
         sendLabel={`发给 ${name}`}
         onSend={(text) => {
           setError(null);
@@ -396,7 +396,7 @@ export function ProjectTreeRow({
         trailing={
           <IconButton
             icon={dispatching ? CloseIcon : AskKeeperIcon}
-            label={dispatching ? `收起派活给 ${name} 的输入框` : `派活给 ${name}`}
+            label={dispatching ? `收起交给 ${name} 的输入框` : `交给 ${name}`}
             aria-expanded={liveSmith ? dispatching : undefined}
             size={compact ? "sm" : "md"}
             onClick={() => onDispatch(!dispatching)}

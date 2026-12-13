@@ -8,7 +8,7 @@ import type { Scenario } from "./scenarios";
 export const START_LAUNCHERS: LauncherOption[] = [
   { name: "claude-code", agent: "claude", description: "Claude Code" },
   { name: "codex", agent: "codex", description: "Codex" },
-  { name: "agy", agent: "agy", description: "Agy" },
+  { name: "agy", agent: "agy", description: "Antigravity" },
 ];
 
 export const START_MODELS: Record<string, ModelOption[]> = {

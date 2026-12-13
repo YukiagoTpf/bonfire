@@ -7,7 +7,7 @@ nonisolated func agentLabel(_ agent: String) -> String {
     case "claude": "Claude"
     case "codex": "Codex"
     case "pi": "Pi"
-    case "agy": "Antigravity CLI"
+    case "agy": "Antigravity"
     default: agent
     }
 }
@@ -36,13 +36,13 @@ nonisolated func displayLabel(_ label: String) -> String {
 nonisolated func cardHeadline(_ kind: String, agent: String) -> String {
     let who = agentLabel(agent).isEmpty ? "agent" : agentLabel(agent)
     switch kind {
-    case "question": return "\(who) 在问你"
-    case "plan": return "计划等你批准"
-    case "permission": return "\(who) 请求授权"
-    case "permission_destructive": return "\(who) 请求授权，改不回来"
-    case "permission_open": return "\(who) 请求授权"
-    case "dialog": return "\(who) 等你选择"
-    case "form": return "\(who) 等你填写"
-    default: return "等你"
+    case "question": return "\(who) 待回答"
+    case "plan": return "计划待批"
+    case "permission": return "\(who) 待批准"
+    case "permission_destructive": return "\(who) 待批准，改不回来"
+    case "permission_open": return "\(who) 待批准"
+    case "dialog": return "\(who) 选择题待回答"
+    case "form": return "\(who) 表单待回答"
+    default: return "待处理"
     }
 }

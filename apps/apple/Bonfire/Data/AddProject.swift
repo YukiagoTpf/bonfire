@@ -42,7 +42,7 @@ enum AddProjectDisplay {
 
         var title: String {
             switch self {
-            case .running: "在跑的 agent"
+            case .running: "工作中的 agent"
             case .workspace: "herdr 工作区"
             case .recent: "最近"
             case .scan: "其他检出"

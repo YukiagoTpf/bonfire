@@ -140,10 +140,10 @@ export function askTarget(hub: HubSnapshot, s: Session): { session: Session; wor
       const since = turn?.startedAt ?? s.escalation?.at ?? s.updatedAt;
       const text =
         firstCard.kind === "permission"
-          ? (s.brief?.ask ?? "要你允许")
+          ? (s.brief?.ask ?? "待批准")
           : firstCard.kind === "form"
-            ? (s.brief?.ask ?? (firstCard.title || "要你填写"))
-            : (s.brief?.ask ?? s.brief?.now ?? "要你回答");
+            ? (s.brief?.ask ?? (firstCard.title || "待回答"))
+            : (s.brief?.ask ?? s.brief?.now ?? "待回答");
       return {
         session: { ...s, attention: "waiting", escalation: { text, card: { sessionId: s.id, interactionId: firstCard.id }, at: since } },
         worker: s,
@@ -161,10 +161,10 @@ export function askTarget(hub: HubSnapshot, s: Session): { session: Session; wor
   const { worker, interaction, since } = first;
   const text =
     interaction.kind === "permission"
-      ? (worker.brief?.ask ?? "要你允许")
+      ? (worker.brief?.ask ?? "待批准")
       : interaction.kind === "form"
-        ? (worker.brief?.ask ?? (interaction.title || "要你填写"))
-        : (worker.brief?.ask ?? worker.brief?.now ?? "要你回答");
+        ? (worker.brief?.ask ?? (interaction.title || "待回答"))
+        : (worker.brief?.ask ?? worker.brief?.now ?? "待回答");
   return {
     session: { ...s, attention: "waiting", escalation: { text, card: { sessionId: worker.id, interactionId: interaction.id }, at: since } },
     worker,
@@ -300,7 +300,7 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
         key: SOLO_REPO_KEY,
         base: SOLO_REPO_KEY,
         isSolo: true,
-        project: "独行",
+        project: "其他会话",
         machine: "",
         smiths: [],
         leaders: ungrouped.filter((s) => s.role === "leader").sort(order),

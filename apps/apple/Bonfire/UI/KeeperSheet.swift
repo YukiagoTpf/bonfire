@@ -86,7 +86,7 @@ struct KeeperSheet: View {
                         }
                     }
                     Section {
-                        TextField("派活给 \(recipient)", text: $text, axis: .vertical)
+                        TextField("交给 \(recipient)", text: $text, axis: .vertical)
                             .lineLimit(3...8)
                             .focused($focused)
                     }
@@ -95,7 +95,7 @@ struct KeeperSheet: View {
                     Section { NoticeLine(kind: .error, text: error).font(.subheadline) }
                 }
             }
-            .navigationTitle("派活")
+            .navigationTitle("新建任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

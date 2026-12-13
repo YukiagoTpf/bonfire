@@ -77,7 +77,7 @@ export function BriefLines({
 }: {
   session: SessionView;
   onOpenSession?: (id: string) => void;
-  /** Hide the brief's inline 「要你定」 row when the card zone above the composer already presents it (0.4). */
+  /** Hide the brief's inline 「待处理」 row when the card zone above the composer already presents it (0.4). */
   showAsk?: boolean;
 }) {
   const [answered, setAnswered] = useState<string | null>(null);
@@ -103,7 +103,7 @@ export function BriefLines({
         <p className="flex items-center gap-2 text-sm text-waiting-text">
           <StatusDot tone="waiting" />
           <span data-ask-line="" className="min-w-0 flex-1">
-            要你定：{ask}
+            待处理：{ask}
           </span>
           {ownCard ? (
             <Button size="sm" variant="ghost" onClick={(e) => showPendingCard(e.currentTarget)}>
@@ -220,7 +220,7 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
         </div>
       ) : canTakeOver ? (
         <div className="flex items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm text-secondary">
-          <span className="min-w-0 flex-1">这是 Leader 派的 Worker，接管后它的卡片会直接发给你并通知 Leader</span>
+          <span className="min-w-0 flex-1">这是 Leader 开的 Worker。接管后，提问和审批请求会直接发给你，Leader 也会收到通知</span>
           <Button size="sm" variant="outline" busy={busy} onClick={() => setConfirmTakeOver(true)}>
             接管
           </Button>
@@ -510,9 +510,9 @@ function releaseHoldOnCap(prev: BarState): BarState {
 
 function backgroundSummaryText(runningCount: number, justFinishedCount: number): string {
   if (runningCount > 0 && justFinishedCount > 0) {
-    return `后台任务 · ${runningCount} 个在跑，${justFinishedCount} 个刚结束`;
+    return `后台任务 · ${runningCount} 个工作中，${justFinishedCount} 个刚结束`;
   }
-  if (runningCount > 0) return `后台任务 · ${runningCount} 个在跑`;
+  if (runningCount > 0) return `后台任务 · ${runningCount} 个工作中`;
   return "后台任务 · 刚结束";
 }
 

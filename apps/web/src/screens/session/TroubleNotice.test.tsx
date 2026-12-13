@@ -309,7 +309,7 @@ describe("TroubleNotice & trouble UI integration", () => {
 
     // Standalone interrupted solo: 恢复会话 + 知道了, NO duplicate EndedBar 恢复
     await mountWith(transport, <SessionPane session={solo} onWorker={() => {}} onOpen={() => {}} />);
-    expect(host.textContent).toContain("工作中中断了 · 5 分钟前");
+    expect(host.textContent).toContain("已中断 · 5 分钟前");
     expect(findButton(host, "知道了")).toBeDefined();
     expect(Array.from(host.querySelectorAll("button")).filter((b) => b.textContent?.includes("恢复"))).toHaveLength(1);
     await act(async () => {
@@ -321,7 +321,7 @@ describe("TroubleNotice & trouble UI integration", () => {
     // Leader with INTERRUPTED task on SessionView: 恢复会话 + 标为完成 + 放弃 (with ConfirmDialog 「放弃这个任务？」)
     resolveSpy.mockClear();
     await mountWith(transport, <SessionView sessionId={leader.id} />);
-    expect(host.textContent).toContain("工作中中断了 · 8 分钟前");
+    expect(host.textContent).toContain("已中断 · 8 分钟前");
     expect(findButton(host, "标为完成")).toBeDefined();
     expect(findButton(host, "放弃")).toBeDefined();
     expect(Array.from(host.querySelectorAll("button")).filter((b) => b.textContent?.includes("恢复"))).toHaveLength(1);
@@ -387,7 +387,7 @@ describe("TroubleNotice & trouble UI integration", () => {
       const box = host.querySelector(selector)!;
       const batchRow = box.querySelector('[data-batch-interrupted="batch:batch-herdr-restart"]');
       expect(batchRow).not.toBeNull();
-      expect(batchRow?.textContent).toContain("herdr 重启，3 个会话中断了");
+      expect(batchRow?.textContent).toContain("herdr 重启，3 个会话已中断");
       // Subtitle names all members, no boxed 全部恢复 or per-row 恢复 buttons.
       expect(batchRow?.textContent).toContain("acme-api Keeper");
       expect(batchRow?.textContent).not.toContain("全部恢复");
@@ -412,7 +412,7 @@ describe("TroubleNotice & trouble UI integration", () => {
     // Two remaining (even with stale batchSize: 3) -> counts actually listed 2 sessions.
     const twoLeftTransport = makeTransport(batchTwoLeftSnapshot);
     await mountWith(twoLeftTransport, <SidebarNeedYou onSelect={() => {}} />);
-    expect(host.textContent).toContain("herdr 重启，2 个会话中断了");
+    expect(host.textContent).toContain("herdr 重启，2 个会话已中断");
     twoLeftTransport.dispose();
 
     // One remaining (even with stale batchSize: 3) -> normal single interrupted row with one light 处理 button.
@@ -422,7 +422,7 @@ describe("TroubleNotice & trouble UI integration", () => {
     expect(host.textContent).not.toContain("herdr 重启，");
     expect(host.querySelector("[data-batch-interrupted]")).toBeNull();
     expect(host.querySelector('[data-need-you="grok:s-research"]')).not.toBeNull();
-    expect(host.textContent).toContain("工作中中断了 · 3 分钟前");
+    expect(host.textContent).toContain("已中断 · 3 分钟前");
     const singleAction = findButton(host, "处理");
     expect(singleAction).toBeDefined();
     await act(async () => {

@@ -95,7 +95,7 @@ struct SessionChildrenTests {
 
         #expect(summary != nil)
         #expect(summary?.role == .leader)
-        #expect(summary?.text == "4 个 Leader · 1 个等你")
+        #expect(summary?.text == "4 个 Leader · 1 个待处理")
         #expect(summary?.markState == .asks)
         #expect(summary?.waiting.map(\.title) == ["#22 日股题型"])
         #expect(summary?.waiting.first?.workersCount == 2)
@@ -152,7 +152,7 @@ struct SessionChildrenTests {
             canSteer: true
         )
         #expect(summary?.role == .worker)
-        #expect(summary?.text == "2 个 Worker 在跑 · 1 个等你")
+        #expect(summary?.text == "2 个 Worker 工作中 · 1 个待处理")
         #expect(summary?.markState == .asks)
         #expect(summary?.waiting.map(\.title) == ["查兼容"])
         #expect(summary?.active.map(\.title) == ["写解析", "跑测试"])
@@ -185,7 +185,7 @@ struct SessionChildrenTests {
             allSessions: [hubItem(leader), hubItem(w1), hubItem(w4)],
             fleet: fleet
         )
-        #expect(summary?.text == "1 个 Worker 在跑 · 1 个等你")
+        #expect(summary?.text == "1 个 Worker 工作中 · 1 个待处理")
         #expect(summary?.waiting.map(\.title) == ["查兼容"])
         #expect(summary?.active.map(\.title) == ["写解析器"])
     }
@@ -370,7 +370,7 @@ struct SessionChildrenTests {
 
         let smith = listed.first { $0.session.ref.key == kqKey }!
         let smithSummary = SessionChildren.summarize(parent: smith, allSessions: listed, fleet: f, isOwner: true, canSteer: true)
-        #expect(smithSummary?.text == "4 个 Leader · 1 个等你")
+        #expect(smithSummary?.text == "4 个 Leader · 1 个待处理")
         #expect(smithSummary?.waiting.count == 1)
         #expect(smithSummary?.active.count == 2)
         #expect(smithSummary?.unseen.count == 1)
@@ -378,13 +378,13 @@ struct SessionChildrenTests {
 
         let l22Item = listed.first { $0.session.ref.key == l22Key }!
         let l22WorkersSummary = SessionChildren.summarize(parent: l22Item, allSessions: listed, fleet: f)
-        #expect(l22WorkersSummary?.text == "1 个 Worker 在跑 · 1 个等你")
+        #expect(l22WorkersSummary?.text == "1 个 Worker 工作中 · 1 个待处理")
         #expect(l22WorkersSummary?.waiting.map(\.title) == ["查兼容"])
         #expect(l22WorkersSummary?.active.map(\.title) == ["写解析器", "改文档"])
 
         let l23 = listed.first { $0.session.ref.key == l23Key }!
         let l23Summary = SessionChildren.summarize(parent: l23, allSessions: listed, fleet: f)
-        #expect(l23Summary?.text == "2 个 Worker 在跑")
+        #expect(l23Summary?.text == "2 个 Worker 工作中")
         #expect(l23Summary?.markState == .working)
 
         let kqTurns = DemoFleet.sessionTurns(kqKey, now: now) ?? []

@@ -404,7 +404,7 @@ function TrailRowView({ row }: { row: ToolTrailRow }) {
   const meta =
     status === "running" ? (
       <span className="shrink-0 text-xs text-secondary tabular-nums">
-        在跑
+        工作中
         {row.startedAt !== undefined && row.now !== undefined ? (
           <>
             {" "}
@@ -543,7 +543,7 @@ function TrailBatchView({ batch, defaultOpen = false }: { batch: ToolTrailBatch;
               <span className="shrink-0 text-xs text-tertiary tabular-nums">{batch.duration}</span>
             ) : null}
             {!open && batch.running ? (
-              <span className="shrink-0 text-xs text-secondary">在跑</span>
+              <span className="shrink-0 text-xs text-secondary">工作中</span>
             ) : null}
             {(batch.failed ?? 0) > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger tabular-nums">

@@ -54,7 +54,7 @@ export function ProjectSessionsTab({
           </ul>
         </Card>
       ) : (
-        <p className="px-1 text-sm text-secondary">{`还没有 ${NAMES.keeper(project.name)}。派活给它时会开一个。`}</p>
+        <p className="px-1 text-sm text-secondary">{`新建任务时会开启 ${NAMES.keeper(project.name)}。`}</p>
       )}
 
       {leaders.length > 0 ? (
@@ -73,8 +73,8 @@ export function ProjectSessionsTab({
       ) : null}
 
       {solo.length > 0 ? (
-        <section aria-label="独行" className="flex flex-col gap-2">
-          <SectionHeader inset title="独行" />
+        <section aria-label="其他会话" className="flex flex-col gap-2">
+          <SectionHeader inset title="其他会话" />
           <Card padding="none">
             <ul className="divide-y divide-border">
               {solo.map((s) => (

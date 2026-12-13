@@ -69,7 +69,7 @@ struct HeadlessMoveTests {
         #expect(idleResume.lead == "在无头运行时里接着同一段对话，上下文都在。")
         #expect(idleResume.steps == "等这一轮结束 → 结束终端里的会话 → 在无头里接着")
         #expect(idleResume.smallPrint == "接不上时改成先写交接。")
-        #expect(idleResume.commonNote == "终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话照旧在跑。")
+        #expect(idleResume.commonNote == "终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话继续运行。")
         #expect(idleResume.buttons == [.moveNow, .cancel])
         #expect(idleResume.buttons.map(\.label) == ["切到无头", "取消"])
 
@@ -197,7 +197,7 @@ struct HeadlessMoveTests {
             $0.targetEnvID = "runtime"
         })
         let spec = HeadlessMoveRules.notice(for: retryable, canMoveHeadless: true)
-        #expect(spec?.headline == "没切成：无头环境接不了。旧会话照旧在跑")
+        #expect(spec?.headline == "没切成：无头环境接不了。旧会话继续运行")
         #expect(spec?.kind == .failed(detail: "policy denies folder", canRetry: true))
         #expect(spec?.actions == [.retry])
         #expect(HeadlessMoveRules.canShowMenuItem(for: retryable, canMoveHeadless: true))

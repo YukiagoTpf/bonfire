@@ -45,7 +45,7 @@ struct KindCount: View {
             Text("\(count)").monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(kind.label) \(count)")
+        .accessibilityLabel("\(count) 个\(kind.label)")
     }
 }
 

@@ -213,8 +213,8 @@ describe("trouble ask building", () => {
     expect(sessionState(interrupted, leader)).toBe("asks");
 
     const singleItems = needYouItems(interrupted);
-    expect(singleItems.find((i) => i.session.id === solo.id)?.question).toBe("工作中中断了 · 5 分钟前");
-    expect(singleItems.find((i) => i.session.id === leader.id)?.question).toBe("工作中中断了 · 8 分钟前");
+    expect(singleItems.find((i) => i.session.id === solo.id)?.question).toBe("已中断 · 5 分钟前");
+    expect(singleItems.find((i) => i.session.id === leader.id)?.question).toBe("已中断 · 8 分钟前");
 
     // Interrupted worker never surfaces in the user's asks.
     const workerIntr = {

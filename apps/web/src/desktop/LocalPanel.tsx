@@ -37,7 +37,7 @@ const daemonTone: Record<Exclude<LocalStatus["state"], "unknown">, StateTone> = 
 };
 
 const agentStateWord: Partial<Record<IState, string>> = {
-  asks: "要你回答",
+  asks: "待处理",
   error: "出错了",
   working: "工作中",
   unseen: "新进展",
@@ -184,8 +184,8 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
                   <SkeletonRow />
                 </Card>
               </section>
-              <section aria-label="本机运行中的 agent" className="flex flex-col gap-2">
-                <SectionHeader inset title="运行中的 agent" />
+              <section aria-label="本机工作中的 agent" className="flex flex-col gap-2">
+                <SectionHeader inset title="工作中的 agent" />
                 <Card padding="none">
                   <SkeletonRow />
                   <SkeletonRow />
@@ -266,10 +266,10 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
           ) : null}
 
           {(machine || newSession) ? (
-            <section aria-label="本机运行中的 agent" className="flex flex-col gap-2">
+            <section aria-label="本机工作中的 agent" className="flex flex-col gap-2">
               <SectionHeader
                 inset
-                title="运行中的 agent"
+                title="工作中的 agent"
                 count={sessions.length || undefined}
                 trailing={newSession && sessions.length > 0 ? <Button size="sm" variant="secondary" onClick={() => newSession()}>新建会话</Button> : undefined}
               />
@@ -329,7 +329,7 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
                 <EmptyState
                   icon={AskKeeperIcon}
                   title="本机没有正在运行的 agent"
-                  detail={newSession ? "可以从这里新建一个会话，或在项目里派活。" : undefined}
+                  detail={newSession ? "可以从这里新建一个会话，或在项目里新建任务。" : undefined}
                   action={newSession ? <Button variant="secondary" onClick={() => newSession()}>新建会话</Button> : undefined}
                 />
               )}

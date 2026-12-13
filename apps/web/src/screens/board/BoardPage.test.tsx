@@ -76,7 +76,7 @@ describe("Board state, entries, and interactions", () => {
     vi.unstubAllGlobals();
   });
 
-  it("excludes board env sessions from home lists while counting them in asking and 需要你 badges", () => {
+  it("excludes board env sessions from home lists while counting them in asking and 待处理 badges", () => {
     const snap = SCENARIOS["android-parity"].snapshot();
     const board = snap.boards[0]!;
     expect(board.id).toBe("m-1/plugin:plaza");
@@ -140,7 +140,7 @@ describe("Board state, entries, and interactions", () => {
         </LiveRegionProvider>
       </TransportProvider>,
     );
-    expect(boardOnlyRootHtml).toContain("Plaza：1 件等你");
+    expect(boardOnlyRootHtml).toContain("Plaza：1 项待处理");
     expect(boardOnlyRootHtml).toContain('data-need-you-board="m-1/plugin:plaza"');
 
     const sidebarHtml = renderToStaticMarkup(
@@ -148,7 +148,7 @@ describe("Board state, entries, and interactions", () => {
         <RepoSidebar view={{ kind: "fire-keeper" }} onView={noop} />
       </Demo>,
     );
-    expect(sidebarHtml).toContain("Plaza：1 件等你");
+    expect(sidebarHtml).toContain("Plaza：1 项待处理");
     expect(sidebarHtml).toContain(`>${expectedBadge}<`);
 
     const machineHtml = renderToStaticMarkup(
@@ -158,7 +158,7 @@ describe("Board state, entries, and interactions", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(machineHtml).toContain("Plaza：1 件等你");
+    expect(machineHtml).toContain("Plaza：1 项待处理");
 
     // Idle board (waiting === 0) renders 「<env>：看板」 outside 需要你.
     const idleSnap = {
@@ -227,7 +227,7 @@ describe("Board state, entries, and interactions", () => {
         </LiveRegionProvider>
       </TransportProvider>,
     );
-    expect(rootHtml).toContain("Plaza：2 件等你");
+    expect(rootHtml).toContain("Plaza：2 项待处理");
     expect(rootHtml).toContain(">2<");
 
     const sidebarHtml = renderToStaticMarkup(
@@ -235,7 +235,7 @@ describe("Board state, entries, and interactions", () => {
         <SidebarNeedYou onSelect={noop} onSelectBoard={noop} />
       </TransportProvider>,
     );
-    expect(sidebarHtml).toContain("Plaza：2 件等你");
+    expect(sidebarHtml).toContain("Plaza：2 项待处理");
     expect(sidebarHtml).toContain(">2<");
   });
 

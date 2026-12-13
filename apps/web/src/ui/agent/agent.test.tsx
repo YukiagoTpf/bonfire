@@ -106,7 +106,7 @@ describe("StatusMark & MachineChip", () => {
         <MachineChip name="build-box" online={false} />
       </div>,
     );
-    const btn = screen.getByRole("button", { name: "my-mac，2 在跑" });
+    const btn = screen.getByRole("button", { name: "my-mac，2 个工作中" });
     fireEvent.click(btn);
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(screen.getByText("build-box")).toBeTruthy();
@@ -284,7 +284,7 @@ describe("ToolTrail & Changes", () => {
         ]}
       />,
     );
-    expect(screen.getByText(/在跑/u)).toBeTruthy();
+    expect(screen.getByText(/工作中/u)).toBeTruthy();
     expect(screen.getByText("running suite...")).toBeTruthy();
   });
 
@@ -381,7 +381,7 @@ describe("ToolTrail & Changes", () => {
         autoOpen
       />,
     );
-    expect(screen.getByText("在跑")).toBeTruthy();
+    expect(screen.getByText("工作中")).toBeTruthy();
 
     // 2. Finished mixed turn in Timeline lists edited file once in Changes, not duplicated as pills inside ProcessFold.
     const { container } = renderUi(
@@ -611,7 +611,7 @@ describe("TeamTree, Activity & Rhythm", () => {
         completed={[{ title: "旧任务", elapsed: "2h 前" }]}
       />,
     );
-    expect(screen.getAllByText("1 出错 · 1 等你").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("1 出错 · 1 个待处理").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("w-fix")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /已完成 1/u }));
     expect(screen.getByText("旧任务")).toBeTruthy();

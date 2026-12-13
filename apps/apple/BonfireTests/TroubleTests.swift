@@ -62,8 +62,8 @@ struct TroubleTests {
         #expect(stallProgressText(sinceMs: now - 60 * min, now: now) == "1 小时没有进展")
         #expect(stallProgressText(sinceMs: now - 20_000, now: now) == "不到 1 分钟没有进展")
         #expect(stallParentToldLine(sinceMs: now - 12 * min, now: now) == "12 分钟没有进展 · 已告诉 Leader")
-        #expect(troubleInterruptedLine(sinceMs: now - 5 * min, now: now) == "工作中中断了 · 5 分钟前")
-        #expect(troubleBatchTitle(count: 3) == "herdr 重启，3 个会话中断了")
+        #expect(troubleInterruptedLine(sinceMs: now - 5 * min, now: now) == "已中断 · 5 分钟前")
+        #expect(troubleBatchTitle(count: 3) == "herdr 重启，3 个会话已中断")
     }
 
     @Test func troublePushDressesSubtitleKeepsBodyAndHasNoActionButtons() {
@@ -89,13 +89,13 @@ struct TroubleTests {
             "machine": "my-mac",
             "batch_size": "3",
             "batch_id": "b1",
-            "text": "3 个会话中断了，可能是 herdr 重启",
+            "text": "3 个会话已中断，可能是 herdr 重启",
             "session": "m1/native/s2",
             "hub": "hub-1",
         ]
         PushContent.dress(batchContent, batchData)
-        #expect(batchContent.subtitle == "中断了 · my-mac")
-        #expect(batchContent.body == "3 个会话中断了，可能是 herdr 重启")
+        #expect(batchContent.subtitle == "已中断 · my-mac")
+        #expect(batchContent.body == "3 个会话已中断，可能是 herdr 重启")
         #expect(PushContent.options(batchData).isEmpty)
         #expect(PushContent.cardCategory(batchData) == nil)
 
@@ -247,7 +247,7 @@ struct TroubleTests {
         let specSolo = TroubleSpec.build(
             for: interruptedSolo, caps: .all, tasks: [:], hasTroubleCap: true, isOwner: true, inSession: false, now: now
         )
-        #expect(specSolo?.headline == "工作中中断了 · 5 分钟前")
+        #expect(specSolo?.headline == "已中断 · 5 分钟前")
         #expect(specSolo?.actions == [.resume, .acknowledge])
         let specSoloNoCap = TroubleSpec.build(
             for: interruptedSolo, caps: .all, tasks: [:], hasTroubleCap: false, isOwner: true, inSession: false, now: now
@@ -304,7 +304,7 @@ struct TroubleTests {
         }
         // Uses actually listed member count (2), not batchSize (3).
         #expect(batch.totalCount == 2)
-        #expect(batch.headline == "herdr 重启，2 个会话中断了")
+        #expect(batch.headline == "herdr 重启，2 个会话已中断")
         #expect(batch.sessions.map(\.session.ref.sessionID) == ["b1", "b2"])
 
         // When only one member remains in the batch, it falls back to a normal single interrupted ask.

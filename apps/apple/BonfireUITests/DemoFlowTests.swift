@@ -11,14 +11,14 @@ final class DemoFlowTests: XCTestCase {
         let list = app.collectionViews.firstMatch
         checkHomeSections(in: list)
 
-        let dispatch = app.buttons["派活"]
-        XCTAssertEqual(app.buttons.matching(identifier: "派活").count, 1)
+        let dispatch = app.buttons["新建任务"]
+        XCTAssertEqual(app.buttons.matching(identifier: "新建任务").count, 1)
         XCTAssertTrue(dispatch.isHittable)
         XCTAssertGreaterThan(dispatch.frame.midX, app.frame.midX)
         XCTAssertGreaterThan(dispatch.frame.midY, app.frame.minY + app.frame.height * 0.8)
         let footerTop = dispatch.frame.minY
         let footer = app.buttons.allElementsBoundByIndex.filter { $0.frame.midY >= footerTop && $0.isHittable }
-        XCTAssertEqual(footer.map(\.label), ["派活"])
+        XCTAssertEqual(footer.map(\.label), ["新建任务"])
 
         openBonfireProject(in: list, app: app)
         goBack(from: "bonfire", in: app)
@@ -71,7 +71,7 @@ final class DemoFlowTests: XCTestCase {
 
     func testPhoneDispatchSheet() throws {
         let app = try launch(on: .phone)
-        tap(app.buttons["派活"])
+        tap(app.buttons["新建任务"])
         let send = app.buttons["dispatch.send"]
         XCTAssertTrue(send.waitForExistence(timeout: timeout))
         XCTAssertFalse(send.isEnabled, "Empty dispatch cannot be sent")
@@ -278,7 +278,7 @@ final class DemoFlowTests: XCTestCase {
 
         let batchRow = element(app, "home.need.batch.demo-restart-1")
         XCTAssertTrue(batchRow.waitForExistence(timeout: timeout), "Restart batch must render as one ordinary row")
-        XCTAssertTrue(batchRow.label.contains("herdr 重启，2 个会话中断了"), "Batch row must use F19 title, got: \(batchRow.label)")
+        XCTAssertTrue(batchRow.label.contains("herdr 重启，2 个会话已中断"), "Batch row must use F19 title, got: \(batchRow.label)")
         XCTAssertTrue(batchRow.label.contains("清理过期文档缓存"), "Batch row subtitle must list member names")
         XCTAssertTrue(batchRow.label.contains("排查每日对账脚本超时"), "Batch row subtitle must list member names")
         XCTAssertFalse(app.buttons["全部恢复"].exists, "Boxed batch 全部恢复 button must be retired from Home")
@@ -320,7 +320,7 @@ final class DemoFlowTests: XCTestCase {
 
     func testPadDispatchSheet() throws {
         let app = try launch(on: .pad)
-        tap(app.buttons["派活"])
+        tap(app.buttons["新建任务"])
         let send = app.buttons["dispatch.send"]
         XCTAssertTrue(send.waitForExistence(timeout: timeout))
         XCTAssertFalse(send.isEnabled, "Empty dispatch cannot be sent")
@@ -424,7 +424,7 @@ final class DemoFlowTests: XCTestCase {
     }
 
     private func assertDispatchSwitchBelowNavBar(in app: XCUIApplication, context: String) {
-        let navBar = app.navigationBars["派活"]
+        let navBar = app.navigationBars["新建任务"]
         let keeperButton = app.buttons["给 Keeper"]
         let manualButton = app.buttons["自己开"]
         XCTAssertTrue(navBar.waitForExistence(timeout: timeout), "\(context): missing dispatch navigation bar")

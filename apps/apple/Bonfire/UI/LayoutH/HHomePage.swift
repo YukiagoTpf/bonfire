@@ -3,14 +3,14 @@ import SwiftUI
 /// Single iPhone Home screen (docs/design-system.md 7.1), driven by `buildHomeModel`:
 /// 1. Toolbar: space switcher (name; one word only when Firelink is unhealthy) + settings icon.
 /// 2. At most one banner (offline/cache, pending login request, plugin write approval).
-/// 3. 需要你: hidden when empty; single red count badge; up to 3 visible entries (with
+/// 3. 待处理: hidden when empty; single red count badge; up to 3 visible entries (with
 ///    one ordinary batch row for restart batches) using light buttons only (`允许这一次` when
 ///    `canAllowOnce`, `回答` for questions/approvals/escalations, `处理` for trouble/worktree);
 ///    `还有 N 项` opens the Decision sheet on the first overflow card.
-/// 4. Fire Keeper row: avatar, live summary 「3 个在跑 · 1 个等你」, inset hearth filament.
+/// 4. Fire Keeper row: avatar, marked counts, inset hearth filament.
 /// 5. Machine sections in model order with `expandedByDefault`: header (disclosure, online mark,
-///    name, 「3 项目 · 2 在跑」, trailing ⋯), project rows (avatar, name + disambiguator, activity,
-///    rolled-up mark, ember task ring, chevron), last row 「独行 N」 (expandable + Route.solo).
+///    name, 「3 项目 · 2 个工作中」, trailing ⋯), project rows (avatar, name + disambiguator, activity,
+///    rolled-up mark, ember task ring, chevron), last row 「其他会话 N」 (expandable + Route.solo).
 /// 6. One prominent button 「派活」 bottom trailing (the only prominent control on Home).
 struct HHomePage: View {
     let hubs: Hubs
@@ -114,7 +114,7 @@ struct HHomePage: View {
                     ContentUnavailableView {
                         Label("还没有会话", systemImage: "flame")
                     } description: {
-                        Text("点右下角「派活」给 Keeper 安排任务，或自己开一个会话。")
+                        Text("点右下角「新建任务」，交给 Keeper 或自己开始。")
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -289,12 +289,12 @@ struct HHomePage: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("还有 \(overflowCount) 项需要你处理")
+                .accessibilityLabel("还有 \(overflowCount) 项待处理")
                 .accessibilityIdentifier("home.overflow")
             }
         } header: {
             HStack(spacing: Space.sm) {
-                Text("需要你")
+                Text("待处理")
                     .font(.sectionLabel)
                     .foregroundStyle(Color.textSecondary)
                 Text("\(totalCount)")
@@ -307,7 +307,7 @@ struct HHomePage: View {
             }
             .textCase(nil)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("需要你 \(totalCount)")
+            .accessibilityLabel("待处理 \(totalCount)")
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("home.needs")
         }
@@ -443,7 +443,7 @@ struct HHomePage: View {
                 BonfireRow(leadingSlot: .avatar, title: HNames.fireKeeper) {
                     FireKeeperAvatar(size: RowLeadingSlot.avatar.width, hubId: hubId, strict: true)
                 } subtitle: {
-                    Text(HomeLayoutRules.fireKeeperSummary(fk, fleet: fleet))
+                    HFireKeeperSummary(keeper: fk, fleet: fleet)
                         .monospacedDigit()
                 } trailing: {
                     if fk.working > 0 && !(fk.sessionId == nil && fleet.hiddenFireKeeper != nil) {
@@ -505,7 +505,7 @@ struct HHomePage: View {
                             machineExpansion.toggle(soloId, defaultExpanded: false)
                         }
                     } label: {
-                        BonfireRow(leadingSlot: .avatar, title: "独行 \(soloCount)") {
+                        BonfireRow(leadingSlot: .avatar, title: "其他会话 \(soloCount)") {
                             RoundedRectangle(cornerRadius: RowLeadingSlot.avatar.width * 0.28, style: .continuous)
                                 .fill(Color.sunken)
                                 .overlay {
@@ -529,14 +529,14 @@ struct HHomePage: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        Button("查看全部独行会话", systemImage: "circle.dashed") {
+                        Button("查看全部其他会话", systemImage: "circle.dashed") {
                             nav.open(.solo)
                         }
                     }
-                    .accessibilityLabel("独行 \(soloCount) 个会话")
+                    .accessibilityLabel("其他会话， \(soloCount) 个")
                     .accessibilityValue(soloExpanded ? "已展开" : "已收起")
                     .accessibilityIdentifier("home.solo.\(machine.id)")
-                    .accessibilityAction(named: "查看全部独行会话") {
+                    .accessibilityAction(named: "查看全部其他会话") {
                         nav.open(.solo)
                     }
 
@@ -552,7 +552,7 @@ struct HHomePage: View {
                             .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                         }
                         NavigationLink(value: Route.solo) {
-                            Text("查看全部独行会话")
+                            Text("查看全部其他会话")
                                 .font(.dsSmMedium)
                                 .foregroundStyle(Color.textSecondary)
                                 .padding(.leading, RowDensity.phone.childIndent(for: .avatar))
@@ -662,7 +662,7 @@ struct HHomePage: View {
         Button {
             actions.askKeeper(KeeperAsk())
         } label: {
-            Label("派活", systemImage: "plus")
+            Label("新建任务", systemImage: "plus")
                 .font(.dsBaseMedium)
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xs)
@@ -672,7 +672,7 @@ struct HHomePage: View {
         .foregroundStyle(Color.onInk)
         .buttonBorderShape(.capsule)
         .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
-        .accessibilityLabel("派活")
+        .accessibilityLabel("新建任务")
     }
 
     // MARK: - Quick Allow (design-system 7.1)

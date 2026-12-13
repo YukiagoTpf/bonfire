@@ -41,7 +41,7 @@ import { STATE_WORDS } from "./StateMark";
  * Desktop 「本机」 landing page (D3, design-system 7.4):
  * - Header: 「本机 · <name>」 + MachineChip status pill + Fire Keeper shortcut (⌘J).
  * - Left column: running session cards (Rhythm, TaskRing, ThinkingLine-style step label, elapsed)
- *   and recent folders with 「在这里开会话」.
+ *   and recent folders with 「在这里新建任务」.
  * - Right column: team activity timeline (Activity).
  * - Zero solid primary buttons in the main area.
  * - Explicit empty states for: nothing running, daemon offline, and no local daemon (browser web).
@@ -157,7 +157,7 @@ export function LocalOverviewPage({
               <EmptyState
                 icon={ComputerIcon}
                 title="还没有电脑连上来"
-                detail="配对一台电脑后，这里会显示它上面正在跑的会话和团队动态。"
+                detail="配对一台电脑后，这里会显示它上面工作中的会话和团队动态。"
               />
             </Card>
           ) : (
@@ -250,8 +250,8 @@ export function LocalOverviewPage({
                       <Card>
                         <EmptyState
                           icon={AskKeeperIcon}
-                          title={selection.isLocal ? "本机现在没有在跑的会话" : "这台电脑现在没有在跑的会话"}
-                          detail={`按 ${MOD}N 派活，或从下方最近文件夹开启一个会话。`}
+                          title={selection.isLocal ? "本机没有工作中的会话" : "这台电脑没有工作中的会话"}
+                          detail={`按 ${MOD}N 新建任务，或从下方最近文件夹开始。`}
                         />
                       </Card>
                     )}
@@ -287,7 +287,7 @@ export function LocalOverviewPage({
                                 </span>
                                 {onStartFolder ? (
                                   <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-text whitespace-nowrap">
-                                    <span>在这里开会话</span>
+                                    <span>在这里新建任务</span>
                                     <ForwardIcon aria-hidden className="size-3 text-tertiary" />
                                   </span>
                                 ) : null}

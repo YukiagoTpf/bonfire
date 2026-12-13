@@ -35,11 +35,11 @@ export function BackgroundTasksShowcase() {
           <section className="flex flex-col gap-2">
             <div data-dev-note className="contents">
               <SectionHeader
-                title="1. 时间线控制条：有任务在跑（点击按钮可演练 5 秒停留与悬停保活）"
+                title="1. 时间线控制条：有任务工作中（点击按钮可演练 5 秒停留与悬停保活）"
                 inset
                 trailing={
                   <Button size="sm" variant="secondary" onClick={() => setLingerFinished((v) => !v)}>
-                    {lingerFinished ? "切回在跑态" : "模拟最后 1 个完成"}
+                    {lingerFinished ? "切回工作中" : "模拟最后 1 个完成"}
                   </Button>
                 }
               />
@@ -51,13 +51,13 @@ export function BackgroundTasksShowcase() {
 
           <section className="flex flex-col gap-2">
             <div data-dev-note className="contents">
-              <SectionHeader title="2. 时间线控制条：仅有已结束任务（0 个在跑 → 不占位，彻底隐藏）" inset />
+              <SectionHeader title="2. 时间线控制条：仅有已结束任务（0 个工作中 → 不占位，彻底隐藏）" inset />
             </div>
             <Card padding="md" elevated={false}>
               <div className="flex flex-col gap-2">
                 <BackgroundTasks session={keeper} tasks={keeperTasks} onError={() => {}} />
                 <p data-dev-note className="text-xs text-tertiary">
-                  上方 Keeper 会话已有 4 个已结束后台任务但 0 个在跑，控制条返回空节点。
+                  上方 Keeper 会话已有 4 个已结束后台任务但 0 个工作中，控制条返回空节点。
                 </p>
               </div>
             </Card>

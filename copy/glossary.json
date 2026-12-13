@@ -164,6 +164,20 @@
       "section": "11.8"
     },
     {
+      "id": "antigravity",
+      "canonical": "Antigravity",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "Agy",
+          "reason": "界面显示 agent 全名 Antigravity。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "agent 显示全名，内部标识保留原值。",
+      "section": "11.2"
+    },
+    {
       "id": "computer",
       "canonical": "电脑",
       "status": "approved",
@@ -212,7 +226,7 @@
       "forbidden": [
         {
           "text": "开新会话",
-          "reason": "创建会话的入口统一叫「新建会话」。"
+          "reason": "创建普通会话的入口统一叫「新建会话」。"
         },
         {
           "text": "新对话",
@@ -222,7 +236,21 @@
       "alsoAllowed": [
         "自己开一个会话"
       ],
-      "notes": "和「跟 Keeper 说」并排时用「自己开一个会话」。",
+      "notes": "只用于直接启动无角色的普通会话，例如只选电脑、目录和 agent 的会话表单。和「跟 Keeper 说」并排时可用「自己开一个会话」。",
+      "section": "11.8"
+    },
+    {
+      "id": "new-task",
+      "canonical": "新建任务",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "派活",
+          "reason": "创建任务的入口和面板标题统一写「新建任务」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "手机、折叠屏、平板、网页和电脑端创建任务的入口都写「新建任务」。只有直接启动无角色的普通会话时才写「新建会话」。",
       "section": "11.8"
     },
     {
@@ -247,9 +275,37 @@
       "id": "working",
       "canonical": "工作中",
       "status": "approved",
+      "forbidden": [
+        {
+          "text": "在跑",
+          "reason": "会话、Worker 和子 agent 的状态统一用「工作中」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "会话、Worker 和子 agent 的工作状态。描述命令本身时可以用动词。",
+      "section": "11.8"
+    },
+    {
+      "id": "waiting-worker",
+      "canonical": "在等 Worker",
+      "status": "approved",
       "forbidden": [],
       "alsoAllowed": [],
-      "notes": "iOS 会话状态。",
+      "notes": "Leader 本轮结束，仍有 Worker 在工作。",
+      "section": "11.8"
+    },
+    {
+      "id": "interrupted",
+      "canonical": "已中断",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "工作中中断了",
+          "reason": "中断后只显示当前状态「已中断」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "被打断且未完成的 Worker 或会话。",
       "section": "11.8"
     },
     {
@@ -272,11 +328,20 @@
     },
     {
       "id": "needs-you",
-      "canonical": "需要你",
+      "canonical": "待处理",
       "status": "approved",
-      "forbidden": [],
+      "forbidden": [
+        {
+          "text": "需要你",
+          "reason": "汇总标题用「待处理」，可附计数。"
+        },
+        {
+          "text": "等你",
+          "reason": "状态和计数不用对话式称呼。"
+        }
+      ],
       "alsoAllowed": [],
-      "notes": "Web 汇总标题，附计数。",
+      "notes": "汇总标题和状态。已有状态标记时只显示数字，读屏保留数量和状态。",
       "section": "11.8"
     },
     {
@@ -317,9 +382,14 @@
     },
     {
       "id": "solo",
-      "canonical": "独行",
+      "canonical": "其他会话",
       "status": "approved",
-      "forbidden": [],
+      "forbidden": [
+        {
+          "text": "独行",
+          "reason": "没有队伍角色的会话统一归在「其他会话」。"
+        }
+      ],
       "alsoAllowed": [],
       "notes": "没有角色的会话。",
       "section": "11.8"
@@ -837,13 +907,78 @@
     },
     {
       "id": "answer",
-      "canonical": "要你回答",
+      "canonical": "待回答",
       "status": "approved",
-      "forbidden": [],
-      "alsoAllowed": [
-        "计划要你批"
+      "forbidden": [
+        {
+          "text": "要你回答",
+          "reason": "提问状态用「待回答」。"
+        },
+        {
+          "text": "要你填写",
+          "reason": "表单状态也用「待回答」。"
+        },
+        {
+          "text": "要你选择",
+          "reason": "选择题状态也用「待回答」。"
+        }
       ],
-      "notes": "待答状态，例如「有一个提问要你回答」。计划待批时用「计划要你批」。",
+      "alsoAllowed": [],
+      "notes": "提问或表单的状态。例如「有一个提问待回答」。",
+      "section": "11.10"
+    },
+    {
+      "id": "approve",
+      "canonical": "待批准",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "要你批准",
+          "reason": "权限请求用「待批准」。"
+        },
+        {
+          "text": "要你允许",
+          "reason": "权限请求用「待批准」。"
+        },
+        {
+          "text": "等你批准",
+          "reason": "权限请求用「待批准」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "权限请求的状态。例如「有一个命令待批准」。",
+      "section": "11.10"
+    },
+    {
+      "id": "plan-approval",
+      "canonical": "计划待批",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "计划要你批",
+          "reason": "计划审批用「计划待批」。"
+        },
+        {
+          "text": "计划等你批准",
+          "reason": "计划审批用「计划待批」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "计划审批状态。",
+      "section": "11.10"
+    },
+    {
+      "id": "keeper-started",
+      "canonical": "Keeper 开的",
+      "status": "approved",
+      "forbidden": [
+        {
+          "text": "Keeper 派的",
+          "reason": "任务来源用「Keeper 开的」。"
+        }
+      ],
+      "alsoAllowed": [],
+      "notes": "标明任务来源，项目名放在 Keeper 前。",
       "section": "11.10"
     }
   ]

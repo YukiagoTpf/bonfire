@@ -179,7 +179,7 @@ describe("addProject helpers", () => {
     ];
     const groups = groupFolderSuggestions(entries);
     expect(groups.map((g) => [g.key, g.label])).toEqual([
-      ["running", "在跑的 agent"],
+      ["running", "工作中的 agent"],
       ["workspace", "herdr 工作区"],
       ["recent", "最近"],
       ["scan", "其他检出"],

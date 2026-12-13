@@ -59,7 +59,7 @@ struct BoardPage: View {
         let all = hubs.boardSessions(hubId, env: envKey, hold.fleet)
         let cards = BoardCards(columns: env.board.columns, sessions: all, group: group)
         let waiting = all.filter(\.waitsOnYou).count
-        let subtitle = waiting > 0 ? "\(all.count) 件 · \(waiting) 件等你" : "\(all.count) 件"
+        let subtitle = waiting > 0 ? "\(all.count) 件 · \(waiting) 项待处理" : "\(all.count) 件"
         let shape: [String: [String]] = cards.cards.mapValues { $0.map(\.id) }
         let board = Group {
             if wide { wideBoard(cards) } else { phoneBoard(cards) }
@@ -464,10 +464,10 @@ struct BoardCard: View {
         return n.isEmpty ? nil : n
     }
 
-    /// "等你 · 支付 · 4 分钟前".
+    /// "待处理 · 支付 · 4 分钟前".
     private var meta: String {
         var parts: [String] = []
-        if item.waitsOnYou { parts.append("等你") } else if item.state == .working { parts.append("工作中") }
+        if item.waitsOnYou { parts.append("待处理") } else if item.state == .working { parts.append("工作中") }
         let g = item.session.group.trimmingCharacters(in: .whitespaces)
         if showsGroup && !g.isEmpty { parts.append(g) }
         let t = ago(item.session.updatedAtMs)
@@ -476,7 +476,7 @@ struct BoardCard: View {
     }
 }
 
-/// The home page's line for a board (docs/layout.md §6): "plaza：3 件等你 ›".
+/// The home page's line for a board (docs/layout.md §6): "plaza：3 项待处理 ›".
 struct BoardEntryRow: View {
     let entry: BoardEntry
     @Environment(Navigator.self) private var nav
@@ -495,7 +495,7 @@ struct BoardEntryRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(entry.waiting > 0 ? "\(entry.name) 的看板，\(entry.waiting) 件等你" : "\(entry.name) 的看板")
+        .accessibilityLabel(entry.waiting > 0 ? "\(entry.name) 的看板，\(entry.waiting) 项待处理" : "\(entry.name) 的看板")
         .accessibilityAddTraits(.isButton)
     }
 }

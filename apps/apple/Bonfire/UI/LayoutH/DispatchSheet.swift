@@ -96,7 +96,7 @@ struct DispatchSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if hubs.canStart {
-                    Picker("派活方式", selection: $mode) {
+                    Picker("新建任务方式", selection: $mode) {
                         ForEach(DispatchMode.allCases, id: \.self) { m in
                             Text(m.label).tag(m)
                         }
@@ -119,7 +119,7 @@ struct DispatchSheet: View {
                 .clipped()
             }
             .background(Color.bg.ignoresSafeArea())
-            .navigationTitle("派活")
+            .navigationTitle("新建任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

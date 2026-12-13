@@ -369,7 +369,7 @@ struct NewSessionSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Spacer(minLength: 24)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(WelcomeStartRules.heading(projectName: displayProjectName))
+                    Text(WelcomeStartRules.heading(projectName: displayProjectName, role: effectiveRole))
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -99,9 +99,9 @@ nonisolated struct HubPluginApprovalStore: Equatable {
         if pending.isEmpty { return nil }
         if pending.count == 1 {
             let name = pending[0].call.pluginID
-            return "Firelink 插件 \(name.isEmpty ? "插件" : name) 要你批准 1 个操作"
+            return "Firelink 插件 \(name.isEmpty ? "插件" : name) 有 1 个操作待批准"
         }
-        return "Firelink 插件要你批准 \(pending.count) 个操作"
+        return "Firelink 插件有 \(pending.count) 个操作待批准"
     }
 
     static func prettyArgs(_ args: [String]) -> String {
@@ -296,7 +296,7 @@ nonisolated enum PluginValidation {
         case "keeper": "Keeper"
         case "leader": "Leader"
         case "worker": "Worker"
-        case "solo": "独行"
+        case "solo": "其他会话"
         default: role
         }
     }

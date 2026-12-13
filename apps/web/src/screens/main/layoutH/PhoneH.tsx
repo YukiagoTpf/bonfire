@@ -229,7 +229,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       case "manage":
         return "管理";
       case "solo":
-        return "独行";
+        return "其他会话";
       case "machine":
         return frame.name;
       default:
@@ -567,7 +567,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
               <RoutePage
                 route={{ kind: "solo" }}
                 asks={asks}
-                onOpen={(id) => openSession(id, { backLabel: "独行" })}
+                onOpen={(id) => openSession(id, { backLabel: "其他会话" })}
                 onBack={popToHere}
                 backLabel={frame.backLabel}
                 short={short}

@@ -20,7 +20,7 @@ test.describe("F28 IA-1 chrome and Fire Keeper avatar", () => {
 
     const fkRow = page.getByRole("region", { name: "Fire Keeper" });
     await expect(fkRow.locator('[data-fire-keeper-avatar="default"]')).toBeVisible();
-    await expect(page.getByRole("region", { name: "需要你" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "待处理" })).toBeVisible();
 
     // Tapping Fire Keeper pushes Fire Keeper chat; tapping back pops to Root.
     await fkRow.getByRole("button", { name: /Fire Keeper/ }).click();
@@ -33,17 +33,17 @@ test.describe("F28 IA-1 chrome and Fire Keeper avatar", () => {
     await expect(page.getByRole("heading", { name: "管理" })).toBeVisible();
   });
 
-  test("fold layout H: custom avatar in Root and Fire Keeper header, calm state hides 需要你", async ({ page }) => {
+  test("fold layout H: custom avatar in Root and Fire Keeper header, calm state hides 待处理", async ({ page }) => {
     await page.setViewportSize({ width: 816, height: 616 });
     await page.goto("/dev/frame/fire-keeper/avatar-custom");
 
     await expect(page.locator('[data-root-list] [data-fire-keeper-avatar="custom"] img')).toBeVisible();
     await expect(page.locator('main header [data-fire-keeper-avatar="custom"] img')).toBeVisible();
-    await expect(page.getByRole("region", { name: "需要你" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "待处理" })).toBeVisible();
 
     await page.goto("/dev/frame/fire-keeper/avatar-calm");
     await expect(page.locator('[data-root-list] [data-fire-keeper-avatar="default"]')).toBeVisible();
-    await expect(page.getByRole("region", { name: "需要你" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "待处理" })).toHaveCount(0);
   });
 
   test("manage page: owner can upload custom avatar and restore default; non-owner sees picture with no controls", async ({

@@ -215,7 +215,7 @@ struct SpacesTests {
             "ix_kind": "permission",
         ])
         #expect(content.title == "公司 · 清理旧证书")
-        #expect(content.subtitle == "Claude 请求授权 · work-mac")
+        #expect(content.subtitle == "Claude 待批准 · work-mac")
 
         // Session push carrying hub_id routes to warp with that hub_id and round-trips through Inbox.
         let warpURL = PushContent.routeURL([
@@ -495,18 +495,18 @@ struct SpacesTests {
             "hub": "company",
             "hub_name": "公司",
             "title": "公司",
-            "text": "有 2 件事要你回答",
+            "text": "有 2 项待处理",
             "waiting": "2",
             "link": "bonfire://space/company",
         ]
         let content = UNMutableNotificationContent()
         content.title = "公司"
         content.subtitle = "不应出现的副标题"
-        content.body = "有 2 件事要你回答"
+        content.body = "有 2 项待处理"
         PushContent.dress(content, data)
         #expect(content.title == "公司")
         #expect(content.subtitle.isEmpty)
-        #expect(content.body == "有 2 件事要你回答")
+        #expect(content.body == "有 2 项待处理")
         #expect(PushContent.cardCategory(data) == nil)
         #expect(PushContent.options(data).isEmpty)
 

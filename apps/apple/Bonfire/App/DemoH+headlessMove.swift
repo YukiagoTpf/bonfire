@@ -196,7 +196,7 @@ extension DemoFleet {
             return [
                 makeTurn(
                     "hl-o1",
-                    prompt: "把终端里还在跑的会话切换状态机拆成纯函数，顺便补全边界单测。",
+                    prompt: "把终端里工作中的会话切换状态机拆成纯函数，顺便补全边界单测。",
                     answer: "已经整理完 `HeadlessMove` 的阶段文案与按钮规则，正在运行测试核对各失败码和忙闲分支。",
                     at: 6,
                     running: true

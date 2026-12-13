@@ -91,7 +91,7 @@ struct F19Tests {
             $0.hostStatus = .paneUnverified
             $0.state = .needsYou
             $0.attention = .waitingOnYou
-            $0.title = "隐藏独行"
+            $0.title = "隐藏的其他会话"
             $0.updatedAtMs = now - 5_000
             $0.trouble = .with { $0.kind = .interrupted; $0.sinceMs = now - 5_000 }
         }
@@ -446,7 +446,7 @@ struct F19Tests {
         }
         let singleDisplay = HomeLayoutRules.needDisplay(singleRow, fleet: f, ledger: true, now: now)
         #expect(singleDisplay.title == "补齐断线恢复")
-        #expect(singleDisplay.subtitle == "工作中中断了 · 8 分钟前")
+        #expect(singleDisplay.subtitle == "已中断 · 8 分钟前")
         #expect(HomeLayoutRules.needActionLabel(for: singleRow.kind) == "处理")
 
         guard case .batch(let batch, let firstDecisionId) = entries[1] else {
@@ -454,7 +454,7 @@ struct F19Tests {
             return
         }
         #expect(batch.totalCount == 2)
-        #expect(batch.headline == "herdr 重启，2 个会话中断了")
+        #expect(batch.headline == "herdr 重启，2 个会话已中断")
         #expect(batch.memberNamesSubtitle == "清理文档缓存、排查对账超时")
         let b1Row = rows.first(where: { $0.targetSessionId == b1Ref.key })
         #expect(firstDecisionId == b1Row?.decisionId)
@@ -669,7 +669,7 @@ struct F19Tests {
             $0.launcher = "codex"
             $0.cwd = "/home/me/docs"
             $0.updatedAtMs = now - 5 * minMs
-            $0.title = "普通独行中断"
+            $0.title = "其他会话中断"
             $0.trouble = .with {
                 $0.kind = .interrupted
                 $0.sinceMs = now - 5 * minMs
@@ -688,7 +688,7 @@ struct F19Tests {
             $0.launcher = "claude"
             $0.cwd = "/home/me/docs2"
             $0.updatedAtMs = now - 4 * minMs
-            $0.title = "普通独行中断二"
+            $0.title = "其他会话中断二"
             $0.trouble = .with {
                 $0.kind = .interrupted
                 $0.sinceMs = now - 4 * minMs
@@ -906,11 +906,11 @@ struct F19Tests {
         let homeCode = stripComments(
             try String(contentsOf: appleRoot.appendingPathComponent("Bonfire/UI/LayoutH/HHomePage.swift"), encoding: .utf8)
         )
-        #expect(!homeCode.contains("answerStyle(primary: true)"), "HHomePage must use light buttons in 需要你")
+        #expect(!homeCode.contains("answerStyle(primary: true)"), "HHomePage must use light buttons in 待处理")
         let prominentMatches = homeCode.components(separatedBy: "borderedProminent").count - 1
-        #expect(prominentMatches == 1, "HHomePage may have only one prominent button (派活), got \(prominentMatches)")
+        #expect(prominentMatches == 1, "HHomePage may have only one prominent button (新建任务), got \(prominentMatches)")
         let dispatchRange = try #require(homeCode.range(of: "private var dispatchButton"))
         let beforeDispatch = String(homeCode[..<dispatchRange.lowerBound])
-        #expect(!beforeDispatch.contains("borderedProminent"), "HHomePage 需要你 sections must not use borderedProminent")
+        #expect(!beforeDispatch.contains("borderedProminent"), "HHomePage 待处理 sections must not use borderedProminent")
     }
 }

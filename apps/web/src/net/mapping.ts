@@ -122,9 +122,9 @@ const TOOL_KIND: Partial<Record<PToolKind, ToolKind>> = {
 };
 const toolKind = (k: PToolKind): ToolKind => TOOL_KIND[k] ?? "other";
 
-/** 「正在跑 npm test」: what the summary says it is doing (SessionSummary.activity). */
+/** 「正在运行 npm test」: what the summary says it is doing (SessionSummary.activity). */
 const DOING: Record<ToolKind, string> = {
-  run: "正在跑",
+  run: "正在运行",
   read: "正在读",
   edit: "正在改",
   search: "正在搜",
@@ -427,11 +427,11 @@ function cardAsk(ix: Interaction): string {
         : c.case === "permission"
           ? c.value.summary
           : c.case === "plan"
-            ? "计划要你批"
+            ? "计划待批"
             : c.case === "form"
               ? [c.value.title.trim(), c.value.message.trim()].filter(Boolean).join("：")
               : "";
-  return (words || ix.title || (c.case === "form" ? "要你填写" : "")).trim();
+  return (words || ix.title || (c.case === "form" ? "待回答" : "")).trim();
 }
 
 /**

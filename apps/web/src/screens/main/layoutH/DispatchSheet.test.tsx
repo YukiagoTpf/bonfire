@@ -353,9 +353,9 @@ describe("DispatchSheet", () => {
     });
     await flush();
 
-    // Open DispatchSheet from RootList's 「派活」 button.
+    // Open DispatchSheet from RootList's 「新建任务」 button.
     const dispatchBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "派活",
+      (b) => b.textContent?.trim() === "新建任务",
     )!;
     act(() => dispatchBtn.click());
     await flush();

@@ -130,6 +130,9 @@ targets:
       - path: ../../testdata/task-model
         type: folder
         buildPhase: resources
+      - path: ../../testdata/agent-ui
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Bonfire
     settings:

@@ -28,21 +28,22 @@
         "apps/web/src/ui/agent/ToolTrail.tsx",
         "apps/web/src/ui/agent/FoldPanel.tsx",
         "apps/web/src/screens/session/Timeline.tsx",
-        "apps/web/src/screens/session/ToolCalls.tsx"
+        "apps/web/src/screens/session/ToolCalls.tsx",
+        "apps/web/src/model/process.ts"
       ],
       "swift": [
         "apps/apple/Bonfire/UI/ProcessStepsView.swift",
         "apps/apple/Bonfire/UI/TurnView.swift",
         "apps/apple/Bonfire/Data/Process.swift"
       ],
-      "testdata": null,
+      "testdata": "testdata/agent-ui/turn-vectors.json",
       "gallery": [
         "agent/work",
         "session/claude"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "桌面/Web 端已接入图标计数和节奏条；iOS 仍用文字汇总。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "subagent",
@@ -254,18 +255,22 @@
         "apps/web/src/screens/session/TroubleNotice.tsx"
       ],
       "swift": [
+        "apps/apple/Bonfire/Data/CommandErrorCard.swift",
+        "apps/apple/Bonfire/UI/Agent/CommandErrorCardView.swift",
+        "apps/apple/Bonfire/Data/SessionCardDock.swift",
+        "apps/apple/Bonfire/UI/SessionCardDockView.swift",
         "apps/apple/Bonfire/UI/Controls.swift",
         "apps/apple/Bonfire/UI/ProcessStepsView.swift"
       ],
-      "testdata": null,
+      "testdata": "testdata/agent-ui/error-card.json",
       "gallery": [
         "agent/decisions",
         "session/command-error",
         "session/worker-command-error"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "Web 端已在卡片区实现命令出错卡并补充共用测试数据 testdata/agent-ui/error-card.json；iOS 卡片区待按同一规则接入。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "receipt",
@@ -318,16 +323,20 @@
         "apps/web/src/screens/session/SessionView.tsx"
       ],
       "swift": [
+        "apps/apple/Bonfire/UI/Agent/ModelAndPermissionPicker.swift",
+        "apps/apple/Bonfire/Data/SessionOptionsRules.swift",
         "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift",
-        "apps/apple/Bonfire/UI/Controls.swift"
+        "apps/apple/Bonfire/UI/Controls.swift",
+        "apps/apple/Bonfire/UI/SessionView.swift",
+        "apps/apple/Bonfire/UI/LayoutH/NewTaskSheet.swift"
       ],
       "testdata": null,
       "gallery": [
         "session/claude"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "桌面/Web 端已全部接入连续配置三栏与底行忙态提示；iOS 仍用列表和模型子页。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "permission",
@@ -339,15 +348,19 @@
         "apps/web/src/screens/session/SessionView.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift"
+        "apps/apple/Bonfire/UI/Agent/ModelAndPermissionPicker.swift",
+        "apps/apple/Bonfire/Data/SessionOptionsRules.swift",
+        "apps/apple/Bonfire/UI/SessionView.swift",
+        "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift",
+        "apps/apple/Bonfire/UI/LayoutH/NewTaskSheet.swift"
       ],
       "testdata": null,
       "gallery": [
         "session/codex"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "桌面/Web 端已全部接入非默认权限胶囊；iOS 只有权限菜单，缺非默认权限胶囊。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "contextRing",
@@ -448,14 +461,16 @@
       "react": [
         "apps/web/src/ui/agent/Rhythm.tsx"
       ],
-      "swift": [],
+      "swift": [
+        "apps/apple/Bonfire/UI/Agent/RhythmView.swift"
+      ],
       "testdata": null,
       "gallery": [
         "agent/activity"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 还没有节奏条。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "taskRing",
@@ -483,15 +498,17 @@
         "apps/web/src/screens/main/layoutI/Inspector.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/SessionInspector.swift"
+        "apps/apple/Bonfire/UI/Agent/TaskListView.swift",
+        "apps/apple/Bonfire/UI/SessionInspector.swift",
+        "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift"
       ],
       "testdata": null,
       "gallery": [
         "agent/team"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 当前步骤仍是静态圆点，缺转圈。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "teamTree",

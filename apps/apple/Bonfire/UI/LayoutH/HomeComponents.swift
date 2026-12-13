@@ -8,6 +8,9 @@ struct TaskRing: View {
     let done: Int
     let total: Int
     var working: Bool = false
+    var size: CGFloat = 14
+    var strokeWidth: CGFloat = 2
+    var inactiveColor: Color = .textSecondary
 
     private var fraction: Double {
         guard total > 0 else { return 0 }
@@ -18,19 +21,21 @@ struct TaskRing: View {
         HStack(spacing: Space.xs) {
             ZStack {
                 Circle()
-                    .stroke(Color.lineStrong, lineWidth: 2)
+                    .stroke(Color.lineStrong, lineWidth: strokeWidth)
                 Circle()
                     .trim(from: 0, to: fraction)
                     .stroke(
-                        working ? Color.ember : Color.textSecondary,
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                        working ? Color.ember : inactiveColor,
+                        style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
+                    .motion(Motion.easeOut(Motion.slow), value: fraction)
             }
-            .frame(width: 14, height: 14)
+            .frame(width: size, height: size)
             Text("\(done)/\(total)")
-                .font(.rowMeta)
-                .foregroundStyle(Color.textSecondary)
+                .font(size >= 20 ? .dsSmMedium : .rowMeta)
+                .monospacedDigit()
+                .foregroundStyle(size >= 20 ? Color.textPrimary : Color.textSecondary)
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)

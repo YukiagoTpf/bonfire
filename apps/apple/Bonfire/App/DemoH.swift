@@ -38,8 +38,10 @@ extension DemoFleet {
 
         // The six Leaders at work, with their status lines.
         status("l22", todo: (2, 4), added: 312, removed: 40, recent: ["Edit parser/jp.go"])
+        f.sessions[ref("l22").key]?.effort = "high"
         status("l23", todo: (1, 3), added: 58, removed: 12, activity: "在比对两种去重办法", recent: ["Read bank/dedupe.go"])
         status("lt", todo: (3, 6), added: 420, removed: 95, activity: "跑 go test ./internal/hub/...")
+        f.sessions[ref("lt").key]?.effort = "medium"
         status("lh", todo: (4, 5), added: 130, removed: 22, activity: "写右边两列的 split")
 
         // gateway gets a Smith of its own, on my-pc; its two Leaders under it.
@@ -563,6 +565,8 @@ extension DemoFleet {
             $0.attention = .archived
             $0.finishedAtMs = now - 5 * min
             $0.archivedAtMs = now - 5 * min
+            $0.turnStartedAtMs = now - 7 * min
+            $0.lastTurnEndedAtMs = now - 5 * min
             $0.updatedAtMs = now - 5 * min
             $0.lastText = "refresh_tokens 建表 migration 已落盘并跑通本地检查。"
         }
@@ -630,6 +634,56 @@ extension DemoFleet {
             $0.plan = .with {
                 $0.planMarkdown = "1. 新增 `audit_events` 表和索引\n2. 在登录、刷新与撤销接口写入审计事件\n3. 补充回归测试覆盖失败路径"
             }
+        }
+
+        // Quiet projects on my-mac (docs/layout.md 13.1, 14.1):
+        // one completed-only project (`docs-site`, 已完成 1) and one idle empty project (`design-notes`).
+        f.projects["proj-docs"] = .with {
+            $0.id = "proj-docs"
+            $0.name = "docs-site"
+            $0.locations = [.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.dir = "/home/me/docs-site" }]
+            $0.createdAtMs = now - 6 * 24 * 60 * min
+            $0.rev = 2
+            $0.remote = "github.com/me/docs-site"
+        }
+        f.projects["proj-notes"] = .with {
+            $0.id = "proj-notes"
+            $0.name = "design-notes"
+            $0.locations = [.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.dir = "/home/me/design-notes" }]
+            $0.createdAtMs = now - 10 * 24 * 60 * min
+            $0.rev = 1
+        }
+        let lDocsDone = ref("claude:docs-done")
+        f.tasks["task-docs-done"] = .with {
+            $0.id = "task-docs-done"
+            $0.projectID = "proj-docs"
+            $0.goal = "补齐导航目录和搜索索引"
+            $0.state = .done
+            $0.leaderSessionID = lDocsDone.key
+            $0.leaderSessionIds = [lDocsDone.key]
+            $0.dir = "/home/me/docs-site"
+            $0.createdAtMs = now - 400 * min
+            $0.updatedAtMs = now - 150 * min
+            $0.rev = 2
+        }
+        f.sessions[lDocsDone.key] = .with {
+            $0.ref = lDocsDone
+            $0.agent = "claude"
+            $0.model = "claude-sonnet-5-5"
+            $0.title = "补齐导航目录和搜索索引"
+            $0.cwd = "/home/me/docs-site"
+            $0.workspaceName = "docs-site"
+            $0.projectID = "proj-docs"
+            $0.taskID = "task-docs-done"
+            $0.role = .leader
+            $0.userDriven = true
+            $0.hostStatus = .notRunning
+            $0.state = .offline
+            $0.attention = .archived
+            $0.finishedAtMs = now - 150 * min
+            $0.archivedAtMs = now - 150 * min
+            $0.updatedAtMs = now - 150 * min
+            $0.lastText = "文档站搜索索引与侧边目录已上线。"
         }
     }
 

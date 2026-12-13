@@ -271,116 +271,18 @@ struct ContextBar: View {
 struct ModelPanel: View {
     let session: SessionSummary
     let model: SessionModel
+    var fleet: Fleet = Fleet()
+    var envCaps: EnvCaps = .all
     var embedded: Bool = false
-    @Environment(\.dismiss) private var dismiss
-    @State private var models: [Bonfire_V1_ModelOption]?
-    @State private var pending: String?
-    @State private var error: String?
-    @State private var done = 0
-    @State private var relaunching: Bonfire_V1_ModelOption?
 
     var body: some View {
-        let busy = session.state == .working
-        let list = List {
-            if let error {
-                NoticeLine(kind: .error, text: error)
-            }
-            if busy {
-                Text("Agent 工作中，做完再换").foregroundStyle(Color.textSecondary)
-            } else if let models {
-                ForEach(models.filter { !$0.relaunch }, id: \.label) { m in
-                    row(m, title: m.label) { pick(m.label) }
-                }
-                let more = models.filter(\.relaunch)
-                if !more.isEmpty {
-                    Section {
-                        ForEach(more, id: \.label) { m in
-                            row(m, title: modelName(m.label)) { relaunching = m }
-                        }
-                    } header: {
-                        Text("重开会话才能用")
-                    }
-                }
-            } else if error == nil {
-                // Calm loading text instead of an extra continuous spinner (design-system 2.3).
-                Text("正在读模型列表…")
-                    .font(.dsSm)
-                    .foregroundStyle(Color.textSecondary)
-            }
-        }
-        .navigationTitle("模型")
-        .navigationBarTitleDisplayMode(.inline)
-        .sensoryFeedback(.success, trigger: done)
-        .task {
-            guard !busy else { return }
-            let (list, err) = await model.listModels()
-            models = list
-            error = err
-        }
-        .confirmationDialog("重开会话换成 \(relaunching.map { modelName($0.label) } ?? "")？",
-                            isPresented: Binding(get: { relaunching != nil }, set: { if !$0 { relaunching = nil } }),
-                            titleVisibility: .visible, presenting: relaunching) { m in
-            Button("重开") { relaunch(m.label) }
-        } message: { _ in
-            Text("agent 先退出，再带着这个模型接着这段对话")
-        }
-
-        if embedded {
-            list
-        } else {
-            NavigationStack { list }
-                .frame(minWidth: 360, idealWidth: 400, minHeight: 420)
-        }
-    }
-
-    private func row(_ m: Bonfire_V1_ModelOption, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(.primary)
-                    if !m.description_p.isEmpty {
-                        Text(m.description_p).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
-                Spacer()
-                if pending == m.label {
-                    ProgressView()
-                } else if m.current || isCurrentModel(m.label, session.model) {
-                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                }
-            }
-        }
-        .disabled(pending != nil)
-    }
-
-    private func relaunch(_ label: String) {
-        pending = label
-        error = nil
-        Task {
-            let err = await model.relaunch(session, model: label)
-            pending = nil
-            if let err {
-                error = err
-            } else {
-                done += 1
-                dismiss()
-            }
-        }
-    }
-
-    private func pick(_ label: String) {
-        pending = label
-        error = nil
-        Task {
-            let err = await model.setOptions(model: label)
-            pending = nil
-            if let err {
-                error = err
-            } else {
-                done += 1
-                dismiss()
-            }
-        }
+        SessionOptionsPickerPanel(
+            session: session,
+            model: model,
+            fleet: fleet,
+            envCaps: envCaps,
+            embedded: embedded
+        )
     }
 }
 
@@ -888,13 +790,14 @@ func permission(_ agent: String, _ mode: String) -> Permission? {
         }
     }
     switch mode {
-    case "default": return Permission(name: "manual", symbol: BonfireIcon.permission.systemName)
+    case "default": return Permission(name: "default", symbol: BonfireIcon.permission.systemName)
     case "acceptEdits", "accept-edits": return Permission(name: "accept edits", symbol: "pencil.and.outline")
     case "plan": return Permission(name: "plan", symbol: "list.bullet.clipboard")
-    case "auto": return Permission(name: "auto", symbol: "wand.and.stars")
+    case "auto": return Permission(name: "auto", symbol: BonfireIcon.autoMode.systemName, loud: true)
     case "dontAsk": return Permission(name: "don't ask", symbol: "hand.raised.slash")
-    case "bypassPermissions": return Permission(name: "bypass", symbol: "exclamationmark.shield", loud: true)
-    default: return Permission(name: mode, symbol: BonfireIcon.permission.systemName)
+    case "bypassPermissions": return Permission(name: "bypass permissions", symbol: "exclamationmark.shield", loud: true)
+    case "always-approve": return Permission(name: "always approve", symbol: BonfireIcon.autoMode.systemName, loud: true)
+    default: return Permission(name: SessionOptionsRules.permissionModeName(mode), symbol: BonfireIcon.permission.systemName, loud: SessionOptionsRules.isDangerousPermission(mode))
     }
 }
 

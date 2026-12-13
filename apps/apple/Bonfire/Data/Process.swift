@@ -225,8 +225,46 @@ private struct EditFileCount {
     }
 }
 
+struct ProcessCountChip: Equatable, Identifiable {
+    let kind: ToolKind
+    let count: Int
+    let label: String
+    let added: Int
+    let removed: Int
+
+    var id: ToolKind { kind }
+
+    var symbol: BonfireIcon {
+        switch kind {
+        case .read: .readFile
+        case .edit: .editFile
+        case .run: .terminal
+        case .search: .search
+        case .web: .web
+        case .agent: .subagent
+        case .tasks: .todo
+        default: .tool
+        }
+    }
+
+    var kindKey: String {
+        switch kind {
+        case .run: "run"
+        case .read: "read"
+        case .search: "search"
+        case .web: "web"
+        case .edit: "edit"
+        case .agent: "agent"
+        case .tasks: "tasks"
+        default: "other"
+        }
+    }
+}
+
 struct ProcessSummary: Equatable {
     let parts: [String]
+    let chips: [ProcessCountChip]
+    let rhythm: [RhythmBar]
     let failed: Int
     let durationMs: Int64
 
@@ -279,23 +317,98 @@ struct ProcessSummary: Equatable {
             }
         }
 
-        parts = order.map { kind in
+        var builtParts: [String] = []
+        var builtChips: [ProcessCountChip] = []
+        for kind in order {
             let n = counts[kind, default: 0]
+            guard n > 0 else { continue }
             switch kind {
-            case .run: return "运行 \(n) 条命令"
-            case .read: return "查看 \(n) 个文件"
-            case .search: return "搜索 \(n) 次"
-            case .web: return "查 \(n) 个网页"
-            case .agent: return "子 agent \(n) 个"
-            case .tasks: return "更新待办 \(n) 次"
             case .edit:
+                guard files.count > 0 else { continue }
                 let base = "修改 \(files.count) 个文件"
-                return added != 0 || removed != 0 ? "\(base) +\(added) −\(removed)" : base
-            default: return "其它工具 \(n) 次"
+                let label = added != 0 || removed != 0 ? "\(base) +\(added) −\(removed)" : base
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .edit, count: files.count, label: label, added: added, removed: removed))
+            case .run:
+                let label = "运行 \(n) 条命令"
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .run, count: n, label: label, added: 0, removed: 0))
+            case .read:
+                let label = "查看 \(n) 个文件"
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .read, count: n, label: label, added: 0, removed: 0))
+            case .search:
+                let label = "搜索 \(n) 次"
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .search, count: n, label: label, added: 0, removed: 0))
+            case .web:
+                let label = "查 \(n) 个网页"
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .web, count: n, label: label, added: 0, removed: 0))
+            case .agent:
+                let label = "子 agent \(n) 个"
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .agent, count: n, label: label, added: 0, removed: 0))
+            case .tasks:
+                let label = "更新待办 \(n) 次"
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .tasks, count: n, label: label, added: 0, removed: 0))
+            default:
+                let label = "其它工具 \(n) 次"
+                builtParts.append(label)
+                builtChips.append(ProcessCountChip(kind: .other, count: n, label: label, added: 0, removed: 0))
             }
         }
+        parts = builtParts
+        chips = builtChips
+        rhythm = Self.rhythmBars(from: blocks)
         failed = failures
         durationMs = turnDurationMs >= 1000 ? turnDurationMs : ms
+    }
+
+    /// Mirrors `blocksToRhythm` in `apps/web/src/model/process.ts` (capped at trailing 16 bars).
+    static func rhythmBars(from blocks: [ProcessBlock]) -> [RhythmBar] {
+        var bars: [RhythmBar] = []
+        for block in blocks {
+            switch block.content {
+            case .thinking:
+                bars.append(RhythmBar(id: block.id, kind: .think))
+            case .tools(let calls):
+                for call in calls {
+                    let kind: RhythmKind = if call.failed {
+                        .error
+                    } else if call.kind == .edit {
+                        .edit
+                    } else if call.kind == .run {
+                        .run
+                    } else {
+                        .read
+                    }
+                    let label = call.summary.isEmpty ? call.verb : call.summary
+                    bars.append(RhythmBar(id: call.id, kind: kind, label: label))
+                }
+            case .toolSummary(let steps):
+                for (stepIdx, step) in steps.enumerated() {
+                    for (tallyIdx, tally) in step.processTallies.enumerated() {
+                        let normalized = normalizedProcessKind(tally.kind)
+                        let kind: RhythmKind = normalized == .edit ? .edit : normalized == .run ? .run : .read
+                        let cap = min(Int(tally.count), 16)
+                        for idx in 0..<cap {
+                            bars.append(RhythmBar(id: "\(block.id)-\(stepIdx)-\(tallyIdx)-\(idx)", kind: kind))
+                        }
+                    }
+                }
+            case .subagent(let row):
+                bars.append(RhythmBar(
+                    id: block.id,
+                    kind: row.state == .failed ? .error : .run,
+                    label: row.kind
+                ))
+            default:
+                break
+            }
+        }
+        return Array(bars.suffix(16))
     }
 }
 

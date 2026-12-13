@@ -373,7 +373,12 @@ struct RootView: View {
                !openKey.isEmpty,
                let h = hubs.activeHub {
                 let targetHub = h.id
-                spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: openKey, openAtAsk: true))
+                AppRouting.apply(
+                    .session(hubId: targetHub, key: openKey, openAtAsk: env["BONFIRE_DEMO_OPEN_AT_ASK"] != "0"),
+                    hubs: hubs,
+                    memory: spaceMemory,
+                    wide: sizeClass == .regular
+                )
             } else if let openMachine = env["BONFIRE_DEMO_OPEN_MACHINE"],
                       !openMachine.isEmpty,
                       let h = hubs.activeHub {

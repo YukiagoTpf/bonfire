@@ -65,6 +65,12 @@ struct TimelineRenderTests {
         #expect(CodeBlockLayout.title(for: "  go ") == "go")
         #expect(CodeBlockLayout.toggleLabel(totalLines: 40, expanded: false) == "显示全部 40 行")
         #expect(CodeBlockLayout.toggleLabel(totalLines: 40, expanded: true) == "收起")
+        #expect(CodeBlockLayout.wrapLabel(wrapped: false) == "自动换行")
+        #expect(CodeBlockLayout.wrapLabel(wrapped: true) == "不换行")
+        #expect(CodeBlockLayout.showsWrapToggle(language: "swift"))
+        #expect(CodeBlockLayout.showsWrapToggle(language: ""))
+        #expect(!CodeBlockLayout.showsWrapToggle(language: "diff"))
+        #expect(!CodeBlockLayout.showsWrapToggle(language: "patch"))
     }
 
     @Test func processToggleStatePreservesUserChoiceOverDefault() {

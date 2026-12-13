@@ -173,6 +173,7 @@ struct FlowLayout: Layout {
     var spacing: CGFloat = 8
     /// Between rows; nil: as between items.
     var lineSpacing: CGFloat?
+    var verticalAlignment: VerticalAlignment = .top
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = arrange(proposal.width ?? .infinity, subviews)
@@ -187,7 +188,12 @@ struct FlowLayout: Layout {
             var x = bounds.minX
             for i in row.items {
                 let s = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(s.width, bounds.width), height: s.height))
+                let dy: CGFloat = switch verticalAlignment {
+                case .center: (row.height - s.height) / 2
+                case .bottom: row.height - s.height
+                default: 0
+                }
+                subviews[i].place(at: CGPoint(x: x, y: y + dy), proposal: ProposedViewSize(width: min(s.width, bounds.width), height: s.height))
                 x += s.width + spacing
             }
             y += row.height + (lineSpacing ?? spacing)

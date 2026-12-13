@@ -293,24 +293,16 @@ private struct LeaderInspectorBody: View {
             .padding(.vertical, 2)
         }
 
+        let isLeaderActive = leader.attention == .running || leader.state == .working
+
         if let task, task.hasAcceptance, !task.acceptance.criteria.isEmpty {
+            let criteriaItems = TaskListItem.fromCriteria(task.acceptance.criteria)
             Section {
-                ForEach(Array(task.acceptance.criteria.enumerated()), id: \.offset) { _, c in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: c.met ? BonfireIcon.completeFilled.systemName : "circle")
-                            .font(.body)
-                            .foregroundStyle(c.met ? StateTone.unread.text : Color(uiColor: .tertiaryLabel))
-                            .accessibilityLabel(c.met ? "已满足" : "未满足")
-                        Text(c.text)
-                            .font(.subheadline)
-                            .foregroundStyle(c.met ? .secondary : .primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.vertical, 2)
+                ForEach(criteriaItems) { item in
+                    TaskListRowView(item: item)
                 }
             } header: {
-                Text("验收标准")
+                TaskListSectionHeader(title: "验收标准", items: criteriaItems, active: isLeaderActive)
             } footer: {
                 if !task.acceptance.tools.isEmpty {
                     Text("验证工具：\(task.acceptance.tools.joined(separator: "、"))")
@@ -319,19 +311,13 @@ private struct LeaderInspectorBody: View {
         }
 
         if !leader.todos.isEmpty {
-            Section("待办") {
-                ForEach(Array(leader.todos.enumerated()), id: \.offset) { _, todo in
-                    HStack(alignment: .top, spacing: 10) {
-                        todoSymbol(todo.status)
-                        Text(todo.text)
-                            .font(.subheadline)
-                            .foregroundStyle(todo.status == .done ? .secondary : .primary)
-                            .strikethrough(todo.status == .done)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.vertical, 2)
+            let todoItems = TaskListItem.fromTodos(leader.todos)
+            Section {
+                ForEach(todoItems) { item in
+                    TaskListRowView(item: item)
                 }
+            } header: {
+                TaskListSectionHeader(title: "待办", items: todoItems, active: nil)
             }
         }
 
@@ -341,27 +327,6 @@ private struct LeaderInspectorBody: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func todoSymbol(_ status: Bonfire_V1_TodoStatus) -> some View {
-        switch status {
-        case .done:
-            Image(systemName: BonfireIcon.completeFilled.systemName)
-                .font(.body)
-                .foregroundStyle(StateTone.unread.text)
-                .accessibilityLabel("已完成")
-        case .inProgress:
-            Image(systemName: "smallcircle.filled.circle")
-                .font(.body)
-                .foregroundStyle(StateTone.working.dot)
-                .accessibilityLabel("进行中")
-        default:
-            Image(systemName: "circle")
-                .font(.body)
-                .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                .accessibilityLabel("待办")
         }
     }
 }

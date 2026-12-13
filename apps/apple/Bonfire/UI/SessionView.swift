@@ -98,6 +98,7 @@ struct SessionView: View {
     @State private var retryUnrecognizedAlert: UUID?
     /// The page's one line of feedback, above the box (docs/ui-guidelines.md 5.10).
     @State private var board = NoticeBoard()
+    @State private var inspectErrorTurnID: String?
     /// The photo picker hangs here, on the page, not on the bar that
     /// redraws while the agent works (F12).
     @State private var pickPhotos = false
@@ -265,12 +266,40 @@ struct SessionView: View {
         return "\(model.ref.machineID)/\(model.ref.envID)/\(next)"
     }
 
+    private var resolvedCommandErrors: [CommandErrorCardModel] {
+        guard !chat else { return [] }
+        var turnsBySession = SessionTranscriptCache.shared.turnsBySession
+        var itemsBySession = SessionTranscriptCache.shared.itemsBySession
+        turnsBySession[key] = model.turns
+        itemsBySession[key] = model.items
+        #if DEBUG
+        if hub.demo, let s = summary, s.role == .leader {
+            for (k, w) in hub.fleet.sessions where w.role == .worker && w.hasParent && w.parent.key == s.ref.key {
+                if turnsBySession[k] == nil { turnsBySession[k] = DemoFleet.sessionTurns(k) ?? DemoFleet.turns(k) }
+                if itemsBySession[k] == nil { itemsBySession[k] = DemoFleet.items(k) }
+            }
+        }
+        #endif
+        let hubOnline = hub.demo ? !hub.debugOffline : hub.status.isOnline
+        let canWrite = hub.account.role == "owner" || hub.account.role == "limited"
+        return CommandErrorRules.deriveFromFleet(
+            session: summary,
+            fleet: hub.fleet,
+            turnsBySession: turnsBySession,
+            itemsBySession: itemsBySession,
+            openWorkerKey: openWorkerKeyInSheet,
+            canSend: hubOnline && canWrite && caps.send,
+            dismissedKeys: dockController.state.dismissedErrorKeys
+        )
+    }
+
     var body: some View {
         let cards = ownPendingCards(hub.fleet.pending, sessionKey: key)
         let dockItems = SessionCardDockBuilder.items(
             session: summary,
             fleet: hub.fleet,
-            hasUserLeaders: hub.hasUserLeaders
+            hasUserLeaders: hub.hasUserLeaders,
+            commandErrors: resolvedCommandErrors
         )
         let liveOwnCards = cards.filter { dockController.state.answeredIds[$0.id] == nil }
         // Only this session's own pending interactions count as waiting (R7): a direct Worker's
@@ -399,6 +428,14 @@ struct SessionView: View {
                 Motion.animateOrSkip(Motion.sheet) { proxy.scrollTo(id, anchor: .center) }
             }
             cardShown = nil
+        }
+        .onChange(of: inspectErrorTurnID) { _, turnId in
+            guard let turnId else { return }
+            nearBottom = false
+            Motion.animateOrSkip(Motion.sheet) {
+                proxy.scrollTo("turn:\(turnId)", anchor: .center)
+            }
+            inspectErrorTurnID = nil
         }
         .onChange(of: pendingAskScroll, initial: true) { _, shouldScroll in
             guard shouldScroll else { return }
@@ -592,6 +629,10 @@ struct SessionView: View {
                     deleteWorktree(force: false)
                 }
             }
+            if hub.demo,
+               ProcessInfo.processInfo.environment["BONFIRE_DEMO_INSPECTOR"] == "1" {
+                openInspector(.normal)
+            }
             #endif
         }
         .onChange(of: summary?.headlessMove) { _, next in
@@ -705,6 +746,7 @@ struct SessionView: View {
                     originSender: t.turnID == firstOriginTurnId ? taskOriginSender : nil,
                     suppressTeamWords: isTaskMode
                 )
+                .id("turn:\(t.turnID)")
                 if let wp = workerPlacement {
                     taskWorkerTurnCards(
                         active: wp.activeAfterTurn[t.turnID] ?? [],
@@ -1034,6 +1076,9 @@ struct SessionView: View {
                     openWorkerKey: openWorkerKeyInSheet,
                     taskMode: isTaskMode,
                     onOpenWorker: { handleOpenWorker($0) },
+                    onInspectCommandError: { card in
+                        inspectErrorTurnID = card.turnId
+                    },
                     onOpenTerminal: { terminal = true },
                     onKeepWorktree: { keepWorktree() },
                     onDeleteWorktree: { deleteWorktree(force: false) },
@@ -1779,6 +1824,7 @@ private struct Composer: View {
     @State private var showFiles = false
     @Environment(NoticeBoard.self) private var board
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// A draft on the computer that blocks sending, and the key that clears it.
     @State private var draft: (text: String, clearable: String)?
     /// Unrecognized terminal screen blocking sending (`dialog_open` + `screen_unrecognized`).
@@ -1938,6 +1984,18 @@ private struct Composer: View {
                                 .padding(.vertical, Space.md)
                                 .frame(minHeight: 36)
 
+                            if let s = session, !chat, horizontalSizeClass == .regular {
+                                SessionModelPillButton(
+                                    session: s,
+                                    model: model,
+                                    fleet: fleet,
+                                    envCaps: caps,
+                                    autoOpenOnAppear: demoOpenModelPopover
+                                )
+                                SessionPermissionPillButton(session: s, model: model, fleet: fleet, envCaps: caps)
+                                    .environment(board)
+                            }
+
                             if let s = session, !chat, s.contextWindow > 0 {
                                 Button { showUsage = true } label: {
                                     ContextRingGauge(used: s.contextTokens, window: s.contextWindow)
@@ -2008,6 +2066,11 @@ private struct Composer: View {
                     if text.isEmpty { text = "继续跑登录回归测试" }
                     screenUnrecognized = true
                 }
+            }
+            if model.demo,
+               ProcessInfo.processInfo.environment["BONFIRE_DEMO_OPEN_OPTIONS"] == "1",
+               horizontalSizeClass != .regular {
+                optionsOpen = true
             }
             #endif
         }
@@ -2146,6 +2209,16 @@ private struct Composer: View {
             .padding(.vertical, Space.sm)
             .bonfireCard(cornerRadius: Radius.composer)
         }
+    }
+
+    private var demoOpenModelPopover: Bool {
+        #if DEBUG
+        return model.demo
+            && horizontalSizeClass == .regular
+            && ProcessInfo.processInfo.environment["BONFIRE_DEMO_OPEN_OPTIONS"] == "1"
+        #else
+        return false
+        #endif
     }
 
     private var plusButton: some View {

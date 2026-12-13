@@ -1,0 +1,202 @@
+[
+  {
+    "name": "mixed tools, thinking, duplicate edits, failure, and turn duration override",
+    "durationMs": 130000,
+    "blocks": [
+      { "kind": "thinking", "id": "th", "seconds": 3 },
+      {
+        "kind": "tools",
+        "id": "t1",
+        "calls": [
+          { "id": "c1", "kind": "run", "summary": "npm test", "failed": true, "startedAt": 0, "endedAt": 60000 },
+          { "id": "c2", "kind": "read", "summary": "a.ts" },
+          { "id": "c3", "kind": "read", "summary": "b.ts" },
+          { "id": "c4", "kind": "search", "summary": "foo" },
+          { "id": "c5", "kind": "edit", "summary": "a.ts", "added": 3, "removed": 1 },
+          { "id": "c6", "kind": "edit", "summary": "a.ts", "added": 2, "removed": 0 },
+          { "id": "c7", "kind": "run", "summary": "npm run lint" }
+        ]
+      }
+    ],
+    "expected": {
+      "header": "已处理 2 分 10 秒",
+      "parts": ["运行 2 条命令", "查看 2 个文件", "搜索 1 次", "修改 1 个文件 +5 −1"],
+      "chips": [
+        { "kind": "run", "count": 2, "label": "运行 2 条命令" },
+        { "kind": "read", "count": 2, "label": "查看 2 个文件" },
+        { "kind": "search", "count": 1, "label": "搜索 1 次" },
+        { "kind": "edit", "count": 1, "label": "修改 1 个文件 +5 −1", "added": 5, "removed": 1 }
+      ],
+      "rhythm": [
+        { "id": "th", "kind": "think" },
+        { "id": "c1", "kind": "error", "label": "npm test" },
+        { "id": "c2", "kind": "read", "label": "a.ts" },
+        { "id": "c3", "kind": "read", "label": "b.ts" },
+        { "id": "c4", "kind": "read", "label": "foo" },
+        { "id": "c5", "kind": "edit", "label": "a.ts" },
+        { "id": "c6", "kind": "edit", "label": "a.ts" },
+        { "id": "c7", "kind": "run", "label": "npm run lint" }
+      ],
+      "failed": 1,
+      "ms": 130000
+    }
+  },
+  {
+    "name": "thinking-only turn keeps elapsed header with empty chips and single think bar",
+    "blocks": [
+      { "kind": "thinking", "id": "th-only", "seconds": 5 }
+    ],
+    "expected": {
+      "header": "已处理 5 秒",
+      "parts": [],
+      "chips": [],
+      "rhythm": [
+        { "id": "th-only", "kind": "think" }
+      ],
+      "failed": 0,
+      "ms": 5000
+    }
+  },
+  {
+    "name": "sub-second turn omits elapsed time and falls back to verb when call summary is empty",
+    "durationMs": 400,
+    "blocks": [
+      {
+        "kind": "tools",
+        "id": "t-instant",
+        "calls": [
+          { "id": "r1", "kind": "read", "summary": "" },
+          { "id": "w1", "kind": "web", "summary": "https://example.com" },
+          { "id": "tk1", "kind": "tasks", "summary": "" },
+          { "id": "o1", "kind": "other", "summary": "" }
+        ]
+      }
+    ],
+    "expected": {
+      "header": "已处理",
+      "parts": ["查看 1 个文件", "查 1 个网页", "更新待办 1 次", "其它工具 1 次"],
+      "chips": [
+        { "kind": "read", "count": 1, "label": "查看 1 个文件" },
+        { "kind": "web", "count": 1, "label": "查 1 个网页" },
+        { "kind": "tasks", "count": 1, "label": "更新待办 1 次" },
+        { "kind": "other", "count": 1, "label": "其它工具 1 次" }
+      ],
+      "rhythm": [
+        { "id": "r1", "kind": "read", "label": "查看" },
+        { "id": "w1", "kind": "read", "label": "https://example.com" },
+        { "id": "tk1", "kind": "read", "label": "更新待办" },
+        { "id": "o1", "kind": "read", "label": "调用" }
+      ],
+      "failed": 0,
+      "ms": 0
+    }
+  },
+  {
+    "name": "subagents, zero-diff edit, and step duration fallback when turn duration is below 1 s",
+    "durationMs": 999,
+    "blocks": [
+      { "kind": "thinking", "id": "th1", "seconds": 3 },
+      {
+        "kind": "tools",
+        "id": "t-edit",
+        "calls": [
+          { "id": "e1", "kind": "edit", "summary": "README.md", "startedAt": 1000, "endedAt": 61000 }
+        ]
+      },
+      {
+        "kind": "subagent",
+        "id": "sub-ok",
+        "name": "Explore",
+        "state": "done",
+        "calls": [
+          { "id": "sc1", "kind": "run", "summary": "ls", "failed": true }
+        ]
+      },
+      {
+        "kind": "subagent",
+        "id": "sub-fail",
+        "name": "Review",
+        "state": "failed",
+        "calls": [
+          { "id": "sc2", "kind": "run", "summary": "go test", "failed": true },
+          { "id": "sc3", "kind": "run", "summary": "go vet", "failed": true }
+        ]
+      }
+    ],
+    "expected": {
+      "header": "已处理 1 分 3 秒",
+      "parts": ["修改 1 个文件", "子 agent 2 个"],
+      "chips": [
+        { "kind": "edit", "count": 1, "label": "修改 1 个文件", "added": 0, "removed": 0 },
+        { "kind": "agent", "count": 2, "label": "子 agent 2 个" }
+      ],
+      "rhythm": [
+        { "id": "th1", "kind": "think" },
+        { "id": "e1", "kind": "edit", "label": "README.md" },
+        { "id": "sub-ok", "kind": "run", "label": "Explore" },
+        { "id": "sub-fail", "kind": "error", "label": "Review" }
+      ],
+      "failed": 2,
+      "ms": 63000
+    }
+  },
+  {
+    "name": "rhythm keeps only the trailing 16 bars when a turn has more than 16 steps",
+    "blocks": [
+      { "kind": "thinking", "id": "th0", "seconds": 2 },
+      {
+        "kind": "tools",
+        "id": "t-many",
+        "calls": [
+          { "id": "c01", "kind": "read", "summary": "f01.go" },
+          { "id": "c02", "kind": "read", "summary": "f02.go" },
+          { "id": "c03", "kind": "read", "summary": "f03.go" },
+          { "id": "c04", "kind": "search", "summary": "q04" },
+          { "id": "c05", "kind": "read", "summary": "f05.go" },
+          { "id": "c06", "kind": "read", "summary": "f06.go" },
+          { "id": "c07", "kind": "read", "summary": "f07.go" },
+          { "id": "c08", "kind": "run", "summary": "cmd08" },
+          { "id": "c09", "kind": "run", "summary": "cmd09" },
+          { "id": "c10", "kind": "edit", "summary": "e10.go", "added": 1, "removed": 0 },
+          { "id": "c11", "kind": "edit", "summary": "e11.go", "added": 2, "removed": 1 },
+          { "id": "c12", "kind": "run", "summary": "cmd12" },
+          { "id": "c13", "kind": "run", "summary": "cmd13", "failed": true },
+          { "id": "c14", "kind": "edit", "summary": "e10.go", "added": 1, "removed": 0 },
+          { "id": "c15", "kind": "run", "summary": "cmd15" },
+          { "id": "c16", "kind": "read", "summary": "f16.go" },
+          { "id": "c17", "kind": "run", "summary": "cmd17" }
+        ]
+      }
+    ],
+    "expected": {
+      "header": "已处理 2 秒",
+      "parts": ["查看 7 个文件", "搜索 1 次", "运行 6 条命令", "修改 2 个文件 +4 −1"],
+      "chips": [
+        { "kind": "read", "count": 7, "label": "查看 7 个文件" },
+        { "kind": "search", "count": 1, "label": "搜索 1 次" },
+        { "kind": "run", "count": 6, "label": "运行 6 条命令" },
+        { "kind": "edit", "count": 2, "label": "修改 2 个文件 +4 −1", "added": 4, "removed": 1 }
+      ],
+      "rhythm": [
+        { "id": "c02", "kind": "read", "label": "f02.go" },
+        { "id": "c03", "kind": "read", "label": "f03.go" },
+        { "id": "c04", "kind": "read", "label": "q04" },
+        { "id": "c05", "kind": "read", "label": "f05.go" },
+        { "id": "c06", "kind": "read", "label": "f06.go" },
+        { "id": "c07", "kind": "read", "label": "f07.go" },
+        { "id": "c08", "kind": "run", "label": "cmd08" },
+        { "id": "c09", "kind": "run", "label": "cmd09" },
+        { "id": "c10", "kind": "edit", "label": "e10.go" },
+        { "id": "c11", "kind": "edit", "label": "e11.go" },
+        { "id": "c12", "kind": "run", "label": "cmd12" },
+        { "id": "c13", "kind": "error", "label": "cmd13" },
+        { "id": "c14", "kind": "edit", "label": "e10.go" },
+        { "id": "c15", "kind": "run", "label": "cmd15" },
+        { "id": "c16", "kind": "read", "label": "f16.go" },
+        { "id": "c17", "kind": "run", "label": "cmd17" }
+      ],
+      "failed": 1,
+      "ms": 2000
+    }
+  }
+]

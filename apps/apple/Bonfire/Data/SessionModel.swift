@@ -117,6 +117,8 @@ final class SessionModel {
 
     #if DEBUG
     /// The demo's made-up turns (App/Demo.swift): its hub never sends any.
+    /// Avoid mutating shared `@Observable` caches here because `SessionView.init` calls
+    /// `showDemo` during SwiftUI `body` evaluation.
     func showDemo(_ turns: [Turn], suggestion: String = "", items: [UInt64: Item]? = nil, live: String? = nil) {
         self.turns = turns
         self.suggestion = suggestion
@@ -408,6 +410,8 @@ final class SessionModel {
                 for i in outgoing.indices { outgoing[i].sawRewriteSinceSend = true }
             }
             turns = merge(s.rewritten || !loaded ? [] : turns, s.turns)
+            SessionToolCountStore.shared.record(key: ref.key, turns: turns)
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             liveTail = "" // the hub sends what is being written after the snapshot
             suggestion = ""
             loaded = true
@@ -419,9 +423,12 @@ final class SessionModel {
             appLog.info("snapshot of \(self.ref.sessionID, privacy: .public): \(s.turns.count, privacy: .public) turns")
         case .sessionItems(let s) where mine(s.session):
             for i in s.items { items[i.seq] = i }
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             reconcileTranscript()
         case .turnUpdate(let u) where mine(u.session):
             turns = merge(turns, u.turns)
+            SessionToolCountStore.shared.record(key: ref.key, turns: turns)
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             prunePending()
             reconcileTranscript()
             rescheduleConfirmedExpiry()
@@ -575,6 +582,8 @@ final class SessionModel {
               case .turnsPage(let page) = r.body
         else { return }
         turns = merge(turns, page.turns)
+        SessionToolCountStore.shared.record(key: ref.key, turns: turns)
+        SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
         hasEarlier = page.hasMore_p
     }
 
@@ -590,6 +599,7 @@ final class SessionModel {
                 $0.itemsRequest = .with { $0.session = ref; $0.seqFrom = from; $0.seqTo = seqTo; $0.lazyImages = true }
             }), case .itemsPage(let page) = r.body, let last = page.items.last else { return }
             for i in page.items { items[i.seq] = i }
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             from = last.seq + 1
             if !page.moreAfter { return }
         }
@@ -836,7 +846,10 @@ final class SessionModel {
     /// Changes the thinking effort or the model for this session only. Nil
     /// on success, else why not.
     func setOptions(effort: String = "", model: String = "", permissionMode: String = "") async -> String? {
-        await act(.with {
+        #if DEBUG
+        if demo { return nil }
+        #endif
+        return await act(.with {
             $0.setSessionOptions = .with { $0.session = ref; $0.effort = effort; $0.model = model; $0.permissionMode = permissionMode }
         })
     }
@@ -874,6 +887,22 @@ final class SessionModel {
 
     /// The models the agent offers, or why not.
     func listModels() async -> ([Bonfire_V1_ModelOption], String?) {
+        #if DEBUG
+        if demo {
+            let isCodex = ref.sessionID.hasPrefix("codex:")
+            let demoModels: [Bonfire_V1_ModelOption] = isCodex
+                ? [
+                    .with { $0.label = "gpt-5.4"; $0.description_p = "默认模型"; $0.current = true },
+                    .with { $0.label = "gpt-5.4-mini"; $0.description_p = "轻量快速" },
+                ]
+                : [
+                    .with { $0.label = "claude-opus-5-5"; $0.description_p = "复杂任务"; $0.current = true },
+                    .with { $0.label = "claude-sonnet-5-5"; $0.description_p = "日常开发" },
+                    .with { $0.label = "claude-haiku-5-5"; $0.description_p = "极速响应" },
+                ]
+            return (demoModels, nil)
+        }
+        #endif
         do {
             let r = try await link.call(.with { $0.listModels = .with { $0.session = ref } })
             if case .modelList(let l) = r.body { return (l.models, nil) }

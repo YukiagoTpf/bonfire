@@ -8,9 +8,10 @@ import SwiftUI
 /// 4. 待处理 always across ALL computers (never filtered by the computer strip; layout 14.1),
 ///    single red badge, up to 3 rows + `还有 N 项`.
 /// 5. Compact Fire Keeper card row with top `HearthFilament`.
-/// 6. Computer groups: online header (name + counts), card containing project subheaders,
+/// 6. Computer groups: online header (name + counts), card containing active project subheaders,
 ///    two-line task rows with trailing swipe `完成` (confirm + 5 s undo), expandable `已完成 N`,
-///    and expandable `其他会话 N`; offline computers as a single quiet row (`离线 · <time>`).
+///    expandable `其他项目 N` (quiet projects), and expandable `其他会话 N`; offline computers as
+///    a single quiet row (`离线 · <time>`).
 /// 7. Single floating solid `Color.ink` capsule button `新建任务` bottom-trailing.
 struct HHomePage: View {
     let hubs: Hubs
@@ -25,7 +26,7 @@ struct HHomePage: View {
     var onSelectFireKeeper: ((String) -> Void)? = nil
     var onSelectMachine: ((String, String) -> Void)? = nil
     var onSelectSettings: (() -> Void)? = nil
-    var onSelectSolo: (() -> Void)? = nil
+    var onSelectSolo: ((String?) -> Void)? = nil
     var onSelectBoard: ((Route) -> Void)? = nil
 
     @Environment(Navigator.self) private var nav
@@ -37,7 +38,8 @@ struct HHomePage: View {
     @State private var hold = FleetHold()
     @State private var selectedMachineId: String?
     @State private var expandedFinished: Set<String> = []
-    @State private var expandedSolo: Set<String> = []
+    @State private var expandedQuietProjects: Set<String> = []
+    @State private var soloOverrides: [String: Bool] = [:]
     @State private var isSearching = false
     @State private var searchQuery = ""
     @FocusState private var searchFocused: Bool
@@ -144,15 +146,12 @@ struct HHomePage: View {
             let key = ledger ? (p.projectId?.nonEmpty ?? p.name) : p.name
             return (key, p)
         })
-        let stripMachines = allPhoneModel.machines.filter { m in
-            !m.projects.isEmpty || m.soloCount > 0 || !m.online
-        }
-        let visibleMachines = phoneModel.machines.filter { m in
-            !m.projects.isEmpty || m.soloCount > 0 || !m.online
-        }
+        let stripMachines = allPhoneModel.machines.filter { PhoneHomeDisclosureRules.isMachineVisible($0) }
+        let visibleMachines = phoneModel.machines.filter { PhoneHomeDisclosureRules.isMachineVisible($0) }
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        List {
+        ScrollViewReader { scrollProxy in
+            List {
             if !query.isEmpty {
                 searchResultsSection(
                     query: query,
@@ -227,6 +226,8 @@ struct HHomePage: View {
         }
         .onChange(of: activeSpaceId, initial: true) { _, sid in
             selectedMachineId = nil
+            expandedQuietProjects = []
+            soloOverrides = [:]
             if let sid, let saved = memory?.agentsScrollOffset(for: sid) {
                 scrollPosition.scrollTo(y: saved)
             }
@@ -242,6 +243,35 @@ struct HHomePage: View {
         }
         .onAppear {
             if envFinishUndo == nil { localFinishUndo.configure(hubs: hubs) }
+            #if DEBUG
+            if hub?.demo == true {
+                let env = ProcessInfo.processInfo.environment
+                if let selectedMachine = env["BONFIRE_DEMO_SELECT_MACHINE"], !selectedMachine.isEmpty {
+                    selectedMachineId = selectedMachine
+                }
+                if env["BONFIRE_DEMO_EXPAND_QUIET"] == "1" {
+                    for m in allPhoneModel.machines where !m.quietProjects.isEmpty {
+                        expandedQuietProjects.insert(m.id)
+                        if env["BONFIRE_DEMO_EXPAND_QUIET_FINISHED"] == "1" {
+                            for p in m.quietProjects where (p.finishedTaskCount ?? 0) > 0 {
+                                expandedFinished.insert("\(m.id)|\(p.id)")
+                            }
+                        }
+                    }
+                }
+                if env["BONFIRE_DEMO_COLLAPSE_SOLO"] == "1" {
+                    for m in allPhoneModel.machines where m.soloCount > 0 {
+                        soloOverrides[m.id] = false
+                    }
+                }
+                if let target = env["BONFIRE_DEMO_SCROLL_TO"], !target.isEmpty {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        scrollProxy.scrollTo(target, anchor: .center)
+                    }
+                }
+            }
+            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background && envFinishUndo == nil {
@@ -334,6 +364,7 @@ struct HHomePage: View {
         .environment(board)
         .endConfirmation($ending, hubs: hubs, board: board)
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+        }
     }
 
     // MARK: - Top Bar Space Switcher & Inline Search Bar
@@ -753,178 +784,121 @@ struct HHomePage: View {
     ) -> some View {
         let hubId = hub?.id ?? ""
         let canFinish = hub?.hasTaskGroups == true
-        let soloSessions = (machine.soloSessionIds ?? []).compactMap { listedByKey[$0] }
-        let soloExpanded = expandedSolo.contains(machine.id)
+        let quietExpanded = expandedQuietProjects.contains(machine.id)
+        let soloExpanded = PhoneHomeDisclosureRules.isOtherSessionsExpanded(machine, overrides: soloOverrides)
+        let previewSessions = machine.otherSessionSummary.previewIds.compactMap { listedByKey[$0] }
 
         Section {
             ForEach(machine.projects) { proj in
-                let projectObj = projectsById[proj.id]
-                let disambig = duplicateNames.contains(proj.name)
-                    ? (projectObj.map { AddProjectDisplay.disambiguator(for: $0, fleet: fleet) } ?? "")
-                    : ""
-                let finishedKey = "\(machine.id)|\(proj.id)"
-                let finishedIsExpanded = expandedFinished.contains(finishedKey)
-                let finishedCount = proj.finishedTaskCount ?? 0
+                projectBlock(
+                    machine: machine,
+                    proj: proj,
+                    hub: hub,
+                    hubId: hubId,
+                    canFinish: canFinish,
+                    fleet: fleet,
+                    ledger: ledger,
+                    owner: owner,
+                    worktrees: worktrees,
+                    trouble: trouble,
+                    duplicateNames: duplicateNames,
+                    projectsById: projectsById,
+                    listedByKey: listedByKey
+                )
+            }
 
-                PhoneProjectSubheader(
-                    projectGroup: proj,
-                    project: projectObj,
-                    disambiguator: disambig
+            if !machine.quietProjects.isEmpty {
+                PhoneDisclosureRow(
+                    icon: .project,
+                    title: PhoneHomeDisclosureRules.quietProjectsTitle(count: machine.quietProjects.count),
+                    expanded: quietExpanded,
+                    accessibilityId: "home.quietProjects.\(machine.id)"
                 ) {
-                    openProject(hubId: hubId, group: proj, ledger: ledger)
+                    Motion.animate(Motion.snappy) {
+                        if quietExpanded {
+                            expandedQuietProjects.remove(machine.id)
+                        } else {
+                            expandedQuietProjects.insert(machine.id)
+                        }
+                    }
                 }
-                .contextMenu {
-                    if let projectObj {
-                        ProjectMenu(
-                            project: projectObj,
+                .id("home.quietProjects.\(machine.id)")
+
+                if quietExpanded {
+                    ForEach(machine.quietProjects) { proj in
+                        projectBlock(
+                            machine: machine,
+                            proj: proj,
+                            hub: hub,
+                            hubId: hubId,
+                            canFinish: canFinish,
                             fleet: fleet,
-                            canStartLeader: hub?.hasUserLeaders == true,
-                            canRemove: hubs.canRemoveProject(projectObj),
-                            isRemoving: removingProjectId == projectObj.projectId
-                        ) {
-                            removingProject = projectObj
-                        }
-                    }
-                }
-                .accessibilityIdentifier("home.project.\(machine.id).\(proj.id)")
-
-                ForEach(proj.tasks) { task in
-                    let leaderAgents = task.leaderSessionIds.map { fleet.sessions[$0]?.agent ?? "" }
-                    PhoneTaskRow(
-                        task: task,
-                        leaderAgents: leaderAgents,
-                        isSelected: selectedTaskId == task.id
-                    ) {
-                        openTask(hubId: hubId, task: task)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        if canFinish {
-                            Button {
-                                requestFinish(task, hubId: hubId, fleet: fleet)
-                            } label: {
-                                Label("完成", systemImage: BonfireIcon.complete.systemName)
-                            }
-                            .tint(Color.ink)
-                        }
-                    }
-                    .contextMenu {
-                        if canFinish {
-                            Button {
-                                requestFinish(task, hubId: hubId, fleet: fleet)
-                            } label: {
-                                Label("完成任务", systemImage: BonfireIcon.complete.systemName)
-                            }
-                        }
-                        if let primaryKey = task.leaderSessionIds.first,
-                           let primary = listedByKey[primaryKey] {
-                            Button("改名", systemImage: BonfireIcon.rename.systemName) {
-                                actions.rename(primary.hubId, primary.session.ref.key)
-                            }
-                        }
-                    }
-                    .modifier(OptionalFinishAccessibilityAction(enabled: canFinish) {
-                        requestFinish(task, hubId: hubId, fleet: fleet)
-                    })
-                }
-
-                if finishedCount > 0 {
-                    PhoneDisclosureRow(
-                        icon: .complete,
-                        title: "已完成 \(finishedCount)",
-                        expanded: finishedIsExpanded,
-                        accessibilityId: "home.finished.\(machine.id).\(proj.id)"
-                    ) {
-                        Motion.animate(Motion.snappy) {
-                            if finishedIsExpanded {
-                                expandedFinished.remove(finishedKey)
-                            } else {
-                                expandedFinished.insert(finishedKey)
-                            }
-                        }
-                    }
-
-                    if finishedIsExpanded {
-                        let entries = HomeLayoutRules.finishedTasks(
-                            forProjectId: proj.id,
-                            machineId: machine.id,
-                            in: fleet,
                             ledger: ledger,
                             owner: owner,
                             worktrees: worktrees,
-                            trouble: trouble
+                            trouble: trouble,
+                            duplicateNames: duplicateNames,
+                            projectsById: projectsById,
+                            listedByKey: listedByKey
                         )
-                        ForEach(entries) { entry in
-                            Button {
-                                if let onSelectFinishedTask {
-                                    onSelectFinishedTask(hubId, entry.id, entry.leaderSessionKey)
-                                } else {
-                                    nav.open(.task(hub: hubId, taskId: entry.id, initialLeaderKey: entry.leaderSessionKey))
-                                }
-                            } label: {
-                                HStack(spacing: Space.md) {
-                                    Text(entry.title)
-                                        .font(.dsSm)
-                                        .foregroundStyle(Color.textSecondary)
-                                        .lineLimit(1)
-                                    Spacer(minLength: Space.sm)
-                                    if entry.updatedAtMs > 0 {
-                                        Text(ago(entry.updatedAtMs))
-                                            .font(.rowMeta)
-                                            .foregroundStyle(Color.textTertiary)
-                                    }
-                                }
-                                .padding(.leading, 30)
-                                .frame(minHeight: 34)
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(entry.leaderSessionKey == nil)
-                        }
                     }
                 }
             }
 
-            if !soloSessions.isEmpty {
+            if machine.soloCount > 0 {
                 PhoneDisclosureRow(
                     icon: .otherSessions,
-                    title: "其他会话 \(soloSessions.count)",
+                    title: PhoneHomeDisclosureRules.otherSessionsTitle(count: machine.soloCount),
+                    counts: machine.otherSessionSummary.counts,
                     expanded: soloExpanded,
                     accessibilityId: "home.solo.\(machine.id)"
                 ) {
                     Motion.animate(Motion.snappy) {
-                        if soloExpanded {
-                            expandedSolo.remove(machine.id)
-                        } else {
-                            expandedSolo.insert(machine.id)
-                        }
+                        soloOverrides[machine.id] = !soloExpanded
                     }
                 }
+                .id("home.solo.\(machine.id)")
                 .contextMenu {
-                    Button("查看全部其他会话", systemImage: BonfireIcon.otherSessions.systemName) {
-                        openSolo()
+                    Button(
+                        PhoneHomeDisclosureRules.allOtherSessionsTitle(count: machine.soloCount),
+                        systemImage: BonfireIcon.otherSessions.systemName
+                    ) {
+                        openSolo(hubId: hubId, machineId: machine.id)
                     }
                 }
 
                 if soloExpanded {
-                    ForEach(soloSessions) { s in
-                        HSoloRow(
-                            hubs: hubs,
+                    ForEach(previewSessions) { s in
+                        PhoneOtherSessionRow(
                             item: s,
-                            card: hub?.fleet.userCard(s.session),
-                            onOpen: { openSession(hubId: s.hubId, key: s.session.ref.key, openAtAsk: false) }
-                        )
-                        .padding(.leading, Space.xl)
+                            isSelected: selectedSessionKey == s.session.ref.key
+                        ) {
+                            openSession(hubId: s.hubId, key: s.session.ref.key, openAtAsk: asksUser(s))
+                        }
                         .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
-                    Button {
-                        openSolo()
-                    } label: {
-                        Text("查看全部其他会话")
-                            .font(.dsSmMedium)
-                            .foregroundStyle(Color.textSecondary)
-                            .padding(.leading, Space.xl)
+                    if PhoneHomeDisclosureRules.showsAllOtherSessionsRow(machine) {
+                        Button {
+                            openSolo(hubId: hubId, machineId: machine.id)
+                        } label: {
+                            HStack(spacing: Space.sm) {
+                                Text(PhoneHomeDisclosureRules.allOtherSessionsTitle(count: machine.soloCount))
+                                    .font(.dsBase)
+                                    .foregroundStyle(Color.textSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: Space.sm)
+                                Image(systemName: BonfireIcon.forward.systemName)
+                                    .font(.dsSmMedium)
+                                    .foregroundStyle(Color.textTertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.leading, 30)
+                            .frame(minHeight: 36)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.soloAll.\(machine.id)")
                     }
-                    .buttonStyle(.plain)
                 }
             }
         } header: {
@@ -958,6 +932,148 @@ struct HHomePage: View {
         .listRowBackground(Color.surface)
     }
 
+    @ViewBuilder
+    private func projectBlock(
+        machine: PhoneMachineGroup,
+        proj: PhoneProjectGroup,
+        hub: Hub?,
+        hubId: String,
+        canFinish: Bool,
+        fleet: Fleet,
+        ledger: Bool,
+        owner: Bool,
+        worktrees: Bool,
+        trouble: Bool,
+        duplicateNames: Set<String>,
+        projectsById: [String: Project],
+        listedByKey: [String: HubSession]
+    ) -> some View {
+        let projectObj = projectsById[proj.id]
+        let disambig = duplicateNames.contains(proj.name)
+            ? (projectObj.map { AddProjectDisplay.disambiguator(for: $0, fleet: fleet) } ?? "")
+            : ""
+        let finishedKey = "\(machine.id)|\(proj.id)"
+        let finishedIsExpanded = expandedFinished.contains(finishedKey)
+        let finishedCount = proj.finishedTaskCount ?? 0
+
+        PhoneProjectSubheader(
+            projectGroup: proj,
+            project: projectObj,
+            disambiguator: disambig
+        ) {
+            openProject(hubId: hubId, group: proj, ledger: ledger)
+        }
+        .contextMenu {
+            if let projectObj {
+                ProjectMenu(
+                    project: projectObj,
+                    fleet: fleet,
+                    canStartLeader: hub?.hasUserLeaders == true,
+                    canRemove: hubs.canRemoveProject(projectObj),
+                    isRemoving: removingProjectId == projectObj.projectId
+                ) {
+                    removingProject = projectObj
+                }
+            }
+        }
+        .accessibilityIdentifier("home.project.\(machine.id).\(proj.id)")
+
+        ForEach(proj.tasks) { task in
+            let leaderAgents = task.leaderSessionIds.map { fleet.sessions[$0]?.agent ?? "" }
+            PhoneTaskRow(
+                task: task,
+                leaderAgents: leaderAgents,
+                isSelected: selectedTaskId == task.id
+            ) {
+                openTask(hubId: hubId, task: task)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if canFinish {
+                    Button {
+                        requestFinish(task, hubId: hubId, fleet: fleet)
+                    } label: {
+                        Label("完成", systemImage: BonfireIcon.complete.systemName)
+                    }
+                    .tint(Color.ink)
+                }
+            }
+            .contextMenu {
+                if canFinish {
+                    Button {
+                        requestFinish(task, hubId: hubId, fleet: fleet)
+                    } label: {
+                        Label("完成任务", systemImage: BonfireIcon.complete.systemName)
+                    }
+                }
+                if let primaryKey = task.leaderSessionIds.first,
+                   let primary = listedByKey[primaryKey] {
+                    Button("改名", systemImage: BonfireIcon.rename.systemName) {
+                        actions.rename(primary.hubId, primary.session.ref.key)
+                    }
+                }
+            }
+            .modifier(OptionalFinishAccessibilityAction(enabled: canFinish) {
+                requestFinish(task, hubId: hubId, fleet: fleet)
+            })
+        }
+
+        if finishedCount > 0 {
+            PhoneDisclosureRow(
+                icon: .complete,
+                title: "已完成 \(finishedCount)",
+                expanded: finishedIsExpanded,
+                accessibilityId: "home.finished.\(machine.id).\(proj.id)"
+            ) {
+                Motion.animate(Motion.snappy) {
+                    if finishedIsExpanded {
+                        expandedFinished.remove(finishedKey)
+                    } else {
+                        expandedFinished.insert(finishedKey)
+                    }
+                }
+            }
+
+            if finishedIsExpanded {
+                let entries = HomeLayoutRules.finishedTasks(
+                    forProjectId: proj.id,
+                    machineId: machine.id,
+                    in: fleet,
+                    ledger: ledger,
+                    owner: owner,
+                    worktrees: worktrees,
+                    trouble: trouble
+                )
+                ForEach(entries) { entry in
+                    Button {
+                        if let onSelectFinishedTask {
+                            onSelectFinishedTask(hubId, entry.id, entry.leaderSessionKey)
+                        } else {
+                            nav.open(.task(hub: hubId, taskId: entry.id, initialLeaderKey: entry.leaderSessionKey))
+                        }
+                    } label: {
+                        HStack(spacing: Space.md) {
+                            Text(entry.title)
+                                .font(.dsSm)
+                                .foregroundStyle(Color.textSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: Space.sm)
+                            if entry.updatedAtMs > 0 {
+                                Text(ago(entry.updatedAtMs))
+                                    .font(.rowMeta)
+                                    .foregroundStyle(Color.textTertiary)
+                            }
+                        }
+                        .padding(.leading, 30)
+                        .frame(minHeight: 34)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(entry.leaderSessionKey == nil)
+                }
+            }
+        }
+    }
+
     // MARK: - Inline Search Results
 
     @ViewBuilder
@@ -969,7 +1085,7 @@ struct HHomePage: View {
         fleet: Fleet,
         hubId: String
     ) -> some View {
-        let allTasks = machines.flatMap { m in m.projects.flatMap(\.tasks) }
+        let allTasks = machines.flatMap { m in (m.projects + m.quietProjects).flatMap(\.tasks) }
         let matchedTasks = allTasks.filter {
             $0.title.localizedStandardContains(query)
                 || $0.projectName.localizedStandardContains(query)
@@ -1159,9 +1275,11 @@ struct HHomePage: View {
         }
     }
 
-    private func openSolo() {
+    private func openSolo(hubId: String, machineId: String? = nil) {
         if let onSelectSolo {
-            onSelectSolo()
+            onSelectSolo(machineId)
+        } else if let machineId, !hubId.isEmpty {
+            nav.open(.soloMachine(hub: hubId, machine: machineId))
         } else {
             nav.open(.solo)
         }

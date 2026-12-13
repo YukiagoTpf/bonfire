@@ -480,6 +480,7 @@ struct HFinishedLeaderRow: View {
 struct HSoloAllPage: View {
     let hubs: Hubs
     var spaceId: String? = nil
+    var machineId: String? = nil
 
     @Environment(Navigator.self) private var nav
     @Environment(HAsks.self) private var asks: HAsks?
@@ -495,18 +496,50 @@ struct HSoloAllPage: View {
 
     var body: some View {
         let listed = hubs.listed(hubId: activeSpaceId, hold.fleet)
-        let home = HHome(listed, keep: activeAsks.holding, includeStale: true) { s in
-            hubs.hub(s.hubId).flatMap { hold.fleet($0).userCard(s.session) }
-        }
+        let listedByKey = Dictionary(uniqueKeysWithValues: listed.map { ($0.session.ref.key, $0) })
+        let hub = activeSpaceId.flatMap { hubs.hub($0) }
+        let resolved: (sessions: [HubSession], machineName: String?) = {
+            if let hub {
+                let fleet = hold.fleet(hub)
+                let ledger = hub.hasLedger || !fleet.projects.isEmpty
+                let model = buildPhoneHomeModel(
+                    fleet,
+                    now: nowMs(),
+                    ledger: ledger,
+                    owner: hub.account.role == "owner",
+                    worktrees: hub.hasUserLeaders,
+                    trouble: hub.hasTrouble,
+                    canRespond: hub.account.role != "readonly"
+                )
+                if let machineId {
+                    let target = model.machines.first { $0.id == machineId }
+                    let sessions = (target?.soloSessionIds ?? []).compactMap { listedByKey[$0] }
+                    return (sessions, target?.name ?? fleet.machines[machineId]?.name.nonEmpty)
+                }
+                let sessions = model.machines.flatMap { ($0.soloSessionIds ?? []).compactMap { listedByKey[$0] } }
+                return (sessions, nil)
+            }
+            let home = HHome(listed, keep: activeAsks.holding, includeStale: true) { s in
+                hubs.hub(s.hubId).flatMap { hold.fleet($0).userCard(s.session) }
+            }
+            return (home.solo, nil)
+        }()
+        let subtitle: String = {
+            if let name = resolved.machineName {
+                return "\(name) · \(resolved.sessions.count) 个会话"
+            }
+            return "\(resolved.sessions.count) 个会话"
+        }()
+
         List {
-            ForEach(home.solo) { s in
+            ForEach(resolved.sessions) { s in
                 HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
                     .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
             }
         }
         .listStyle(.insetGrouped)
         .overlay {
-            if home.solo.isEmpty {
+            if resolved.sessions.isEmpty {
                 ContentUnavailableView("没有其他会话", systemImage: "person")
             }
         }
@@ -524,7 +557,7 @@ struct HSoloAllPage: View {
             }
         }
         .navigationTitle("其他会话")
-        .navigationSubtitle("\(home.soloCount) 个会话")
+        .navigationSubtitle(subtitle)
         .environment(board)
         .environment(activeAsks)
         .endConfirmation($ending, hubs: hubs, board: board)

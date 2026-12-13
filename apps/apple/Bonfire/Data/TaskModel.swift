@@ -1412,6 +1412,37 @@ struct PhoneHomeModel: Encodable, Equatable {
     let machines: [PhoneMachineGroup]
 }
 
+/// Pure UI visibility and disclosure rules shared by Phone Home and tests
+/// (docs/layout.md 13.1, 14.1).
+enum PhoneHomeDisclosureRules {
+    static func isMachineVisible(_ machine: PhoneMachineGroup) -> Bool {
+        !machine.projects.isEmpty || !machine.quietProjects.isEmpty || machine.soloCount > 0 || !machine.online
+    }
+
+    static func quietProjectsTitle(count: Int) -> String {
+        "其他项目 \(count)"
+    }
+
+    static func otherSessionsTitle(count: Int) -> String {
+        "其他会话 \(count)"
+    }
+
+    static func isOtherSessionsExpanded(
+        _ machine: PhoneMachineGroup,
+        overrides: [String: Bool]
+    ) -> Bool {
+        overrides[machine.id] ?? machine.otherSessionSummary.expandedByDefault
+    }
+
+    static func showsAllOtherSessionsRow(_ machine: PhoneMachineGroup) -> Bool {
+        machine.soloCount > machine.otherSessionSummary.previewIds.count
+    }
+
+    static func allOtherSessionsTitle(count: Int) -> String {
+        "全部 \(count) 个其他会话"
+    }
+}
+
 // MARK: - Worker Card & Summary Pill View Models (layout 13.5, 13.6, 14.2)
 
 struct WorkerCardModel: Encodable, Equatable, Identifiable {
@@ -1961,11 +1992,43 @@ func buildPhoneHomeModel(
 /// Builds platform-neutral Worker card view models for a Task (docs/layout.md 13.5, 13.6, 14.2).
 /// Active Workers are ordered: error -> waiting -> working -> interrupted -> unread -> idle;
 /// finished Workers come after active Workers.
+/// Counts total tool calls recorded across a session's turns
+/// (matches `workerToolCount` in `PhoneWorkerCard.tsx` and `sessionToolCount` in `taskModel.ts`).
+func sessionToolCount(turns: [Turn]) -> Int {
+    turns.reduce(0) { total, turn in
+        if turn.hasStats, turn.stats.tools > 0 {
+            return total + Int(turn.stats.tools)
+        }
+        let stepTools = turn.steps.reduce(0) { sum, step in
+            guard step.kind == .tools else { return sum }
+            let tallySum = step.tools.reduce(0) { $0 + Int($1.count) }
+            return sum + (tallySum > 0 ? tallySum : Int(step.count))
+        }
+        return total + stepTools
+    }
+}
+
+/// Lightweight observed cache of loaded session tool counts so Worker cards show
+/// exact tool call counts once a Worker's turns have synced.
+@Observable
+final class SessionToolCountStore {
+    static let shared = SessionToolCountStore()
+    private(set) var counts: [String: Int] = [:]
+
+    func record(key: String, turns: [Turn]) {
+        let count = sessionToolCount(turns: turns)
+        if count > 0, counts[key] != count {
+            counts[key] = count
+        }
+    }
+}
+
 func buildWorkerCards(
     for workerKeys: [String],
     in fleet: Fleet,
     now: Int64,
-    trouble: Bool = true
+    trouble: Bool = true,
+    toolCounts: [String: Int] = [:]
 ) -> (active: [WorkerCardModel], finished: [WorkerCardModel], pill: WorkerSummaryPillModel) {
     let pendingBySession = Dictionary(
         grouping: fleet.interactions.values.filter {
@@ -2048,9 +2111,13 @@ func buildWorkerCards(
         }()
 
         let elapsed: Int64? = {
-            if isWorking, s.turnStartedAtMs > 0 { return max(0, now - s.turnStartedAtMs) }
-            if s.turnStartedAtMs > 0, s.lastTurnEndedAtMs >= s.turnStartedAtMs {
-                return s.lastTurnEndedAtMs - s.turnStartedAtMs
+            if isWorking {
+                return s.turnStartedAtMs > 0 ? max(0, now - s.turnStartedAtMs) : nil
+            }
+            if s.turnStartedAtMs > 0 {
+                let end = max(s.lastTurnEndedAtMs, s.updatedAtMs, s.finishedAtMs, s.turnStartedAtMs)
+                let diff = end - s.turnStartedAtMs
+                return diff >= 1000 ? diff : nil
             }
             return nil
         }()
@@ -2068,7 +2135,7 @@ func buildWorkerCards(
             isWorking: isWorking,
             isFinished: isFinished,
             isInterrupted: isInterrupted,
-            toolCount: nil,
+            toolCount: toolCounts[key].flatMap { $0 > 0 ? $0 : nil },
             elapsedMs: elapsed,
             subtitle: subtitle,
             parentLeaderKey: s.parent.key,
@@ -2119,7 +2186,7 @@ func resolvePhoneTask(
         trouble: trouble
     )
     for m in model.machines {
-        for p in m.projects {
+        for p in m.projects + m.quietProjects {
             if let found = p.tasks.first(where: { $0.id == taskId }) {
                 return found
             }

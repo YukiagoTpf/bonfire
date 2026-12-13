@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { batchToolCalls, mergeAdjacentTools, processSummary, relativeToCwd, splitFinishedTurn, stepTime, turnFileEdits } from "./process";
+import {
+  batchToolCalls,
+  blocksToRhythm,
+  mergeAdjacentTools,
+  processSummary,
+  relativeToCwd,
+  splitFinishedTurn,
+  stepTime,
+  turnFileEdits,
+} from "./process";
 import type { Block, ToolCall } from "./types";
 
 const text = (id: string): Block => ({ kind: "text", id, text: id });
@@ -312,5 +322,35 @@ describe("subagents stay outside the fold (design-system 6)", () => {
     const sub: Block = { kind: "subagent", id: "a", toolUseId: "toolu_a", name: "Explore", task: "map the repo", state: "running", calls: [], background: true };
     const pieces = splitFinishedTurn([runTools("t1"), sub, runTools("t2"), { kind: "text", id: "x", text: "answer" }]);
     expect(pieces.map((p) => (p.kind === "fold" ? `fold:${p.blocks.map((b) => b.id).join(",")}` : p.block.id))).toEqual(["fold:t1", "a", "fold:t2", "x"]);
+  });
+});
+
+interface TurnVector {
+  name: string;
+  durationMs?: number;
+  blocks: Array<
+    | { kind: "thinking"; id: string; seconds: number }
+    | { kind: "tools"; id: string; calls: ToolCall[] }
+    | { kind: "subagent"; id: string; name: string; state: "running" | "done" | "failed"; calls: ToolCall[] }
+  >;
+  expected: unknown;
+}
+
+const turnVectors: TurnVector[] = JSON.parse(
+  readFileSync(new URL("../../../../testdata/agent-ui/turn-vectors.json", import.meta.url), "utf8"),
+);
+
+describe("testdata/agent-ui/turn-vectors.json", () => {
+  it.each(turnVectors)("$name", (vector) => {
+    const blocks: Block[] = vector.blocks.map((b) => {
+      if (b.kind === "thinking") return { kind: "thinking", id: b.id, text: "", seconds: b.seconds };
+      if (b.kind === "subagent") {
+        return { kind: "subagent", id: b.id, toolUseId: b.id, name: b.name, task: "", state: b.state, calls: b.calls };
+      }
+      return b;
+    });
+    const summary = processSummary(blocks, vector.durationMs);
+    const rhythm = blocksToRhythm(blocks);
+    expect({ ...summary, rhythm }).toEqual(vector.expected);
   });
 });

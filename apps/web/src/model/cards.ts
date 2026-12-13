@@ -253,7 +253,7 @@ function picked(data: Pick<WaitingCardData, "answer" | "subject" | "card">, pick
   return { interaction: { kind: "question", id: "", questions: [], state: "pending" }, resolution: { kind: "answer", text: label } };
 }
 
-const DONE_WORD: Record<Resolution["kind"], string> = { permission: "已允许", answer: "已回答", dialog: "已选", plan: "已批准", form: "已提交" };
+const DONE_WORD: Record<Resolution["kind"], string> = { permission: "已允许", answer: "已回答", dialog: "已选", plan: "已批准", form: "已提交", handBack: "已交回" };
 
 /** What a card says once its answer went through (ui-guidelines 5.11): the button's word and the line, as on the session page. */
 export function answeredWords(data: Pick<WaitingCardData, "answer" | "subject" | "card">, pick: AnswerPick): { word: string; line: string } {

@@ -14,7 +14,7 @@ import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
-import { useInteractionDraftStore, type InteractionHeader } from "./InteractionCard";
+import { HandBackRow, useInteractionDraftStore, type InteractionHeader } from "./InteractionCard";
 
 type FormInteraction = Extract<InteractionView, { kind: "form" }>;
 
@@ -142,6 +142,7 @@ export function FormCard({
           </div>
         </form>
       )}
+      {interaction.canHandBack ? <HandBackRow busy={busy} onHandBack={act("handBack", { kind: "handBack" })} /> : null}
     </Card>
   );
 }

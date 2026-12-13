@@ -630,6 +630,7 @@ function settled(ix: Interaction): "pending" | "resolved" | undefined {
 export function interactionView(ix: Interaction, permissionModes: readonly string[] = []): InteractionView | undefined {
   const state = settled(ix);
   if (!state) return undefined;
+  const canHandBack = state === "pending" && ix.via !== InteractionVia.RUNTIME;
   const decision = ix.resolution?.decision;
   const c = ix.content;
   switch (c.case) {
@@ -650,6 +651,7 @@ export function interactionView(ix: Interaction, permissionModes: readonly strin
         ...(p.destructive || p.options.some((o) => o.destructive) ? { destructive: true } : {}),
         ...(p.destructive && p.destructiveReason ? { destructiveReason: p.destructiveReason } : {}),
         ...(p.allowRejectMessage ? { rejectWithMessage: true } : {}),
+        ...(canHandBack ? { canHandBack: true } : {}),
         state: state === "pending" ? "pending" : answer?.allow ? "allowed" : "denied",
         ...(answer?.allow ? { scope: SCOPE[answer.scope] ?? "once" } : {}),
         ...(answer?.message ? { message: answer.message } : {}),
@@ -670,6 +672,7 @@ export function interactionView(ix: Interaction, permissionModes: readonly strin
             ...(o.preview ? { preview: o.preview } : {}),
           })),
         })),
+        ...(canHandBack ? { canHandBack: true } : {}),
         state: state === "pending" ? "pending" : "answered",
         ...(state === "resolved" ? { answer: answers.map((a) => [...a.selected, ...(a.text.trim() ? [a.text.trim()] : [])].join("、")).join("；") } : {}),
       };
@@ -687,6 +690,7 @@ export function interactionView(ix: Interaction, permissionModes: readonly strin
         id: ix.id,
         markdown: planMarkdown,
         ...(acceptEditsMode ? { acceptEditsMode } : {}),
+        ...(canHandBack ? { canHandBack: true } : {}),
         state: state === "pending" ? "pending" : approved ? "approved" : "rejected",
       };
     }
@@ -699,6 +703,7 @@ export function interactionView(ix: Interaction, permissionModes: readonly strin
         title: d.question || d.header || ix.title,
         ...(d.detail ? { detail: d.detail } : {}),
         options: d.options.map((o) => ({ key: o.key, label: o.label })),
+        ...(canHandBack ? { canHandBack: true } : {}),
         state: state === "pending" ? "pending" : "chosen",
         ...(answer ? { chosen: d.options.find((o) => o.key === answer.optionKey)?.label ?? answer.text ?? answer.optionKey } : {}),
       };
@@ -714,6 +719,7 @@ export function interactionView(ix: Interaction, permissionModes: readonly strin
         title: f.title.trim() || ix.title.trim() || "表单",
         ...(f.message.trim() ? { message: f.message.trim() } : {}),
         schemaJson: f.schemaJson,
+        ...(canHandBack ? { canHandBack: true } : {}),
         state: formState,
         ...(formState === "accepted" && answer?.contentJson ? { contentJson: answer.contentJson } : {}),
       };

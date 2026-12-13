@@ -202,11 +202,13 @@
       ],
       "testdata": null,
       "gallery": [
+        "agent/decisions",
+        "session/codex",
         "session/destructive"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 非 runtime 批准卡底部保留「交给电脑处理」（handBack），Web 端无此入口；危险操作警告行 Web 端仍写「这一步改不回来」，待两端统一。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "plan",

@@ -507,6 +507,7 @@ export function AgentDecisionsShowcase() {
             title="允许运行命令"
             subtitle="acme-api · 修登录超时"
             command="npm run bench:login"
+            onHandBack={() => undefined}
           />
         </DemoBox>
         <DemoBox
@@ -526,6 +527,7 @@ export function AgentDecisionsShowcase() {
             reason="会清空本地测试库"
             onAllow={() => undefined}
             onDeny={() => undefined}
+            onHandBack={() => undefined}
           />
         </DemoBox>
         <DemoBox
@@ -586,6 +588,7 @@ export function AgentDecisionsShowcase() {
           <ApprovalReceipt text="已允许这一次：npm run bench:login" time="14:32" />
           <ApprovalReceipt text="已拒绝：psql -c 'DROP SCHEMA staging CASCADE'" time="14:33" />
           <ApprovalReceipt text="已批准计划" time="14:34" />
+          <ApprovalReceipt text="已交给电脑处理" time="14:35" />
         </div>
       </section>
     </Page>

@@ -777,6 +777,34 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("已在这个会话里都允许：npm test")).toBeTruthy();
   });
 
+  it("shows 「交给电脑处理」 at the bottom when onHandBack is passed, hides it during destructive step 2, and settles with canonical receipt", async () => {
+    vi.useFakeTimers();
+    const onHandBack = vi.fn();
+    const destructive = renderUi(
+      <ApprovalCard
+        variant="destructive"
+        title="「清理数据」申请运行命令"
+        command="rm -rf /tmp/staging"
+        reason="会删除临时目录"
+        onAllow={() => undefined}
+        onDeny={() => undefined}
+        onHandBack={onHandBack}
+      />,
+    );
+    expect(destructive.getByRole("button", { name: "交给电脑处理" })).toBeTruthy();
+    fireEvent.click(destructive.getByRole("button", { name: "核对并允许…" }));
+    expect(destructive.queryByRole("button", { name: "交给电脑处理" })).toBeNull();
+    fireEvent.click(destructive.getByRole("button", { name: "取消" }));
+    await act(async () => {
+      fireEvent.click(destructive.getByRole("button", { name: "交给电脑处理" }));
+    });
+    expect(onHandBack).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS);
+    });
+    expect(destructive.getByText("已交给电脑处理")).toBeTruthy();
+  });
+
   it("steps through multi-question card and resolves with summary receipt", async () => {
     vi.useFakeTimers();
     const onAnswer = vi.fn();

@@ -510,6 +510,34 @@ export class FakeTransport implements Transport {
     }
     // The reason only: the card says what did not go through (「没允许成：…」).
     this.failIfAsked("连不上 Firelink，再点一次");
+    if (resolution.kind === "handBack") {
+      this.update(sessionId, (s, d) => {
+        for (const turn of d.turns) {
+          turn.blocks = turn.blocks.filter(
+            (b) => !(b.kind === "interaction" && b.interaction.id === interactionId),
+          );
+        }
+        const hasMorePending = d.turns.some((t) =>
+          t.blocks.some((b) => b.kind === "interaction" && b.interaction.state === "pending"),
+        );
+        if (!hasMorePending) {
+          s.attention = "quiet";
+          delete s.escalation;
+          if (s.brief) delete s.brief.ask;
+        }
+      });
+      const askers = this.state.sessions.filter(
+        (s) => s.id !== sessionId && s.escalation?.card?.interactionId === interactionId,
+      );
+      for (const asker of askers) {
+        this.update(asker.id, (s) => {
+          delete s.escalation;
+          if (s.brief) delete s.brief.ask;
+          s.attention = "quiet";
+        });
+      }
+      return;
+    }
     this.update(sessionId, (s, d) => {
       for (const turn of d.turns) {
         for (const block of turn.blocks) {

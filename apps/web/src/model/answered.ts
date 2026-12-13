@@ -65,28 +65,31 @@ export function resolved(interaction: InteractionView, resolution: Resolution): 
 
 /** The line a card will say once `resolution` goes through: read out at once, shown on the home card. */
 export function resolutionLine(interaction: InteractionView, resolution: Resolution): string {
+  if (resolution.kind === "handBack") return "已交给电脑处理";
   return answeredLine(resolved(interaction, resolution));
 }
 
 /** What to say under a card when its answer did not go through: what failed, then why (5.4). */
 export function failedLine(resolution: Resolution, reason: string): string {
   const what =
-    resolution.kind === "permission"
-      ? resolution.allow
-        ? "没允许成"
-        : "没拒绝成"
-      : resolution.kind === "answer"
-        ? "没回答成"
-        : resolution.kind === "plan"
-          ? resolution.approve
-            ? "没批准成"
-            : "没打回成"
-          : resolution.kind === "form"
-            ? resolution.action === "accept"
-              ? "没提交成"
-              : resolution.action === "decline"
-                ? "没拒绝成"
-                : "没取消成"
-            : "没选成";
+    resolution.kind === "handBack"
+      ? "没交给电脑处理"
+      : resolution.kind === "permission"
+        ? resolution.allow
+          ? "没允许成"
+          : "没拒绝成"
+        : resolution.kind === "answer"
+          ? "没回答成"
+          : resolution.kind === "plan"
+            ? resolution.approve
+              ? "没批准成"
+              : "没打回成"
+            : resolution.kind === "form"
+              ? resolution.action === "accept"
+                ? "没提交成"
+                : resolution.action === "decline"
+                  ? "没拒绝成"
+                  : "没取消成"
+              : "没选成";
   return `${what}：${reason}`;
 }

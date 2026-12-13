@@ -43,6 +43,7 @@ describe("answered lines", () => {
     expect(submitted).not.toContain("secret-123");
     expect(resolutionLine(form, { kind: "form", action: "decline" })).toBe("已拒绝表单");
     expect(resolutionLine(form, { kind: "form", action: "cancel" })).toBe("已取消表单");
+    expect(resolutionLine(permission, { kind: "handBack" })).toBe("已交给电脑处理");
   });
   it("say what did not go through, then why", () => {
     expect(failedLine({ kind: "permission", allow: true, scope: "once" }, "连不上 Firelink，再点一次")).toBe("没允许成：连不上 Firelink，再点一次");
@@ -50,5 +51,6 @@ describe("answered lines", () => {
     expect(failedLine({ kind: "form", action: "accept", contentJson: "{}" }, "y")).toBe("没提交成：y");
     expect(failedLine({ kind: "form", action: "decline" }, "y")).toBe("没拒绝成：y");
     expect(failedLine({ kind: "form", action: "cancel" }, "y")).toBe("没取消成：y");
+    expect(failedLine({ kind: "handBack" }, "y")).toBe("没交给电脑处理：y");
   });
 });

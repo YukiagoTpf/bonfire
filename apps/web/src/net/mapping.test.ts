@@ -35,6 +35,7 @@ import {
   ImageSchema,
   InteractionSchema,
   InteractionState,
+  InteractionVia,
   ItemKind,
   ItemSchema,
   MachineSchema,
@@ -553,6 +554,7 @@ describe("cards", () => {
       title: "部署参数",
       message: "选好目标环境再继续",
       schemaJson: `{"type":"object","properties":{"env":{"type":"string"}}}`,
+      canHandBack: true,
       state: "pending",
     });
     expect(resolutionOf(form, { kind: "form", action: "accept", contentJson: `{"env":"staging"}` }).decision).toMatchObject({
@@ -574,6 +576,19 @@ describe("cards", () => {
       resolution: create(ResolutionSchema, { decision: { case: "form", value: create(FormDecisionSchema, { action: "accept", contentJson: `{"env":"staging"}` }) } }),
     });
     expect(interactionView(resolvedForm)).toMatchObject({ kind: "form", state: "accepted", contentJson: `{"env":"staging"}` });
+  });
+
+  it("allows handBack only for pending non-runtime cards and drops HANDED_BACK cards from view", () => {
+    const hookPerm = permission({ via: InteractionVia.HOOK });
+    expect(interactionView(hookPerm)?.canHandBack).toBe(true);
+    expect(resolutionOf(hookPerm, { kind: "handBack" }).decision).toMatchObject({ case: "handBack" });
+
+    const runtimePerm = permission({ via: InteractionVia.RUNTIME });
+    expect(interactionView(runtimePerm)?.canHandBack).toBeUndefined();
+    expect(() => resolutionOf(runtimePerm, { kind: "handBack" })).toThrow("这个问题不能交给电脑处理");
+
+    const handedBack = permission({ via: InteractionVia.SCREEN, state: InteractionState.HANDED_BACK });
+    expect(interactionView(handedBack)).toBeUndefined();
   });
 });
 

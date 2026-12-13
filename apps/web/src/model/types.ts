@@ -296,6 +296,8 @@ export type InteractionView =
       destructiveReason?: string;
       /** The agent takes a reason with a denial (allow_reject_message). */
       rejectWithMessage?: boolean;
+      /** Non-runtime pending card can be returned to the computer (proto Resolution.hand_back). */
+      canHandBack?: boolean;
       state: "pending" | "allowed" | "denied";
       /** Once answered: the scope allowed, the reason given with a denial. */
       scope?: PermissionScope;
@@ -315,16 +317,18 @@ export type InteractionView =
          */
         options: Array<{ label: string; description?: string; recommended?: boolean; preview?: string }>;
       }>;
+      canHandBack?: boolean;
       state: "pending" | "answered";
       answer?: string;
     }
-  | { kind: "plan"; id: string; markdown: string; acceptEditsMode?: AcceptEditsMode; state: "pending" | "approved" | "rejected" }
+  | { kind: "plan"; id: string; markdown: string; acceptEditsMode?: AcceptEditsMode; canHandBack?: boolean; state: "pending" | "approved" | "rejected" }
   | {
       kind: "dialog";
       id: string;
       title: string;
       detail?: string;
       options: Array<{ key: string; label: string }>;
+      canHandBack?: boolean;
       state: "pending" | "chosen";
       chosen?: string;
     }
@@ -334,6 +338,7 @@ export type InteractionView =
       title: string;
       message?: string;
       schemaJson: string;
+      canHandBack?: boolean;
       state: "pending" | "accepted" | "declined" | "cancelled";
       contentJson?: string;
     };

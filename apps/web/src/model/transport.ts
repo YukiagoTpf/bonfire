@@ -32,7 +32,9 @@ export type Resolution =
   /** Approved: how the agent goes on, `default` (asks each step) unless said; never left to the agent (it may take auto). */
   | { kind: "plan"; approve: boolean; mode?: AcceptEditsMode | "default"; feedback?: string }
   | { kind: "dialog"; key: string }
-  | { kind: "form"; action: "accept" | "decline" | "cancel"; contentJson?: string };
+  | { kind: "form"; action: "accept" | "decline" | "cancel"; contentJson?: string }
+  /** Returns a non-runtime card to the computer (proto Resolution.hand_back). */
+  | { kind: "handBack" };
 
 export type SessionOption = "model" | "effort" | "permissionMode";
 

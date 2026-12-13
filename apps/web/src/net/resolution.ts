@@ -11,6 +11,7 @@ import {
   AnswersSchema,
   DialogChoiceSchema,
   FormDecisionSchema,
+  HandBackSchema,
   InteractionVia,
   PermissionDecisionSchema,
   PermissionScope,
@@ -125,5 +126,8 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
           }),
         },
       });
+    case "handBack":
+      if (ix.via === InteractionVia.RUNTIME) throw new Error("这个问题不能交给电脑处理");
+      return create(ResolutionSchema, { decision: { case: "handBack", value: create(HandBackSchema) } });
   }
 }

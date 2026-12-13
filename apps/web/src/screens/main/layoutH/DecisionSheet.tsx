@@ -658,6 +658,7 @@ export function DecisionSheet({
                   holdMs={0}
                   onAllow={destructiveAllowScope ? () => handleDestructiveRespond({ kind: "permission", allow: true, scope: destructiveAllowScope }) : undefined}
                   onDeny={() => handleDestructiveRespond({ kind: "permission", allow: false })}
+                  onHandBack={interaction.canHandBack ? () => handleDestructiveRespond({ kind: "handBack" }) : undefined}
                 />
               ) : interaction ? (
                 <InteractionCard

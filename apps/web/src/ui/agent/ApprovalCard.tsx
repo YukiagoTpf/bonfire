@@ -72,6 +72,8 @@ interface ApprovalCommonProps {
   externalBusy?: string | null;
   /** Suppress the card's internal error banner when a parent wrapper displays failures itself. */
   suppressError?: boolean;
+  /** Optional non-runtime escape hatch at the bottom of the card: hand this interaction back to the computer (iOS parity). */
+  onHandBack?: () => void | Promise<void>;
 }
 
 export type ApprovalCardProps = ApprovalCommonProps &
@@ -147,11 +149,13 @@ export function permissionInteractionToApprovalProps(
   callbacks: {
     onAllow: (scope: PermissionScope) => void | Promise<void>;
     onDeny: () => void | Promise<void>;
+    onHandBack?: () => void | Promise<void>;
   },
   opts?: { bare?: boolean; holdMs?: number; headerTrailing?: ReactNode },
 ): ApprovalCardProps {
   const words = permissionToolWords(interaction.tool);
   const offered = scopesOffered(interaction);
+  const onHandBack = interaction.canHandBack ? callbacks.onHandBack : undefined;
   if (interaction.destructive) {
     return {
       variant: "destructive",
@@ -164,6 +168,7 @@ export function permissionInteractionToApprovalProps(
       headerTrailing: opts?.headerTrailing,
       onAllow: () => callbacks.onAllow("once"),
       onDeny: callbacks.onDeny,
+      onHandBack,
     };
   }
   return {
@@ -183,6 +188,7 @@ export function permissionInteractionToApprovalProps(
     headerTrailing: opts?.headerTrailing,
     onAllow: (scopeId) => callbacks.onAllow(scopeId as PermissionScope),
     onDeny: callbacks.onDeny,
+    onHandBack,
   };
 }
 
@@ -615,6 +621,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
             </Button>
           </div>
         </div>
+        {props.onHandBack ? (
+          <div className="flex items-center border-t-hairline border-border pt-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              busy={busyFor("handBack")}
+              done={doneFor("handBack")}
+              disabled={locked && !busyFor("handBack")}
+              onClick={() => void run("handBack", "已交回", "已交给电脑处理", props.onHandBack)}
+            >
+              交给电脑处理
+            </Button>
+          </div>
+        ) : null}
       </>,
     );
   }
@@ -715,6 +735,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
             )}
           </div>
         )}
+        {!props.footerOverride && !confirmingDestructive && props.onHandBack ? (
+          <div className="flex items-center border-t-hairline border-border pt-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              busy={busyFor("handBack")}
+              done={doneFor("handBack")}
+              disabled={locked && !busyFor("handBack")}
+              onClick={() => void run("handBack", "已交回", "已交给电脑处理", props.onHandBack)}
+            >
+              交给电脑处理
+            </Button>
+          </div>
+        ) : null}
       </>,
     );
   }
@@ -809,6 +843,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
           </div>
         </div>
       )}
+      {!props.footerOverride && props.onHandBack ? (
+        <div className="flex items-center border-t-hairline border-border pt-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            busy={busyFor("handBack")}
+            done={doneFor("handBack")}
+            disabled={locked && !busyFor("handBack")}
+            onClick={() => void run("handBack", "已交回", "已交给电脑处理", props.onHandBack)}
+          >
+            交给电脑处理
+          </Button>
+        </div>
+      ) : null}
     </>,
   );
 }

@@ -16,7 +16,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 思考行 | ui/agent/ThinkingLine.tsx、screens/session/Timeline.tsx、screens/session/ChatTimeline.tsx | UI/AgentComponents.swift、UI/ProcessStepsView.swift、UI/TurnView.swift | — | agent/live、session/streaming | — | ok | — | thinking |
 | 来源气泡 | screens/session/Timeline.tsx、screens/main/layoutI/TaskWorkspace.tsx、screens/main/layoutI/WorkerPanel.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionTeam.swift、UI/TurnView.swift、UI/LayoutH/TaskWorkerCardView.swift | — | session/claude、session/codex | — | ok | — | origin |
 | 改动卡 | ui/agent/Changes.tsx、screens/session/Timeline.tsx | UI/ProcessStepsView.swift、UI/TurnView.swift | — | agent/work | — | ok | — | changes |
-| 批准卡和危险操作两步确认 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/destructive | — | pending | iOS 非 runtime 批准卡底部保留「交给电脑处理」（handBack），Web 端无此入口；危险操作警告行 Web 端仍写「这一步改不回来」，待两端统一。 | approval |
+| 批准卡和危险操作两步确认 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | agent/decisions、session/codex、session/destructive | — | ok | — | approval |
 | 计划卡 | screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/plan | — | ok | — | plan |
 | 提问卡 | screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/questions | — | ok | — | question |
 | 出错卡 | ui/agent/ApprovalCard.tsx、screens/session/TroubleNotice.tsx | UI/Controls.swift、UI/ProcessStepsView.swift | — | agent/decisions | — | pending | React 有演示，iOS 有会话错误提示，两端卡片区还缺命令出错卡。 | error |

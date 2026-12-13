@@ -21,6 +21,8 @@ export interface RhythmProps {
   size?: "sm" | "lg";
   /** Hide the text caption beside the strip. */
   hideCaption?: boolean;
+  /** Plain bars without sunken background or border (task cards & folded turns, layout 13.4/13.5). */
+  plain?: boolean;
 }
 
 const DEFAULT_LABEL: Record<RhythmKind, string> = {
@@ -73,6 +75,7 @@ export function Rhythm({
   caption = "近 10 分钟活动",
   size = "sm",
   hideCaption = false,
+  plain = false,
 }: RhythmProps) {
   const [hoveredTip, setHoveredTip] = useState<string | null>(null);
   const isLg = size === "lg";
@@ -81,16 +84,24 @@ export function Rhythm({
   return (
     <div
       data-rhythm={size}
+      data-rhythm-plain={plain ? "" : undefined}
       onPointerLeave={() => setHoveredTip(null)}
       className="inline-flex max-w-full flex-wrap items-center gap-2"
     >
       <div
         aria-hidden={!hideCaption}
         className={cn(
-          "inline-flex shrink-0 items-end justify-end overflow-hidden border-hairline border-border bg-surface-sunken",
-          isLg
-            ? "h-6.5 w-40 max-w-full gap-0.5 rounded-md px-1.5 py-1"
-            : "h-4.5 min-w-20 max-w-24 gap-0.5 rounded-sm px-1.5 py-0.5",
+          "inline-flex shrink-0 items-end justify-end overflow-hidden gap-0.5",
+          plain
+            ? isLg
+              ? "h-5 max-w-40"
+              : "h-3.5 max-w-24"
+            : cn(
+                "border-hairline border-border bg-surface-sunken",
+                isLg
+                  ? "h-6.5 w-40 max-w-full rounded-md px-1.5 py-1"
+                  : "h-4.5 min-w-20 max-w-24 rounded-sm px-1.5 py-0.5",
+              ),
         )}
       >
         {bars.map((bar, idx) => {

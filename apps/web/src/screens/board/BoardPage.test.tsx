@@ -18,7 +18,6 @@ import { asking, needYouItems } from "@/screens/main/layoutH/useAsks";
 import { reposOf, soloSessionsOf, treeReposOf } from "@/screens/main/layoutI/model";
 import { PcI } from "@/screens/main/layoutI/PcI";
 import { RepoSidebar } from "@/screens/main/layoutI/Sidebar";
-import { SidebarNeedYou } from "@/screens/main/layoutI/SidebarNeedYou";
 import { spaceHasWaiting } from "@/spaces/waiting";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 
@@ -93,7 +92,6 @@ describe("Board state, entries, and interactions", () => {
     expect(asking(snap).some((s) => isBoardSession(s.id))).toBe(true);
     expect(spaceHasWaiting(snap)).toBe(true);
 
-    const expectedBadge = nonBoardNeedYou.length + snap.boards.filter((b) => b.waiting > 0).length;
     const homeModel = homeModelOf(snap);
     const homeAllNeeds = [...homeModel.needYou.visible, ...homeModel.needYou.overflow];
     expect(homeAllNeeds.some((row) => row.kind === "board" && row.targetSessionId === board.id)).toBe(true);
@@ -149,7 +147,7 @@ describe("Board state, entries, and interactions", () => {
       </Demo>,
     );
     expect(sidebarHtml).toContain("Plaza：1 项待处理");
-    expect(sidebarHtml).toContain(`>${expectedBadge}<`);
+    expect(sidebarHtml).not.toContain("data-need-you=");
 
     const machineHtml = renderToStaticMarkup(
       <Demo scenario={SCENARIOS["android-parity"]}>
@@ -168,14 +166,13 @@ describe("Board state, entries, and interactions", () => {
     };
     const idleTreeHtml = renderToStaticMarkup(
       <TransportProvider transport={new FakeTransport({ title: "idle-board", snapshot: () => idleSnap })}>
-        <SidebarNeedYou onSelect={noop} onSelectBoard={noop} />
         <RepoSidebar view={{ kind: "fire-keeper" }} onView={noop} />
       </TransportProvider>,
     );
     expect(idleTreeHtml).toContain("Plaza：看板");
   });
 
-  it("counts waiting boards as one row per board across HomeModel, RootList, and SidebarNeedYou even with multiple waiting cards", () => {
+  it("counts waiting boards as one row per board across HomeModel and RootList even with multiple waiting cards", () => {
     const snap = SCENARIOS["android-parity"].snapshot();
     const board = snap.boards[0]!;
     const boardCard = snap.sessions.find((s) => isBoardSession(s.id) && s.attention === "waiting")!;
@@ -230,13 +227,6 @@ describe("Board state, entries, and interactions", () => {
     expect(rootHtml).toContain("Plaza：2 项待处理");
     expect(rootHtml).toContain(">2<");
 
-    const sidebarHtml = renderToStaticMarkup(
-      <TransportProvider transport={new FakeTransport({ title: "one-unit-sidebar", snapshot: () => multiSnap })}>
-        <SidebarNeedYou onSelect={noop} onSelectBoard={noop} />
-      </TransportProvider>,
-    );
-    expect(sidebarHtml).toContain("Plaza：2 项待处理");
-    expect(sidebarHtml).toContain(">2<");
   });
 
   it("picks initial phone column with waiting cards first, excludes non-droppable/current/stray move targets, and shows confirm + Notice errors", async () => {

@@ -313,7 +313,6 @@ describe("AddProjectSheet & entry points", () => {
           <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} onAddProject={() => {}} />
         </TransportProvider>,
       );
-      expect(emptySidebarHtml).toContain("还没有项目");
       expect(emptySidebarHtml).toContain("添加项目");
 
       const gatedSidebarHtml = renderToStaticMarkup(

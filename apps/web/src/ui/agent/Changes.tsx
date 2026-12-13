@@ -12,7 +12,7 @@ import { relativeToCwd, type TurnChanges } from "@/model/process";
 import { Card, Tray } from "../Card";
 import { cn } from "../cn";
 import { classifyDiffLines } from "../CodeBlock";
-import { EditFileIcon, ForwardIcon } from "../icons";
+import { ChangesIcon, ForwardIcon } from "../icons";
 import { IconButton } from "../IconButton";
 import { Tooltip } from "../Tooltip";
 import { TruncatedPath } from "../TruncatedText";
@@ -417,7 +417,7 @@ export function Changes({
     <Card padding="none">
       <div className="flex items-center justify-between gap-2 border-b-hairline border-border px-3 py-2">
         <span className="inline-flex min-w-0 items-center gap-2 text-sm font-medium text-text tabular-nums">
-          <EditFileIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
+          <ChangesIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
           <span className="truncate">{heading}</span>
         </span>
         <DiffCounts added={added} removed={removed} />

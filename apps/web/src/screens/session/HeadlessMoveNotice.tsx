@@ -14,7 +14,7 @@ import {
 import { useHub, useTransport } from "@/model/hub";
 import type { HeadlessMovePhase, SessionDetail, SessionView as Session } from "@/model/types";
 import { Button } from "@/ui/Button";
-import { AlertIcon, ForwardIcon, InfoIcon } from "@/ui/icons";
+import { AlertIcon, ForwardIcon, InfoIcon, MoveToHeadlessIcon } from "@/ui/icons";
 import { Notice } from "@/ui/Notice";
 import { usePaneVisible } from "@/ui/paneVisible";
 import { Sheet } from "@/ui/Sheet";
@@ -206,6 +206,7 @@ export function HeadlessMoveConfirmSheet({
               disabled={busy || !connected}
               onClick={() => void onSubmit(false)}
             >
+              <MoveToHeadlessIcon aria-hidden />
               切到无头
             </Button>
           )}
@@ -367,6 +368,7 @@ export function HeadlessMoveNotice({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="min-w-0 flex-1 text-sm text-secondary">这个会话在终端里跑，切到无头更稳</span>
             <Button size="sm" variant="ghost" disabled={busy || !connected} onClick={ctrl.openConfirm}>
+              <MoveToHeadlessIcon aria-hidden />
               切到无头
             </Button>
           </div>

@@ -62,8 +62,10 @@ interface ApprovalCommonProps {
   holdMs?: number;
   /** Omit the outer Tray wrapper when already inside a Tray or sheet container. */
   bare?: boolean;
-  /** Optional action control in the header (e.g. 「去 Worker 里看」). */
+  /** Optional action control in the header (e.g. 「看对话」). */
   headerAction?: ReactNode;
+  /** Optional left-side action in the footer row (e.g. 「看对话」 on Worker approval cards, layout 13.5). */
+  leftAction?: ReactNode;
   /** Optional trailing header slot (e.g. `1 / N` pager in a decision dock). */
   headerTrailing?: ReactNode;
   /** Optional external busy action key when submission lifecycle is managed by a parent wrapper. */
@@ -191,10 +193,13 @@ export function permissionInteractionToApprovalProps(
  */
 export function ApprovalReceipt({
   text,
+  time,
   size = "sm",
   fresh = false,
 }: {
   text: string;
+  /** Optional clock time shown after 「·」, e.g. 「14:32」 (layout 13.5, multiplatform). */
+  time?: string;
   size?: "xs" | "sm";
   /** True only when transitioning live from an open card in this mount. */
   fresh?: boolean;
@@ -209,7 +214,10 @@ export function ApprovalReceipt({
       )}
     >
       <StatusMark state="done" pop={fresh} />
-      <span className="min-w-0 flex-1 truncate">{text}</span>
+      <span className="min-w-0 flex-1 truncate">
+        {text}
+        {time ? <span className="text-tertiary tabular-nums">{` · ${time}`}</span> : null}
+      </span>
     </p>
   );
 }
@@ -647,7 +655,11 @@ export function ApprovalCard(props: ApprovalCardProps) {
               </>
             ) : (
               <>
-                <span className="text-xs text-tertiary">无快捷放行 · 需二次确认</span>
+                {props.leftAction ? (
+                  <div className="flex shrink-0 items-center gap-1.5">{props.leftAction}</div>
+                ) : (
+                  <span className="text-xs text-tertiary">无快捷放行 · 需二次确认</span>
+                )}
                 <div className="flex items-center gap-1.5">
                   {props.denySlot ?? (
                     <Button
@@ -710,30 +722,31 @@ export function ApprovalCard(props: ApprovalCardProps) {
         props.footerOverride
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {showScopePill ? (
-            <Pill
-              label="范围"
-              tone={currentScope?.warning ? "warning" : "default"}
-              disabled={locked}
-              menu={
-                <MenuChoices
-                  label="允许的范围"
-                  value={currentScope?.id ?? ""}
-                  options={permScopes.map((s) => ({
-                    value: s.id,
-                    label: s.allowText,
-                    detail: s.detail,
-                    warning: s.warning,
-                  }))}
-                  onChange={(next) => selectScope(next || undefined)}
-                />
-              }
-            >
-              {currentScope ? `范围：${currentScope.label}` : "选择允许范围"}
-            </Pill>
-          ) : (
-            <span />
-          )}
+          <div className="flex items-center gap-1.5">
+            {props.leftAction}
+            {showScopePill ? (
+              <Pill
+                label="范围"
+                tone={currentScope?.warning ? "warning" : "default"}
+                disabled={locked}
+                menu={
+                  <MenuChoices
+                    label="允许的范围"
+                    value={currentScope?.id ?? ""}
+                    options={permScopes.map((s) => ({
+                      value: s.id,
+                      label: s.allowText,
+                      detail: s.detail,
+                      warning: s.warning,
+                    }))}
+                    onChange={(next) => selectScope(next || undefined)}
+                  />
+                }
+              >
+                {currentScope ? `范围：${currentScope.label}` : "选择允许范围"}
+              </Pill>
+            ) : null}
+          </div>
           <div className="flex items-center gap-1.5">
             {props.denySlot ?? (
               <Button

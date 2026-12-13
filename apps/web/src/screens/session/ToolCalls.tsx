@@ -543,6 +543,9 @@ export function ProcessFold({
   return (
     <ToolTrail
       summary={trail.summary}
+      header={trail.header}
+      chips={trail.chips}
+      rhythm={trail.rhythm}
       failedCount={trail.failedCount}
       files={files}
       moreFiles={moreFiles}

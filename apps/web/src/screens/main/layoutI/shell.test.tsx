@@ -16,23 +16,22 @@ import { IInspector } from "./Inspector";
 import { treeReposOf } from "./model";
 import { SessionPane, SmithPane } from "./Panes";
 import { RepoSidebar } from "./Sidebar";
+import { TitlebarNeeds } from "./TitlebarNeeds";
 
 function makeTransport() {
   return new FakeTransport(SCENARIOS.default);
 }
 
 describe("Layout I shell & desktop title bar", () => {
-  it("renders RepoSidebar as a 248 px card project tree with pinned local machine, TeamTree compact, 其他会话, 其他电脑 and settings", () => {
+  it("renders RepoSidebar as a 248 px task sidebar with 新建任务, Fire Keeper, 本机 projects/tasks, 已完成, 其他会话, 其他电脑 and 设置 (layout 13.2)", () => {
     const transport = makeTransport();
     const html = renderToStaticMarkup(
       <LocalMachine value={{ spaceId: "test", machineId: "m-1" }}>
         <TransportProvider transport={transport}>
           <RepoSidebar
             view={{ kind: "local" }}
-            expanded={{ "acme-api": true }}
-            onToggleProject={() => {}}
             onView={() => {}}
-            onNewSession={() => {}}
+            onNewTask={() => {}}
           />
         </TransportProvider>
       </LocalMachine>,
@@ -43,21 +42,22 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toContain("mx-2");
     expect(html).toContain("text-base");
     expect(html).toContain("新建任务");
-    expect(html).toContain("待处理");
-    expect(html).toContain("本机 · my-mac");
+    expect(html).toContain("Fire Keeper");
+    expect(html).not.toContain("data-need-you=");
+    expect(html).toContain("本机");
     expect(html).toContain("其他电脑");
-    expect(html).toContain('data-team-tree="compact"');
     expect(html).toContain("acme-api");
     expect(html).toContain("修登录超时");
     expect(html).toContain("其他会话");
-    expect(html).toContain("重写限流中间件");
     expect(html).toContain("设置");
 
     const withEndedLeader = new FakeTransport({
       title: "with-ended",
       snapshot: () => {
         const snap = SCENARIOS.default.snapshot();
-        snap.sessions = snap.sessions.map((s) => (s.id === "claude:l-login" ? { ...s, ended: true, attention: "quiet" } : s));
+        snap.sessions = snap.sessions.map((s) =>
+          s.id === "claude:l-login" ? { ...s, ended: true, finishedAt: snap.now - 1000, attention: "archived" } : s,
+        );
         return snap;
       },
     });
@@ -66,10 +66,8 @@ describe("Layout I shell & desktop title bar", () => {
         <TransportProvider transport={withEndedLeader}>
           <RepoSidebar
             view={{ kind: "local" }}
-            expanded={{ "acme-api": true }}
-            onToggleProject={() => {}}
             onView={() => {}}
-            onNewSession={() => {}}
+            onNewTask={() => {}}
           />
         </TransportProvider>
       </LocalMachine>,
@@ -118,7 +116,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).not.toContain('role="tablist"');
   });
 
-  it("renders IInspector on a 340 px card panel: session gets 任务、团队、改动 tabs; Keeper gets project tabs", () => {
+  it("renders IInspector on a 340 px card panel: session gets 任务 and 改动 tabs (no 团队 tab); Keeper gets project tabs", () => {
     const transport = makeTransport();
     const snap = SCENARIOS.default.snapshot();
     const leader = snap.sessions.find((s) => s.role === "leader");
@@ -136,7 +134,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).toContain("motion-fade");
     expect(leaderHtml).toContain("border-transparent");
     expect(leaderHtml).toContain("任务");
-    expect(leaderHtml).toContain("团队");
+    expect(leaderHtml).not.toContain(">团队<");
     expect(leaderHtml).toContain("改动");
     expect(leaderHtml).toContain("data-task-list=");
     expect(leaderHtml).not.toContain("队伍与任务");
@@ -166,13 +164,32 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toMatch(/<button[^>]*class="[^"]*bg-control [^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*恢复会话/u);
   });
 
-  it("renders the DesktopFrame title bar with tray and text colors and keeps its controls", () => {
+  it("renders DesktopFrame titlebar controls, shows TitlebarNeeds when pending, and hides 本机 when online (layout 13.3)", () => {
     const personal: SpaceSwitcherEntry = { id: "personal", name: "个人空间", icon: "laptop", color: "blue", hasWaiting: false };
     const work: SpaceSwitcherEntry = { id: "work", name: "团队空间", icon: "work", color: "teal", hasWaiting: true };
-    const html = renderToStaticMarkup(
+    const healthyHtml = renderToStaticMarkup(
       <DesktopFrame
         platform="mac"
+        localStatus="online"
         onLocal={() => {}}
+        trailing={
+          <TitlebarNeeds
+            needs={[
+              {
+                key: "w1:perm",
+                kind: "approval",
+                label: "待批准",
+                title: "写迁移脚本",
+                taskId: "t1",
+                taskTitle: "重构 auth",
+                sessionId: "w1",
+                isWorker: true,
+                since: 100,
+              },
+            ]}
+            onSelect={() => {}}
+          />
+        }
         switcher={
           <SpaceSwitcher
             variant="toolbar"
@@ -185,13 +202,22 @@ describe("Layout I shell & desktop title bar", () => {
         <div>body</div>
       </DesktopFrame>,
     );
-    expect(html).toContain('<header data-desktop-toolbar="" class="bg-tray text-text">');
-    expect(html).toContain("h-ctl-sm");
-    expect(html).toContain("bg-selected");
-    expect(html).toContain("个人空间");
-    expect(html).toContain("团队空间");
-    expect(html).toContain('data-space-dot="work"');
-    expect(html).toContain("本机");
+    expect(healthyHtml).toContain('<header data-desktop-toolbar="" class="bg-tray text-text">');
+    expect(healthyHtml).toContain("h-ctl-sm");
+    expect(healthyHtml).toContain("bg-selected");
+    expect(healthyHtml).toContain("个人空间");
+    expect(healthyHtml).toContain("团队空间");
+    expect(healthyHtml).toContain('data-space-dot="work"');
+    expect(healthyHtml).toContain("待处理");
+    expect(healthyHtml).not.toContain("data-desktop-local-btn=");
+
+    const offlineHtml = renderToStaticMarkup(
+      <DesktopFrame platform="mac" localStatus="offline" onLocal={() => {}}>
+        <div>body</div>
+      </DesktopFrame>,
+    );
+    expect(offlineHtml).toContain("data-desktop-local-btn=");
+    expect(offlineHtml).toContain("本机");
   });
 
   it("restores --tw-outline-style in tokens.css @utility outline-2 so focus-visible rings stay visible after outline-none", () => {
@@ -212,28 +238,26 @@ describe("Layout I shell & desktop title bar", () => {
         return snap;
       },
     });
-    // The open solo session unfolds its computer's 「其他会话」 row (docs/layout.md 12.1).
+    // The open solo session unfolds its computer's 「其他会话」 row (layout.md 13.2).
     const html = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <RepoSidebar
           view={{ kind: "session", id: "claude:s-plan" }}
-          expanded={{ "acme-api": true }}
-          onToggleProject={() => {}}
           onView={() => {}}
-          onNewSession={() => {}}
+          onNewTask={() => {}}
         />
       </TransportProvider>,
     );
-    const treeLogin = html.match(/data-tree-session="claude:l-login"[\s\S]*?<\/button>/u)?.[0];
-    const treeSolo = html.match(/data-tree-session="claude:s-plan"[\s\S]*?<\/button>/u)?.[0];
-    expect(treeLogin).toBeDefined();
-    expect(treeLogin).toContain("data-draft-mark=");
-    expect(treeSolo).toBeDefined();
-    expect(treeSolo).not.toContain("data-draft-mark=");
+    const taskLogin = html.match(/data-task-row="t-login"[\s\S]*?<\/button>/u)?.[0];
+    const soloPlan = html.match(/data-solo-session="claude:s-plan"[\s\S]*?<\/button>/u)?.[0];
+    expect(taskLogin).toBeDefined();
+    expect(taskLogin).toContain("data-draft-mark=");
+    expect(soloPlan).toBeDefined();
+    expect(soloPlan).not.toContain("data-draft-mark=");
     expect(html).toContain("草稿");
   });
 
-  it("folds each computer's solo sessions into one project-like 「其他会话」 row, rolled up while closed (layout.md 12.1)", () => {
+  it("folds local solo sessions into one 「其他会话」 row, collapsed by default and without sidebar pending list (layout.md 13.2)", () => {
     const html = renderToStaticMarkup(
       <TransportProvider transport={makeTransport()}>
         <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} />
@@ -243,14 +267,12 @@ describe("Layout I shell & desktop title bar", () => {
     expect(branches.length).toBeGreaterThan(0);
     const first = branches[0]!;
     expect(first).toContain('aria-expanded="false"');
-    expect(first).toContain("data-solo-avatar");
+    expect(first).toContain("其他会话");
+    expect(first).toContain(">5<");
     expect(first).not.toContain("data-project-avatar");
-    expect(first).toContain('aria-label="其他会话，5 个会话，有 2 项待处理"');
-    expect(first).toContain(">2</span>");
-    expect(first).toContain('data-status-mark="needs"');
-    // Closed: its sessions are not listed in the tree (the asking one is still in 待处理).
-    expect(html).not.toContain('data-tree-session="claude:s-plan"');
-    expect(html).toContain('data-need-you="claude:s-plan"');
+    // Closed: solo sessions are folded, and sidebar never shows pending-needs rows.
+    expect(html).not.toContain('data-solo-session="claude:s-plan"');
+    expect(html).not.toContain("data-need-you=");
   });
 
   it("leaves out the 「其他会话」 row on a computer without solo sessions", () => {
@@ -268,14 +290,14 @@ describe("Layout I shell & desktop title bar", () => {
       </TransportProvider>,
     );
     expect(html).not.toContain("data-solo-toggle");
-    expect(html).not.toContain("data-solo-branch");
   });
 
-  it("puts project toggles at the trailing edge without an empty gutter, and indents TeamTree compact with a tree guide", () => {
+  it("indents project tasks by +12 px (pl-3) under project rows and gates hover finish button on canFinish (layout.md 13.2)", () => {
     const withEmptyProject = new FakeTransport({
       title: "tree-hierarchy",
       snapshot: () => {
         const snap = SCENARIOS.default.snapshot();
+        snap.hub.caps.taskGroups = true;
         snap.projects.push({
           id: "empty-repo",
           name: "empty-repo",
@@ -294,30 +316,33 @@ describe("Layout I shell & desktop title bar", () => {
         <TransportProvider transport={withEmptyProject}>
           <RepoSidebar
             view={{ kind: "local" }}
-            expanded={{ "acme-api": true }}
-            onToggleProject={() => {}}
             onView={() => {}}
-            onNewSession={() => {}}
+            onFinishTask={() => {}}
+            onNewTask={() => {}}
           />
         </TransportProvider>
       </LocalMachine>,
     );
 
-    // Expandable row puts [data-repo] before [data-project-toggle] (trailing chevron, no left gutter).
-    const acmeIdx = html.indexOf('data-repo="acme-api"');
-    const toggleIdx = html.indexOf('data-project-toggle="acme-api"');
-    expect(acmeIdx).toBeGreaterThan(-1);
-    expect(toggleIdx).toBeGreaterThan(acmeIdx);
+    expect(html).toContain('data-project-row="acme-api"');
+    expect(html).toContain('data-project-row="empty-repo"');
+    expect(html).toContain('class="flex flex-col gap-0.5 pl-3"');
+    expect(html).toContain('data-task-row="t-login"');
+    expect(html).toContain('data-finish-task="t-login"');
 
-    // Non-expandable project has no toggle button and no reserved empty w-6 gutter.
-    const emptyRow = html.match(/<div class="mx-2 flex min-h-ctl-row items-center rounded-md[^"]*">(?:(?!<\/div>)[\s\S])*data-repo="empty-repo"[\s\S]*?<\/div>/u)?.[0];
-    expect(emptyRow).toBeDefined();
-    expect(emptyRow).not.toContain("data-project-toggle");
-    expect(emptyRow).not.toContain("w-6");
-
-    // Expanded project renders TeamTree compact inside a vertical guide rail.
-    const childTree = html.match(/<div aria-label="acme-api 的任务"[^>]*>[\s\S]*?data-team-tree="compact"/u)?.[0];
-    expect(childTree).toBeDefined();
-    expect(childTree).toContain("ml-6 border-l border-border");
+    // Legacy hub without taskGroups hides the hover finish action.
+    const legacyHtml = renderToStaticMarkup(
+      <LocalMachine value={{ spaceId: "test", machineId: "m-1" }}>
+        <TransportProvider transport={new FakeTransport(SCENARIOS["legacy-tasks"])}>
+          <RepoSidebar
+            view={{ kind: "local" }}
+            onView={() => {}}
+            onFinishTask={() => {}}
+            onNewTask={() => {}}
+          />
+        </TransportProvider>
+      </LocalMachine>,
+    );
+    expect(legacyHtml).not.toContain("data-finish-task=");
   });
 });

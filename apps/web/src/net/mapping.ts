@@ -544,6 +544,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     ...(s.finishedAtMs ? { finishedAt: ms(s.finishedAtMs) } : {}),
     ...(s.waitingForWorkers ? { waitingForWorkers: true } : {}),
     activity,
+    ...(s.lastText.trim() ? { lastText: s.lastText.trim() } : {}),
     cwd: s.cwd || undefined,
     startedAt: ms(s.turnStartedAtMs) || updatedAt,
     turnStartedAt: ms(s.turnStartedAtMs) || undefined,
@@ -1400,6 +1401,7 @@ const DEFAULT_CAPS: HubCapabilities = {
   headlessMove: false,
   userLeaders: false,
   userWorkers: false,
+  taskGroups: false,
 };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {

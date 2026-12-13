@@ -56,10 +56,13 @@ export function taskById(snapshot: HubSnapshot, id: string | undefined): TaskVie
   return id ? snapshot.tasks.find((t) => t.id === id) : undefined;
 }
 
-/** The canonical task owned by a Leader session (matched by leaderSessionId, or legacy taskId fallback). */
+/** The canonical task owned by a Leader session (matched by leaderSessionIds, leaderSessionId, or taskId fallback). */
 export function taskOfSession(snapshot: HubSnapshot, session: SessionView | undefined): TaskView | undefined {
   if (!session) return undefined;
-  return snapshot.tasks.find((t) => t.leaderSessionId === session.id) ?? taskById(snapshot, session.taskId);
+  return (
+    snapshot.tasks.find((t) => t.leaderSessionId === session.id || Boolean(t.leaderSessionIds?.includes(session.id))) ??
+    taskById(snapshot, session.taskId)
+  );
 }
 
 export function projectKeepers(snapshot: HubSnapshot, projectId: string): SessionView[] {

@@ -193,6 +193,8 @@ export interface SessionView {
   parentId?: string;
   /** What it is doing right now, while working: 「正在跑 npm test」. */
   activity?: string;
+  /** Latest assistant text excerpt from the fleet summary (proto SessionSummary.last_text). */
+  lastText?: string;
   /** True while creating a worktree or booting the agent before the first turn starts producing output. */
   starting?: boolean;
   /** True when the user started this Leader or Worker from an app (proto SessionSummary.user_driven). */

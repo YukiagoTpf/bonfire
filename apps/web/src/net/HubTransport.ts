@@ -528,7 +528,7 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false, headlessMove: false, userLeaders: false, userWorkers: false };
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false, headlessMove: false, userLeaders: false, userWorkers: false, taskGroups: false };
   private readonly startingSessions = new Set<string>();
   private role: ViewDeviceRole = "readonly";
   private serverVersion?: string;
@@ -1740,17 +1740,21 @@ export class HubTransport implements Transport {
   }
 
   async finish(input: FinishInput): Promise<string[]> {
-    if (this.role !== "owner" || !this.caps.taskGroups) throw new Error("task_groups");
-    const reply = await this.link.call({
-      case: "finish",
-      value: create(FinishSchema, {
-        requestId: input.requestId,
-        session: input.sessionId ? refOf(input.sessionId) : undefined,
-        taskId: input.taskId ?? "",
-        confirm: input.confirm ?? false,
-      }),
-    }, KEEPER_TIMEOUT);
-    if (reply.body.case !== "finishResult") throw new MaybeDoneError("finish_result");
+    if (this.role !== "owner" || !this.caps.taskGroups) throw new Error("这台 Firelink 还不支持完成任务");
+    const maybe = "可能已经完成了，先看看任务状态";
+    const reply = await plain(
+      this.link.call({
+        case: "finish",
+        value: create(FinishSchema, {
+          requestId: input.requestId,
+          session: input.sessionId ? refOf(input.sessionId) : undefined,
+          taskId: input.taskId ?? "",
+          confirm: input.confirm ?? false,
+        }),
+      }, KEEPER_TIMEOUT),
+      maybe,
+    );
+    if (reply.body.case !== "finishResult") throw new MaybeDoneError(maybe);
     return reply.body.value.running.map((ref) => sessionKey(ref));
   }
 

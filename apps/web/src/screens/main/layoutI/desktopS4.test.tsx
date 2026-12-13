@@ -375,6 +375,16 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
       rev: 1,
       createdAt: snap.now - 1000,
     });
+    snap.projects.push({
+      id: "proj-remote",
+      name: "remote-docs",
+      dirs: ["/home/me/remote-docs"],
+      machines: ["dev-box"],
+      locations: [{ machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/remote-docs" }],
+      keys: [],
+      rev: 1,
+      createdAt: snap.now - 2000,
+    });
     const transport = new FakeTransport({ title: "s4-wsl-sidebar", snapshot: () => snap });
 
     act(() => {
@@ -393,7 +403,23 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     const otherSection = host.querySelector('[data-list="其他电脑"]');
     expect(otherSection?.textContent).not.toContain("wsl-app");
     const localSection = host.querySelector('[data-machine-group="m-1/native"]');
+    const localToggle = localSection!.querySelector<HTMLButtonElement>("[data-quiet-projects-toggle]")!;
+    expect(localToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(localSection?.textContent).not.toContain("wsl-app");
+    act(() => localToggle.click());
     expect(localSection?.textContent).toContain("wsl-app");
+    expect(localSection?.textContent).not.toContain("remote-docs");
+    act(() => host.querySelector<HTMLButtonElement>("[data-other-machines-toggle]")!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-machine-toggle="m-2/native"]')!.click());
+    const remoteToggle = otherSection!.querySelector<HTMLButtonElement>('[data-quiet-projects-toggle="m-2/native"]')!;
+    expect(remoteToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(otherSection?.textContent).not.toContain("remote-docs");
+    act(() => remoteToggle.click());
+    expect(otherSection?.textContent).toContain("remote-docs");
+    expect(otherSection?.textContent).not.toContain("wsl-app");
+    act(() => localToggle.click());
+    expect(localSection?.textContent).not.toContain("wsl-app");
+    expect(otherSection?.textContent).toContain("remote-docs");
 
     // Rev1 #10: Fire Keeper row has no working dot when Fire Keeper itself is idle.
     const fkRow = host.querySelector("[data-fire-keeper-row]");

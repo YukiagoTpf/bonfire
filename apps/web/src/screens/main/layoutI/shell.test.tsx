@@ -325,7 +325,9 @@ describe("Layout I shell & desktop title bar", () => {
     );
 
     expect(html).toContain('data-project-row="acme-api"');
-    expect(html).toContain('data-project-row="empty-repo"');
+    expect(html).not.toContain('data-project-row="empty-repo"');
+    expect(html).toContain('data-quiet-projects-toggle="m-1/native" aria-expanded="false"');
+    expect(html).toMatch(/data-task-row="t-login".*其他项目 1.*其他会话/su);
     expect(html).toContain('class="flex flex-col gap-0.5 pl-3"');
     expect(html).toContain('data-task-row="t-login"');
     expect(html).toContain('data-finish-task="t-login"');

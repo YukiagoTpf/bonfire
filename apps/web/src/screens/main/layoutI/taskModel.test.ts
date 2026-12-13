@@ -99,6 +99,28 @@ function makeHub(overrides: Partial<HubSnapshot> = {}): HubSnapshot {
 }
 
 describe("layoutI taskModel desktop adapter", () => {
+  it("orders active and quiet sections independently without hiding pending Workers or completed tasks", () => {
+    const hub = makeHub();
+    const project = hub.projects[0]!;
+    hub.projects = ["empty", "idle", "busy", "closed", "pending", "unread"].map((id) => ({
+      ...project, id, name: id, pinned: id === "empty" || id === "busy",
+    }));
+    hub.sessions = [
+      makeSession({ id: "k1", role: "keeper", projectId: "idle", updatedAt: NOW - 50 }),
+      makeSession({ id: "k2", role: "keeper", projectId: "busy", attention: "working", updatedAt: NOW - 70 }),
+      makeSession({ id: "k3", role: "keeper", projectId: "unread", attention: "new", updatedAt: NOW - 60 }),
+      makeSession({ id: "leader", role: "leader", projectId: "closed", doneAt: NOW - 10, updatedAt: NOW - 10 }),
+      makeSession({ id: "worker", role: "worker", projectId: "pending", attention: "waiting", updatedAt: NOW - 30 }),
+    ];
+    const model = buildDesktopModel(hub, "m1");
+    const local = model.localMachine!;
+    expect(local.projects.map((p) => p.key)).toEqual(["pending", "unread", "busy"]);
+    expect(local.quietProjects.map((p) => p.key)).toEqual(["closed", "idle", "empty"]);
+    expect(local.quietProjects[0]?.doneTasks.map((t) => t.id)).toEqual(["session:leader"]);
+    expect(model.projects).toHaveLength(6);
+    expect(model.needs.map((n) => n.projectKey)).toEqual(["pending"]);
+  });
+
   it("hydrates multi-leader tasks onto desktop project groups with session lookup and diff totals", () => {
     const leader1 = makeSession({
       id: "m1/native/claude:l1",

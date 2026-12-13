@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS commands (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_key TEXT NOT NULL,
  status TEXT NOT NULL, result BLOB, created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS commands_age ON commands(created_at) WHERE status!='pending';
 CREATE TABLE IF NOT EXISTS changes (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT, rev INTEGER,
  kind TEXT NOT NULL, key TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, data BLOB
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS outbox (
  last_error TEXT NOT NULL DEFAULT '', replayable INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS outbox_session ON outbox(session_key,ordinal);
+CREATE INDEX IF NOT EXISTS outbox_command ON outbox(command_id);
 CREATE INDEX IF NOT EXISTS outbox_due ON outbox(available_at);
 `
 
@@ -89,7 +91,7 @@ func (c command) save(tx *sql.Tx, status string, result *pb.Envelope) error {
 		}
 	}
 	_, err := tx.Exec(`INSERT INTO commands(id,kind,session_key,status,result,created_at) VALUES(?,?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET status=excluded.status,result=excluded.result,session_key=excluded.session_key
+ ON CONFLICT(id) DO UPDATE SET status=excluded.status,result=excluded.result,session_key=excluded.session_key,created_at=excluded.created_at
  WHERE commands.status IN ('pending','retryable')`, c.ID, c.Kind, c.Key, status, data, time.Now().UnixMilli())
 	return err
 }

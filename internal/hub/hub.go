@@ -257,6 +257,9 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	if err := h.load(); err != nil {
 		return nil, fmt.Errorf("load: %w", err)
 	}
+	if err := store.pruneCommands(h.now()); err != nil {
+		return nil, fmt.Errorf("pruning command history: %w", err)
+	}
 	h.pruneTroubleMeta(h.now())
 	return h, nil
 }
@@ -397,12 +400,18 @@ func (h *Hub) Run(ctx context.Context) {
 	go h.runLiveActivities(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
+	history := time.NewTicker(time.Hour)
+	defer history.Stop()
 	stall := time.NewTicker(stallEvery)
 	defer stall.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case now := <-history.C:
+			if err := h.store.pruneCommands(now); err != nil {
+				h.log.Error("pruning command history", "err", err)
+			}
 		case <-stall.C:
 			h.closeStalled()
 		case <-t.C:

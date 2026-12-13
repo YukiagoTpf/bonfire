@@ -2,6 +2,7 @@
 package effects
 
 import (
+	"container/heap"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	lifetime   = 7 * 24 * time.Hour
 	maxEntries = 32768
 	maxReceipt = 2 << 20
 	maxBytes   = 128 << 20
@@ -37,6 +36,7 @@ type Journal struct {
 	dir       string
 	mu        sync.Mutex
 	running   map[string]chan struct{}
+	completed completedReceipts
 	count     int
 	bytes     int64
 	nextSweep time.Time
@@ -53,58 +53,27 @@ func (j *Journal) path(key string) string {
 	return filepath.Join(j.dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(key))))
 }
 
-// Only remove expired entries. Refuse new work at capacity rather than
-// evict receipts that a recovering hub can still need.
-func (j *Journal) sweep(now time.Time) error {
-	if now.Before(j.nextSweep) {
-		return nil
-	}
-	if err := os.MkdirAll(j.dir, 0700); err != nil {
-		return err
-	}
-	files, err := os.ReadDir(j.dir)
-	if err != nil {
-		return err
-	}
-	j.count, j.bytes = 0, 0
-	for _, f := range files {
-		if f.IsDir() {
-			continue
-		}
-		p := filepath.Join(j.dir, f.Name())
-		if strings.HasPrefix(f.Name(), ".writing-") {
-			if err := os.Remove(p); err != nil {
-				return err
-			}
-			continue
-		}
-		if !strings.HasSuffix(f.Name(), ".json") {
-			continue
-		}
-		info, err := f.Info()
-		if err != nil {
-			return err
-		}
-		if now.Sub(info.ModTime()) > lifetime && j.running[p] == nil {
-			if err := os.Remove(p); err != nil {
-				return err
-			}
-			continue
-		}
-		j.count++
-		j.bytes += info.Size()
-	}
-	j.nextSweep = now.Add(time.Hour)
-	return nil
-}
-
 func (j *Journal) write(path string, r record, old int) error {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	if len(data) > maxReceipt || j.bytes+int64(len(data)-old) > maxBytes {
-		return errors.New("receipt capacity exceeded")
+	if len(data) > maxReceipt {
+		return errors.New("receipt too large")
+	}
+	entries := 0
+	if old == 0 {
+		entries = 1
+	}
+	cutoff := time.Now().Add(-protocol.EffectReplayWindow).UnixMilli()
+	growth := int64(len(data) - old)
+	for j.count+entries > maxEntries || j.bytes+growth > maxBytes {
+		if len(j.completed) == 0 || j.completed[0].started >= cutoff {
+			return errors.New("receipt capacity exceeded")
+		}
+		if err := j.removeOldest(); err != nil {
+			return err
+		}
 	}
 	f, err := os.CreateTemp(j.dir, ".writing-")
 	if err != nil {
@@ -124,11 +93,12 @@ func (j *Journal) write(path string, r record, old int) error {
 	if err = os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	j.bytes += int64(len(data) - old)
-	if old == 0 {
-		j.count++
+	j.bytes += growth
+	j.count += entries
+	if r.Done {
+		heap.Push(&j.completed, completedReceipt{path, r.Started, int64(len(data))})
 	}
-	return nil
+	return syncDirectory(j.dir)
 }
 
 func uncertain() error {
@@ -184,7 +154,7 @@ func (j *Journal) Do(ctx context.Context, key string, legacy bool, run func() (*
 		return reply, err
 	}
 	r := record{Version: 1, Started: now.UnixMilli()}
-	if j.count >= maxEntries || j.write(path, r, 0) != nil {
+	if j.write(path, r, 0) != nil {
 		j.mu.Unlock()
 		return nil, protocol.Errorf(protocol.CodeInternal, "cannot reserve daemon receipt")
 	}
@@ -207,6 +177,9 @@ func (j *Journal) Do(ctx context.Context, key string, legacy bool, run func() (*
 		}
 		j.count--
 		j.bytes -= int64(len(marker))
+		if syncDirectory(j.dir) != nil {
+			return nil, uncertain()
+		}
 		return reply, err
 	}
 	wire := &pb.Envelope{Body: reply.GetBody()}

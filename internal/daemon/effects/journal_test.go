@@ -75,10 +75,7 @@ func TestBoundedReceipts(t *testing.T) {
 	if _, err := j.Do(t.Context(), "old", false, run); err != nil {
 		t.Fatal(err)
 	}
-	past := time.Now().Add(-lifetime - time.Hour)
-	if err := os.Chtimes(j.path("old"), past, past); err != nil {
-		t.Fatal(err)
-	}
+	seedReceipt(t, j, "old", protocol.ReceiptLifetime+time.Hour, true)
 	j = New(home, "effects")
 	if _, err := j.Do(t.Context(), "new", false, run); err != nil {
 		t.Fatal(err)

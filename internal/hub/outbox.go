@@ -158,7 +158,7 @@ func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
 	online := d != nil && h.canForwardLocked(mid, env, e.req)
 	capable := d != nil && d.link == nil && protocol.HasCap(d.caps, protocol.CapEffectIDs)
 	h.mu.Unlock()
-	if e.attempts > 0 && (!e.replayable || time.Since(time.UnixMilli(e.created)) > 6*24*time.Hour) {
+	if e.attempts > 0 && (!e.replayable || time.Since(time.UnixMilli(e.created)) >= protocol.EffectReplayWindow) {
 		return h.resolveEffect(e, nil, unknownEffect())
 	}
 	if !online {

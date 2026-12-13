@@ -232,6 +232,27 @@ struct AgentGlyph: View {
     }
 }
 
+/// Framed monochrome agent mark inside a sunken 16 pt circle with a hairline ring
+/// (phone-src.html `.ag`, React `AgentCircle` / `AgentMark`, docs/layout.md 14.1, 14.2).
+struct AgentMarkBadge: View {
+    let agent: String
+    var size: CGFloat = 16
+    var foreground: Color = .textSecondary
+
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let hairline = 1 / max(displayScale, 1)
+        AgentGlyph(agent: agent)
+            .frame(width: size, height: size)
+            .foregroundStyle(foreground)
+            .background(Color.sunken, in: Circle())
+            .overlay {
+                Circle().strokeBorder(Color.lineStrong, lineWidth: hairline)
+            }
+    }
+}
+
 /// Claude's eight-spoked asterisk: four strokes through the middle.
 nonisolated struct Asterisk: Shape {
     func path(in rect: CGRect) -> Path {

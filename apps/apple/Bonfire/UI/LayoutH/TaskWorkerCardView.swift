@@ -20,9 +20,7 @@ struct TaskWorkerCardView: View {
     var body: some View {
         Button(action: onTap) {
             HStack(alignment: .top, spacing: Space.md + Space.xxs) {
-                AgentGlyph(agent: worker.agent)
-                    .frame(width: 18, height: 18)
-                    .foregroundStyle(Color.textSecondary)
+                AgentMarkBadge(agent: worker.agent, size: 16)
                     .padding(.top, Space.xxs)
                     .accessibilityHidden(true)
 
@@ -384,9 +382,7 @@ struct OriginMessageBubble: View {
                         .frame(width: 12, height: 12)
                         .foregroundStyle(Color.textSecondary)
                 case .leader(_, let agent):
-                    AgentGlyph(agent: agent)
-                        .frame(width: 14, height: 14)
-                        .foregroundStyle(Color.textSecondary)
+                    AgentMarkBadge(agent: agent, size: 16)
                 }
                 Text(sender.displayName)
                     .font(.dsXsMedium)

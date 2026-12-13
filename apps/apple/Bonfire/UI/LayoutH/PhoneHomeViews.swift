@@ -265,9 +265,7 @@ struct PhoneTaskRow: View {
                         if !leaderAgents.isEmpty {
                             HStack(spacing: Space.xxs) {
                                 ForEach(Array(leaderAgents.prefix(3).enumerated()), id: \.offset) { _, agent in
-                                    AgentGlyph(agent: agent)
-                                        .frame(width: 16, height: 16)
-                                        .foregroundStyle(Color.textSecondary)
+                                    AgentMarkBadge(agent: agent, size: 16)
                                 }
                             }
                             .accessibilityHidden(true)

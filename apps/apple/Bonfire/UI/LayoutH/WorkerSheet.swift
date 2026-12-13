@@ -181,9 +181,7 @@ struct WorkerSheet: View {
                 .accessibilityLabel("返回 Worker 列表")
                 .accessibilityIdentifier("workerSheet.back")
 
-                AgentGlyph(agent: worker.agent)
-                    .frame(width: 18, height: 18)
-                    .foregroundStyle(Color.textSecondary)
+                AgentMarkBadge(agent: worker.agent, size: 18)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {

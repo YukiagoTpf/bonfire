@@ -267,9 +267,11 @@ struct TaskPage: View {
                     Motion.animate(Motion.snappy) { selectedLeaderKey = leader.id }
                 } label: {
                     HStack(spacing: Space.sm) {
-                        AgentGlyph(agent: leader.agent)
-                            .frame(width: 15, height: 15)
-                            .foregroundStyle(isSelected ? Color.textPrimary : Color.textSecondary)
+                        AgentMarkBadge(
+                            agent: leader.agent,
+                            size: 16,
+                            foreground: isSelected ? Color.textPrimary : Color.textSecondary
+                        )
                         Text(leader.title)
                             .font(.dsSmMedium)
                             .foregroundStyle(isSelected ? Color.textPrimary : Color.textSecondary)

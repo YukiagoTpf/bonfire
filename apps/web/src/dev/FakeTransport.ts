@@ -11,6 +11,7 @@ import {
   hostProblemMessage,
   type AddProjectInput,
   type BrowseFoldersInput,
+  type FinishInput,
   type LauncherListResult,
   type LauncherOption,
   type ModelOption,
@@ -22,6 +23,7 @@ import {
   type SessionOption,
   type StartLeaderInput,
   type StartSessionInput,
+  type StartWorkerInput,
   type Transport,
   type UploadedFile,
   type WorktreeResultView,
@@ -983,9 +985,14 @@ export class FakeTransport implements Transport {
     return this.session(created.id) ?? created;
   }
 
+  private readonly finishReceipts = new Map<string, string[]>();
+
   async startLeader(input: StartLeaderInput): Promise<SessionView> {
     if (!this.state.hub.caps.userLeaders || this.state.hub.role !== "owner") {
       throw new Error("这台 Firelink 还不支持直接开 Leader");
+    }
+    if (input.taskId && !this.state.hub.caps.taskGroups) {
+      throw new Error("这台 Firelink 还不支持任务分组");
     }
     await this.ensureHerdr(input.machineId, input.envId, 120, "连不上 Firelink，再点一次");
     const tail = input.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || "新任务";
@@ -995,6 +1002,8 @@ export class FakeTransport implements Transport {
     const keeper = this.state.sessions.find((s) => s.role === "keeper" && !s.ended && (s.projectId === projectId || s.project === projectName));
     const title = input.title || (input.prompt ? firstSentenceTitle(input.prompt, `${projectName} 任务`) : `${projectName} 任务`);
     const wtDir = input.worktree ? worktreePath(input.cwd, input.worktree.branch) : undefined;
+    const existingTask = input.taskId ? this.state.tasks.find((t) => t.id === input.taskId) : undefined;
+    const taskId = existingTask?.id ?? (this.state.hub.caps.taskGroups ? `task-${this.state.tasks.length + 1}` : undefined);
     const created = this.createSession(
       { ...input, cwd: wtDir || input.cwd },
       "leader",
@@ -1003,6 +1012,73 @@ export class FakeTransport implements Transport {
         project: projectName,
         projectId,
         parentId: keeper?.id,
+        taskId,
+        model: input.model,
+        effort: input.effort,
+        permissionMode: input.permissionMode,
+      },
+    );
+    this.mutate((next) => {
+      const target = next.sessions.find((s) => s.id === created.id);
+      if (target) {
+        target.userDriven = true;
+        if (taskId) target.taskId = taskId;
+      }
+      if (!taskId) return;
+      const task = next.tasks.find((t) => t.id === taskId);
+      if (task) {
+        const ids = task.leaderSessionIds ? [...task.leaderSessionIds] : task.leaderSessionId ? [task.leaderSessionId] : [];
+        if (!ids.includes(created.id)) ids.push(created.id);
+        task.leaderSessionIds = ids;
+        if (!task.leaderSessionId) task.leaderSessionId = created.id;
+        task.updatedAt = next.now;
+      } else {
+        next.tasks.push({
+          id: taskId,
+          projectId,
+          goal: title,
+          state: "working",
+          leaderSessionId: created.id,
+          leaderSessionIds: [created.id],
+          dir: wtDir || input.cwd,
+          ...(input.worktree?.branch ? { branch: input.worktree.branch } : {}),
+          acceptance: { criteria: [], tools: [], evidence: [] },
+          createdAt: next.now,
+          updatedAt: next.now,
+          rev: 1,
+          edits: [],
+        });
+      }
+    });
+    if (input.prompt || input.attachments?.length) {
+      this.beginStartingTurn(created.id, created.agent, input.prompt ?? "", input.worktree, input.cwd, input.attachments);
+    }
+    return this.session(created.id) ?? created;
+  }
+
+  async startWorker(input: StartWorkerInput): Promise<SessionView> {
+    if (!this.state.hub.caps.userWorkers || this.state.hub.role !== "owner") {
+      throw new Error("这台 Firelink 还不支持直接开 Worker");
+    }
+    const parent = this.session(input.parentId);
+    if (!parent || parent.ended) throw new Error("上级 Leader 已结束");
+    const machineId = parent.machineId ?? parent.id.split("/")[0] ?? "m1";
+    const envId = parent.envId ?? parent.id.split("/")[1] ?? "native";
+    await this.ensureHerdr(machineId, envId, 120, "连不上 Firelink，再点一次");
+    const title = input.title || (input.prompt ? firstSentenceTitle(input.prompt, "新 Worker") : "新 Worker");
+    const baseCwd = input.cwd || parent.cwd || "/work";
+    const wtDir = input.worktree ? worktreePath(baseCwd, input.worktree.branch) : undefined;
+    const launcher = input.launcher || parent.launcher || "claude-default";
+    const created = this.createSession(
+      { machineId, envId, launcher, cwd: wtDir || baseCwd },
+      "worker",
+      {
+        title,
+        project: parent.project,
+        projectId: parent.projectId ?? "",
+        machine: parent.machine,
+        parentId: parent.id,
+        taskId: parent.taskId,
         model: input.model,
         effort: input.effort,
         permissionMode: input.permissionMode,
@@ -1010,11 +1086,100 @@ export class FakeTransport implements Transport {
     );
     this.update(created.id, (s) => {
       s.userDriven = true;
+      if (parent.taskId) s.taskId = parent.taskId;
     });
     if (input.prompt || input.attachments?.length) {
-      this.beginStartingTurn(created.id, created.agent, input.prompt ?? "", input.worktree, input.cwd, input.attachments);
+      this.beginStartingTurn(created.id, created.agent, input.prompt ?? "", input.worktree, baseCwd, input.attachments);
     }
     return this.session(created.id) ?? created;
+  }
+
+  async finish(input: FinishInput): Promise<string[]> {
+    if (!this.state.hub.caps.taskGroups || this.state.hub.role !== "owner") {
+      throw new Error("这台 Firelink 还不支持完成任务");
+    }
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const cached = this.finishReceipts.get(input.requestId);
+    if (cached) return [...cached];
+
+    const targets = new Set<string>();
+    const addWithChildren = (id: string) => {
+      targets.add(id);
+      for (const s of this.state.sessions) {
+        if (s.parentId === id && s.role === "worker") targets.add(s.id);
+      }
+    };
+    if (input.taskId) {
+      const task = this.state.tasks.find((t) => t.id === input.taskId);
+      for (const lid of task?.leaderSessionIds ?? (task?.leaderSessionId ? [task.leaderSessionId] : [])) {
+        addWithChildren(lid);
+      }
+      for (const s of this.state.sessions) {
+        if (s.taskId === input.taskId) addWithChildren(s.id);
+      }
+    } else if (input.sessionId) {
+      addWithChildren(input.sessionId);
+    }
+
+    const isRunning = (s: SessionView) => {
+      if (s.ended || s.attention === "archived" || s.finishedAt != null) return false;
+      if (s.starting || s.attention === "working" || s.attention === "waiting") return true;
+      const turns = this.state.details[s.id]?.turns ?? [];
+      return turns.some((t) => t.blocks.some((b) => b.kind === "interaction" && b.interaction.state === "pending"));
+    };
+
+    const running = [...targets]
+      .map((id) => this.session(id))
+      .filter((s): s is SessionView => Boolean(s && isRunning(s)))
+      .map((s) => s.id);
+
+    if (!input.confirm && running.length > 0) {
+      this.finishReceipts.set(input.requestId, running);
+      return running;
+    }
+
+    const now = this.state.now;
+    this.mutate((next) => {
+      for (const s of next.sessions) {
+        if (!targets.has(s.id)) continue;
+        s.ended = true;
+        s.starting = false;
+        s.waitingForWorkers = false;
+        s.attention = "archived";
+        s.finishedAt = now;
+        s.escalation = undefined;
+        s.updatedAt = now;
+        const detail = next.details[s.id];
+        if (detail) {
+          for (const turn of detail.turns) {
+            if (turn.state === "running") turn.state = "interrupted";
+          }
+          detail.queued = [];
+        }
+      }
+      if (input.taskId) {
+        const task = next.tasks.find((t) => t.id === input.taskId);
+        if (task) {
+          task.state = "done";
+          task.updatedAt = now;
+        }
+      } else if (input.sessionId) {
+        for (const task of next.tasks) {
+          const leaderIds = task.leaderSessionIds?.length ? task.leaderSessionIds : task.leaderSessionId ? [task.leaderSessionId] : [];
+          if (!leaderIds.includes(input.sessionId)) continue;
+          const anyActive = leaderIds.some((lid) => {
+            const ls = next.sessions.find((x) => x.id === lid);
+            return ls && !ls.ended && ls.attention !== "archived" && ls.finishedAt == null;
+          });
+          if (!anyActive) {
+            task.state = "done";
+            task.updatedAt = now;
+          }
+        }
+      }
+    });
+    this.finishReceipts.set(input.requestId, []);
+    return [];
   }
 
   async resolveWorktree(sessionId: string, action: "keep" | "delete", force = false): Promise<WorktreeResultView> {
@@ -1534,6 +1699,7 @@ export class FakeTransport implements Transport {
       projectId: string;
       machine?: string;
       parentId?: string;
+      taskId?: string;
       model?: string;
       effort?: string;
       permissionMode?: string;
@@ -1545,11 +1711,13 @@ export class FakeTransport implements Transport {
     const lowerLauncher = input.launcher.toLowerCase();
     const agent = lowerLauncher.startsWith("codex")
       ? "codex"
-      : lowerLauncher.startsWith("agy")
-        ? "agy"
-        : lowerLauncher.startsWith("grok")
-          ? "grok"
-          : "claude";
+      : lowerLauncher.startsWith("pi")
+        ? "pi"
+        : lowerLauncher.startsWith("agy")
+          ? "agy"
+          : lowerLauncher.startsWith("grok")
+            ? "grok"
+            : "claude";
     const id = `${input.machineId}/${input.envId}/${agent}:${role}-${this.state.sessions.length}`;
     const created: SessionView = {
       id,
@@ -1557,6 +1725,7 @@ export class FakeTransport implements Transport {
       project: named.project,
       projectId: named.projectId,
       ...(named.parentId ? { parentId: named.parentId } : {}),
+      ...(named.taskId ? { taskId: named.taskId } : {}),
       machine,
       machineId: input.machineId,
       envId: input.envId,

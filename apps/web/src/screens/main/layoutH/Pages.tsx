@@ -43,7 +43,7 @@ export function SoloPage({
     const machine = buildPhoneHomeModel(hub).machines.find((m) => m.id === machineId);
     return (
       <SubPage title="其他会话" onBack={onBack} backLabel={backLabel} scrollKey={`solo:${machineId}`} short={short}>
-        <ul className="flex flex-col gap-0.5 rounded-lg bg-surface-sunken py-1">
+        <ul aria-label="其他会话" className="flex flex-col gap-0.5 rounded-lg bg-surface-sunken py-1">
           {machine?.otherSessionIds.map((id) => {
             const session = sessionById(hub, id);
             return session ? (

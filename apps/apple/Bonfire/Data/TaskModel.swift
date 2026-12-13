@@ -4,8 +4,9 @@ import Foundation
 // (docs/layout.md 13, 14; docs/design-system.md 4.2, 6, 7.1-7.3; docs/multiplatform.md 4.3).
 //
 // `buildTaskModel` mirrors `apps/web/src/model/tasks.ts` and is validated directly against
-// `testdata/task-model/vectors.json`. Phone-home view-model cases live in
-// `testdata/agent-ui/phone-home.json`.
+// `testdata/task-model/vectors.json`. `buildSharedPhoneHomeModel` mirrors
+// `apps/web/src/screens/main/layoutH/phoneModel.ts` (`testdata/task-model/phone-vectors.json`),
+// and `buildPhoneHomeModel` passes `testdata/task-model/phone-home.json`.
 
 // MARK: - Shared Task View Model Contract (apps/web/src/model/tasks.ts, testdata/task-model/vectors.json)
 
@@ -688,6 +689,592 @@ func buildTaskModel(
     }
 
     return TaskModel(tasks: activeTasks, doneTasks: doneTasks, needs: needs)
+}
+
+// MARK: - Shared Phone Home View Model Contract (apps/web/src/screens/main/layoutH/phoneModel.ts, testdata/task-model/phone-vectors.json)
+
+struct SharedPhoneCounts: Encodable, Equatable {
+    let error: Int
+    let needs: Int
+    let working: Int
+}
+
+struct SharedPhoneNeedEntry: Encodable, Equatable, Identifiable {
+    let key: String
+    let kind: TaskNeedKind
+    let label: String
+    let title: String
+    let machineId: String?
+    let machineName: String
+    let context: String
+    let taskId: String?
+    let taskTitle: String?
+    let projectId: String?
+    let projectName: String?
+    let sessionId: String
+    let leaderId: String?
+    let isWorker: Bool
+    let since: Int64
+    let interactionId: String?
+    let canAllowOnce: Bool
+
+    var id: String { key }
+}
+
+struct SharedPhoneProjectGroup: Encodable, Equatable, Identifiable {
+    let id: String
+    let name: String
+    let machineId: String
+    let pinned: Bool
+    let hasUnread: Bool
+    let keeperSessionId: String?
+    let activeTaskIds: [String]
+    let doneTaskIds: [String]
+}
+
+struct SharedPhoneMachineGroup: Encodable, Equatable, Identifiable {
+    let id: String
+    let name: String
+    let online: Bool
+    let lastSeenAt: Int64?
+    let counts: SharedPhoneCounts
+    let projects: [SharedPhoneProjectGroup]
+    let otherSessionIds: [String]
+    let lastActivityAt: Int64
+}
+
+struct SharedPhoneFireKeeper: Encodable, Equatable {
+    let sessionId: String?
+    let hidden: Bool
+    let state: String
+}
+
+struct SharedPhoneHomeOptions {
+    var selectedMachineId: String? = nil
+    var finishingTaskIds: Set<String> = []
+    var finishingSessionIds: Set<String> = []
+    var ledger: Bool = true
+    var owner: Bool = true
+    var userLeaders: Bool = true
+    var trouble: Bool = true
+    var connected: Bool = true
+    var pinnedOverrides: [String: Bool] = [:]
+}
+
+struct SharedPhoneHomeModel: Encodable, Equatable {
+    struct Needs: Encodable, Equatable {
+        let visible: [SharedPhoneNeedEntry]
+        let overflow: [SharedPhoneNeedEntry]
+        let total: Int
+    }
+
+    let machines: [SharedPhoneMachineGroup]
+    let selectedMachineId: String
+    let visibleMachineIds: [String]
+    let needs: Needs
+    let fireKeeper: SharedPhoneFireKeeper
+    let tasks: [TaskEntry]
+    let doneTasks: [TaskEntry]
+}
+
+private func sharedCommandFromPermission(
+    _ p: Bonfire_V1_PermissionRequest,
+    via: Bonfire_V1_InteractionVia
+) -> String? {
+    let input = p.input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !input.isEmpty else { return nil }
+    let toolLower = p.toolName.lowercased()
+    let shellTool = ["bash", "shell", "exec", "command", "terminal", "run"].contains { toolLower.contains($0) }
+    guard shellTool else { return nil }
+
+    var command: String?
+    if let data = input.data(using: .utf8),
+       let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        let keys: Set<String> = ["command", "cmd", "commandline", "command_line", "script", "argv"]
+        let matches = parsed.filter { keys.contains($0.key.lowercased()) }
+        if matches.count == 1, let value = matches.first?.value {
+            if let str = value as? String {
+                command = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let arr = value as? [String], !arr.isEmpty,
+                      let encoded = try? JSONSerialization.data(withJSONObject: arr),
+                      let jsonStr = String(data: encoded, encoding: .utf8) {
+                command = jsonStr
+            }
+        }
+    } else if via == .screen && input == p.summary.trimmingCharacters(in: .whitespacesAndNewlines) {
+        command = input
+    }
+    guard let cmd = command, !cmd.isEmpty, cmd == taskSingleLine(cmd) else { return nil }
+    return cmd
+}
+
+private func sharedCanAllowCardOnce(card: Interaction?, connected: Bool) -> Bool {
+    guard connected, let card, case .permission(let p) = card.content else { return false }
+    let destructive = p.destructive || p.options.contains(where: \.destructive)
+    let once = !p.options.isEmpty
+        ? p.options.contains(where: { $0.kind == "allow_once" })
+        : (card.via != .runtime && p.scopes.contains(.once))
+    return !destructive && once && sharedCommandFromPermission(p, via: card.via) != nil
+}
+
+private func sharedNeedContext(
+    machineName: String,
+    isWorker: Bool,
+    taskTitle: String?,
+    projectName: String?,
+    isFireKeeper: Bool = false
+) -> String {
+    let tail: String
+    if isFireKeeper {
+        tail = ""
+    } else if isWorker, let tt = taskTitle?.nonEmpty {
+        tail = tt
+    } else if let pn = projectName?.nonEmpty {
+        tail = pn
+    } else {
+        tail = "其他会话"
+    }
+    if !machineName.isEmpty && !tail.isEmpty { return "\(machineName) · \(tail)" }
+    return machineName.isEmpty ? tail : machineName
+}
+
+/// Derives the cross-platform Phone Home model mirroring `apps/web/src/screens/main/layoutH/phoneModel.ts`
+/// on top of `buildTaskModel` and passing `testdata/task-model/phone-vectors.json`.
+func buildSharedPhoneHomeModel(
+    _ fleet: Fleet,
+    now: Int64,
+    options: SharedPhoneHomeOptions = SharedPhoneHomeOptions()
+) -> SharedPhoneHomeModel {
+    let taskModel = buildTaskModel(
+        fleet,
+        now: now,
+        options: TaskModelOptions(
+            finishingTaskIds: options.finishingTaskIds,
+            finishingSessionIds: options.finishingSessionIds,
+            ledger: options.ledger,
+            owner: options.owner,
+            userLeaders: options.userLeaders,
+            trouble: options.trouble
+        )
+    )
+    let finishingSessionIds = options.finishingSessionIds
+    let ledger = options.ledger
+
+    let isBoardSession: (SessionSummary) -> Bool = {
+        fleet.envs[$0.ref.machineID + "/" + $0.ref.envID]?.board.columns.isEmpty == false
+    }
+    let visibleSessions = fleet.sessions.values
+        .filter {
+            !$0.ref.sessionID.isEmpty
+                && !$0.ref.machineID.isEmpty
+                && $0.hostStatus != .paneUnverified
+                && !isBoardSession($0)
+        }
+        .sorted { taskOrder($0.ref.key, $1.ref.key) }
+
+    let pendingBySession: [String: [Interaction]] = Dictionary(
+        grouping: fleet.interactions.values.filter { ix in
+            ix.state == .pending
+                && ix.content != nil
+                && ix.handledBy.sessionID.isEmpty
+                && (ix.expiresAtMs <= 0 || ix.expiresAtMs > now)
+        },
+        by: { $0.session.key }
+    ).mapValues { list in
+        list.sorted { a, b in
+            if a.createdAtMs != b.createdAtMs { return a.createdAtMs < b.createdAtMs }
+            return taskOrder(a.id, b.id)
+        }
+    }
+
+    let isFinished: (SessionSummary) -> Bool = { s in
+        finishingSessionIds.contains(s.ref.key)
+            || s.finishedAtMs > 0
+            || mappedAttention(s) == .archived
+            || s.archivedAtMs > 0
+    }
+    let isBusy: (SessionSummary) -> Bool = { s in
+        if mappedEnded(s) || s.finishedAtMs > 0 || mappedAttention(s) == .archived || s.archivedAtMs > 0 {
+            return false
+        }
+        return mappedAttention(s) == .working || s.state == .working
+    }
+    let activeTroubleOf: (SessionSummary) -> Bonfire_V1_SessionTrouble? = { s in
+        guard options.trouble, s.hasTrouble,
+              s.trouble.kind == .stalled || s.trouble.kind == .interrupted,
+              mappedAttention(s) != .archived,
+              s.hostStatus != .paneUnverified
+        else { return nil }
+        return s.trouble
+    }
+    let hasUserTroubleOf: (SessionSummary) -> Bool = { s in
+        guard let t = activeTroubleOf(s), !t.parentTold else { return false }
+        if t.kind == .stalled { return !mappedEnded(s) && mappedAttention(s) == .waiting }
+        return true
+    }
+    let isLiveOrUserTroubled: (SessionSummary) -> Bool = { s in
+        !mappedEnded(s) || hasUserTroubleOf(s)
+    }
+    let machineNameOf: (String) -> String = { mid in
+        fleet.machines[mid]?.name.trimmed.nonEmpty ?? mid
+    }
+
+    final class ProjectAcc {
+        let id: String
+        let name: String
+        let pinned: Bool
+        var hasUnread = false
+        var keeperSessionId: String?
+        var activeTaskIds: [String] = []
+        var doneTaskIds: [String] = []
+        var lastActivityAt: Int64
+
+        init(id: String, name: String, pinned: Bool, lastActivityAt: Int64) {
+            self.id = id
+            self.name = name
+            self.pinned = pinned
+            self.lastActivityAt = lastActivityAt
+        }
+    }
+
+    final class MachineAcc {
+        let id: String
+        let name: String
+        let online: Bool
+        let lastSeenAt: Int64?
+        var lastActivityAt: Int64 = 0
+        var errorCount = 0
+        var needsCount = 0
+        var workingCount = 0
+        var projects: [String: ProjectAcc] = [:]
+        var otherSessionIds: [String] = []
+
+        init(id: String, name: String, online: Bool, lastSeenAt: Int64?) {
+            self.id = id
+            self.name = name
+            self.online = online
+            self.lastSeenAt = lastSeenAt
+        }
+    }
+
+    var machineMap: [String: MachineAcc] = [:]
+    func ensureMachine(_ id: String) -> MachineAcc {
+        if let existing = machineMap[id] { return existing }
+        let wire = fleet.machines[id]
+        let online: Bool
+        if let wire {
+            online = wire.online
+        } else {
+            online = fleet.envs.values.contains { $0.machineID == id && $0.status == .online }
+        }
+        let lastSeen: Int64? = (!online && (wire?.lastSeenMs ?? 0) > 0) ? wire?.lastSeenMs : nil
+        let acc = MachineAcc(id: id, name: machineNameOf(id), online: online, lastSeenAt: lastSeen)
+        machineMap[id] = acc
+        return acc
+    }
+
+    func ensureProject(_ machineId: String, _ projectId: String, fallbackName: String? = nil) -> ProjectAcc {
+        let machine = ensureMachine(machineId)
+        if let existing = machine.projects[projectId] { return existing }
+        let canonical = ledger ? fleet.projects[projectId] : nil
+        let name = canonical?.name.nonEmpty ?? fallbackName?.nonEmpty ?? projectId
+        let pinned = options.pinnedOverrides[projectId] ?? false
+        let entry = ProjectAcc(
+            id: projectId,
+            name: name,
+            pinned: pinned,
+            lastActivityAt: canonical?.createdAtMs ?? 0
+        )
+        machine.projects[projectId] = entry
+        return entry
+    }
+
+    for mid in fleet.machines.keys.sorted(by: taskOrder) {
+        _ = ensureMachine(mid)
+    }
+    for env in fleet.envs.values where !env.machineID.isEmpty {
+        _ = ensureMachine(env.machineID)
+    }
+    if ledger {
+        for pid in fleet.projects.keys.sorted(by: taskOrder) {
+            guard let p = fleet.projects[pid] else { continue }
+            for loc in p.locations where !loc.machineID.isEmpty {
+                _ = ensureProject(loc.machineID, p.id, fallbackName: p.name)
+            }
+        }
+    }
+
+    var otherSessionsByMachine: [String: [SessionSummary]] = [:]
+    func addOtherSession(_ mId: String, _ session: SessionSummary) {
+        var list = otherSessionsByMachine[mId] ?? []
+        if list.contains(where: { $0.ref.key == session.ref.key }) { return }
+        list.append(session)
+        otherSessionsByMachine[mId] = list
+    }
+
+    let allTasks = taskModel.tasks + taskModel.doneTasks
+    for task in allTasks {
+        let firstLeader = (task.leaderIds.first ?? task.allLeaderIds.first).flatMap { fleet.sessions[$0] }
+        guard let mId = task.machineId?.nonEmpty ?? firstLeader?.ref.machineID.nonEmpty else { continue }
+        let machine = ensureMachine(mId)
+        machine.lastActivityAt = max(machine.lastActivityAt, task.lastActivityAt)
+        let pKey = task.projectId?.nonEmpty ?? task.projectName?.nonEmpty ?? ""
+        let hasCanonicalProject = !pKey.isEmpty && fleet.projects[pKey] != nil
+        if pKey.isEmpty || (ledger && !hasCanonicalProject) {
+            if !task.done {
+                for lid in task.leaderIds {
+                    guard let ls = fleet.sessions[lid], !isFinished(ls), isLiveOrUserTroubled(ls) else { continue }
+                    addOtherSession(mId, ls)
+                    if isBusy(ls) { machine.workingCount += 1 }
+                }
+            }
+            continue
+        }
+        let proj = ensureProject(mId, pKey, fallbackName: task.projectName)
+        proj.lastActivityAt = max(proj.lastActivityAt, task.lastActivityAt)
+        if task.done {
+            proj.doneTaskIds.append(task.id)
+        } else {
+            proj.activeTaskIds.append(task.id)
+            if task.state == .new { proj.hasUnread = true }
+            if task.state == .error { machine.errorCount += 1 }
+            if task.state == .working || task.counts.working > 0 { machine.workingCount += 1 }
+        }
+    }
+
+    var coveredLeaderOrWorker: Set<String> = []
+    for t in allTasks {
+        for id in t.allLeaderIds { coveredLeaderOrWorker.insert(id) }
+        for w in t.workers { coveredLeaderOrWorker.insert(w.id) }
+    }
+
+    for session in visibleSessions {
+        if session.isFireKeeper || session.role == .worker { continue }
+        if coveredLeaderOrWorker.contains(session.ref.key) { continue }
+        if isFinished(session) { continue }
+        let mId = session.ref.machineID
+        guard !mId.isEmpty else { continue }
+        let machine = ensureMachine(mId)
+        let actAt = max(mappedUpdatedAt(session, now: now), session.turnStartedAtMs)
+        machine.lastActivityAt = max(machine.lastActivityAt, actAt)
+
+        let pKey = mappedProjectKey(session, fleet: fleet, ledger: ledger)
+        let hasCanonicalProject = pKey.map { fleet.projects[$0] != nil } ?? false
+        let isProjectKeeper = session.role == .keeper && (ledger ? hasCanonicalProject : pKey != nil)
+
+        if isProjectKeeper, let pKey {
+            let proj = ensureProject(mId, pKey, fallbackName: mappedProjectName(session, fleet: fleet, ledger: ledger))
+            proj.lastActivityAt = max(proj.lastActivityAt, actAt)
+            if !mappedEnded(session) {
+                if proj.keeperSessionId == nil || taskOrder(session.ref.key, proj.keeperSessionId!) {
+                    proj.keeperSessionId = session.ref.key
+                }
+                if mappedAttention(session) == .new { proj.hasUnread = true }
+                if isBusy(session) { machine.workingCount += 1 }
+            }
+            continue
+        }
+
+        if isLiveOrUserTroubled(session) {
+            addOtherSession(mId, session)
+            if isBusy(session) { machine.workingCount += 1 }
+        }
+    }
+
+    for (mId, list) in otherSessionsByMachine {
+        let sorted = list.sorted { a, b in
+            let ua = mappedUpdatedAt(a, now: now), ub = mappedUpdatedAt(b, now: now)
+            if ua != ub { return ua > ub }
+            return taskOrder(a.ref.key, b.ref.key)
+        }
+        ensureMachine(mId).otherSessionIds = sorted.map(\.ref.key)
+    }
+
+    func findCardForNeed(sessionId: String, needKey: String) -> Interaction? {
+        let prefix = "\(sessionId):"
+        guard needKey.hasPrefix(prefix) else { return nil }
+        let suffix = String(needKey.dropFirst(prefix.count))
+        guard suffix != "trouble" && suffix != "worktree" && suffix != "waiting" else { return nil }
+        return pendingBySession[sessionId, default: []].first { $0.id == suffix }
+    }
+
+    var phoneNeeds: [SharedPhoneNeedEntry] = taskModel.needs.map { need in
+        let session = fleet.sessions[need.sessionId]
+        let mId = session?.ref.machineID.nonEmpty
+        let mName = mId.map(machineNameOf) ?? ""
+        let pName = need.projectId.flatMap { fleet.projects[$0]?.name.nonEmpty }
+            ?? session.flatMap { mappedProjectName($0, fleet: fleet, ledger: ledger).nonEmpty }
+        let card = findCardForNeed(sessionId: need.sessionId, needKey: need.key)
+        let context = sharedNeedContext(
+            machineName: mName,
+            isWorker: need.isWorker,
+            taskTitle: need.taskTitle,
+            projectName: pName
+        )
+        if let mId { ensureMachine(mId).needsCount += 1 }
+        return SharedPhoneNeedEntry(
+            key: need.key,
+            kind: need.kind,
+            label: need.label,
+            title: need.title,
+            machineId: mId,
+            machineName: mName,
+            context: context,
+            taskId: need.taskId,
+            taskTitle: need.taskTitle,
+            projectId: need.projectId,
+            projectName: pName,
+            sessionId: need.sessionId,
+            leaderId: need.leaderId,
+            isWorker: need.isWorker,
+            since: need.since,
+            interactionId: card?.id,
+            canAllowOnce: sharedCanAllowCardOnce(card: card, connected: options.connected)
+        )
+    }
+
+    let orderedAllSessions = fleet.sessions.values.sorted { taskOrder($0.ref.key, $1.ref.key) }
+    let liveFk = orderedAllSessions.first {
+        $0.isFireKeeper && $0.hostStatus != .paneUnverified && isLiveOrUserTroubled($0)
+    }
+    let hiddenFk = liveFk == nil ? orderedAllSessions.first {
+        $0.isFireKeeper && $0.hostStatus == .paneUnverified && !mappedEnded($0) && mappedAttention($0) != .archived
+    } : nil
+
+    var fkState = "idle"
+    if let liveFk, !isFinished(liveFk) {
+        let fkCards = pendingBySession[liveFk.ref.key, default: []]
+        let fkHasTrouble = hasUserTroubleOf(liveFk)
+        let fkNeeds = !fkCards.isEmpty || fkHasTrouble || (!mappedEnded(liveFk) && mappedAttention(liveFk) == .waiting)
+        let fkBusy = liveFk.state == .working || liveFk.pendingInteractions > 0 || !liveFk.queued.isEmpty || liveFk.compacting
+        if fkNeeds {
+            fkState = "needs"
+            let mId = liveFk.ref.machineID.nonEmpty
+            let mName = mId.map(machineNameOf) ?? ""
+            if !fkCards.isEmpty {
+                for card in fkCards {
+                    let (kind, label) = sharedInteractionLabel(card)
+                    let since = card.createdAtMs > 0 ? card.createdAtMs : mappedUpdatedAt(liveFk, now: now)
+                    if let mId { ensureMachine(mId).needsCount += 1 }
+                    phoneNeeds.append(SharedPhoneNeedEntry(
+                        key: "\(liveFk.ref.key):\(card.id)",
+                        kind: kind,
+                        label: label,
+                        title: "Fire Keeper",
+                        machineId: mId,
+                        machineName: mName,
+                        context: sharedNeedContext(machineName: mName, isWorker: false, taskTitle: nil, projectName: nil, isFireKeeper: true),
+                        taskId: nil,
+                        taskTitle: nil,
+                        projectId: nil,
+                        projectName: nil,
+                        sessionId: liveFk.ref.key,
+                        leaderId: nil,
+                        isWorker: false,
+                        since: since,
+                        interactionId: card.id,
+                        canAllowOnce: sharedCanAllowCardOnce(card: card, connected: options.connected)
+                    ))
+                }
+            } else {
+                if let mId { ensureMachine(mId).needsCount += 1 }
+                let since = (liveFk.hasTrouble && liveFk.trouble.sinceMs > 0) ? liveFk.trouble.sinceMs : mappedUpdatedAt(liveFk, now: now)
+                phoneNeeds.append(SharedPhoneNeedEntry(
+                    key: "\(liveFk.ref.key):\(fkHasTrouble ? "trouble" : "waiting")",
+                    kind: fkHasTrouble ? .trouble : .question,
+                    label: "待回答",
+                    title: "Fire Keeper",
+                    machineId: mId,
+                    machineName: mName,
+                    context: sharedNeedContext(machineName: mName, isWorker: false, taskTitle: nil, projectName: nil, isFireKeeper: true),
+                    taskId: nil,
+                    taskTitle: nil,
+                    projectId: nil,
+                    projectName: nil,
+                    sessionId: liveFk.ref.key,
+                    leaderId: nil,
+                    isWorker: false,
+                    since: since,
+                    interactionId: nil,
+                    canAllowOnce: false
+                ))
+            }
+            phoneNeeds.sort { a, b in
+                if a.since != b.since { return a.since < b.since }
+                return taskOrder(a.key, b.key)
+            }
+        } else if isBusy(liveFk) || fkBusy {
+            fkState = "working"
+        } else if mappedAttention(liveFk) == .new {
+            fkState = "unread"
+        }
+    }
+
+    let machines: [SharedPhoneMachineGroup] = machineMap.values
+        .sorted { a, b in
+            if a.online != b.online { return a.online }
+            let actA = a.lastActivityAt > 0 ? a.lastActivityAt : (a.lastSeenAt ?? 0)
+            let actB = b.lastActivityAt > 0 ? b.lastActivityAt : (b.lastSeenAt ?? 0)
+            if actA != actB { return actA > actB }
+            return taskOrder(a.id, b.id)
+        }
+        .map { m in
+            let projects = m.projects.values
+                .sorted { a, b in
+                    if a.pinned != b.pinned { return a.pinned }
+                    if a.lastActivityAt != b.lastActivityAt { return a.lastActivityAt > b.lastActivityAt }
+                    return taskOrder(a.id, b.id)
+                }
+                .map { p in
+                    SharedPhoneProjectGroup(
+                        id: p.id,
+                        name: p.name,
+                        machineId: m.id,
+                        pinned: p.pinned,
+                        hasUnread: p.hasUnread,
+                        keeperSessionId: p.keeperSessionId,
+                        activeTaskIds: p.activeTaskIds,
+                        doneTaskIds: p.doneTaskIds
+                    )
+                }
+            return SharedPhoneMachineGroup(
+                id: m.id,
+                name: m.name,
+                online: m.online,
+                lastSeenAt: m.lastSeenAt,
+                counts: SharedPhoneCounts(error: m.errorCount, needs: m.needsCount, working: m.workingCount),
+                projects: projects,
+                otherSessionIds: m.otherSessionIds,
+                lastActivityAt: m.lastActivityAt
+            )
+        }
+
+    let requested = options.selectedMachineId
+    let selectedMachineId: String
+    if let requested, requested != "all", machines.contains(where: { $0.id == requested }) {
+        selectedMachineId = requested
+    } else {
+        selectedMachineId = "all"
+    }
+    let visibleMachineIds = selectedMachineId == "all" ? machines.map(\.id) : [selectedMachineId]
+
+    return SharedPhoneHomeModel(
+        machines: machines,
+        selectedMachineId: selectedMachineId,
+        visibleMachineIds: visibleMachineIds,
+        needs: .init(
+            visible: Array(phoneNeeds.prefix(3)),
+            overflow: Array(phoneNeeds.dropFirst(3)),
+            total: phoneNeeds.count
+        ),
+        fireKeeper: SharedPhoneFireKeeper(
+            sessionId: liveFk?.ref.key,
+            hidden: hiddenFk != nil,
+            state: fkState
+        ),
+        tasks: taskModel.tasks,
+        doneTasks: taskModel.doneTasks
+    )
 }
 
 // MARK: - Phone Home & Task View Models (platform-neutral, JSON-testable)

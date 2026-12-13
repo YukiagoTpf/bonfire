@@ -78,6 +78,39 @@ struct PhoneTaskModelTests {
         }
     }
 
+    @Test func sharedPhoneVectorsFromWeb() throws {
+        let data = try loadTaskModelFixture(resource: "phone-vectors", repoRelativePath: "testdata/task-model/phone-vectors.json")
+        let vectors = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let name = try #require(vector["name"] as? String)
+            let now = try #require(vector["now"] as? Int64)
+            let legacy = (vector["legacy"] as? Bool) ?? false
+            let selectedMachineId = vector["selectedMachineId"] as? String
+            let finishingTaskIds = Set((vector["finishingTaskIds"] as? [String]) ?? [])
+            let finishingSessionIds = Set((vector["finishingSessionIds"] as? [String]) ?? [])
+            let fleetObj = try #require(vector["fleet"] as? [String: Any])
+            let update = try Bonfire_V1_FleetUpdate(jsonUTF8Bytes: JSONSerialization.data(withJSONObject: fleetObj))
+            let expected = try #require(vector["expected"] as? NSDictionary)
+            let fleet = Fleet().applying(update)
+            let model = buildSharedPhoneHomeModel(
+                fleet,
+                now: now,
+                options: SharedPhoneHomeOptions(
+                    selectedMachineId: selectedMachineId,
+                    finishingTaskIds: finishingTaskIds,
+                    finishingSessionIds: finishingSessionIds,
+                    ledger: !legacy,
+                    owner: true,
+                    userLeaders: !legacy,
+                    trouble: !legacy
+                )
+            )
+            let actual = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(model)) as? NSDictionary)
+            #expect(actual == expected, "\(name): \(actual)")
+        }
+    }
+
     private func makeMultiComputerFleet(now: Int64 = 10_000) -> Fleet {
         var f = Fleet()
         f.machines["my-mac"] = .with { $0.machineID = "my-mac"; $0.name = "my-mac"; $0.online = true }
@@ -410,5 +443,7 @@ struct PhoneTaskModelTests {
         #expect(toolSymbol(.search) == BonfireIcon.search.systemName)
         #expect(toolSymbol(.run) == BonfireIcon.terminal.systemName)
         #expect(toolSymbol(.agent) == BonfireIcon.subagent.systemName)
+        #expect(toolSymbol(.tasks) == BonfireIcon.todo.systemName)
+        #expect(toolSymbol(.unspecified) == BonfireIcon.thinking.systemName)
     }
 }

@@ -1414,7 +1414,7 @@ struct ProjectLedgerPage: View {
                             .foregroundStyle(.secondary)
                         ForEach(Array(task.acceptance.criteria.enumerated()), id: \.offset) { _, c in
                             HStack(alignment: .top, spacing: 7) {
-                                Image(systemName: c.met ? "checkmark.circle.fill" : "circle")
+                                Image(systemName: c.met ? BonfireIcon.completeFilled.systemName : "circle")
                                     .font(.subheadline)
                                     .foregroundStyle(c.met ? Color.secondary : Color(uiColor: .tertiaryLabel))
                                     .accessibilityLabel(c.met ? "已满足" : "未满足")

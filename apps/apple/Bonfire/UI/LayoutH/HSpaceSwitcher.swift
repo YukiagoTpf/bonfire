@@ -29,7 +29,7 @@ struct RelayMark: View {
 
     var body: some View {
         if let spoken = transport.accessibilityLabel {
-            Image(systemName: "arrow.triangle.branch")
+            Image(systemName: BonfireIcon.spaceRelay.systemName)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Space.sm)

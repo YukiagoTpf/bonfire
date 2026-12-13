@@ -524,7 +524,7 @@ struct DecisionSheet: View {
 
     private func receiptView(_ receipt: DecisionQueueState.Receipt) -> some View {
         VStack(spacing: Space.lg) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: BonfireIcon.completeFilled.systemName)
                 .resizable()
                 .scaledToFit()
                 .frame(width: 44, height: 44)

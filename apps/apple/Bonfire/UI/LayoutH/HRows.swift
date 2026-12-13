@@ -656,7 +656,7 @@ struct HStatusLine: View {
                     if status.todoTotal > 0 || status.added + status.removed > 0 || status.workers > 0 {
                         FlowLayout(spacing: 6) {
                             if status.todoTotal > 0 {
-                                Text("\(Image(systemName: "checklist")) \(status.todoDone)/\(status.todoTotal)")
+                                Text("\(Image(systemName: BonfireIcon.todo.systemName)) \(status.todoDone)/\(status.todoTotal)")
                             }
                             if status.added + status.removed > 0 {
                                 let added = Text("+\(status.added)").foregroundStyle(Color.diffAdded)
@@ -677,7 +677,7 @@ struct HStatusLine: View {
                         .layoutPriority(0)
                     Group {
                         if status.todoTotal > 0 {
-                            Text("· \(Image(systemName: "checklist")) \(status.todoDone)/\(status.todoTotal)")
+                            Text("· \(Image(systemName: BonfireIcon.todo.systemName)) \(status.todoDone)/\(status.todoTotal)")
                         }
                         if status.added + status.removed > 0 {
                             let added = Text("+\(status.added)").foregroundStyle(Color.diffAdded)

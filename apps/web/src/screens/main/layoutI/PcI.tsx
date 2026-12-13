@@ -28,15 +28,20 @@ import { SessionView } from "../../session/SessionView";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { AddProjectSheet } from "../AddProjectSheet";
 import { DecisionSheet } from "../layoutH/DecisionSheet";
-import { FinishConfirmSheet, FinishUndoBar } from "../layoutH/FinishConfirmSheet";
+import { FinishUndoBar } from "../layoutH/FinishConfirmSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
-import { usePhoneFinish, type FinishTarget } from "../layoutH/usePhoneFinish";
+import {
+  unfinishedMembersOf,
+  usePhoneFinish,
+  type FinishTarget,
+} from "../layoutH/usePhoneFinish";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { ManagePage } from "../ManagePage";
 import { PairRequestCards } from "../PairRequests";
 import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { StartPage, type StartPageSeed } from "../start/StartPage";
+import { FinishConfirmPopover } from "./FinishConfirmPopover";
 import { IInspector } from "./Inspector";
 import { keyAction, MOD } from "./keys";
 import { localHealthSummary, pickOverviewMachine } from "./localOverview";
@@ -126,7 +131,16 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     return {};
   });
   const [taskWorkerPanel, setTaskWorkerPanel] = useState<Record<string, WorkerPanelMode | undefined>>(() => {
-    if (!initialTaskForGiven || !given || initial?.page !== "agents") return {};
+    if (!initialTaskForGiven) return {};
+    if (initial?.workerPanel) {
+      return {
+        [initialTaskForGiven.id]:
+          initial.workerPanel === "list"
+            ? { kind: "list" }
+            : { kind: "worker", workerId: initial.workerPanel },
+      };
+    }
+    if (!given || initial?.page !== "agents") return {};
     if (given.role === "worker") return { [initialTaskForGiven.id]: { kind: "worker", workerId: given.id } };
     return {};
   });
@@ -147,6 +161,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const canAdd = canAddProject(hub.hub, hub.envs);
   const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [pendingOpen, setPendingOpen] = useState<string>();
+  const [finishAnchor, setFinishAnchor] = useState<HTMLElement | null>(null);
   const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
 
   const hubRef = useRef(hub);
@@ -172,6 +187,19 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const finish = usePhoneFinish(hub, transport, {
     findTask: (taskId) => buildTaskModel(hubRef.current).tasks.find((t) => t.id === taskId),
+    initialConfirm: initial?.finishConfirm
+      ? () => {
+          if (!initialTaskForGiven) return null;
+          const target: FinishTarget = {
+            kind: "task",
+            taskId: initialTaskForGiven.id,
+            title: initialTaskForGiven.title,
+            fallbackSessionId: initialTaskForGiven.leaders[0]?.id,
+          };
+          const members = unfinishedMembersOf(hub, target);
+          return members.length > 0 ? { target, members } : null;
+        }
+      : null,
     onOptimisticHide: (target: FinishTarget) => {
       const saved = {
         view: navSnapshotRef.current.view,
@@ -386,9 +414,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     selectNeedRef.current = (item) => jumpToQuestion(item.sessionId);
   });
 
-  const handleSidebarFinishTask = (taskId: string) => {
+  const handleSidebarFinishTask = (taskId: string, anchor?: HTMLElement | null) => {
     const target = desktopModel.taskById.get(taskId);
     if (!target || !finish.canFinish) return;
+    setFinishAnchor(anchor ?? null);
     finish.requestFinish({
       kind: "task",
       taskId: target.id,
@@ -397,8 +426,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     });
   };
 
-  const handleFinishSession = (sessionId: string, label: string) => {
+  const handleFinishSession = (sessionId: string, label: string, anchor?: HTMLElement | null) => {
     if (!finish.canFinish) return;
+    setFinishAnchor(anchor ?? null);
     finish.requestFinish({
       kind: "session",
       sessionId,
@@ -777,15 +807,15 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       setInspector(false);
     };
     const finishLeader = finish.canFinish
-      ? (leaderId: string) => {
+      ? (leaderId: string, anchor?: HTMLElement | null) => {
           const l = activeTask.allLeaders.find((item) => item.id === leaderId);
-          handleFinishSession(leaderId, l?.title || activeTask.title);
+          handleFinishSession(leaderId, l?.title || activeTask.title, anchor);
         }
       : undefined;
     const finishWorker = finish.canFinish
-      ? (workerId: string) => {
+      ? (workerId: string, anchor?: HTMLElement | null) => {
           const w = activeTask.workers.find((item) => item.id === workerId);
-          handleFinishSession(workerId, w?.title || "Worker");
+          handleFinishSession(workerId, w?.title || "Worker", anchor);
         }
       : undefined;
 
@@ -851,7 +881,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onReplaceSession={openSession}
         onLeaderCreated={desktopModel.caps.canAddLeader ? handleLeaderCreated : undefined}
         onWorkerCreated={desktopModel.caps.canAddWorker ? handleWorkerCreated : undefined}
-        onFinishTask={finish.canFinish ? () => handleSidebarFinishTask(activeTask.id) : undefined}
+        defaultCreateOpen={initial?.createOpen}
+        onFinishTask={
+          finish.canFinish ? (anchor) => handleSidebarFinishTask(activeTask.id, anchor) : undefined
+        }
         onFinishLeader={finishLeader}
         onInspector={() => {
           setInspector((v) => {
@@ -1073,10 +1106,17 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           onOpenProject={openAddedProject}
         />
       ) : null}
-      <FinishConfirmSheet
+      <FinishConfirmPopover
         state={finish.confirmState}
-        onConfirm={finish.confirmFinish}
-        onCancel={finish.cancelConfirm}
+        anchor={finishAnchor}
+        onConfirm={() => {
+          setFinishAnchor(null);
+          finish.confirmFinish();
+        }}
+        onCancel={() => {
+          setFinishAnchor(null);
+          finish.cancelConfirm();
+        }}
       />
       <FinishUndoBar undo={finish.activeUndo} />
     </div>

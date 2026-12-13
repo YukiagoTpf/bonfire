@@ -153,4 +153,10 @@ export interface Place {
   composerStopping?: boolean;
   /** Open the unified start page (开始页), optionally prefilled with a seed. */
   start?: StartPageSeed | true;
+  /** Preview helper: open the desktop Worker right panel in list or conversation mode. */
+  workerPanel?: "list" | string;
+  /** Preview helper: open the desktop + Leader / + Worker popover initially. */
+  createOpen?: "leader" | "worker";
+  /** Preview helper: open the desktop Finish confirmation dialog for the active task. */
+  finishConfirm?: boolean;
 }

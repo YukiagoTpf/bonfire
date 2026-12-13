@@ -102,6 +102,7 @@ function buildDesktopSnapshot(baseScenario: Scenario = SCENARIOS.default, herdrH
       ...detail,
       turns: detail.turns.map((turn) => ({
         ...turn,
+        ...(turn.launchedWorkers ? { launchedWorkers: turn.launchedWorkers.map(mapId) } : {}),
         blocks: turn.blocks.map((block) =>
           block.kind === "leader" ? { ...block, sessionId: mapId(block.sessionId) } : block,
         ),
@@ -112,6 +113,7 @@ function buildDesktopSnapshot(baseScenario: Scenario = SCENARIOS.default, herdrH
   const tasks = base.tasks.map((t) => ({
     ...t,
     leaderSessionId: mapId(t.leaderSessionId),
+    ...(t.leaderSessionIds ? { leaderSessionIds: t.leaderSessionIds.map(mapId) } : {}),
   }));
 
   return { ...base, envs, sessions, details, tasks };

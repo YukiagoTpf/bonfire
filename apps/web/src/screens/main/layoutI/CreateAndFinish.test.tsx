@@ -135,6 +135,13 @@ describe("Desktop CreateSessionPopover, Finish + 5 s Undo, and Keys/Esc priority
     expect(leaderPop?.textContent).toContain("新建 Leader");
     expect(leaderPop?.querySelector("[data-create-owner-pill]")).toBeNull();
     expect(leaderPop?.querySelector("[data-start-worktree-pill]")?.textContent).toContain("同一个 worktree");
+    // Send stays pinned bottom-right beside the wrapping pill group (never wraps to row 2 left).
+    const leaderControls = leaderPop!.querySelector("[data-create-controls]")!;
+    expect(leaderControls.className).toContain("items-end");
+    expect(leaderControls.className).not.toContain("flex-wrap");
+    expect(leaderControls.querySelector("[data-create-pills]")?.className).toContain("flex-wrap");
+    expect(leaderControls.querySelector("[data-create-pills] [data-create-send]")).toBeNull();
+    expect(leaderControls.querySelector("[data-create-send]")).not.toBeNull();
 
     const leaderInput = leaderPop!.querySelector<HTMLTextAreaElement>("[data-create-prompt]")!;
     act(() => {
@@ -198,21 +205,42 @@ describe("Desktop CreateSessionPopover, Finish + 5 s Undo, and Keys/Esc priority
     const tr = mountPcI(snap);
     const finishSpy = vi.spyOn(tr, "finish");
 
-    // 1. Task t-login has running/waiting members -> clicking Finish opens FinishConfirmSheet (no RPC yet).
+    // 1. Task t-login has running/waiting members -> clicking Finish opens anchored FinishConfirmPopover (no dimmed overlay, no RPC yet).
     act(() => {
       host.querySelector<HTMLButtonElement>('[data-task-header="t-login"] [data-finish-task="t-login"]')!.click();
     });
-    expect(document.body.querySelector("[data-finish-confirm]")).not.toBeNull();
-    expect(document.body.textContent).toContain("个还没做完");
-    expect(document.body.textContent).toContain("完成会先中断它们，之后能恢复。");
+    const confirmEl = document.body.querySelector("[data-finish-confirm]");
+    expect(confirmEl).not.toBeNull();
+    expect(confirmEl?.closest("[data-popover-popup]")).not.toBeNull();
+    expect(document.body.querySelector("[data-overlay-backdrop]")).toBeNull();
+    expect(confirmEl?.textContent).toContain("个还没做完");
+    expect(confirmEl?.textContent).toContain("完成会先中断它们，之后能恢复。");
     expect(finishSpy).not.toHaveBeenCalled();
 
-    // Confirm -> enters 5 s undo window, hides task & returns to WelcomePage, STILL no RPC sent yet.
-    const confirmBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "中断并完成",
+    // 「中断并完成」 is a light button with red text (lb dg), not a solid red button.
+    const confirmBtn = confirmEl!.querySelector<HTMLButtonElement>("[data-finish-confirm-submit]")!;
+    expect(confirmBtn.textContent?.trim()).toBe("中断并完成");
+    expect(confirmBtn.className).toContain("bg-control");
+    expect(confirmBtn.className).toContain("text-danger");
+    expect(confirmBtn.className).not.toContain("bg-danger-solid");
+
+    // Clicking 「取消」 dismisses the popover without sending Finish.
+    const cancelBtn = Array.from(confirmEl!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "取消",
     )!;
     act(() => {
-      confirmBtn.click();
+      cancelBtn.click();
+    });
+    expect(document.body.querySelector("[data-finish-confirm]")).toBeNull();
+    expect(finishSpy).not.toHaveBeenCalled();
+
+    // Reopen and confirm -> enters 5 s undo window, hides task & returns to WelcomePage, STILL no RPC sent yet.
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-task-header="t-login"] [data-finish-task="t-login"]')!.click();
+    });
+    const confirmBtnRun = document.body.querySelector<HTMLButtonElement>("[data-finish-confirm-submit]")!;
+    act(() => {
+      confirmBtnRun.click();
     });
     expect(finishSpy).not.toHaveBeenCalled();
     expect(host.querySelector("[data-welcome-page]")).not.toBeNull();

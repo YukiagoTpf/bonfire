@@ -12,8 +12,10 @@ export const popoverPanelClass =
   "relative max-w-popover rounded-lg border-hairline border-border bg-surface-raised p-4 text-sm text-text shadow-popover bevel-card outline-none";
 
 export interface PopoverProps {
-  /** Trigger element rendered via Base UI `render` prop (docs/web-ui.md section 4). */
-  trigger: ReactElement;
+  /** Trigger element rendered via Base UI `render` prop (docs/web-ui.md section 4). Omit when anchoring programmatically via `anchor`. */
+  trigger?: ReactElement;
+  /** External anchor element (or getter) to position against when `trigger` is omitted. */
+  anchor?: Element | null | (() => Element | null);
   /** Optional hover/focus tooltip shown on the trigger while the popover is closed. */
   tooltip?: string;
   /** Accessible name for the dialog popup when omitting a visible heading. */
@@ -42,6 +44,7 @@ export interface PopoverProps {
  */
 export function Popover({
   trigger,
+  anchor,
   tooltip,
   ariaLabel,
   focusPanel = false,
@@ -65,7 +68,7 @@ export function Popover({
     onOpenChange?.(next);
   });
   const panel = useRef<HTMLDivElement>(null);
-  const triggerEl = <BasePopover.Trigger render={trigger} />;
+  const triggerEl = trigger ? <BasePopover.Trigger render={trigger} /> : null;
   return (
     <BasePopover.Root
       open={open}
@@ -73,15 +76,18 @@ export function Popover({
       {...popup}
       modal={modal}
     >
-      {tooltip ? (
-        <Tooltip label={tooltip} disabled={isOpen}>
-          {triggerEl}
-        </Tooltip>
-      ) : (
-        triggerEl
-      )}
+      {triggerEl ? (
+        tooltip ? (
+          <Tooltip label={tooltip} disabled={isOpen}>
+            {triggerEl}
+          </Tooltip>
+        ) : (
+          triggerEl
+        )
+      ) : null}
       <BasePopover.Portal>
         <BasePopover.Positioner
+          anchor={trigger ? undefined : anchor}
           side={side}
           align={align}
           sideOffset={sideOffset}

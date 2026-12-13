@@ -127,7 +127,7 @@ export function RepoSidebar({
   onToggleProject?: (key: string) => void;
   onView: (view: View) => void;
   onSelectTask?: (taskId: string) => void;
-  onFinishTask?: (taskId: string) => void;
+  onFinishTask?: (taskId: string, anchor?: HTMLElement | null) => void;
   onNewTask?: () => void;
   onNewSession?: () => void;
   onStartTaskInProject?: (projectId: string) => void;
@@ -289,7 +289,7 @@ export function RepoSidebar({
               data-finish-task={task.id}
               onClick={(e) => {
                 e.stopPropagation();
-                onFinishTask?.(task.id);
+                onFinishTask?.(task.id, e.currentTarget);
               }}
             />
           </span>
@@ -303,7 +303,13 @@ export function RepoSidebar({
       <ContextMenu key={task.id} trigger={row}>
         <MenuItem onSelect={() => openTask(task)}>打开</MenuItem>
         {showFinish ? (
-          <MenuItem icon={CompleteIcon} onSelect={() => onFinishTask?.(task.id)}>
+          <MenuItem
+            icon={CompleteIcon}
+            onSelect={() => {
+              const rowEl = document.querySelector<HTMLElement>(`[data-task-row="${CSS.escape(task.id)}"]`);
+              onFinishTask?.(task.id, rowEl);
+            }}
+          >
             完成任务
           </MenuItem>
         ) : null}

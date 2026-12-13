@@ -21,6 +21,7 @@ import { DeleteIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
 import { MenuPreview } from "@/ui/Menu";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
+import { DESK_THREE_LEADER_SCENARIO, DESK_TWO_LEADER_SCENARIO } from "../fixtures/desk";
 import { HEADLESS_REPLACEMENT_KEEPER_ID } from "../fixtures/headlessMove";
 import { sampleInvite } from "../fixtures/invite";
 import {
@@ -310,6 +311,50 @@ export const GALLERY: Record<string, GalleryScreen> = {
   main: {
     title: "主界面",
     states: Object.fromEntries((Object.keys(SCENARIOS) as ScenarioName[]).map((name) => [name, mainState(name)])),
+  },
+  desk: {
+    title: "桌面任务界面",
+    states: {
+      welcome: startState("欢迎页（项目选择、大输入框、待处理与两列任务卡）", SCENARIOS.default, {
+        page: "local",
+      }),
+      "task-one": startState("单 Leader 任务（Keeper 开的、内联 Worker 卡与看对话批准卡）", SCENARIOS.default, {
+        page: "agents",
+        session: "claude:l-login",
+      }),
+      "task-two": startState("双 Leader 并排与窄屏切标签", DESK_TWO_LEADER_SCENARIO, {
+        page: "agents",
+        session: "claude:l-login",
+      }),
+      "task-three": startState("三 Leader 任务（标签页与宽屏三列）", DESK_THREE_LEADER_SCENARIO, {
+        page: "agents",
+        session: "claude:l-login",
+      }),
+      "worker-list": startState("Worker 右栏：列表模式（按出错/待批准/工作中排序 + 已完成折叠）", DESK_TWO_LEADER_SCENARIO, {
+        page: "agents",
+        session: "claude:l-login",
+        workerPanel: "list",
+      }),
+      "worker-conv": startState("Worker 右栏：对话模式（来源气泡、单行指针、直接发话）", DESK_TWO_LEADER_SCENARIO, {
+        page: "agents",
+        session: "claude:l-login",
+        workerPanel: "codex:w-login-1",
+      }),
+      "create-worker": startState("新建 Worker 浮层（多 Leader 归属选择 + Leader 的 worktree）", DESK_TWO_LEADER_SCENARIO, {
+        page: "agents",
+        session: "claude:l-login",
+        createOpen: "worker",
+      }),
+      "finish-confirm": startState("完成任务确认（有运行中成员时弹确认）", SCENARIOS.default, {
+        page: "agents",
+        session: "claude:l-login",
+        finishConfirm: true,
+      }),
+      "legacy-hub": startState("旧 Firelink 降级态（隐藏 + Leader / + Worker / 完成）", SCENARIOS["legacy-tasks"], {
+        page: "agents",
+        session: "claude:l-login",
+      }),
+    },
   },
   start: {
     title: "开始页",

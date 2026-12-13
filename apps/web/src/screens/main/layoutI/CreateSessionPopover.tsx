@@ -355,65 +355,65 @@ export function CreateSessionPopover({
             className={cn(composerField, "min-h-20")}
           />
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            {kind === "worker" && leaders.length > 1 && ownerLeader ? (
-              <OwnerLeaderPill
-                leaders={leaders}
-                taskTitle={task.title}
-                selected={ownerLeader}
-                onSelect={setPickedOwnerId}
+          <div data-create-controls="" className="flex items-end gap-2 pt-1">
+            <div data-create-pills="" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {kind === "worker" && leaders.length > 1 && ownerLeader ? (
+                <OwnerLeaderPill
+                  leaders={leaders}
+                  taskTitle={task.title}
+                  selected={ownerLeader}
+                  onSelect={setPickedOwnerId}
+                />
+              ) : null}
+
+              <DesktopAgentPill
+                launchers={launchers}
+                launchersLoaded={launchersLoaded}
+                activeLauncher={activeLauncher}
+                onSelectLauncher={(name) => {
+                  setSelectedLauncherName(name);
+                  setModel("");
+                  setEffort("");
+                }}
               />
-            ) : null}
 
-            <DesktopAgentPill
-              launchers={launchers}
-              launchersLoaded={launchersLoaded}
-              activeLauncher={activeLauncher}
-              onSelectLauncher={(name) => {
-                setSelectedLauncherName(name);
-                setModel("");
-                setEffort("");
-              }}
-            />
-
-            <DesktopModelAndPermissionPills
-              modelOptions={modelOptions}
-              model={model}
-              onModelChange={(nextModel) => {
-                setModel(nextModel);
-                const opt = modelOptions.find((m) => m.value === nextModel);
-                const nextEffs = effortsForStartModel(activeKind, opt);
-                if (effort && !nextEffs.includes(effort)) {
-                  setEffort(nextEffs.includes("medium") ? "medium" : (nextEffs[0] ?? ""));
-                }
-              }}
-              effortOptions={effortOptions}
-              effort={effort}
-              onEffortChange={setEffort}
-              permissionOptions={permissionOptions}
-              permissionMode={effectivePermissionMode}
-              onPermissionChange={setPermissionMode}
-            />
-
-            {canWorktree ? (
-              <DesktopWorktreePill
-                enabled={worktreeOn}
-                onToggle={setWorktreeOn}
-                onLabel="新 worktree"
-                offLabel={kind === "worker" ? "Leader 的 worktree" : "同一个 worktree"}
-                branch={branchOverride}
-                autoSlug={autoSlug}
-                onBranchChange={setBranchOverride}
-                base={baseOverride}
-                defaultBase={defaultBase}
-                onBaseChange={setBaseOverride}
+              <DesktopModelAndPermissionPills
+                modelOptions={modelOptions}
+                model={model}
+                onModelChange={(nextModel) => {
+                  setModel(nextModel);
+                  const opt = modelOptions.find((m) => m.value === nextModel);
+                  const nextEffs = effortsForStartModel(activeKind, opt);
+                  if (effort && !nextEffs.includes(effort)) {
+                    setEffort(nextEffs.includes("medium") ? "medium" : (nextEffs[0] ?? ""));
+                  }
+                }}
+                effortOptions={effortOptions}
+                effort={effort}
+                onEffortChange={setEffort}
+                permissionOptions={permissionOptions}
+                permissionMode={effectivePermissionMode}
+                onPermissionChange={setPermissionMode}
               />
-            ) : null}
 
-            <span className="flex-1" />
+              {canWorktree ? (
+                <DesktopWorktreePill
+                  enabled={worktreeOn}
+                  onToggle={setWorktreeOn}
+                  onLabel="新 worktree"
+                  offLabel={kind === "worker" ? "Leader 的 worktree" : "同一个 worktree"}
+                  branch={branchOverride}
+                  autoSlug={autoSlug}
+                  onBranchChange={setBranchOverride}
+                  base={baseOverride}
+                  defaultBase={defaultBase}
+                  onBaseChange={setBaseOverride}
+                />
+              ) : null}
+            </div>
 
             <Tooltip label={canSubmit ? `发送（${MOD}↵）` : "描述任务后发送"}>
-              <span>
+              <span className="shrink-0">
                 <button
                   type="button"
                   data-create-send=""

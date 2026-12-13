@@ -524,4 +524,88 @@ struct AgentParityTests {
             Issue.record("Expected command error card first in dock")
         }
     }
+
+    @Test func quietProjectsVisibilityAndDemoFixtureMatchSpec() throws {
+        let quietOnlyMachine = PhoneMachineGroup(
+            id: "m-quiet",
+            name: "quiet-box",
+            online: true,
+            lastSeenMs: nil,
+            errors: 0,
+            waiting: 0,
+            working: 0,
+            projects: [],
+            quietProjects: [
+                PhoneProjectGroup(
+                    id: "p-q",
+                    name: "docs-site",
+                    pinned: false,
+                    mark: .none,
+                    hasUnread: false,
+                    keeperSessionId: nil,
+                    tasks: [],
+                    finishedTaskCount: 1
+                ),
+            ],
+            soloCount: 0,
+            soloSessionIds: nil,
+            otherSessionSummary: OtherSessionSummary(
+                counts: SharedPhoneCounts(error: 0, needs: 0, working: 0),
+                expandedByDefault: false,
+                previewIds: []
+            )
+        )
+        let emptyOnlineMachine = PhoneMachineGroup(
+            id: "m-empty",
+            name: "empty-box",
+            online: true,
+            lastSeenMs: nil,
+            errors: 0,
+            waiting: 0,
+            working: 0,
+            projects: [],
+            quietProjects: [],
+            soloCount: 0,
+            soloSessionIds: nil,
+            otherSessionSummary: OtherSessionSummary(
+                counts: SharedPhoneCounts(error: 0, needs: 0, working: 0),
+                expandedByDefault: false,
+                previewIds: []
+            )
+        )
+        let offlineMachine = PhoneMachineGroup(
+            id: "m-off",
+            name: "lab-box",
+            online: false,
+            lastSeenMs: 1_000,
+            errors: 0,
+            waiting: 0,
+            working: 0,
+            projects: [],
+            quietProjects: [],
+            soloCount: 0,
+            soloSessionIds: nil,
+            otherSessionSummary: OtherSessionSummary(
+                counts: SharedPhoneCounts(error: 0, needs: 0, working: 0),
+                expandedByDefault: false,
+                previewIds: []
+            )
+        )
+
+        #expect(PhoneHomeDisclosureRules.isMachineVisible(quietOnlyMachine))
+        #expect(!PhoneHomeDisclosureRules.isMachineVisible(emptyOnlineMachine))
+        #expect(PhoneHomeDisclosureRules.isMachineVisible(offlineMachine))
+        #expect(PhoneHomeDisclosureRules.quietProjectsTitle(count: 2) == "其他项目 2")
+
+        // DemoFleet.h() exposes quiet projects on my-mac (including one with 已完成 1).
+        let now: Int64 = 1_750_000_000_000
+        let fleet = DemoFleet.h(now: now)
+        let home = buildPhoneHomeModel(fleet, now: now)
+        let mac = try #require(home.machines.first { $0.id == "my-mac" })
+        #expect(mac.quietProjects.count == 2)
+        let docs = try #require(mac.quietProjects.first { $0.id == "proj-docs" })
+        #expect(docs.finishedTaskCount == 1)
+        let finished = HomeLayoutRules.finishedTasks(forProjectId: "proj-docs", machineId: "my-mac", in: fleet, ledger: true)
+        #expect(finished.count == 1)
+    }
 }

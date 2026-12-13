@@ -633,6 +633,56 @@ extension DemoFleet {
                 $0.planMarkdown = "1. 新增 `audit_events` 表和索引\n2. 在登录、刷新与撤销接口写入审计事件\n3. 补充回归测试覆盖失败路径"
             }
         }
+
+        // Quiet projects on my-mac (docs/layout.md 13.1, 14.1):
+        // one completed-only project (`docs-site`, 已完成 1) and one idle empty project (`design-notes`).
+        f.projects["proj-docs"] = .with {
+            $0.id = "proj-docs"
+            $0.name = "docs-site"
+            $0.locations = [.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.dir = "/home/me/docs-site" }]
+            $0.createdAtMs = now - 6 * 24 * 60 * min
+            $0.rev = 2
+            $0.remote = "github.com/me/docs-site"
+        }
+        f.projects["proj-notes"] = .with {
+            $0.id = "proj-notes"
+            $0.name = "design-notes"
+            $0.locations = [.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.dir = "/home/me/design-notes" }]
+            $0.createdAtMs = now - 10 * 24 * 60 * min
+            $0.rev = 1
+        }
+        let lDocsDone = ref("claude:docs-done")
+        f.tasks["task-docs-done"] = .with {
+            $0.id = "task-docs-done"
+            $0.projectID = "proj-docs"
+            $0.goal = "补齐导航目录和搜索索引"
+            $0.state = .done
+            $0.leaderSessionID = lDocsDone.key
+            $0.leaderSessionIds = [lDocsDone.key]
+            $0.dir = "/home/me/docs-site"
+            $0.createdAtMs = now - 400 * min
+            $0.updatedAtMs = now - 150 * min
+            $0.rev = 2
+        }
+        f.sessions[lDocsDone.key] = .with {
+            $0.ref = lDocsDone
+            $0.agent = "claude"
+            $0.model = "claude-sonnet-5-5"
+            $0.title = "补齐导航目录和搜索索引"
+            $0.cwd = "/home/me/docs-site"
+            $0.workspaceName = "docs-site"
+            $0.projectID = "proj-docs"
+            $0.taskID = "task-docs-done"
+            $0.role = .leader
+            $0.userDriven = true
+            $0.hostStatus = .notRunning
+            $0.state = .offline
+            $0.attention = .archived
+            $0.finishedAtMs = now - 150 * min
+            $0.archivedAtMs = now - 150 * min
+            $0.updatedAtMs = now - 150 * min
+            $0.lastText = "文档站搜索索引与侧边目录已上线。"
+        }
     }
 
     /// The second space (「公司」) for `BONFIRE_DEMO=spaces`: has its own Fire Keeper,

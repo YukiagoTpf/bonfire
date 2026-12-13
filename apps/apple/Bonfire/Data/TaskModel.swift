@@ -1412,6 +1412,37 @@ struct PhoneHomeModel: Encodable, Equatable {
     let machines: [PhoneMachineGroup]
 }
 
+/// Pure UI visibility and disclosure rules shared by Phone Home and tests
+/// (docs/layout.md 13.1, 14.1).
+enum PhoneHomeDisclosureRules {
+    static func isMachineVisible(_ machine: PhoneMachineGroup) -> Bool {
+        !machine.projects.isEmpty || !machine.quietProjects.isEmpty || machine.soloCount > 0 || !machine.online
+    }
+
+    static func quietProjectsTitle(count: Int) -> String {
+        "其他项目 \(count)"
+    }
+
+    static func otherSessionsTitle(count: Int) -> String {
+        "其他会话 \(count)"
+    }
+
+    static func isOtherSessionsExpanded(
+        _ machine: PhoneMachineGroup,
+        overrides: [String: Bool]
+    ) -> Bool {
+        overrides[machine.id] ?? machine.otherSessionSummary.expandedByDefault
+    }
+
+    static func showsAllOtherSessionsRow(_ machine: PhoneMachineGroup) -> Bool {
+        machine.soloCount > machine.otherSessionSummary.previewIds.count
+    }
+
+    static func allOtherSessionsTitle(count: Int) -> String {
+        "全部 \(count) 个其他会话"
+    }
+}
+
 // MARK: - Worker Card & Summary Pill View Models (layout 13.5, 13.6, 14.2)
 
 struct WorkerCardModel: Encodable, Equatable, Identifiable {
@@ -2155,7 +2186,7 @@ func resolvePhoneTask(
         trouble: trouble
     )
     for m in model.machines {
-        for p in m.projects {
+        for p in m.projects + m.quietProjects {
             if let found = p.tasks.first(where: { $0.id == taskId }) {
                 return found
             }

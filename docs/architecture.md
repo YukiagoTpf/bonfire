@@ -436,7 +436,10 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 ### 5.8 Agent 队伍
 
-2026-11-05 定。2026-12-13 在 `wt/orch-1` 完成[编排](orchestration.md)第 1 步。队伍关系迁移、定时器和唤醒留到后续。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
+- owner 可用 `Finish` 完成单个 Worker、一个 Leader 的队伍或整个任务。先列出仍在工作的成员供确认。子会话先关，逐个保存应答和剩余名单。会话保留历史和 worktree，恢复时按原关系重开。
+- Worker 的最后一份成功结果被直接上级读完 5 分钟后，hub 再检查空闲、输入、卡片和子会话。用户接管的 Worker 不自动关闭。具体约定见 [协议 5.12](protocol.md#512-用户开的-leader-和-worktree)。
+
+2026-11-05 定。[编排](orchestration.md)第 1、2 步已合入，第 3 步在 `wt/orch-3` 实现。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
 
 **命令和执行顺序**（[协议 2.5](protocol.md#25-命令回执和待办)）
 
@@ -451,13 +454,13 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | 角色 | 界面上 | 一个项目里 | 干什么 |
 | --- | --- | --- | --- |
 | `keeper` | 「<项目名> Keeper」 | 通常 1 个常驻，目录迁移后可有多个 | 用户跟它说要做什么；它拆成事、开 Leader、汇总、回答 Leader 拿不准的 |
-| `leader` | Leader | 每件事 1 个 | 定计划、开 Worker、验收合并、写简报；做完「熄火」 |
+| `leader` | Leader | 每个任务 1–N 个 | 定计划、开 Worker、验收合并、写简报；做完「熄火」 |
 | `worker` | Worker | 每个 Leader 0–N 个 | 干具体的活。是真的 agent 进程，不是 subagent |
 | 空 | 独行 | 任意 | 用户开的普通会话 |
 
 - 每个项目对应一台电脑、一个文件系统里的一个目录（同一文件系统上的环境算同一个地方，`ledger.md` 第 2.1.1 节）。`AskKeeper` 按项目 id 找 Keeper。两个同名项目各有自己的 Keeper。
 - 队伍成员（Keeper、Leader、Worker）都在无界面运行时环境里跑（2026-12-07 用户定，`ledger.md` 第 2.9 节）：从终端里的 Keeper 派出的 Leader 也一样。没有运行时环境的电脑启动失败并说明怎么开。
-- 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
+- 同一个任务可以有多个 Leader。每个 Leader 管自己的 Worker。任务归属和队伍上下级分开记录，加入任务不会获得指挥其他 Leader 的权限。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
 - owner 可以从开始页开 Leader，首条消息按用户消息显示。hub 把同一项目、同一电脑和文件系统上在跑的 Keeper 记为上级。没有 Keeper 时留空，以后开的 Keeper 也不接管。
 - 用户直接指挥自己开的 Leader。它的求助、Worker 超时未答的卡片和第一档卡住都给用户。Keeper 的 `status` 标出这类 Leader，`wait` 不等它，`send`、`answer`、`stop` 由用户操作。
 - 新开 Leader 或普通会话时可以请支持 `worktrees` 的运行时先建 worktree。会话结束后首页请用户选择保留或删除，不发推送（`protocol.md` 第 5.12 节）。
@@ -471,7 +474,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | 页签 1 | Keeper，页签名「Keeper」 |
 | 页签 2… | 每个 Leader 一个，页签名是事的短名（`task_title`，12 个字以内），按开的先后 |
 | 页签里 | Leader 占左半；它的 Worker 在同一个页签里分屏，右边上下排，超过 4 个排两列；窗格标题是 Worker 的任务 |
-| 熄火 | Worker 先结束；Leader 这一轮结束后 hub 再结束它（0.5 秒后先试一次，之后每 2 秒看一次，最多等 10 分钟，还在干活就不动它，`internal/hub/team_requests.go` 的 `endWhenIdle`），Leader 的页签整个关掉；会话记录还在，App 里能看、能恢复 |
+| 熄火 | Worker 先结束；Leader 这一轮结束后 hub 再结束它（0.5 秒后先试一次，之后每 2 秒看一次，最多等 10 分钟，还在干活就不动它，`internal/hub/team_timers.go` 的 `end-idle`），Leader 的页签整个关掉；会话记录还在，App 里能看、能恢复 |
 
 - 用 herdr 的 `tab.create`、`tab.move`（Keeper 保持在第 1 个）、`pane.split`、`pane.rename`、`layout.export` 和 `layout.set_split_ratio`（调比例）、`tab.close`。
 - 不用 `layout.apply`：它是新建一个页签再关掉旧的，页签里正在跑的进程会没了。
@@ -495,6 +498,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `send <会话> "<话>"` | 给下级发话 |
 | `status [会话…]` | 下级的简报、状态、开着的卡片。不带参数列直接的下级 |
 | `wait [会话…] [--until done\|needs\|any] [--timeout 秒]` | 一直等到某个下级做完一轮或开了卡片，像等 subagent。默认 `any`、600 秒，最多 600 秒；超时回 `timed_out` |
+| `result <会话> [结果 id]` | 读取直属 Worker 的完整结果并记为已读。省略结果 id 时取最近一次 |
 | `answer <卡片> <回答…>` | 回答下级的卡片，回答的写法同 `bonfire answer` |
 | `brief [--goal …] [--now …] [--ask …] [--outcome …]` | 写自己的简报 |
 | `escalate "<问题>"`、`escalate --card <卡片>`，可加 `--file <文件>` | 求助交给上级。用户开的 Leader 和 Keeper 直接问用户。这一轮 `bonfire share` 和 `--file` 的文件跟着问题走，经 Keeper 转发时也带着 |
@@ -534,7 +538,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 **Worker 的卡片**（hub 管）：
 
 - 改不回来的权限（`PermissionRequest.destructive`，`protocol.md` 第 7.1 节）不交给 Leader、Keeper，直接给用户、照常推送；Leader 用 `bonfire team answer` 允许它，hub 回 `forbidden`（「only the user can allow this」），拒绝可以。agent 不替人放行改不回来的事（2026-11-29）。
-- Worker 开了别的卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：Leader 在 `wait` 里收到；Leader 空闲着的话，hub 往它的输入框送一句（`SendMessage`，`protocol.md` 第 11.12 节）「Worker <名字> 问：…（bonfire team answer <卡片> …）」。
+- Worker 开了别的卡片，hub 先交给它的 Leader（`Interaction.handled_by`）：hub 把卡片和同批 Worker 结果一起送给 Leader。`wait` 仍可查到。
 - hub 先登记新 Worker 的上级，再发送首条任务。无界面运行时可以在收到任务后立刻开卡，第一张卡也按同样的规则交给 Leader。
 - Leader 答了就结束。Leader 求助或超过 `escalate_after_minutes`（默认 10 分钟）没人答，转给开它的人。转到用户时出现在首页「等你」，带「Leader 求助」。
   - `escalate_after_minutes` 是 hub 存的首页规则（`AttentionRules`），在 App 的「首页规则」里改，0 是不转；不是本机配置。每一级各算一次时间。
@@ -543,6 +547,14 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
 - 第一次报告前，hub 持久保存待确认的会话引用。第一次报告后按正常规则处理失联和结束。`/clear`、改名时转移 hub 保存的关系。卡片归属未定时等 60 秒再推送。
 - 卡片转交、空闲提醒、`done` 后结束 Leader，以及卡片和回合通知的等待都随对应状态写进 outbox。重启沿用原截止时间。每次 `wait` 在回复前提交本次看到的轮次、结束、卡片和异常。
+
+**唤醒和停止**
+
+- Worker 的回合结束、求助、失败和交给上级的卡片各有独立事件。hub 把事件和叫醒上级的待办一起提交。执行时按上级合并。运行时空闲直接开一轮，忙就排到本轮之后，不插话。卡住的第一档提醒仍等上级空闲。
+- 例：Leader 同一轮开了两个 Worker，先结束自己的回答。摘要的 `waiting_for_workers` 表示还在等 Worker。两个结果若在同次调度前到达，上级只收到一条消息。原轮的 `launched_workers` 和新轮的 `worker_notices` 让客户端把结果对回原轮。
+- daemon 明确拒绝且确认没有输入时，结果退回待送。每个上级单独重试，间隔从 1 秒逐次翻倍，最多 60 秒，送达后重置。投递结果未知时保留关联，等待回显。Worker 被接管或上级已停止、熄火、完成时，求助命令返回错误。
+- 打断只针对当前轮，直接转发，离线立即报错。Leader 打断成功或已无活动轮次后，hub 作废待送结果，逐个打断仍忙碌的 Worker。单个 Worker 出错不会阻断其他成员。用户或 Keeper 派新任务后恢复唤醒。
+- 解散队伍和 `team stop` 从最深的成员开始结束。直接结束 Leader 时先转发原操作，得到确认后才作废待送结果并结束下属。每一步都把剩下的成员交给下一条待办，重启可接着执行。
 
 **工具手册**
 
@@ -555,7 +567,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker，忙着的也结束（直接关窗格）；到了本机上限，`spawn` 报错，Leader 自己求助。
 
-**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、文件系统和所选目录保存项目。会话按工作目录归到最深的项目根。worktree 内的目录按原检出里的相对位置归项目。Git 远端只供显示。Keeper 或用户开 Leader 时创建任务，记录 worktree 的实际分支。Leader 退出时收尾，显式失败保留，在一轮中间退出时记「中断」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
+**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、文件系统和所选目录保存项目。会话按工作目录归到最深的项目根。worktree 内的目录按原检出里的相对位置归项目。Git 远端只供显示。Keeper 或用户开 Leader 时默认创建任务，也可以加入同项目的开放任务。首个 Leader 决定任务的 worktree 分支。最后一个 Leader 退出时收尾，显式失败保留，在一轮中间退出时记「中断」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
 
 agent 手动记的流水带会话名和会话标识，和轮次摘要用同一来源。
 

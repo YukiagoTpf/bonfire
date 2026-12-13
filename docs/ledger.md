@@ -130,9 +130,11 @@ hub 启动时读取 `meta.project_files_env_merge`；没有标记时执行一次
 
 ## 3. 任务
 
-- hub 上的对象 `Task`：`id`、`project_id`、`goal`、`state`（planning、working、waiting、review、done、failed、interrupted）、`leader_session_id`、`dir`、`branch`、`acceptance`（`criteria[]`：文字和是否满足；`tools[]`；`evidence[]`：blob、种类、一句说明、看没看过）、`created_at_ms`、`updated_at_ms`、`rev`。
-- Keeper 或用户开 Leader 时，hub 建任务并记流水。用户开的 Leader 即使没有 Keeper 也有任务。`goal` 取首条消息，`leader_session_id` 是该 Leader 的会话标识。`branch` 在 daemon 报出实际 worktree 分支时填写，主检出留空。
-- 没定的，分两种（2026-12-06，`protocol.md` 第 5.10 节）：
+- hub 上的对象 `Task`：`id`、`project_id`、`goal`、`state`（planning、working、waiting、review、done、failed、interrupted）、`leader_session_id`、`leader_session_ids`、`dir`、`branch`、`acceptance`（`criteria[]`：文字和是否满足；`tools[]`；`evidence[]`：blob、种类、一句说明、看没看过）、`created_at_ms`、`updated_at_ms`、`rev`。
+- Keeper 或用户开 Leader 时，默认建任务并记流水。没有 Keeper 也可建。owner 或同项目的 Keeper 指定已有的开放任务时，新 Leader 加入该任务。一个任务可有多个 Leader，各自管理自己的 Worker。
+- `leader_session_ids` 按加入顺序保存完整会话键。旧任务按单成员读取。续接替换原位置，首项始终等于 `leader_session_id`。目标、目录和 worktree 分支按首个 Leader 记录。每个 Leader 和它的 Worker 都带同一个 `SessionSummary.task_id`。
+- 只完成某个 Leader 会连同它的 Worker 一起结束，其他 Leader 继续工作。完成整个任务会等每个会话确认关闭再记 done。恢复已完成会话会清除其完成标记，重开任务，其他已完成会话保持原样。详见 [协议 5.12](protocol.md#512-用户开的-leader-和-worktree)。
+- 还有其他 Leader 在工作时，单个 Leader 退出不结束任务。最后一个 Leader 退出时，沿用以下规则（`protocol.md` 第 5.10 节）：
   - Leader 熄火，或者一轮做完以后退出：算 done，流水「已完成：<目标>」。
   - Leader 在一轮中间没了（崩溃、窗格关了、herdr 重启）：进 interrupted，流水「中断：<目标>」，Leader 进首页等你，卡片上「恢复会话」「标为完成」「放弃」。恢复以后回到 working（流水「继续：<目标>」）；标为完成进 done（「已完成：」）；放弃进 failed（「放弃：」）。
   - 以前所有结束都算 done，崩溃也记成「已完成」。

@@ -2326,6 +2326,7 @@ type TeamRequest struct {
 	//	*TeamRequest_Done
 	//	*TeamRequest_Stop
 	//	*TeamRequest_Ledger
+	//	*TeamRequest_Result
 	Op            isTeamRequest_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2479,6 +2480,15 @@ func (x *TeamRequest) GetLedger() *AgentLedgerRequest {
 	return nil
 }
 
+func (x *TeamRequest) GetResult() string {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Result); ok {
+			return x.Result
+		}
+	}
+	return ""
+}
+
 type isTeamRequest_Op interface {
 	isTeamRequest_Op()
 }
@@ -2523,6 +2533,11 @@ type TeamRequest_Ledger struct {
 	Ledger *AgentLedgerRequest `protobuf:"bytes,19,opt,name=ledger,proto3,oneof"`
 }
 
+type TeamRequest_Result struct {
+	// Read a direct Worker's latest full result by session ID.
+	Result string `protobuf:"bytes,20,opt,name=result,proto3,oneof"`
+}
+
 func (*TeamRequest_Spawn) isTeamRequest_Op() {}
 
 func (*TeamRequest_Send) isTeamRequest_Op() {}
@@ -2543,6 +2558,8 @@ func (*TeamRequest_Stop) isTeamRequest_Op() {}
 
 func (*TeamRequest_Ledger) isTeamRequest_Op() {}
 
+func (*TeamRequest_Result) isTeamRequest_Op() {}
+
 type TeamSpawn struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Leader (from a keeper) or worker (from a leader); unset: one below the
@@ -2560,8 +2577,10 @@ type TeamSpawn struct {
 	Model          string `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
 	Effort         string `protobuf:"bytes,8,opt,name=effort,proto3" json:"effort,omitempty"`
 	PermissionMode string `protobuf:"bytes,9,opt,name=permission_mode,json=permissionMode,proto3" json:"permission_mode,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// A Keeper may start another Leader in its project's task.
+	TaskId        string `protobuf:"bytes,10,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TeamSpawn) Reset() {
@@ -2653,6 +2672,13 @@ func (x *TeamSpawn) GetEffort() string {
 func (x *TeamSpawn) GetPermissionMode() string {
 	if x != nil {
 		return x.PermissionMode
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
 	}
 	return ""
 }
@@ -3523,7 +3549,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x10InputIdleRequest\":\n" +
 	"\tInputIdle\x12\x14\n" +
 	"\x05known\x18\x01 \x01(\bR\x05known\x12\x17\n" +
-	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs\"\xc8\x04\n" +
+	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs\"\xe2\x04\n" +
 	"\vTeamRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tR\trequestId\x12\x15\n" +
@@ -3540,8 +3566,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\bescalate\x18\x10 \x01(\v2\x18.bonfire.v1.TeamEscalateH\x00R\bescalate\x12*\n" +
 	"\x04done\x18\x11 \x01(\v2\x14.bonfire.v1.TeamDoneH\x00R\x04done\x12*\n" +
 	"\x04stop\x18\x12 \x01(\v2\x14.bonfire.v1.TeamStopH\x00R\x04stop\x128\n" +
-	"\x06ledger\x18\x13 \x01(\v2\x1e.bonfire.v1.AgentLedgerRequestH\x00R\x06ledgerB\x04\n" +
-	"\x02op\"\x85\x02\n" +
+	"\x06ledger\x18\x13 \x01(\v2\x1e.bonfire.v1.AgentLedgerRequestH\x00R\x06ledger\x12\x18\n" +
+	"\x06result\x18\x14 \x01(\tH\x00R\x06resultB\x04\n" +
+	"\x02op\"\x9e\x02\n" +
 	"\tTeamSpawn\x12+\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x17.bonfire.v1.SessionRoleR\x04role\x12\x1a\n" +
 	"\blauncher\x18\x02 \x01(\tR\blauncher\x12\x18\n" +
@@ -3551,7 +3578,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x05title\x18\x06 \x01(\tR\x05title\x12\x14\n" +
 	"\x05model\x18\a \x01(\tR\x05model\x12\x16\n" +
 	"\x06effort\x18\b \x01(\tR\x06effort\x12'\n" +
-	"\x0fpermission_mode\x18\t \x01(\tR\x0epermissionMode\"8\n" +
+	"\x0fpermission_mode\x18\t \x01(\tR\x0epermissionMode\x12\x17\n" +
+	"\atask_id\x18\n" +
+	" \x01(\tR\x06taskId\"8\n" +
 	"\bTeamSend\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\"(\n" +
@@ -3778,6 +3807,7 @@ func file_bonfire_v1_daemon_proto_init() {
 		(*TeamRequest_Done)(nil),
 		(*TeamRequest_Stop)(nil),
 		(*TeamRequest_Ledger)(nil),
+		(*TeamRequest_Result)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

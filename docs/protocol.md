@@ -84,7 +84,7 @@ message Error {
 | 编号 | 用途 |
 | --- | --- |
 | 100–199 | 握手和通用应答（`ClientHello` 100、`Welcome` 101、`DaemonHello` 102、`DaemonWelcome` 103、`Ok` 110） |
-| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节） |
+| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节），完成会话或任务 295–296（第 5.12 节） |
 | 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（第 11.12 节），草稿恢复 `RestoreDraft` 432、`RestoreDraftResult` 433（第 8.4 节）。后两组由 daemon 发给 hub |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
 | 700–719 | 登录请求（第 9.8 节）：`GetPairRequest` 700、`PairRequest` 701、`AnswerPairRequest` 702、`PairRequestsUpdate` 703（事件）、机器连接上的 `RequestLocalPairing` 704 和应答 `LocalPairingTicket` 705。和 950 段一样同时走客户端和机器连接 |
@@ -141,6 +141,7 @@ message Error {
 | `remove_project` | 客户端握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。没有这一项时客户端不显示「移除项目」（第 5.9 节） |
 | `folders` | herdr 和运行时环境，含在线 WSL | 此环境接受 `BrowseFolders`、`CheckFolder`。插件环境省略此项 |
 | `user_leaders` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`） | 用户开的 Leader 和客户端开会话时的 worktree：`StartSession.role = LEADER`、`StartSession.worktree`、`SessionSummary.user_driven`、`.worktree`，接 `ResolveWorktree`（第 5.12 节）。没有这一项时客户端不显示「Leader」和「新开 worktree」 |
+| `task_groups` | Web、Apple 的 `ClientHello`，hub 仅对报了此项的 owner 回 `Welcome` | 加入已有任务、完成会话或任务（第 5.12 节） |
 | `user_workers` | Web、Apple 的 `ClientHello`，hub 仅对报了此项的 owner 回 `Welcome` | 指定 Leader 开 Worker（第 5.12 节），`StartSession.parent_session_id` 和 `SessionSummary.user_driven` |
 | `worktrees` | 运行时环境（`EnvInfo.caps`） | 此环境接受 `StartSession.worktree` 和 `RemoveWorktree`（第 5.12 节）。没有这一项时客户端不显示「新开 worktree」，hub 也不转 |
 | `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
@@ -732,6 +733,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `archived_at_ms`、`muted` | 归档（不是结束）、静音（只有等你时才出来） |
 | `role`、`parent`、`team` | 队伍：角色、上级、Keeper 和 Leader 上的下级数目。归属待确认的下级不计数 |
 | `done_at_ms` | Leader 熄火的时间 |
+| `waiting_for_workers`（86） | Leader 已空闲，仍有在工作的 Worker。旧客户端仍按原来的 `state` 显示 |
 | `escalation` | 求助：问题、谁先问的、转上来的卡片、带的文件（`attachments`，在 `files_from` 那个会话的电脑上，用 `GET /v1/blobs/{id}?session=<files_from>` 取，第 3.4 节） |
 | `taken_over` | 用户接管了这个 Worker |
 
@@ -758,7 +760,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 **attention 怎么算**（hub，按顺序，先中先算）：
 
 1. 有给用户的卡片（不是 `handled_by` 别人的）、有 `escalation`、这一轮失败了、有轮到用户的 `trouble`（第 5.10 节）→ 等你。
-2. Worker、没被接管 → 队伍里。
+2. `finished_at_ms` 和 `archived_at_ms` 都有值 → 归档。其他没被接管的 Worker 留在队伍里。
 3. `archived_at_ms` 或 `done_at_ms` 有值 → 归档。
 4. 工作中 → 工作中。
 5. 上次看以后有一轮做完 → 新进展。
@@ -931,13 +933,23 @@ hub 在会话报告、环境更新（同一台电脑的所有环境）和 daemon
 
 2026-12-09 加，hub 能力 `user_leaders`，运行时环境能力 `worktrees`。用户在开始页（`layout.md` 第 12.11 节）直接在项目上开 Leader，自己指挥；客户端开会话（Leader 或普通会话）时可以让 daemon 先建一个 git worktree。
 
+**任务分组和完成**
+
+- 协商 `task_groups` 和 `user_leaders` 的 owner 开新 Leader 可以传 `StartSession.task_id`（34）。Keeper 的 `TeamSpawn.task_id`（10）作用相同。只接受同一个未归档项目的开放任务。恢复、其他角色或跨项目不能指定。省略时每个新 Leader 建自己的任务。旧 hub 没有协商能力时，客户端禁止发加入请求。
+- `Task.leader_session_ids`（12）按加入顺序列完整会话键，第一项也写旧字段 `leader_session_id`。读取旧记录时从旧字段补单成员列表。续接替换对应的一项。成员和下属 Worker 的 `SessionSummary.task_id`（87）相同。上级关系和权限保持独立。
+- `Finish`（295）只给协商了 `task_groups` 的 owner。必填 `request_id`，在 `session`（Leader 或 Worker）和 `task_id` 中选一个。会话包含它的下属，任务包含全部 Leader 和 Worker。默认预检未结束的轮次、主机忙碌、压缩、待答卡片、排队输入、草稿和迁移。有一项忙就返回 `FinishResult`（296）的 `running` 会话引用，整组不动。确认用新 ID 和 `confirm=true`，重试同一请求沿用原 ID。
+- 从子会话开始逐个发 `EndSession{close_pane:true}`，只有确认过才能强制停止。终端请求 agent 退出并关窗格，无头会话由运行时停止。未确认和自动完成都带 `EndSession.only_if_idle`（4）。新运行时在发送锁内复核轮次、队列和卡片，旧运行时只能依靠 hub 的检查。收到成功应答或确认已经结束后写 `SessionSummary.finished_at_ms`（88）和 `archived_at_ms`，保留对话和 worktree。部分失败保留已经确认的会话，整组成功才置任务为 `DONE`。成功返回空的 `running`。
+- 支持恢复的会话仍用 `StartSession.resume_agent_session_id`，无需带任务 ID。恢复后清除该会话的完成、归档和熄火时间，已结束任务回到 `WORKING`，不重启其余成员。不能恢复的 agent 仍受原来的限制。
+- 启动与完成操作互相冲突，或准备关闭时发现会话重新忙碌、自动完成条件已变化，回 `refused`，详情为 `REFUSAL_BUSY` 和 `DELIVERY_NONE`。这与预检发现忙碌成员时正常返回名单的情况分开处理。
+- 原有结束命令保留自己的语义。熄火写 `done_at_ms`，沿用 `endWhenIdle` 延迟等空闲。主动完成遇忙返回名单。自动完成只针对 Worker。直接上级读到最后一份完整成功结果的 5 分钟后，hub 检查同一结果、空闲、子会话和接管状态。还有输入、待答卡片或新工作时不关。用户接管后永不自动关。只收到长结果的摘要不算读完。
+
 **开 Leader**：`StartSession{role: LEADER, task_title, worktree, prompt, …}`。
 
 - 只有 owner，且双方报了 `user_leaders`。不满足时 hub 照旧清掉 `role`；客户端只在 `Welcome` 有这一项时显示「Leader」。指定上级开 Worker 的规则见下文。
 - `task_title` 可空，hub 用首条消息第一行，截到 12 个字。
 - 上级：这个项目在同一台电脑、同一文件系统上在跑的 Keeper（第 5.9 节）；没有就没有上级，以后开的 Keeper 也不接管它。
 - 项目按 cwd 归（`ledger.md` 第 2.3 节）。worktree 在仓库里，归到同一个项目。hub 用项目名作工作区名。
-- hub 给它建任务（`Task.branch` 是 worktree 的分支），记一条流水；摘要 `user_driven = true`。
+- 摘要带 `user_driven = true`。未指定 `task_id` 时，hub 建任务并记一条流水，`Task.branch` 取实际的 worktree 分支。加入已有任务时保留原分支和目标。
 - 首条消息是用户的话，照常显示，不算队伍的话（不静音）。
 - 和别的 Leader 一样能 `bonfire team spawn` 开 Worker。
 
@@ -1621,9 +1633,10 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 | `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个 `ModelOption` 带它支持的强度 `efforts`、是否支持图片 `supports_image` 与上下文窗口 `context_window`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库；Agy 用 `agy models` |
 | `Compact{session, instructions}` | `Ok` | 请求压缩上下文，可以附一句要保留什么。herdr、Claude 和 ACP 在投递后应答。Codex 等 `thread/compact/start` 确认接收。Pi 的原生应答同时返回压缩结果或错误 |
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
-| `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
+| `Finish{session, task_id, confirm, request_id}` | `FinishResult{running}` | 完成会话或任务，权限和确认流程见第 5.12 节 |
+| `EndSession{session, close_pane, force, only_if_idle}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title, worktree, request_id, parent_session_id}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。客户端可按第 5.12 节协商 `user_leaders` 或 `user_workers` 来指定角色、短名和上级。hub 决定发给 daemon 的启动参数。恢复按已有关系启动（第 11.12 节）。`worktree` 见第 5.12 节。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title, worktree, request_id, parent_session_id, task_id}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。客户端可按第 5.12 节协商 `user_leaders` 或 `user_workers` 来指定角色、短名和上级。hub 决定发给 daemon 的启动参数。恢复按已有关系启动（第 11.12 节）。`worktree` 见第 5.12 节。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
@@ -1872,7 +1885,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `env_offline` | 那台机器的环境不在线 |
 | `host_unavailable` | herdr 无法启动，见 `Error.host_problem` |
 | `already_resolved`、`prompt_changed`、`expired` | 见第 7.2 节 |
-| `refused` | 往终端里打字的请求被拒（发消息、改设置、排队操作、回退……），原因见 `detail` 里的 `refusal`（第 8.1 节） |
+| `refused` | 发送、改设置、排队、回退等操作被拒，或任务启动和完成操作冲突。原因见 `detail` 里的 `refusal`（第 5.12、8.1 节） |
 | `attach_busy` | 终端接管位被占 |
 | `too_large` | 帧超过 2 MB：发的一方自己不发，报这个错 |
 | `rate_limited` | 按频率限制暂时拒绝请求，例如 `CreateInvite`（第 9.7 节）和 `RequestLocalPairing`（第 9.8 节） |
@@ -2279,7 +2292,8 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
 - `send` 和 `stop` 若匹配到已结束的会话，会沿 `continued_by` 找同一环境中还在运行的承接会话。每个承接会话都须是调用者有权控制的后代。`status` 和 `wait` 仍可按旧 id 查询原会话。
 - `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, workspace, …}`，记下 `parent`。没给的取调用者的：电脑和环境、目录、启动配置、工作区（项目）；环境换算成与它共用文件系统的运行时环境，没有运行时环境回 `unsupported` 和一句中文说明（`ledger.md` 第 2.9 节）。`task_title` 是 `title`，没给时取任务第一行，都截到 12 个字。Worker 的 `parent_pane_id` 是 Leader 的窗格。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
-- `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后从头算）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
+- `result`（20，字符串）：`bonfire team result <会话> [结果 id]`。限直属上级。完整结果放在 `TeamReply.message`，读取时记为已读。未指定 id 时取该 Worker 最近一次未作废的事件。
+- `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后沿用调用者的持久游标）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
 - `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者；`stop` 带 `force`（见下面「结束队伍成员」）。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。改不回来的权限（第 7.1 节）`answer` 只能拒绝，允许回 `forbidden`，卡片留给用户。`stop` 连它的后代一起结束。
 - `brief`：写进调用者自己的 `brief`，`source = agent`；只盖掉给了的字段。
 - `escalate`：交给上一级。调用者的上级还在运行（Leader 的 Keeper）：带卡片时卡片的 `handled_by` 改成上级，不带时 hub 往上级的输入框送一句「Leader <名字> 求助：…（回答用 bonfire team send <id> …）」。没有上级（Keeper、没有 Keeper 的 Leader）：写调用者的 `escalation`，卡片的 `handled_by` 清掉，出现在首页「等你」。
@@ -2293,7 +2307,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 - hub 受理启动时就记下角色和上级，收到会话 id 后绑定 Worker，再用 `SendMessage` 发送首条任务。已开且尚未交给用户的普通卡片随绑定一起交给上级。
 - Worker（没被接管）开卡片时，它的 Leader 还在运行，`handled_by` 设成 Leader；这种卡片没有 App 在线也不交回终端。
-- Leader 空闲（idle、done）时 hub 往它的输入框送一句「Worker <名字> 问：…（bonfire team answer <卡片> …）」，一张卡片只送一次；忙着的 Leader 在 `wait` 里看到，或者等它空下来再送（hub 每 30 秒看一次）。
+- 交给直属上级的卡片随 Worker 唤醒送达。交给 Keeper 的提醒仍等它空闲。
 - 交给一级以后超过 `escalate_after_minutes`（默认 10 分钟）没人答，或者那一级结束了，往上一级转：Leader → Keeper → 用户，规则同 `escalate`。
 - 每次转交把新处理者和截止时间一并提交到 outbox。同一处理者的重复报告保留原时间和提醒记录。提醒也走发送待办。卡片关闭或接管时撤销转交。
 - 从旧 hub 首次升级时，已交给上级的卡片只有创建时间可用。用它估算转交截止时间，避免重复发出提醒。已标记 `done` 且仍在运行的 Leader 按原完成时间补建结束待办。
@@ -2324,6 +2338,17 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 **队伍自己的话**（2026-11-06，用户：「你们内部通信就行了，不要给我看到」）：
 
 - hub 往成员输入框送的话都算：上面的「Worker … 问」「… 求助」「用户接管了…」、`send`、`spawn` 给 Leader、Worker 的任务（第一条消息）。用户经 App、`AskKeeper` 发的不算。
+**Worker 唤醒（第 3 步）**
+
+- `Turn.launched_workers`（28）列出在这一轮启动的 Worker 的 `SessionRef`。唤醒轮的 `Turn.worker_notices`（29）每条有 `worker`、`outcome`（`DONE`、`FAILED`、`NEEDS_YOU`、`STOPPED`）、`at_ms`、`launch_turn_id`。没有对应启动轮时最后一项留空。客户端按引用和轮次关联，未知类别保留为未知。
+- hub 在记录结果、卡片或求助的事务里写事件和 `wake` 待办，启动时重扫待送事件。一次合并同一上级至多 128 条，消息保留每条前 800 字，截断时附全文读取命令。待办固定消息 id，按第 2.5 节的规则重投。运行时用 `after_turn`，空闲立即开始，忙则排队。有待答卡片时先等。终端等到空闲。
+- 投递从 `pending` 到 `sent`。hub 用提问条目的 `client_msg_id` 关联唤醒，缺失时按上级和完整文字摘要匹配。短结果出现在上级对话时进入 `read`，长结果等工具读取。撤销、上级结束或停止使待送结果进入 `void`。重写历史不再次唤醒。
+- 拒绝且明确 `DELIVERY_NONE`、未标记 `in_flight` 时，解除批次关联，结果留在 `pending`。按上级分别重试，依次等 1、2、4、8、16、32、60 秒，之后每次等 60 秒。送达后重新从 1 秒开始。等待期间新到的结果一起组批。投递未知或请求仍在途时按 `sent` 等待回显，不自动重发。用户接管的 Worker，或上级已停止、熄火、完成的 Worker，求助时得到明确错误。
+- `Interrupt` 直接转发，离线回 `env_offline`，不落待办。Leader 确认打断或明确已无活动轮次后才作废待送结果。只打断仍在工作或阻塞中的 Worker。下属已空闲、已消失或离线时跳过。其他错误在尝试完其余成员后返回。新一轮用户或 Keeper 指令恢复唤醒。
+- `StopTeam`、`team stop` 和熄火时结束下属都按由深到浅的顺序保存剩余目标。直接 `EndSession` 一个 Leader，先转发原请求，成功后作废待送结果并级联结束 Worker。
+
+**队伍的普通消息**
+
 - hub 送的时候在这个会话名下记下这句话（只在内存里，10 分钟后丢掉）。折轮次时（`internal/hub/fold.go`），提问和记下的某句对上（去掉首尾空白后相等，或以它开头、结尾。消息可能带工具手册前缀或附件路径。排队消息截到 500 字，截过的也算），这一轮 `Turn.from_team = true`，那句就不再记着。插话对上的下标进 `Turn.team_interjections`，还在排队的进 `SessionSummary.team_queued`。`spawn` 开的会话，第一轮总算。
 - 标记跟着轮次存，hub 重启不丢；重启前送进去、还没折成轮的，算成用户的。对话记录被改写（`ItemsReport.rewritten`）、重新折轮时，hub 先把旧轮次里队伍的话重新记上，新轮次照样标出来。
 - `from_team` 的轮：做完不推送，不算新进展（`attention` 不因它变成 `NEW`，`seen` 照旧：之前看过，`seen_at_ms` 跟到这一轮结束；之前有没看的，仍是 `NEW`）。`last_turn_ended_at_ms` 照常往前走，`TeamWait` 靠它。例外：Leader 调了 `done` 的那一轮照常推、算新进展，那是这件事的结果。

@@ -1363,7 +1363,7 @@ func mapRuntimeErrorLog(log *slog.Logger, err error) error {
 	case errors.Is(err, runtime.ErrPinnedOption):
 		return refused(pb.Refusal_REFUSAL_PINNED, "这个选项已被电脑配置固定，无法修改")
 	case errors.Is(err, runtime.ErrNoActiveTurn):
-		return protocol.Errorf(protocol.CodeInvalid, "当前没有正在进行的对话")
+		return protocol.Errorf(protocol.CodeInvalid, protocol.NoActiveTurnMessage)
 	case errors.Is(err, runtime.ErrAuthRequired):
 		return protocol.Errorf(protocol.CodeUnauthenticated, "agent 尚未登录，请先在电脑上完成登录")
 	case errors.Is(err, runtime.ErrVersionTooOld):

@@ -33,6 +33,17 @@ func (h *Hub) queueStartLocked(t *transition, m *pb.StartSession, p effectPlan) 
 	case p.Parent != "" && !p.UserLeader:
 		key = p.Parent
 	}
+	t.group = m.TaskId
+	if member := h.sessions[p.Resume]; member != nil {
+		t.group = member.sum.TaskId
+	} else if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+		if parent := h.sessions[p.Parent]; parent != nil {
+			t.group = parent.sum.TaskId
+		}
+	}
+	if err := h.checkGroupBusyLocked(t.group, false); err != nil {
+		return err
+	}
 	t.enqueue(key, "start", req, p)
 	return nil
 }
@@ -90,12 +101,17 @@ func (h *Hub) finishStartLocked(t *transition, e *effect, rep *pb.Envelope) {
 	got := proto.CloneOf(rep.GetSessionSummary())
 	if got.GetRef() != nil {
 		got.Ref.MachineId = m.MachineId
+		got.TaskId, got.FinishedAtMs = "", 0
 	}
 	if t.Kind == "start" && !p.UserLeader && !p.UserWorker && !p.Fire {
 		if got != nil {
 			got.Role, got.Parent, got.UserDriven = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, nil, false
 			if old := h.sessions[p.Resume]; old != nil && got.GetRef().GetSessionId() == old.sum.Ref.SessionId {
 				got.Role, got.Parent, got.UserDriven = old.sum.Role, cloneRef(old.sum.Parent), old.sum.UserDriven
+				got.TaskId = old.sum.TaskId
+				if old.sum.FinishedAtMs != 0 && running(got) {
+					h.reopenFinishedLocked(t, old)
+				}
 			}
 		}
 		t.reply = sessionStartReply(got)
@@ -142,9 +158,19 @@ func (h *Hub) finishStartLocked(t *transition, e *effect, rep *pb.Envelope) {
 	s.sum.State = h.stateLocked(s.sum)
 	t.objects = []proto.Message{s.sum}
 	if m.Role == pb.SessionRole_SESSION_ROLE_LEADER && (p.UserLeader || p.Parent != "") && h.findTaskLocked(key) == nil {
-		t.task = h.newTaskLocked(s.sum, m.Prompt)
+		if m.TaskId == "" {
+			t.task = h.newTaskLocked(s.sum, m.Prompt)
+		} else {
+			t.task = proto.CloneOf(h.ledger.tasks[m.TaskId])
+			t.task.LeaderSessionIds = append(t.task.LeaderSessionIds, key)
+			t.task.UpdatedAtMs = h.now().UnixMilli()
+			s.sum.TaskId, s.sum.ProjectId = t.task.Id, t.task.ProjectId
+		}
 	}
 	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+		if parent := h.sessions[p.Parent]; parent != nil {
+			s.sum.TaskId = parent.sum.TaskId
+		}
 		// Persist the new handler with the launch. Tell it only after commit.
 		if hd := h.cardHandlerLocked(key); hd != nil {
 			cards := h.unassignedWorkerCardsLocked(key)
@@ -171,6 +197,9 @@ func (h *Hub) finishStartLocked(t *transition, e *effect, rep *pb.Envelope) {
 	switch {
 	case t.Kind == "spawn" || p.UserWorker:
 		h.finishSpawnLocked(t, e, s)
+		if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+			h.registerWorker(t, p, s.sum)
+		}
 	case t.Kind == "keeper":
 		t.keeper(s, true)
 	default:

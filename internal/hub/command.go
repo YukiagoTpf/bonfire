@@ -16,7 +16,9 @@ import (
 // its receipt. The daemon never runs under the lock or inside the transaction.
 type transition struct {
 	command
+	write    func(*sql.Tx) error
 	childKey string
+	group    string
 	objects  []proto.Message
 	task     *pb.Task
 	next     *effect
@@ -55,6 +57,11 @@ func (t *transition) finishLocked(h *Hub, prev *effect, raw *pb.Envelope) error 
 		committedID = "result/" + prev.id
 	}
 	write := func(tx *sql.Tx) error {
+		if t.write != nil {
+			if err := t.write(tx); err != nil {
+				return err
+			}
+		}
 		if prev != nil {
 			if prev.kind == "start" {
 				if t.childKey == "" {
@@ -79,6 +86,15 @@ func (t *transition) finishLocked(h *Hub, prev *effect, raw *pb.Envelope) error 
 		}
 		if err := t.save(tx, status, wireResult(t.reply, t.failure)); err != nil {
 			return err
+		}
+		if t.next == nil {
+			if _, err := tx.Exec("DELETE FROM task_operations WHERE command_id=?", t.ID); err != nil {
+				return err
+			}
+		} else if t.group != "" {
+			if _, err := tx.Exec("INSERT INTO task_operations(command_id,task_id,finishing) VALUES(?,?,?)", t.ID, t.group, t.next.plan.Stop != nil); err != nil {
+				return err
+			}
 		}
 		if t.next != nil {
 			if err := t.next.insert(tx); err != nil {
@@ -116,7 +132,13 @@ func (t *transition) finishLocked(h *Hub, prev *effect, raw *pb.Envelope) error 
 	}
 	var err error
 	if t.task != nil {
-		err = h.writeTaskWithLocked(t.task, "新任务："+t.task.Goal, "created", write, t.objects...)
+		var text, event string
+		if old := h.ledger.tasks[t.task.Id]; old == nil {
+			text, event = "新任务："+t.task.Goal, "created"
+		} else if old.State != t.task.State {
+			text, event = taskStateName(t.task.State)+"："+t.task.Goal, fmt.Sprintf("state:%d", h.rev+1)
+		}
+		err = h.writeTaskWithLocked(t.task, text, event, write, t.objects...)
 	} else {
 		err = h.publishWithLocked(t.objects, nil, write)
 	}

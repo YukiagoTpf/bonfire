@@ -18,6 +18,7 @@ const teamUsage = `agent teams (run by a keeper or leader agent, docs/architectu
   bonfire team spawn [-role leader|worker] [-agent launcher] [-machine m] [-dir d] [-title t] "<task>"
   bonfire team send <session> "<text>"
   bonfire team status [session...]
+  bonfire team result <session> [result-id]
   bonfire team wait [session...] [-until done|needs|any] [-timeout seconds]
   bonfire team answer <card> <answer...>          answers as for bonfire answer
   bonfire team brief [-goal g] [-now n] [-ask a] [-outcome o]
@@ -70,9 +71,19 @@ func teamCmd(args []string) error {
 type teamBuilder func(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error)
 
 var teamOps = map[string]teamBuilder{
-	"spawn":    teamSpawn,
-	"send":     teamSend,
-	"status":   teamStatus,
+	"spawn":  teamSpawn,
+	"send":   teamSend,
+	"status": teamStatus,
+	"result": func(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
+		pos, err := parseArgs(fs, args)
+		if err != nil {
+			return nil, err
+		}
+		if len(pos) < 1 || len(pos) > 2 {
+			return nil, errors.New("usage: bonfire team result <session> [result-id]")
+		}
+		return &pb.TeamRequest{Op: &pb.TeamRequest_Result{Result: strings.Join(pos, " ")}}, nil
+	},
 	"wait":     teamWait,
 	"answer":   teamAnswer,
 	"brief":    teamBrief,
@@ -86,6 +97,7 @@ func teamSpawn(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 	launcher := fs.String("agent", "", "launcher on the target machine (default: your agent's)")
 	machine := fs.String("machine", "", "machine name (default: this one)")
 	dir := fs.String("dir", "", "working directory (default: yours)")
+	task := fs.String("task", "", "existing project task ID (Keeper only)")
 	title := fs.String("title", "", "short task name, 12 characters or less")
 	model := fs.String("model", "", "model")
 	effort := fs.String("effort", "", "effort")
@@ -97,7 +109,7 @@ func teamSpawn(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 	if len(pos) == 0 {
 		return nil, errors.New(`usage: bonfire team spawn [-role leader|worker] [-title t] [-dir d] "<task>"`)
 	}
-	s := &pb.TeamSpawn{Launcher: *launcher, Machine: *machine, Prompt: strings.Join(pos, " "),
+	s := &pb.TeamSpawn{TaskId: *task, Launcher: *launcher, Machine: *machine, Prompt: strings.Join(pos, " "),
 		Title: *title, Model: *model, Effort: *effort, PermissionMode: *mode}
 	switch *role {
 	case "":

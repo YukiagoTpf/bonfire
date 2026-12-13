@@ -18,6 +18,7 @@ import {
   SessionSnapshotSchema,
   TurnsPageSchema,
   WorktreeAction,
+  FinishResultSchema,
   WorktreeResultSchema,
 } from "@/protocol/bonfire/v1/client_pb";
 import {
@@ -2055,6 +2056,29 @@ describe("HubTransport", () => {
     await online(last());
     expect(last().requests("startSession")).toHaveLength(0);
 
+    t.stop();
+  });
+
+  it("joins a task and returns busy session keys before confirmation", async () => {
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["task_groups", "user_leaders"] });
+    await flush();
+    sock.okAll("subscribe");
+    await flush();
+    expect(CAPABILITIES).toContain("task_groups");
+    const join = t.startLeader({ machineId: "m1", envId: "native", launcher: "claude", cwd: "/work", taskId: "g" });
+    await flush();
+    const req = sock.requests("startSession").at(-1)!;
+    expect(lastBody(sock, "startSession")).toMatchObject({ taskId: "g", role: SessionRole.LEADER });
+    sock.reply(req.id, { case: "sessionSummary", value: create(SessionSummarySchema, { ref: ref("claude:a"), taskId: "g" }) });
+    await expect(join).resolves.toMatchObject({ taskId: "g" });
+    const pending = t.finish({ taskId: "g", requestId: "first" });
+    await flush();
+    const check = sock.requests("finish").at(-1)!;
+    expect(lastBody(sock, "finish")).toMatchObject({ taskId: "g", confirm: false, requestId: "first" });
+    sock.reply(check.id, { case: "finishResult", value: create(FinishResultSchema, { running: [ref("claude:a")] }) });
+    await expect(pending).resolves.toEqual([KEY]);
     t.stop();
   });
 

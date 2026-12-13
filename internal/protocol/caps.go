@@ -87,6 +87,7 @@ const (
 	CapUserLeaders = "user_leaders"
 	// Workers the owner starts under a Leader (docs/protocol.md §5.12).
 	CapUserWorkers = "user_workers"
+	CapTaskGroups  = "task_groups"
 )
 
 // What clients may do in an environment whose host is not herdr: a

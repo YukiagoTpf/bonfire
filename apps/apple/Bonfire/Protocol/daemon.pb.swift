@@ -1218,6 +1218,15 @@ public nonisolated struct Bonfire_V1_TeamRequest: Sendable {
     set {op = .ledger(newValue)}
   }
 
+  /// Read a direct Worker's latest full result by session ID.
+  public var result: String {
+    get {
+      if case .result(let v)? = op {return v}
+      return String()
+    }
+    set {op = .result(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Op: Equatable, Sendable {
@@ -1231,6 +1240,8 @@ public nonisolated struct Bonfire_V1_TeamRequest: Sendable {
     case done(Bonfire_V1_TeamDone)
     case stop(Bonfire_V1_TeamStop)
     case ledger(Bonfire_V1_AgentLedgerRequest)
+    /// Read a direct Worker's latest full result by session ID.
+    case result(String)
 
   }
 
@@ -1265,6 +1276,9 @@ public nonisolated struct Bonfire_V1_TeamSpawn: Sendable {
   public var effort: String = String()
 
   public var permissionMode: String = String()
+
+  /// A Keeper may start another Leader in its project's task.
+  public var taskID: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -3162,7 +3176,7 @@ nonisolated extension Bonfire_V1_InputIdle: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TeamRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{3}request_id\0\u{2}\u{7}spawn\0\u{1}send\0\u{1}status\0\u{1}wait\0\u{1}answer\0\u{1}brief\0\u{1}escalate\0\u{1}done\0\u{1}stop\0\u{1}ledger\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}session_id\0\u{3}request_id\0\u{2}\u{7}spawn\0\u{1}send\0\u{1}status\0\u{1}wait\0\u{1}answer\0\u{1}brief\0\u{1}escalate\0\u{1}done\0\u{1}stop\0\u{1}ledger\0\u{1}result\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3303,6 +3317,14 @@ nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtob
           self.op = .ledger(v)
         }
       }()
+      case 20: try {
+        var v: String?
+        try decoder.decodeSingularStringField(value: &v)
+        if let v = v {
+          if self.op != nil {try decoder.handleConflictingOneOf()}
+          self.op = .result(v)
+        }
+      }()
       default: break
       }
     }
@@ -3363,6 +3385,10 @@ nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtob
       guard case .ledger(let v)? = self.op else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
     }()
+    case .result?: try {
+      guard case .result(let v)? = self.op else { preconditionFailure() }
+      try visitor.visitSingularStringField(value: v, fieldNumber: 20)
+    }()
     case nil: break
     }
     try unknownFields.traverse(visitor: &visitor)
@@ -3380,7 +3406,7 @@ nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TeamSpawn"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}role\0\u{1}launcher\0\u{1}machine\0\u{1}cwd\0\u{1}prompt\0\u{1}title\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}role\0\u{1}launcher\0\u{1}machine\0\u{1}cwd\0\u{1}prompt\0\u{1}title\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}task_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3397,6 +3423,7 @@ nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf
       case 7: try { try decoder.decodeSingularStringField(value: &self.model) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.effort) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self.permissionMode) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.taskID) }()
       default: break
       }
     }
@@ -3430,6 +3457,9 @@ nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf
     if !self.permissionMode.isEmpty {
       try visitor.visitSingularStringField(value: self.permissionMode, fieldNumber: 9)
     }
+    if !self.taskID.isEmpty {
+      try visitor.visitSingularStringField(value: self.taskID, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3443,6 +3473,7 @@ nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.model != rhs.model {return false}
     if lhs.effort != rhs.effort {return false}
     if lhs.permissionMode != rhs.permissionMode {return false}
+    if lhs.taskID != rhs.taskID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

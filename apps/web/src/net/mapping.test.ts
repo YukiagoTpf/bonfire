@@ -64,6 +64,7 @@ import {
   ToolTallySchema,
   TurnSchema,
   TurnState,
+  WorkerOutcome,
   type Interaction,
   type Item,
   type SessionSummary,
@@ -288,6 +289,19 @@ describe("turns", () => {
     const v = turnView(t, data, 0);
     expect(v.state).toBe("running");
     expect(v.blocks.at(-1)).toMatchObject({ kind: "text", text: "Halfway", streaming: true });
+  });
+
+  it("maps a Leader wait, launch and wake without reading the prompt", () => {
+    expect(sessionView(summary("member", { taskId: "g", finishedAtMs: 345n }), EMPTY_FLEET)).toMatchObject({ taskId: "g", finishedAt: 345 });
+    expect(sessionView(summary("l", { waitingForWorkers: true }), EMPTY_FLEET).waitingForWorkers).toBe(true);
+    const t = turn({
+      launchedWorkers: [ref("a")],
+      workerNotices: [{ worker: ref("b"), launchTurnId: "launch", outcome: WorkerOutcome.NEEDS_YOU, atMs: 8000n }],
+    });
+    expect(turnView(t, loaded([]), 0)).toMatchObject({
+      launchedWorkers: ["m1/native/a"],
+      workerNotices: [{ workerId: "m1/native/b", outcome: "needs_you", launchTurnId: "launch", at: 8000 }],
+    });
   });
 
   it("the team's words are not the user's", () => {
@@ -796,6 +810,7 @@ describe("L3 ledger, project, task and Fire Keeper mapping", () => {
       projectId: "proj-1",
       state: "review",
       leaderSessionId: "m1/native/claude:lead",
+      leaderSessionIds: ["m1/native/claude:lead"],
     });
     expect(snap.tasks[0]?.acceptance.evidence[0]?.attachment.url).toBe("/v1/blobs/0123456789abcdef0123456789abcdef?session=m1%2Fnative%2Fclaude%3Alead");
     expect(snap.sessions[0]?.role).toBe("super");

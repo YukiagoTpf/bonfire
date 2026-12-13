@@ -46,6 +46,7 @@ import {
   type SaveLedgerNoteInput,
   type SendOptions,
   type SessionOption,
+  type FinishInput,
   type StartLeaderInput,
   type StartSessionInput,
   type StartWorkerInput,
@@ -89,6 +90,7 @@ import {
   DeviceRole,
   InviteKind,
   EndSessionSchema,
+  FinishSchema,
   GetAttentionRulesSchema,
   InterruptSchema,
   ItemsRequestSchema,
@@ -220,6 +222,7 @@ export const CAPABILITIES = [
   "headless_move",
   "user_leaders",
   "user_workers",
+  "task_groups",
 ];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
@@ -595,6 +598,7 @@ export class HubTransport implements Transport {
           headlessMove: welcome.capabilities.includes("headless_move"),
           userLeaders: welcome.capabilities.includes("user_leaders"),
           userWorkers: welcome.capabilities.includes("user_workers"),
+          taskGroups: welcome.capabilities.includes("task_groups"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -1726,7 +1730,23 @@ export class HubTransport implements Transport {
     if (this.role !== "owner" || !this.caps.userLeaders) {
       return Promise.reject(new Error("这台 Firelink 还不支持直接开 Leader"));
     }
+    if (input.taskId && !this.caps.taskGroups) return Promise.reject(new Error("task_groups"));
     return this.launchSession(input, SessionRole.LEADER);
+  }
+
+  async finish(input: FinishInput): Promise<string[]> {
+    if (this.role !== "owner" || !this.caps.taskGroups) throw new Error("task_groups");
+    const reply = await this.link.call({
+      case: "finish",
+      value: create(FinishSchema, {
+        requestId: input.requestId,
+        session: input.sessionId ? refOf(input.sessionId) : undefined,
+        taskId: input.taskId ?? "",
+        confirm: input.confirm ?? false,
+      }),
+    }, KEEPER_TIMEOUT);
+    if (reply.body.case !== "finishResult") throw new MaybeDoneError("finish_result");
+    return reply.body.value.running.map((ref) => sessionKey(ref));
   }
 
   async startWorker(input: StartWorkerInput): Promise<SessionView> {
@@ -1816,6 +1836,7 @@ export class HubTransport implements Transport {
             permissionMode: input.permissionMode ?? "",
             sandboxMode: input.sandboxMode ?? "",
             parentSessionId,
+            taskId: role === SessionRole.LEADER ? input.taskId ?? "" : "",
             taskTitle: role === SessionRole.LEADER || role === SessionRole.WORKER ? (input.title ?? "") : "",
             attachments: (input.attachments ?? []).map((file) =>
               create(AttachmentSchema, {

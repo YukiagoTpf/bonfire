@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS commands (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_key TEXT NOT NULL,
  status TEXT NOT NULL, result BLOB, created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS task_operations (
+ command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL, finishing INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_busy ON task_operations(task_id,finishing);
 CREATE INDEX IF NOT EXISTS commands_age ON commands(created_at) WHERE status!='pending';
 CREATE TABLE IF NOT EXISTS changes (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT, rev INTEGER,
@@ -47,10 +52,18 @@ func (s *Store) prepareCommands() error {
 		return s.backupProjectStore("before-commands")
 	}
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='commands') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='team_relations')`).Scan(&upgrading)
-	if err != nil || !upgrading {
+	if err != nil {
 		return err
 	}
+	if !upgrading {
+		err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='team_relations') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='worker_tasks')").Scan(&upgrading)
+		if err != nil || !upgrading {
+			return err
+		}
+		return s.backupProjectStore("before-worker-tasks")
+	}
 	return s.backupProjectStore("before-team-relations")
+
 }
 
 type command struct {
@@ -106,20 +119,24 @@ func (c command) save(tx *sql.Tx, status string, result *pb.Envelope) error {
 // effectPlan captures the routing decision. Recovery must not resolve a
 // title again or turn a Keeper start into a different send.
 type effectPlan struct {
-	Wire       []byte
-	Parent     string `json:",omitempty"`
-	Project    string `json:",omitempty"`
-	Prompt     string `json:",omitempty"`
-	Card       string `json:",omitempty"`
-	Caller     string `json:",omitempty"`
-	Message    string `json:",omitempty"`
-	UserWorker bool   `json:",omitempty"`
-	UserLeader bool   `json:",omitempty"`
-	Fire       bool   `json:",omitempty"`
-	Resume     string `json:",omitempty"`
-	Answer     bool   `json:",omitempty"`
-	Team       bool   `json:",omitempty"`
-	First      bool   `json:",omitempty"`
+	Wake        string    `json:",omitempty"`
+	WakeRetries uint      `json:",omitempty"`
+	Launch      string    `json:",omitempty"`
+	Stop        *stopPlan `json:",omitempty"`
+	Wire        []byte
+	Parent      string `json:",omitempty"`
+	Project     string `json:",omitempty"`
+	Prompt      string `json:",omitempty"`
+	Card        string `json:",omitempty"`
+	Caller      string `json:",omitempty"`
+	Message     string `json:",omitempty"`
+	UserWorker  bool   `json:",omitempty"`
+	UserLeader  bool   `json:",omitempty"`
+	Fire        bool   `json:",omitempty"`
+	Resume      string `json:",omitempty"`
+	Answer      bool   `json:",omitempty"`
+	Team        bool   `json:",omitempty"`
+	First       bool   `json:",omitempty"`
 }
 
 type effect struct {
@@ -164,7 +181,7 @@ func (s *Store) readEffect(id string) (*effect, error) {
 	if err := proto.Unmarshal(e.plan.Wire, e.req); err != nil {
 		return nil, err
 	}
-	if e.req.GetStartSession() == nil && e.req.GetSendMessage() == nil {
+	if e.req.GetStartSession() == nil && e.req.GetSendMessage() == nil && e.req.GetEndSession() == nil && e.req.GetInterrupt() == nil {
 		return nil, fmt.Errorf("invalid %s effect", e.kind)
 	}
 	if err := s.readRelation(e); err != nil {

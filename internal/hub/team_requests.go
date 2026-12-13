@@ -355,24 +355,6 @@ func (h *Hub) depthLocked(skey string) int {
 	return n
 }
 
-// endAll ends sessions in order, busy or not; it returns how many ended
-// and the first error.
-func (h *Hub) endAll(refs []*pb.SessionRef) (int, error) {
-	n := 0
-	var first error
-	for _, r := range refs {
-		if err := h.endSession(r, true); err != nil {
-			h.log.Info("ending a team member failed", "session", sessionKey(r), "err", err)
-			if first == nil {
-				first = err
-			}
-			continue
-		}
-		n++
-	}
-	return n, first
-}
-
 // teamDone marks a leader done ("熄火"): its workers end, its outcome goes
 // on its brief, and it ends itself once the reply is out.
 func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
@@ -401,6 +383,9 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 		c.sum.Brief = b
 	}
 	if err := h.publishWithLocked([]proto.Message{c.sum}, nil, func(tx *sql.Tx) error {
+		if err := h.queueDoneChildren(tx, caller, below); err != nil {
+			return err
+		}
 		return scheduleTimer(tx, "end-idle", caller, fmt.Sprint(c.sum.DoneAtMs), time.UnixMilli(c.sum.DoneAtMs).Add(doneEndDelay))
 	}); err != nil {
 		c.sum = before
@@ -411,46 +396,9 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 		h.mu.Unlock()
 		return nil, err
 	}
+	h.dispatchLocked()
 	h.mu.Unlock()
-	n, _ := h.endAll(below)
-	return &pb.TeamReply{Message: fmt.Sprintf("done: ended %d of %d team members; this session ends now", n, len(below))}, nil
-}
-
-func (h *Hub) teamStop(caller string, op *pb.TeamStop) (*pb.TeamReply, error) {
-	h.mu.Lock()
-	s, err := h.findControlledMemberLocked(caller, op.Session)
-	if err != nil {
-		h.mu.Unlock()
-		return nil, err
-	}
-	refs := append(h.runningBelowLocked(sessionKey(s.sum.Ref)), cloneRef(s.sum.Ref))
-	name := memberName(s.sum)
-	h.mu.Unlock()
-	if _, err := h.endAll(refs); err != nil {
-		return nil, err
-	}
-	return &pb.TeamReply{Message: "stopped " + name}, nil
-}
-
-// stopTeam ends a leader and its workers for the user ("解散队伍").
-func (h *Hub) stopTeam(ref *pb.SessionRef) error {
-	h.mu.Lock()
-	s := h.sessions[sessionKey(ref)]
-	if s == nil {
-		h.mu.Unlock()
-		return errNotFound("session")
-	}
-	if s.sum.Role != pb.SessionRole_SESSION_ROLE_LEADER {
-		h.mu.Unlock()
-		return invalidf("only a leader's team can be stopped")
-	}
-	refs := h.runningBelowLocked(sessionKey(s.sum.Ref))
-	if running(s.sum) {
-		refs = append(refs, cloneRef(s.sum.Ref))
-	}
-	h.mu.Unlock()
-	_, err := h.endAll(refs)
-	return err
+	return &pb.TeamReply{Message: fmt.Sprintf("done: ending %d team members; this session ends when idle", len(below))}, nil
 }
 
 // A ledger project id is authoritative. Older requests identify the project

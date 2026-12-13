@@ -26,7 +26,7 @@ func (h *Hub) commandSpawn(caller, id string, op *pb.TeamSpawn) (*pb.TeamReply, 
 			return err
 		}
 		m := &pb.StartSession{MachineId: mid, EnvId: env, Cwd: op.Cwd, Launcher: op.Launcher, Prompt: op.Prompt,
-			Model: op.Model, Effort: op.Effort, PermissionMode: op.PermissionMode, Role: role, TaskTitle: op.Title}
+			Model: op.Model, Effort: op.Effort, PermissionMode: op.PermissionMode, Role: role, TaskTitle: op.Title, TaskId: op.TaskId}
 		return h.queueChildLocked(t, m, c.sum, false)
 	})
 	return rep.GetTeamReply(), err
@@ -41,13 +41,33 @@ func workerRuntime(env *pb.Env) error {
 
 // Agent and owner starts freeze the same parent, launch defaults and quota key.
 func (h *Hub) queueChildLocked(t *transition, m *pb.StartSession, parent *pb.SessionSummary, user bool) error {
+	if parent.FinishedAtMs != 0 {
+		return invalidf("the parent session has finished")
+	}
 	m.Cwd, m.Launcher = orElse(m.Cwd, parent.Cwd), orElse(m.Launcher, parent.Launcher)
 	m.Workspace, m.TaskTitle = parent.WorkspaceName, teamTaskTitle(m.TaskTitle, m.Prompt)
 	if err := h.routeStartLocked(m); err != nil {
 		return err
 	}
+	if m.TaskId != "" {
+		project := h.deepestLocked(m.MachineId, m.EnvId, m.Cwd)
+		if parent.Role != pb.SessionRole_SESSION_ROLE_KEEPER || m.Role != pb.SessionRole_SESSION_ROLE_LEADER || parent.ProjectId != project {
+			return forbiddenf("only a Keeper can add a Leader to its own project's task")
+		}
+		if err := h.checkTaskJoinLocked(m.TaskId, project); err != nil {
+			return err
+		}
+	}
 	p := effectPlan{Parent: sessionKey(parent.Ref), Prompt: m.Prompt, UserWorker: user}
 	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+		if s := h.sessions[p.Parent]; s != nil {
+			if err := h.streamLocked(p.Parent, s); err != nil {
+				return err
+			}
+			if s.fold.cur != nil && !s.fold.cur.Abandoned && (!user || s.hasOpenTurn()) {
+				p.Launch = s.fold.cur.TurnId
+			}
+		}
 		env := h.envs[m.MachineId+"/"+m.EnvId]
 		if user {
 			if err := workerRuntime(env); err != nil {

@@ -56,6 +56,8 @@ message Task {
   // The leader's worktree branch when it started in one (docs/ledger.md
   // §3); empty: the main checkout.
   string branch = 11;
+  // Ordered full keys. The first is also leader_session_id for old clients.
+  repeated string leader_session_ids = 12;
 }
 
 message TaskAcceptance {

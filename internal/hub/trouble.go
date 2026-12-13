@@ -157,6 +157,9 @@ func (h *Hub) tellTroubledChildrenLocked(keys []string) {
 }
 
 func (h *Hub) tellTroubleIfIdleLocked(s *session) {
+	if s.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && s.sum.Trouble.GetKind() == interruptedTrouble {
+		return
+	} // committed with its fleet change
 	notice := noticeFor(s.sum)
 	if s.trouble.told == notice {
 		return

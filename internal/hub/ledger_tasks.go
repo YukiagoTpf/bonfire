@@ -56,7 +56,8 @@ func (h *Hub) writeTaskWithLocked(t *pb.Task, text, event string, also func(*sql
 
 func (h *Hub) createTaskLocked(s *pb.SessionSummary, goal string) error {
 	leader := sessionKey(s.Ref)
-	if h.findTaskLocked(leader) != nil {
+	if existing := h.findTaskLocked(leader); existing != nil {
+		s.TaskId = existing.Id
 		return h.publishWithLocked([]proto.Message{s}, nil, nil)
 	}
 	t := h.newTaskLocked(s, goal)
@@ -66,8 +67,9 @@ func (h *Hub) createTaskLocked(s *pb.SessionSummary, goal string) error {
 func (h *Hub) newTaskLocked(s *pb.SessionSummary, goal string) *pb.Task {
 	leader := sessionKey(s.Ref)
 	now := h.now().UnixMilli()
+	s.TaskId = ledgerID()
 	return &pb.Task{
-		Id: ledgerID(), ProjectId: s.ProjectId, LeaderSessionId: leader, Goal: clipTo(strings.TrimSpace(goal), 4000), Dir: s.Cwd,
+		Id: s.TaskId, ProjectId: s.ProjectId, LeaderSessionId: leader, LeaderSessionIds: []string{leader}, Goal: clipTo(strings.TrimSpace(goal), 4000), Dir: s.Cwd,
 		State: pb.TaskState_TASK_STATE_PLANNING, CreatedAtMs: now, UpdatedAtMs: now, Acceptance: &pb.TaskAcceptance{},
 		Branch: s.GetWorktree().GetBranch(),
 	}
@@ -107,7 +109,10 @@ func (h *Hub) taskAfterReportLocked(s *pb.SessionSummary) {
 		return
 	}
 	projectKnown := old.ProjectId == "" && s.ProjectId != ""
-	branch := s.GetWorktree().GetBranch()
+	branch := ""
+	if old.LeaderSessionId == sessionKey(s.Ref) {
+		branch = s.GetWorktree().GetBranch()
+	}
 	if projectKnown || (branch != "" && old.Branch != branch) {
 		t := proto.CloneOf(old)
 		text := ""
@@ -138,6 +143,11 @@ func (h *Hub) finishTaskLocked(s *pb.SessionSummary) error {
 	old := h.findTaskLocked(sessionKey(s.Ref))
 	if old == nil || taskFinished(old.State) {
 		return nil
+	}
+	for _, key := range old.LeaderSessionIds {
+		if peer := h.sessions[key]; peer != nil && key != sessionKey(s.Ref) && running(peer.sum) && peer.sum.FinishedAtMs == 0 && peer.sum.DoneAtMs == 0 {
+			return nil
+		}
 	}
 	state := pb.TaskState_TASK_STATE_DONE
 	if s.DoneAtMs == 0 {
@@ -171,7 +181,14 @@ func (h *Hub) movedTaskLocked(from, to string) *pb.Task {
 		return nil
 	}
 	t := proto.CloneOf(old)
-	t.LeaderSessionId = to
+	for i, key := range t.LeaderSessionIds {
+		if key == from {
+			t.LeaderSessionIds[i] = to
+		}
+	}
+	if t.LeaderSessionId == from {
+		t.LeaderSessionId = to
+	}
 	return t
 }
 

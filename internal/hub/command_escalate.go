@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,6 +19,23 @@ func (h *Hub) commandEscalate(caller, id string, op *pb.TeamEscalate) (*pb.TeamR
 		}
 		now := h.now()
 		up := h.escalationParentLocked(c)
+		// Do not acknowledge a question that recordWorker would skip or void.
+		// Admission and the event write both hold the hub mutex.
+		if c.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && c.sum.Parent != nil {
+			if c.sum.TakenOver {
+				return forbiddenf("the user has taken over this Worker")
+			}
+			if wakeParentClosed(up) {
+				return invalidf("the parent Leader has ended")
+			}
+			var stopped bool
+			if err := h.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM worker_stops WHERE parent=?)", sessionKey(c.sum.Parent)).Scan(&stopped); err != nil {
+				return err
+			}
+			if stopped {
+				return invalidf("the parent Leader has stopped")
+			}
+		}
 		name := memberName(c.sum)
 		files := mergeFiles(op.Attachments, h.sharedNowLocked(c, now))
 		before, relay := proto.CloneOf(c.sum), slices.Clone(h.team.relay[caller])
@@ -70,6 +88,19 @@ func (h *Hub) commandEscalate(caller, id string, op *pb.TeamEscalate) (*pb.TeamR
 				with = fmt.Sprintf("附件：%s，转给用户时会自动带上。", fileNames(files))
 			}
 			msg := fmt.Sprintf("%s %s 求助：%s%s（回答用 bonfire team send %s …）", titleWord(roleName(c.sum.Role)), name, text, with, c.sum.Ref.SessionId)
+			if c.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+				t.write = func(tx *sql.Tx) error {
+					return h.recordWorker(tx, c.sum, "ask/"+t.ID, workerNeeds, now.UnixMilli(), msg, "")
+				}
+				t.teamReply(&pb.TeamReply{Message: "asked " + memberName(up.sum)})
+				t.after = func() {
+					if len(files) > 0 {
+						h.relayLocked(sessionKey(ref), c.sum.Ref, files)
+					}
+					h.dispatchLocked()
+				}
+				return nil
+			}
 			if err := h.queueMessageLocked(t, &pb.SendMessage{Session: ref, Text: msg}, effectPlan{Team: true, Message: "asked " + memberName(up.sum)}); err != nil {
 				return err
 			}

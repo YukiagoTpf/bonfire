@@ -84,6 +84,11 @@ func (h *Hub) loadUnreported() error {
 
 func (h *Hub) storeTeamLocked(tx *sql.Tx, u *pb.FleetUpdate, after time.Duration) error {
 	for _, ix := range u.Interactions {
+		if ix.State != pb.InteractionState_INTERACTION_STATE_PENDING || ix.HandledBy == nil {
+			if _, err := tx.Exec("UPDATE worker_events SET delivery='void' WHERE card=? AND delivery='pending'", ix.Id); err != nil {
+				return err
+			}
+		}
 		if err := h.storeCardTimersLocked(tx, ix, after); err != nil {
 			return err
 		}
@@ -98,6 +103,12 @@ func (h *Hub) storeTeamLocked(tx *sql.Tx, u *pb.FleetUpdate, after time.Duration
 			}
 		}
 		if d.Kind == kindSession {
+			if err := voidWakes(tx, d.Key); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("DELETE FROM worker_tasks WHERE worker=?", d.Key); err != nil {
+				return err
+			}
 			if err := cancelTimer(tx, "push-turn", d.Key); err != nil {
 				return err
 			}
@@ -115,6 +126,23 @@ func (h *Hub) storeTeamLocked(tx *sql.Tx, u *pb.FleetUpdate, after time.Duration
 	for _, sum := range u.Sessions {
 		key := sessionKey(sum.Ref)
 		s := h.sessions[key]
+		if sum.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+			if sum.Parent != nil {
+				if err := workerTask(tx, key, sessionKey(sum.Parent), ""); err != nil {
+					return err
+				}
+			}
+			if sum.Trouble.GetParentTold() && sum.Trouble.Kind == interruptedTrouble {
+				if err := h.recordWorker(tx, sum, "trouble/"+strconv.FormatInt(sum.Trouble.SinceMs, 10), workerFailed, sum.Trouble.SinceMs, troubleLine(sum, h.now()), ""); err != nil {
+					return err
+				}
+			}
+		}
+		if (!running(sum) || sum.DoneAtMs != 0) && (sum.Role == pb.SessionRole_SESSION_ROLE_LEADER || sum.Role == pb.SessionRole_SESSION_ROLE_WORKER) {
+			if err := voidWakes(tx, key); err != nil {
+				return err
+			}
+		}
 		if s != nil && s.queueTurnPush {
 			if err := scheduleTimer(tx, "push-turn", key, strconv.FormatInt(sum.LastTurnEndedAtMs, 10), time.Now().Add(turnDoneDelay)); err != nil {
 				return err

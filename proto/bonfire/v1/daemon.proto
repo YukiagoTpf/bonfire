@@ -388,6 +388,8 @@ message TeamRequest {
     TeamDone done = 17;
     TeamStop stop = 18;
     AgentLedgerRequest ledger = 19;
+    // Read a direct Worker's latest full result by session ID.
+    string result = 20;
   }
 }
 
@@ -407,6 +409,8 @@ message TeamSpawn {
   string model = 7;
   string effort = 8;
   string permission_mode = 9;
+  // A Keeper may start another Leader in its project's task.
+  string task_id = 10;
 }
 
 // A session is named by id, id prefix or title, among the caller's team.

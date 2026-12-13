@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bonfire icons",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "icons"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "./icons.schema.json"
+    },
+    "icons": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "meaning",
+          "sf",
+          "lucide",
+          "react",
+          "basic",
+          "status",
+          "notes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-zA-Z0-9]*$"
+          },
+          "meaning": {
+            "type": "string",
+            "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"
+          },
+          "sf": {
+            "pattern": "^[a-z0-9]+(\\.[a-z0-9]+)*$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lucide": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "react": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "aliases": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Za-z0-9]*$"
+            },
+            "minItems": 1
+          },
+          "basic": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "pending",
+              "exception"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "pattern": "^[^\\r\\n]*$"
+          }
+        },
+        "if": {
+          "properties": {
+            "status": {
+              "const": "ok"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "sf": {
+              "type": "string"
+            },
+            "react": {
+              "type": "string"
+            },
+            "lucide": {
+              "type": "string"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "notes": {
+              "type": "string",
+              "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "lucide": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Za-z0-9]*$"
+              },
+              "react": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Za-z0-9]*$"
+              }
+            }
+          },
+          {
+            "properties": {
+              "lucide": {
+                "type": "null"
+              },
+              "react": {
+                "type": "null"
+              },
+              "sf": {
+                "type": "string"
+              }
+            },
+            "not": {
+              "required": [
+                "aliases"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

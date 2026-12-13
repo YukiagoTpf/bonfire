@@ -3,7 +3,7 @@
 
 .PHONY: all build build-linux build-windows dist test e2e lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
 .PHONY: desktop desktop-deps desktop-check desktop-daemon-mac desktop-daemon-win desktop-package-mac desktop-package-win desktop-smoke-mac
-.PHONY: android-smoke desktop-update-smoke-mac ios-ui-test copy-check
+.PHONY: android-smoke desktop-update-smoke-mac ios-ui-test copy-check parity-check
 
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
@@ -48,6 +48,7 @@ DIST := dist/$(VERSION)
 BONFIRE_SIGNING_KEY ?= $(HOME)/.config/bonfire/secrets/release-signing-ed25519.pem
 DESKTOP_ARCHIVES := desktop-darwin-arm64.zip desktop-windows-amd64.exe
 dist:
+	node scripts/check-parity.mjs --dist
 	mkdir -p $(DIST)
 	rm -f $(DIST)/SHA256SUMS.sig
 	rm -f $(DIST)/bonfire-holder-* $(DIST)/holder-*
@@ -106,10 +107,14 @@ copy-check: web-deps
 	node --test scripts/copy.test.mjs
 	node scripts/check-copy.mjs
 
+parity-check: web-deps
+	node --test scripts/parity.test.mjs
+	node scripts/check-parity.mjs
+
 # Type check, lint, unit tests (with the lint rules' reverse tests), the
 # production and preview builds, and the check that the production build
 # has no gallery or fixtures.
-web-check: copy-check
+web-check: copy-check parity-check
 	cd $(WEB) && npm run check
 
 # The gallery scan in a headless browser (docs/web-ui.md section 7): every
@@ -183,7 +188,7 @@ IOS_BUILD := cd apps/apple && (test -f Signing.xcconfig || cp Signing.example.xc
 ios:
 	$(IOS_BUILD) -sdk iphonesimulator build
 
-ios-test:
+ios-test: parity-check
 	python3 apps/apple/scripts/check-typography.py
 	node scripts/check-copy.mjs --ios
 	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' -only-testing:BonfireTests test

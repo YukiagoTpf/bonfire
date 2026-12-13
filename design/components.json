@@ -1,0 +1,501 @@
+{
+  "$schema": "./components.schema.json",
+  "components": [
+    {
+      "id": "stateMark",
+      "meaning": "状态标记",
+      "react": [
+        "apps/web/src/ui/agent/StatusMark.tsx",
+        "apps/web/src/model/home.ts"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/Components.swift",
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift",
+        "apps/apple/Bonfire/Data/HomeModel.swift"
+      ],
+      "testdata": "testdata/home-model/vectors.json",
+      "gallery": [
+        "agent/live"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "turn",
+      "meaning": "轮次折行和展开步骤",
+      "react": [
+        "apps/web/src/ui/agent/ToolTrail.tsx",
+        "apps/web/src/ui/agent/FoldPanel.tsx",
+        "apps/web/src/screens/session/Timeline.tsx",
+        "apps/web/src/screens/session/ToolCalls.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/ProcessStepsView.swift",
+        "apps/apple/Bonfire/UI/TurnView.swift",
+        "apps/apple/Bonfire/Data/Process.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/work",
+        "session/claude"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端折行仍用文字汇总，缺图标计数和节奏条。"
+    },
+    {
+      "id": "subagent",
+      "meaning": "子 agent 行",
+      "react": [
+        "apps/web/src/screens/session/ToolCalls.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/ProcessStepsView.swift",
+        "apps/apple/Bonfire/Data/ProcessSubagent.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/claude",
+        "render/gaps"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "workerCard",
+      "meaning": "Worker 卡",
+      "react": [
+        "apps/web/src/screens/session/WorkerDisclosure.tsx",
+        "apps/web/src/screens/session/WorkerPane.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionTeam.swift",
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/claude"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端只有旧卡或列表，缺模型、强度和工具次数。"
+    },
+    {
+      "id": "completedWorkers",
+      "meaning": "已完成 Worker 折叠行",
+      "react": [
+        "apps/web/src/ui/agent/TeamTree.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/team"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端团队树能折叠，任务页还缺带 Worker 和完成图标的汇总行。"
+    },
+    {
+      "id": "waitingForWorkers",
+      "meaning": "在等 Worker 行",
+      "react": [],
+      "swift": [],
+      "testdata": null,
+      "gallery": [],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端还没有 Leader 等待 Worker 的状态行。"
+    },
+    {
+      "id": "thinking",
+      "meaning": "思考行",
+      "react": [
+        "apps/web/src/ui/agent/ThinkingLine.tsx",
+        "apps/web/src/screens/session/Timeline.tsx",
+        "apps/web/src/screens/session/ChatTimeline.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/AgentComponents.swift",
+        "apps/apple/Bonfire/UI/ProcessStepsView.swift",
+        "apps/apple/Bonfire/UI/TurnView.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/live",
+        "session/streaming"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "origin",
+      "meaning": "来源气泡",
+      "react": [
+        "apps/web/src/screens/session/Timeline.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionTeam.swift",
+        "apps/apple/Bonfire/UI/TurnView.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/claude",
+        "session/codex"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端仍把首条派活消息折进队伍内部的话。"
+    },
+    {
+      "id": "changes",
+      "meaning": "改动卡",
+      "react": [
+        "apps/web/src/ui/agent/Changes.tsx",
+        "apps/web/src/screens/session/Timeline.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/ProcessStepsView.swift",
+        "apps/apple/Bonfire/UI/TurnView.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/work"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "approval",
+      "meaning": "批准卡和危险操作两步确认",
+      "react": [
+        "apps/web/src/ui/agent/ApprovalCard.tsx",
+        "apps/web/src/screens/session/InteractionCard.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/InteractionPanel.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/destructive"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "plan",
+      "meaning": "计划卡",
+      "react": [
+        "apps/web/src/screens/session/InteractionCard.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/InteractionPanel.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/plan"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "question",
+      "meaning": "提问卡",
+      "react": [
+        "apps/web/src/screens/session/InteractionCard.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/InteractionPanel.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/questions"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "error",
+      "meaning": "出错卡",
+      "react": [
+        "apps/web/src/ui/agent/ApprovalCard.tsx",
+        "apps/web/src/screens/session/TroubleNotice.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/Controls.swift",
+        "apps/apple/Bonfire/UI/ProcessStepsView.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/decisions"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "React 有演示，iOS 有会话错误提示，两端卡片区还缺命令出错卡。"
+    },
+    {
+      "id": "receipt",
+      "meaning": "回执行",
+      "react": [
+        "apps/web/src/ui/agent/ApprovalCard.tsx",
+        "apps/web/src/screens/session/InteractionCard.tsx",
+        "apps/web/src/screens/cards/AnsweredLine.tsx",
+        "apps/web/src/model/answered.ts"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionCardDockView.swift",
+        "apps/apple/Bonfire/UI/LayoutH/DecisionSheet.swift",
+        "apps/apple/Bonfire/Data/SessionCardDock.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/decisions"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端的决定回执还缺时间。"
+    },
+    {
+      "id": "composer",
+      "meaning": "输入框",
+      "react": [
+        "apps/web/src/ui/Composer.tsx",
+        "apps/web/src/screens/main/layoutI/SendBox.tsx",
+        "apps/web/src/screens/session/SessionView.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionView.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "primitives/composer"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "model",
+      "meaning": "模型、强度和权限三栏",
+      "react": [
+        "apps/web/src/screens/session/ModelPill.tsx",
+        "apps/web/src/screens/session/SessionView.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift",
+        "apps/apple/Bonfire/UI/Controls.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/claude"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "iOS 还用列表和模型子页，桌面部分入口只接了模型。"
+    },
+    {
+      "id": "permission",
+      "meaning": "权限胶囊",
+      "react": [
+        "apps/web/src/screens/session/SessionView.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/codex"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "iOS 只有权限菜单，缺非默认权限胶囊。"
+    },
+    {
+      "id": "contextRing",
+      "meaning": "上下文环",
+      "react": [
+        "apps/web/src/ui/ContextRing.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/AgentComponents.swift",
+        "apps/apple/Bonfire/UI/SessionView.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/context-warning",
+        "session/context-danger"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "filament",
+      "meaning": "炉丝",
+      "react": [
+        "apps/web/src/ui/agent/HearthFilament.tsx",
+        "apps/web/src/ui/Composer.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/LayoutH/HomeComponents.swift",
+        "apps/apple/Bonfire/UI/SessionView.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/live"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "taskRow",
+      "meaning": "任务行",
+      "react": [],
+      "swift": [],
+      "testdata": null,
+      "gallery": [],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端首页仍按项目和会话列出，缺任务行。"
+    },
+    {
+      "id": "taskCard",
+      "meaning": "任务卡",
+      "react": [],
+      "swift": [],
+      "testdata": null,
+      "gallery": [],
+      "preview": [],
+      "status": "pending",
+      "notes": "两端尚未接入多 Leader 的任务卡。"
+    },
+    {
+      "id": "workerCount",
+      "meaning": "Worker 计数胶囊",
+      "react": [
+        "apps/web/src/screens/session/WorkerDisclosure.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "session/claude"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "旧入口只有汇总，缺任务级的分状态计数。"
+    },
+    {
+      "id": "rhythm",
+      "meaning": "节奏条",
+      "react": [
+        "apps/web/src/ui/agent/Rhythm.tsx"
+      ],
+      "swift": [],
+      "testdata": null,
+      "gallery": [
+        "agent/activity"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "iOS 还没有节奏条。"
+    },
+    {
+      "id": "taskRing",
+      "meaning": "任务环",
+      "react": [
+        "apps/web/src/ui/agent/TaskRing.tsx",
+        "apps/web/src/screens/main/layoutH/HomeMarks.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/LayoutH/HomeComponents.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/team"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "taskList",
+      "meaning": "清单",
+      "react": [
+        "apps/web/src/ui/agent/TaskList.tsx",
+        "apps/web/src/screens/main/layoutI/Inspector.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionInspector.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/team"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "iOS 当前步骤仍是静态圆点，缺转圈。"
+    },
+    {
+      "id": "teamTree",
+      "meaning": "团队树",
+      "react": [
+        "apps/web/src/ui/agent/TeamTree.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/team"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "activity",
+      "meaning": "团队动态",
+      "react": [
+        "apps/web/src/ui/agent/Activity.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/activity"
+      ],
+      "preview": [],
+      "status": "ok",
+      "notes": ""
+    },
+    {
+      "id": "machineChip",
+      "meaning": "电脑胶囊",
+      "react": [
+        "apps/web/src/ui/agent/MachineChip.tsx"
+      ],
+      "swift": [
+        "apps/apple/Bonfire/UI/MachineGroupHeader.swift"
+      ],
+      "testdata": null,
+      "gallery": [
+        "agent/live"
+      ],
+      "preview": [],
+      "status": "pending",
+      "notes": "iOS 只有电脑分组头，缺可切换的电脑胶囊。"
+    }
+  ]
+}

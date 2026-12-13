@@ -1,0 +1,242 @@
+[
+  {
+    "file": "apps/apple/Bonfire/UI/Attachments.swift",
+    "sf": "photo.badge.exclamationmark"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Attachments.swift",
+    "sf": "photo.badge.exclamationmark"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Avatar.swift",
+    "sf": "folder.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/AvatarPages.swift",
+    "sf": "arrow.uturn.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/AvatarPages.swift",
+    "sf": "plus.circle"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/BoardView.swift",
+    "sf": "bubble.left.and.text.bubble.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Briefs.swift",
+    "sf": "arrow.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Commands.swift",
+    "sf": "doc"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift",
+    "sf": "chart.pie"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift",
+    "sf": "clock.arrow.trianglehead.counterclockwise.rotate.90"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Controls.swift",
+    "sf": "arrow.down.right.and.arrow.up.left"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Controls.swift",
+    "sf": "arrow.down.right.and.arrow.up.left"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ChatTimeline.swift",
+    "sf": "arrow.turn.up.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ChatTimeline.swift",
+    "sf": "arrow.turn.up.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ChatTimeline.swift",
+    "sf": "ellipsis"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ChatTimeline.swift",
+    "sf": "text.alignleft"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ChatTimeline.swift",
+    "sf": "text.alignleft"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HHomePage.swift",
+    "sf": "circle.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HPages.swift",
+    "sf": "flame.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HPages.swift",
+    "sf": "flame.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HProjectPage.swift",
+    "sf": "bubble.left.and.text.bubble.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HProjectPage.swift",
+    "sf": "person"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HRows.swift",
+    "sf": "circle.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HSpaceSwitcher.swift",
+    "sf": "paintbrush"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HSpaceSwitcher.swift",
+    "sf": "paintbrush"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HSpaceSwitcher.swift",
+    "sf": "wifi.slash"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/HomeComponents.swift",
+    "sf": "ellipsis"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/PluginsPages.swift",
+    "sf": "flame.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "sf": "bubble.left.and.text.bubble.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "sf": "bubble.left.and.text.bubble.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "sf": "circle"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
+    "sf": "ellipsis"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/NewSessionSheet.swift",
+    "sf": "folder.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/NewSessionSheet.swift",
+    "sf": "plus.rectangle.on.folder"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/Onboarding.swift",
+    "sf": "flame.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/PairView.swift",
+    "sf": "flame.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/PortPage.swift",
+    "sf": "chevron.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/PortPage.swift",
+    "sf": "globe.badge.chevron.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/PortPage.swift",
+    "sf": "globe.badge.chevron.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionInspector.swift",
+    "sf": "circle"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionInspector.swift",
+    "sf": "circle"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionInspector.swift",
+    "sf": "smallcircle.filled.circle"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionTeam.swift",
+    "sf": "arrow.down"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionTeam.swift",
+    "sf": "chevron.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "arrow.left.arrow.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "arrow.right"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "arrow.uturn.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "arrow.uturn.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "arrow.uturn.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "arrow.uturn.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "arrow.uturn.backward"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "paperplane"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "play.fill"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SessionView.swift",
+    "sf": "text.bubble"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/SettingsSheets.swift",
+    "sf": "gear"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/TerminalView.swift",
+    "sf": "control"
+  },
+  {
+    "file": "apps/apple/Bonfire/UI/TurnView.swift",
+    "sf": "quote.bubble"
+  },
+  {
+    "file": "apps/apple/Widgets/GlanceActivityWidget.swift",
+    "sf": "flame.fill"
+  },
+  {
+    "file": "apps/apple/Widgets/GlanceActivityWidget.swift",
+    "sf": "flame.fill"
+  },
+  {
+    "file": "apps/apple/Widgets/SessionsWidget.swift",
+    "sf": "flame.fill"
+  }
+]

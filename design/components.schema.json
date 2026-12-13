@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bonfire components",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "components"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "./components.schema.json"
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "meaning",
+          "react",
+          "swift",
+          "testdata",
+          "gallery",
+          "preview",
+          "status",
+          "notes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-zA-Z0-9]*$"
+          },
+          "meaning": {
+            "type": "string",
+            "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"
+          },
+          "react": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^apps/web/src/(?!.*\\.\\./)[\\w./+-]+\\.[jt]sx?$"
+            }
+          },
+          "swift": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^apps/apple/Bonfire/(?!.*\\.\\./)[\\w./+-]+\\.swift$"
+            }
+          },
+          "testdata": {
+            "pattern": "^testdata/(?!.*\\.\\./)[\\w./-]+\\.json$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gallery": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"
+            }
+          },
+          "preview": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"
+            }
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "pending",
+              "exception"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "pattern": "^[^\\r\\n]*$"
+          }
+        },
+        "if": {
+          "properties": {
+            "status": {
+              "const": "ok"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "react": {
+              "minItems": 1
+            },
+            "swift": {
+              "minItems": 1
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "notes": {
+              "type": "string",
+              "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

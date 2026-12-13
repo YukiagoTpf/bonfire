@@ -85,16 +85,16 @@ export function PhoneWorkerCard({
   const shortModel = session?.model ? modelName(session.model) : undefined;
   const effort = session?.effort && session.effort !== "default" ? session.effort : undefined;
   const showElapsedMeta = entry.state !== "working" && entry.elapsedSec > 0;
-  const metaParts = [
-    shortModel ? `${agentName(agent)} · ${shortModel}${effort ? ` · ${effort}` : ""}` : undefined,
-    parentLeaderName,
-  ].filter((part): part is string => Boolean(part));
-  const hasMetaRow = metaParts.length > 0 || toolCount > 0 || showElapsedMeta;
+  const modelText = [session ? agentName(agent) : undefined, shortModel, effort]
+    .filter(Boolean)
+    .join(" · ");
+  const ownerLeader = parentLeaderName?.trim() || undefined;
+  const hasMetaRow = Boolean(modelText || toolCount > 0 || showElapsedMeta || ownerLeader);
 
   const spoken = [
     entry.title,
     status.ariaLabel,
-    parentLeaderName ? `属于 ${parentLeaderName}` : "",
+    ownerLeader ? `属于 ${ownerLeader}` : "",
     entry.latestLine,
   ]
     .filter(Boolean)
@@ -130,12 +130,11 @@ export function PhoneWorkerCard({
           </span>
         </span>
         {hasMetaRow ? (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-tertiary tabular-nums">
-            {metaParts.map((part) => (
-              <span key={part} className="truncate">
-                {part}
-              </span>
-            ))}
+          <span
+            data-worker-meta=""
+            className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-tertiary tabular-nums"
+          >
+            {modelText ? <span className="truncate">{modelText}</span> : null}
             {toolCount > 0 ? (
               <span aria-hidden className="inline-flex shrink-0 items-center gap-0.5">
                 <ToolIcon className="size-3" />
@@ -146,6 +145,11 @@ export function PhoneWorkerCard({
               <span aria-hidden className="inline-flex shrink-0 items-center gap-0.5">
                 <DurationIcon className="size-3" />
                 <span>{formatWorkerElapsed(entry.elapsedSec)}</span>
+              </span>
+            ) : null}
+            {ownerLeader ? (
+              <span data-worker-owner-leader="" className="truncate">
+                {ownerLeader}
               </span>
             ) : null}
           </span>

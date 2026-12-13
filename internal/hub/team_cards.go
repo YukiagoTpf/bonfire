@@ -46,20 +46,20 @@ func (h *Hub) cardLeaderLocked(ix *pb.Interaction) *session {
 }
 
 // routeCardLocked hands a card just opened to its session's leader.
-func (h *Hub) routeCardLocked(ix *pb.Interaction, now time.Time) {
+func (h *Hub) routeCardLocked(ix *pb.Interaction) {
 	if hd := h.cardLeaderLocked(ix); hd != nil {
-		h.handToLocked(ix, hd, now)
+		ix.HandledBy = cloneRef(hd.sum.Ref)
 	}
 }
 
 // Route cards already open when the hub learns who leads a Worker.
-func (h *Hub) routeUnassignedWorkerCardsLocked(changed []proto.Message, skey string, now time.Time) []proto.Message {
+func (h *Hub) routeUnassignedWorkerCardsLocked(changed []proto.Message, skey string) []proto.Message {
 	hd := h.cardHandlerLocked(skey)
 	if hd == nil {
 		return changed
 	}
 	for _, ix := range h.unassignedWorkerCardsLocked(skey) {
-		h.handToLocked(ix, hd, now)
+		ix.HandledBy = cloneRef(hd.sum.Ref)
 		changed = append(changed, ix)
 	}
 	return changed
@@ -77,30 +77,6 @@ func (h *Hub) unassignedWorkerCardsLocked(skey string) []*pb.Interaction {
 	return cards
 }
 
-func (h *Hub) handToLocked(ix *pb.Interaction, hd *session, now time.Time) {
-	ix.HandledBy = cloneRef(hd.sum.Ref)
-	h.team.routedAt[ix.Id] = now
-	delete(h.team.told, ix.Id)
-	h.tellIfIdleLocked(ix, hd)
-}
-
-// tellIfIdleLocked types a line about the card into its handler's input
-// box, once, if the handler sits idle; a busy one sees it in TeamWait or
-// is told when it is idle (teamSweep).
-func (h *Hub) tellIfIdleLocked(ix *pb.Interaction, hd *session) {
-	hk := sessionKey(hd.sum.Ref)
-	if !idle(hd.sum) || h.team.told[ix.Id] == hk {
-		return
-	}
-	h.team.told[ix.Id] = hk
-	who := ix.GetSession().GetSessionId()
-	if s := h.sessions[sessionKey(ix.Session)]; s != nil {
-		who = memberName(s.sum)
-	}
-	text := fmt.Sprintf("Worker %s 问：%s（bonfire team answer %s …）", who, clipTo(plain(cardText(ix)), 200), ix.Id)
-	go h.teamTell(cloneRef(hd.sum.Ref), text)
-}
-
 // teamTell types a line from the hub into an agent's input box.
 func (h *Hub) teamTell(ref *pb.SessionRef, text string) {
 	if _, err := h.sayForTeam(ref, text); err != nil {
@@ -114,12 +90,10 @@ func (h *Hub) teamTell(ref *pb.SessionRef, text string) {
 func (h *Hub) passUpLocked(ix *pb.Interaction, from *pb.SessionRef, text string, now time.Time) []proto.Message {
 	f := h.sessions[sessionKey(from)]
 	if next := h.escalationParentLocked(f); next != nil {
-		h.handToLocked(ix, next, now)
+		ix.HandledBy = cloneRef(next.sum.Ref)
 		return []proto.Message{ix}
 	}
 	ix.HandledBy = nil
-	delete(h.team.routedAt, ix.Id)
-	delete(h.team.told, ix.Id)
 	out := []proto.Message{ix}
 	if f != nil {
 		if text == "" {
@@ -141,24 +115,27 @@ func (h *Hub) teamSweep() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
-	after := h.escalateAfterLocked()
+	timers, err := h.store.timers("handoff")
+	if err != nil {
+		h.log.Error("reading card handoffs", "err", err)
+		return
+	}
 	var changed []proto.Message
-	for id, it := range h.ixs {
-		ix := it.ix
-		if ix.State != pb.InteractionState_INTERACTION_STATE_PENDING || ix.HandledBy == nil {
+	for _, timer := range timers {
+		it := h.ixs[timer.key]
+		if it == nil {
 			continue
 		}
-		at, ok := h.team.routedAt[id]
-		if !ok {
-			// Routed before the hub restarted: the clock starts again.
-			h.team.routedAt[id], at = now, now
+		ix := it.ix
+		if ix.State != pb.InteractionState_INTERACTION_STATE_PENDING || ix.HandledBy == nil || sessionKey(ix.HandledBy) != timer.payload {
+			continue
 		}
 		hd := h.liveLocked(ix.HandledBy)
-		if hd == nil || (after > 0 && now.Sub(at) >= after) {
+		if hd == nil || timer.due <= now.UnixMilli() {
 			changed = append(changed, h.passUpLocked(ix, ix.HandledBy, "", now)...)
-			continue
+		} else if timer.attempts == 0 && idle(hd.sum) {
+			changed = append(changed, ix)
 		}
-		h.tellIfIdleLocked(ix, hd)
 	}
 	// A parent may become idle on another machine, between child reports.
 	for _, s := range h.sessions {
@@ -201,11 +178,9 @@ func (h *Hub) takeOver(ref *pb.SessionRef) error {
 		changed = append(changed, s.sum)
 	}
 	skey := sessionKey(s.sum.Ref)
-	for id, it := range h.ixs {
+	for _, it := range h.ixs {
 		if it.ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && it.ix.HandledBy != nil && sessionKey(it.ix.Session) == skey {
 			it.ix.HandledBy = nil
-			delete(h.team.routedAt, id)
-			delete(h.team.told, id)
 			changed = append(changed, it.ix)
 		}
 	}
@@ -222,31 +197,4 @@ func (h *Hub) takeOver(ref *pb.SessionRef) error {
 		go h.teamTell(lref, fmt.Sprintf("用户接管了 Worker %s（%s），它的卡片以后直接给用户，你不用再管它。", name, id))
 	}
 	return nil
-}
-
-// cardWaitsOnTeam reports whether a card's push is to wait for the hub to
-// know who answers it (push_team.go): its session is not known yet, or its
-// daemon says it is in a team but the hub cannot hand it on yet (no role,
-// or a worker whose leader is not found running). A card the hub handed on
-// meanwhile waits too: the fleet update saying so is on its way.
-func (h *Hub) cardWaitsOnTeam(ix *pb.Interaction) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if it := h.ixs[ix.Id]; it != nil && it.ix.HandledBy != nil {
-		return true
-	}
-	s := h.sessions[sessionKey(ix.Session)]
-	if s == nil {
-		return true
-	}
-	if s.teamHint == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
-		return false
-	}
-	switch s.sum.Role {
-	case pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
-		return true
-	case pb.SessionRole_SESSION_ROLE_WORKER:
-		return !s.sum.TakenOver && h.liveLocked(s.sum.Parent) == nil
-	}
-	return false
 }

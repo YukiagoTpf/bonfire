@@ -639,11 +639,7 @@ type DaemonSession struct {
 	// Within the group, what it is filed under in turn: a plugin's second
 	// level ("Helper Bot", "Issue" within a workspace); empty: none.
 	Subgroup string `protobuf:"bytes,22,opt,name=subgroup,proto3" json:"subgroup,omitempty"`
-	// The team place the daemon gave the session's pane when the hub had it
-	// started for a team (StartSession.role, ~/.bonfire/team.json), and the
-	// pane of the session above it (a worker's leader); unset: none. The hub
-	// takes these only to put back a role it lost, never over one it holds
-	// (docs/protocol.md §11.12).
+	// Compatibility reports only. The hub owns all team relationships.
 	TeamRole       SessionRole `protobuf:"varint,23,opt,name=team_role,json=teamRole,proto3,enum=bonfire.v1.SessionRole" json:"team_role,omitempty"`
 	TeamParentPane string      `protobuf:"bytes,24,opt,name=team_parent_pane,json=teamParentPane,proto3" json:"team_parent_pane,omitempty"`
 	// Hub links only (docs/protocol.md §11.7): what the remote hub knows of
@@ -689,9 +685,11 @@ type DaemonSession struct {
 	// The git worktree this daemon made for the session (StartSession.worktree,
 	// docs/protocol.md §5.12): ACTIVE while it is there, REMOVED after
 	// RemoveWorktree. Kept across daemon restarts. Unset: none.
-	Worktree      *SessionWorktree `protobuf:"bytes,67,opt,name=worktree,proto3" json:"worktree,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Worktree *SessionWorktree `protobuf:"bytes,67,opt,name=worktree,proto3" json:"worktree,omitempty"`
+	// Headless parent's session id. Diagnostic only, never grants authority.
+	ParentSessionId string `protobuf:"bytes,68,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DaemonSession) Reset() {
@@ -1009,6 +1007,13 @@ func (x *DaemonSession) GetWorktree() *SessionWorktree {
 		return x.Worktree
 	}
 	return nil
+}
+
+func (x *DaemonSession) GetParentSessionId() string {
+	if x != nil {
+		return x.ParentSessionId
+	}
+	return ""
 }
 
 // Full list of live sessions in one environment.
@@ -3359,7 +3364,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xbe\v\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xea\v\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -3411,7 +3416,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x10stalled_since_ms\x18A \x01(\x03R\x0estalledSinceMs\x12\x1d\n" +
 	"\n" +
 	"stall_step\x18B \x01(\rR\tstallStep\x127\n" +
-	"\bworktree\x18C \x01(\v2\x1b.bonfire.v1.SessionWorktreeR\bworktreeB\v\n" +
+	"\bworktree\x18C \x01(\v2\x1b.bonfire.v1.SessionWorktreeR\bworktree\x12*\n" +
+	"\x11parent_session_id\x18D \x01(\tR\x0fparentSessionIdB\v\n" +
 	"\t_repo_keyB\f\n" +
 	"\n" +
 	"_repo_root\"\xf3\x02\n" +

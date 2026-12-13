@@ -182,7 +182,7 @@ func (s *Store) initialize(server bool) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(schema + ledgerSchema + pluginAuditSchema + commandSchema); err != nil {
+	if _, err := tx.Exec(schema + ledgerSchema + pluginAuditSchema + commandSchema + teamSchema); err != nil {
 		return fmt.Errorf("schema: %w", err)
 	}
 	for _, c := range columns {

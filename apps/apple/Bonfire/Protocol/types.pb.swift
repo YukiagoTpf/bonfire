@@ -2525,10 +2525,8 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
   /// Clears the value of `worktree`. Subsequent reads from it will return its default value.
   public mutating func clearWorktree() {_uniqueStorage()._worktree = nil}
 
-  /// A leader the user started from an app and drives (docs/architecture.md
-  /// §5.8): its escalations and the cards its workers pass up go to the
-  /// user, not to the project's keeper; the keeper sees it but may not send
-  /// it words, answer its cards or stop it. Set by the hub.
+  /// Started by the user. A user-started Worker still reports to its
+  /// Leader. Only user-started Leaders bypass their Keeper.
   public var userDriven: Bool {
     get {_storage._userDriven}
     set {_uniqueStorage()._userDriven = newValue}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -24,18 +25,43 @@ func (h *Hub) commandSpawn(caller, id string, op *pb.TeamSpawn) (*pb.TeamReply, 
 		if err != nil {
 			return err
 		}
-		m := &pb.StartSession{MachineId: mid, EnvId: env, Cwd: orElse(op.Cwd, c.sum.Cwd), Launcher: orElse(op.Launcher, c.sum.Launcher),
-			Prompt: op.Prompt, Workspace: c.sum.WorkspaceName, Model: op.Model, Effort: op.Effort, PermissionMode: op.PermissionMode, Role: role, TaskTitle: teamTaskTitle(op.Title, op.Prompt)}
-		if role == pb.SessionRole_SESSION_ROLE_WORKER {
-			m.ParentPaneId = c.sum.PaneId
-			m.Prompt = ""
-		}
-		if err := h.routeStartLocked(m); err != nil {
-			return err
-		}
-		return h.queueStartLocked(t, m, effectPlan{Parent: caller, Prompt: op.Prompt})
+		m := &pb.StartSession{MachineId: mid, EnvId: env, Cwd: op.Cwd, Launcher: op.Launcher, Prompt: op.Prompt,
+			Model: op.Model, Effort: op.Effort, PermissionMode: op.PermissionMode, Role: role, TaskTitle: op.Title}
+		return h.queueChildLocked(t, m, c.sum, false)
 	})
 	return rep.GetTeamReply(), err
+}
+
+func workerRuntime(env *pb.Env) error {
+	if env.GetHostKind() != runtimeHostKind || !protocol.HasCap(env.GetCaps(), protocol.EnvCapTeamLimits) {
+		return protocol.Errorf(protocol.CodeUnsupported, "the runtime needs team_limits to start a Worker")
+	}
+	return nil
+}
+
+// Agent and owner starts freeze the same parent, launch defaults and quota key.
+func (h *Hub) queueChildLocked(t *transition, m *pb.StartSession, parent *pb.SessionSummary, user bool) error {
+	m.Cwd, m.Launcher = orElse(m.Cwd, parent.Cwd), orElse(m.Launcher, parent.Launcher)
+	m.Workspace, m.TaskTitle = parent.WorkspaceName, teamTaskTitle(m.TaskTitle, m.Prompt)
+	if err := h.routeStartLocked(m); err != nil {
+		return err
+	}
+	p := effectPlan{Parent: sessionKey(parent.Ref), Prompt: m.Prompt, UserWorker: user}
+	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+		env := h.envs[m.MachineId+"/"+m.EnvId]
+		if user {
+			if err := workerRuntime(env); err != nil {
+				return err
+			}
+		}
+		m.ParentPaneId = parent.PaneId
+		if protocol.HasCap(env.GetCaps(), protocol.EnvCapTeamLimits) {
+			m.ParentPaneId = parent.Ref.SessionId
+		}
+		m.Prompt = ""
+		m.DeferFirstMessage = user && len(m.Attachments) > 0
+	}
+	return h.queueStartLocked(t, m, p)
 }
 
 func (h *Hub) finishSpawnLocked(t *transition, e *effect, s *session) {
@@ -45,13 +71,20 @@ func (h *Hub) finishSpawnLocked(t *transition, e *effect, s *session) {
 	after := t.after
 	t.after = func() {
 		after()
+		if p.UserWorker {
+			return
+		}
 		h.spawnedLocked(key)
 		h.noteSaidLocked(key, p.Prompt)
 		h.markFirstTurnLocked(key, s)
 	}
-	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER && strings.TrimSpace(p.Prompt) != "" {
-		msg := &pb.SendMessage{Session: ref, Text: p.Prompt, ClientMsgId: "first-" + ref.SessionId}
+	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER && (strings.TrimSpace(p.Prompt) != "" || len(m.Attachments) > 0) {
+		msg := &pb.SendMessage{Session: ref, Text: p.Prompt, Attachments: m.Attachments, ClientMsgId: "first-" + ref.SessionId}
 		t.enqueue(key, "send", &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: msg}}, effectPlan{First: true, Message: m.TaskTitle})
+		return
+	}
+	if p.UserWorker {
+		t.reply = sessionStartReply(s.sum)
 		return
 	}
 	t.teamReply(h.spawnReplyLocked(s, ref, m.TaskTitle))

@@ -69,7 +69,7 @@ func (h *Hub) launchFireKeeper(m *pb.StartSession, wireRole bool, swap *pb.FireK
 		s = h.sessionLocked(ref)
 		s.sum = proto.CloneOf(got)
 		s.sum.Ref = ref
-		s.teamStarted = h.now()
+		s.awaitingReport = true
 	}
 	s.sum.Role, s.sum.Parent, s.sum.RepoKey, s.sum.ProjectId = fireKeeperRole, nil, "", ""
 	if swap != nil {
@@ -338,11 +338,21 @@ func (h *Hub) sendProjectHandoff(id string) (*pb.SessionRef, error) {
 	}
 	start.Prompt = text
 	h.mu.Unlock()
-	s, err := h.startTeamSession(start, nil)
+	rep, err := h.executeCommand("keeper", "handoff", id, func(t *transition) error {
+		if err := h.routeStartLocked(start); err != nil {
+			return err
+		}
+		if h.movingKeeperLocked(start) {
+			return protocol.Errorf("conflict", "the project Keeper is moving to headless")
+		}
+		if err := h.queueStartLocked(t, start, effectPlan{Project: p.Id}); err != nil {
+			return err
+		}
+		t.after = func() { h.outbox.keeperStarts[p.Id] = true }
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("could not start Keeper; check the workspace before confirming another draft: %w", err)
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return cloneRef(s.sum.Ref), nil
+	return cloneRef(rep.GetKeeperReply().GetKeeper().GetRef()), nil
 }

@@ -218,7 +218,7 @@ func (h *Hub) setProjectActiveLocked(p *pb.Project, active bool) error {
 	oldSummaries := map[*session]*pb.SessionSummary{}
 	for _, s := range h.sessions {
 		sum := s.sum
-		if sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole || !active && sum.ProjectId != p.Id {
+		if sum.Role == fireKeeperRole || s.reportedFire || !active && sum.ProjectId != p.Id {
 			continue
 		}
 		id := h.deepestLocked(sum.Ref.MachineId, sum.Ref.EnvId, projectDirForSession(sum))

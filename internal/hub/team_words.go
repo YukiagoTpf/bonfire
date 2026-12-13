@@ -141,15 +141,6 @@ func quietTurn(s *pb.SessionSummary, t *pb.Turn) bool {
 	return t.FromTeam && !(s.Role == pb.SessionRole_SESSION_ROLE_LEADER && s.DoneAtMs != 0)
 }
 
-// quietTurnEnd tells the pusher whether a session's turn end at endedAt
-// was a quiet one (quietTurn).
-func (h *Hub) quietTurnEnd(skey string, endedAt int64) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	s := h.sessions[skey]
-	return s != nil && endedAt != 0 && s.quietEnd == endedAt
-}
-
 // markFirstTurnLocked marks a spawned session's first turn as the team's
 // if it was folded before the spawn's reply came back; else the next
 // items report does (spawnedLocked).

@@ -79,14 +79,36 @@ const (
 	teamFile    = "team.json"
 )
 
-// teamPane is a pane Bonfire started a keeper, leader or worker in.
+// teamPane keeps only the local layout and split quota. A tab owner
+// closes its tab on exit. Split panes rebalance the remaining panes.
 type teamPane struct {
-	Role      string `json:"role"` // keeper, leader, worker
 	Workspace string `json:"workspace,omitempty"`
 	Tab       string `json:"tab,omitempty"`
-	// The pane of the session that started it (workers).
-	Parent string `json:"parent,omitempty"`
-	Seq    int    `json:"seq"`
+	CloseTab  bool   `json:"close_tab,omitempty"`
+	Split     bool   `json:"split,omitempty"`
+	Anchor    string `json:"anchor,omitempty"`
+	Seq       int    `json:"seq"`
+}
+
+// Read the old layout once without sending its hints to the hub.
+func (p *teamPane) UnmarshalJSON(b []byte) error {
+	type layout teamPane
+	var old struct {
+		layout
+		Role   string
+		Parent string
+	}
+	if err := json.Unmarshal(b, &old); err != nil {
+		return err
+	}
+	*p = teamPane(old.layout)
+	switch old.Role {
+	case "leader":
+		p.CloseTab = true
+	case "worker":
+		p.Split, p.Anchor = true, old.Parent
+	}
+	return nil
 }
 
 // teamState is what the daemon keeps about teams, in ~/.bonfire/team.json:
@@ -167,17 +189,6 @@ func (t *teamState) started(token, paneID string, p *teamPane) {
 	t.saveLocked()
 }
 
-// place is the team place the daemon gave a pane, for its session's
-// report (DaemonSession.team_role, team_parent_pane): the role, and the
-// pane of the session above it; none for a pane the team did not open.
-func (t *teamState) place(paneID string) (pb.SessionRole, string) {
-	p, ok := t.pane(paneID)
-	if !ok {
-		return pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""
-	}
-	return roleOf(p.Role), p.Parent
-}
-
 // mark is a point to prune as of: take it before the snapshot.
 func (t *teamState) mark() int {
 	t.mu.Lock()
@@ -238,7 +249,7 @@ func (t *teamState) spawn(now time.Time, limit int) error {
 	return nil
 }
 
-// roleName is the role as team.json and logs write it.
+// roleName is the role as logs write it.
 func roleName(r pb.SessionRole) string {
 	switch r {
 	case pb.SessionRole_SESSION_ROLE_KEEPER:
@@ -249,19 +260,6 @@ func roleName(r pb.SessionRole) string {
 		return "worker"
 	}
 	return ""
-}
-
-// roleOf reads a role as team.json writes it.
-func roleOf(name string) pb.SessionRole {
-	switch name {
-	case "keeper":
-		return pb.SessionRole_SESSION_ROLE_KEEPER
-	case "leader":
-		return pb.SessionRole_SESSION_ROLE_LEADER
-	case "worker":
-		return pb.SessionRole_SESSION_ROLE_WORKER
-	}
-	return pb.SessionRole_SESSION_ROLE_UNSPECIFIED
 }
 
 // teamGuide selects the optional role prompt from integrations/team.
@@ -346,15 +344,15 @@ func (a *Actions) checkTeam(ctx context.Context, m *pb.StartSession) error {
 		if parent == "" || !panes[parent] {
 			return protocol.Errorf(protocol.CodeInvalid, "a worker needs its leader's pane, and pane %q is not here", parent)
 		}
-		if p, ok := a.team.pane(parent); ok && p.Role == "worker" && !tc.AllowWorkerSpawn {
+		if p, ok := a.team.pane(parent); ok && p.Split && !tc.AllowWorkerSpawn {
 			return protocol.Errorf(protocol.CodeForbidden, "workers cannot start workers on this machine ([team] allow_worker_spawn)")
 		}
 		all, under := 0, 0
 		a.team.mu.Lock()
 		for _, p := range a.team.Panes {
-			if p.Role == "worker" {
+			if p.Split {
 				all++
-				if p.Parent == parent {
+				if p.Anchor == parent {
 					under++
 				}
 			}

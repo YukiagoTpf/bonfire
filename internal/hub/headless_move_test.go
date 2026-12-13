@@ -293,7 +293,7 @@ func TestHeadlessMoveResumeWaitsForStop(t *testing.T) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		s := r.sessions[sessionKey(got.Replacement)]
-		return s != nil && !s.teamStarted.IsZero() && running(s.sum) && proto.Equal(s.sum.GetHeadlessMove().GetMovedFrom(), r.ref)
+		return s != nil && s.awaitingReport && running(s.sum) && proto.Equal(s.sum.GetHeadlessMove().GetMovedFrom(), r.ref)
 	})
 }
 

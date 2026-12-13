@@ -1044,6 +1044,41 @@ extension Hub {
         return WelcomeStartRules.canUseUserLeaders(isOnline: true, role: account.role, capabilities: w.capabilities)
     }
 
+    var hasUserWorkers: Bool {
+        guard account.role == "owner", case .online(let welcome) = link.status else { return false }
+        return welcome.capabilities.contains("user_workers")
+    }
+
+    func startWorker(under leader: SessionRef, request: Bonfire_V1_StartSession) async throws -> Bonfire_V1_SessionSummary {
+        try await Self.startWorker(under: leader, request: request, supported: hasUserWorkers) { [link] body, timeout in
+            try await link.call(body, timeout: timeout)
+        }
+    }
+
+    static func startWorker(
+        under leader: SessionRef, request: Bonfire_V1_StartSession, supported: Bool,
+        send: (Envelope, Duration) async throws -> Envelope
+    ) async throws -> Bonfire_V1_SessionSummary {
+        guard supported else { throw HubError(code: "unsupported", message: "这台 Firelink 还不支持直接开 Worker") }
+        guard !leader.machineID.isEmpty, !leader.envID.isEmpty, !leader.sessionID.isEmpty else {
+            throw HubError(code: "invalid", message: "选择上级 Leader")
+        }
+        var start = request
+        start.machineID = leader.machineID
+        start.envID = leader.envID
+        start.parentSessionID = leader.sessionID
+        start.role = .worker
+        if start.requestID.isEmpty { start.requestID = UUID().uuidString }
+        start.effectID = ""
+        start.parentPaneID = ""
+        start.deferFirstMessage = false
+        let reply = try await send(.with { $0.startSession = start }, start.hasWorktree ? .seconds(150) : .seconds(60))
+        guard case .sessionSummary(let summary) = reply.body else {
+            throw HubError(code: "internal", message: "可能已经在开启了，稍等看看对话", inFlight: true)
+        }
+        return summary
+    }
+
     /// Whether an environment on this hub supports creating worktrees (`worktrees` env cap).
     func envSupportsWorktrees(machineId: String, envId: String) -> Bool {
         guard hasUserLeaders, !machineId.isEmpty, !envId.isEmpty else { return false }

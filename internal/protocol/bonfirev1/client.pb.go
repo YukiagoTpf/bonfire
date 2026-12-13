@@ -1912,11 +1912,15 @@ type StartSession struct {
 	// §5.12): the daemon adds <repo>/.bonfire/worktrees/<name> on a new
 	// branch and starts the agent there. Only to environments that list
 	// "worktrees" in EnvInfo.caps; the hub refuses it for others instead of
-	// starting in the main checkout. An owner may send it with or without
-	// role = SESSION_ROLE_LEADER.
-	Worktree      *WorktreeRequest `protobuf:"bytes,19,opt,name=worktree,proto3" json:"worktree,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// starting in the main checkout.
+	Worktree *WorktreeRequest `protobuf:"bytes,19,opt,name=worktree,proto3" json:"worktree,omitempty"`
+	// Owner with user_workers: the Leader in machine_id/env_id. The hub
+	// resolves this before forwarding a Worker launch.
+	ParentSessionId string `protobuf:"bytes,32,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"`
+	// Hub to a team_limits runtime: adopt uploads now, wait for SendMessage.
+	DeferFirstMessage bool `protobuf:"varint,33,opt,name=defer_first_message,json=deferFirstMessage,proto3" json:"defer_first_message,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *StartSession) Reset() {
@@ -2094,6 +2098,20 @@ func (x *StartSession) GetWorktree() *WorktreeRequest {
 		return x.Worktree
 	}
 	return nil
+}
+
+func (x *StartSession) GetParentSessionId() string {
+	if x != nil {
+		return x.ParentSessionId
+	}
+	return ""
+}
+
+func (x *StartSession) GetDeferFirstMessage() bool {
+	if x != nil {
+		return x.DeferFirstMessage
+	}
+	return false
 }
 
 // What StartSession.worktree asks for (docs/protocol.md §5.12).
@@ -6634,7 +6652,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"more_after\x18\x04 \x01(\bR\tmoreAfter\"U\n" +
 	"\x0fItemFullRequest\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\x81\x06\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\xdd\x06\n" +
 	"\fStartSession\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x1e \x01(\tR\trequestId\x12\x1b\n" +
@@ -6660,7 +6678,9 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x19validate_fire_keeper_swap\x18\x10 \x01(\bR\x16validateFireKeeperSwap\x124\n" +
 	"\x16validate_headless_move\x18\x11 \x01(\bR\x14validateHeadlessMove\x12\x14\n" +
 	"\x05agent\x18\x12 \x01(\tR\x05agent\x127\n" +
-	"\bworktree\x18\x13 \x01(\v2\x1b.bonfire.v1.WorktreeRequestR\bworktree\"=\n" +
+	"\bworktree\x18\x13 \x01(\v2\x1b.bonfire.v1.WorktreeRequestR\bworktree\x12*\n" +
+	"\x11parent_session_id\x18  \x01(\tR\x0fparentSessionId\x12.\n" +
+	"\x13defer_first_message\x18! \x01(\bR\x11deferFirstMessage\"=\n" +
 	"\x0fWorktreeRequest\x12\x16\n" +
 	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x12\n" +
 	"\x04base\x18\x02 \x01(\tR\x04base\"\x8d\x01\n" +

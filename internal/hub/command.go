@@ -16,13 +16,14 @@ import (
 // its receipt. The daemon never runs under the lock or inside the transaction.
 type transition struct {
 	command
-	objects []proto.Message
-	task    *pb.Task
-	next    *effect
-	reply   *pb.Envelope
-	failure error
-	after   func()
-	undo    func()
+	childKey string
+	objects  []proto.Message
+	task     *pb.Task
+	next     *effect
+	reply    *pb.Envelope
+	failure  error
+	after    func()
+	undo     func()
 }
 
 func commandID(kind, scope, id string) string {
@@ -55,6 +56,15 @@ func (t *transition) finishLocked(h *Hub, prev *effect, raw *pb.Envelope) error 
 	}
 	write := func(tx *sql.Tx) error {
 		if prev != nil {
+			if prev.kind == "start" {
+				if t.childKey == "" {
+					if _, err := tx.Exec("DELETE FROM team_relations WHERE id=?", prev.id); err != nil {
+						return err
+					}
+				} else if _, err := tx.Exec("UPDATE team_relations SET child_key=? WHERE id=?", t.childKey, prev.id); err != nil {
+					return err
+				}
+			}
 			result := command{ID: committedID, Kind: "result/" + prev.kind, Key: prev.Key}
 			if err := result.save(tx, "done", raw); err != nil {
 				return err

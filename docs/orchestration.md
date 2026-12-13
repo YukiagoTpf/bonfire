@@ -1,6 +1,6 @@
 # 编排：命令、待办和唤醒
 
-**2026-12-13，`wt/orch-1` 已完成第 1 步。** hub、终端 daemon 和无界面运行时的三张 `client_msg_id` 十分钟内存去重表已移除。第 2–4 步待做。 这份管会话和队伍的「控制面」：一个请求从客户端或 agent 发出，到 hub 记下、交给 daemon、agent 做完再回到上级，这一路怎么保证不丢、不重复、重启也接得上。界面怎么画不在这里定。
+**2026-12-13，第 1 步已合入 main（`f0a80068`），第 2 步已在 `wt/orch-2` 完成。** 第 3、4 步待做。这份文档说明会话和队伍的请求如何从客户端或 agent 到达 hub，交给 daemon 执行，并在重启后接着处理。界面另行设计。
 
 用户原话：「按照这个编排来……不要害怕推翻和重构。」现有的 hub 队伍状态、内存定时器和各处补丁可以整块换掉；协议照旧只增不改（`protocol.md` 第 2.3 节）。
 
@@ -9,7 +9,14 @@
 - 支持客户端启动、问 Keeper、发普通消息，以及队伍的 `spawn`、`send`、`escalate`。请求编号和旧版本的保证见 [协议 2.5](protocol.md#25-命令回执和待办)。
 - hub 受理时把回执和已选定目标的待办一起提交。daemon 回复后，hub 用待办 id 派生结果命令。会话、任务、流水、变更和下一条待办随结果一起提交。Worker 先登记，再发第一条任务。
 - daemon 只凭已保存的结果重放。若外部程序可能已执行，但 daemon 没来得及写结果，返回「可能已执行」，请先核对。旧 daemon 不支持重复投递保护。
-- `changes` 已落库。客户端续传仍读现有的 fleet。原有队伍关系修复、卡片计时、结束和等待逻辑继续使用。这里没有引入 Worker 唤醒。
+- `changes` 已落库。客户端续传仍读现有的 fleet。第 1 步保留的队伍关系和计时逻辑在第 2 步替换。
+
+### 第 2 步的边界
+
+- hub 在同一笔事务写启动回执、`team_relations` 和启动待办。先用待办 id 指代新成员，收到会话 id 后挂到 fleet 摘要。第一次完整报告看见它以前，旧快照里缺少它不会结束它。明确的 `forget` 仍然生效。
+- 删除了 3 分钟内存宽限、按 daemon 窗格提示猜角色和上级的逻辑，以及 App 恢复时单独修补角色的路径。恢复和迁移按 hub 已有的成员记录生成启动参数。终端的 `team.json` 保存调用者身份、布局和本机配额。无界面运行时报告上级供核对。
+- 卡片转交、`done` 后等空闲结束、推送前的等待都用 `outbox.available_at`。卡片提醒随转交事务入队，`wait` 用 `team_wait` 记录各调用者已经看过的轮次、结束、卡片和异常。删除了 `routedAt`、`told`、`seenTurn`、`seenCard` 和对应的内存计时器。
+- owner 可以指定现有 Leader 开 Worker。Web 和 Apple 只加了传输层调用。没有增加界面、任务行、Worker 唤醒或「在等 Worker」。
 
 ## 1. 角色
 
@@ -60,7 +67,7 @@
 
 - `spawn` 是一条带 id 的命令。hub 在同一个事务里写下子会话的角色和上级，再出一个「请 daemon 开会话」的待办。daemon 开好后报回会话 id，hub 补上引用。
 - 不再「等 daemon 报上来才知道是谁」。3 分钟宽限、`team.json` 里的角色提示、恢复时按记录填回角色这些补丁去掉。
-- 无头会话的上级也报给 hub。现在 runtimeenv 记了 `ParentSessionID` 却不报，要补上。
+- 无界面运行时通过 `DaemonSession.parent_session_id` 报告本地保存的上级。hub 只核对，关系以启动命令为准。
 
 ### 3.3 Worker 做完或要人时叫醒 Leader
 
@@ -116,7 +123,7 @@
 | 步 | 做什么 | 做完能删掉什么 |
 | --- | --- | --- |
 | 1 | 底座：`commands`、`changes`、`outbox` 和执行器；`StartSession`、`spawn`、`AskKeeper`、`send`、`escalate` 改成带 id 的命令；daemon 按 id 去重 | 内存里 10 分钟的去重表 |
-| 2 | 队伍关系迁过去；卡片转交、`endWhenIdle`、推送等待改成待办 | 3 分钟宽限、`team.json` 里的角色提示、内存里的 `routedAt`、`told`、`seenTurn` |
+| 2 | `wt/orch-2` 已完成。hub 管队伍关系，卡片转交、`endWhenIdle` 和推送等待改成待办，支持用户指定 Leader 开 Worker | 3 分钟宽限、`team.json` 里的角色提示、内存里的 `routedAt`、`told`、`seenTurn` |
 | 3 | 任务行、叫醒、「在等 Worker」、级联停止；工具手册改一行 | Leader 靠 `wait` 才能知道 Worker 做完 |
 | 4 | 客户端续传设上限，超了发快照 | — |
 

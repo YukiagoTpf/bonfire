@@ -5,6 +5,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -46,9 +47,9 @@ func (h *Hub) teamWait(ctx context.Context, caller string, op *pb.TeamWait) (*pb
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
-		if r := h.waitHitsLocked(caller, keys, until); r != nil {
+		if r, err := h.waitHitsLocked(caller, keys, until); r != nil || err != nil {
 			h.mu.Unlock()
-			return r, nil
+			return r, err
 		}
 		ch := h.team.changed
 		h.mu.Unlock()
@@ -73,7 +74,27 @@ func (h *Hub) teamWait(ctx context.Context, caller string, op *pb.TeamWait) (*pb
 
 // waitHitsLocked returns the members that got where TeamWait waits, and
 // remembers them as told; nil: none yet.
-func (h *Hub) waitHitsLocked(caller string, keys []string, until pb.TeamWaitUntil) *pb.TeamReply {
+func (h *Hub) waitHitsLocked(caller string, keys []string, until pb.TeamWaitUntil) (*pb.TeamReply, error) {
+	tx, err := h.store.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// All the cursors advanced by a reply commit together, before returning it.
+	advance := func(item string, value int64) bool {
+		if err != nil || value == 0 {
+			return false
+		}
+		result, writeErr := tx.Exec(`INSERT INTO team_wait(caller,item,value) VALUES(?,?,?)
+ ON CONFLICT(caller,item) DO UPDATE SET value=excluded.value WHERE excluded.value>team_wait.value`, caller, item, value)
+		if writeErr != nil {
+			err = writeErr
+			return false
+		}
+		var n int64
+		n, err = result.RowsAffected()
+		return n > 0
+	}
 	wantDone := until != pb.TeamWaitUntil_TEAM_WAIT_UNTIL_NEEDS
 	wantCards := until != pb.TeamWaitUntil_TEAM_WAIT_UNTIL_DONE
 	r := &pb.TeamReply{}
@@ -88,34 +109,29 @@ func (h *Hub) waitHitsLocked(caller string, keys []string, until pb.TeamWaitUnti
 		parentTrouble := tr.GetParentTold() && caller == sessionKey(s.sum.Parent)
 		interrupted := parentTrouble && tr.Kind == interruptedTrouble
 		if interrupted {
-			h.team.seenTurn[caller+"\x00"+k+"\x00ended"] = 1
-			h.team.seenTurn[caller+"\x00"+k] = s.sum.LastTurnEndedAtMs
+			advance("end/"+k, 1)
+			advance("turn/"+k, s.sum.LastTurnEndedAtMs)
 		}
 		if parentTrouble && (wantCards || interrupted) {
-			if notice := noticeFor(s.sum); s.trouble.waited != notice {
-				s.trouble.waited = notice
+			if advance(fmt.Sprintf("trouble/%d/%s", tr.Kind, k), tr.SinceMs) {
 				hit = true
 				lines = append(lines, troubleLine(s.sum, h.now()))
 			}
 		}
 		if wantDone && !interrupted {
-			tk, ek := caller+"\x00"+k, caller+"\x00"+k+"\x00ended"
 			switch {
-			case !running(s.sum) && h.team.seenTurn[ek] == 0:
-				h.team.seenTurn[ek] = 1
-				h.team.seenTurn[tk] = s.sum.LastTurnEndedAtMs
+			case !running(s.sum) && advance("end/"+k, 1):
+				advance("turn/"+k, s.sum.LastTurnEndedAtMs)
 				hit = true
 				lines = append(lines, memberName(s.sum)+" ended")
-			case s.sum.HostStatus != pb.HostStatus_HOST_STATUS_WORKING && s.sum.LastTurnEndedAtMs > h.team.seenTurn[tk]:
-				h.team.seenTurn[tk] = s.sum.LastTurnEndedAtMs
+			case s.sum.HostStatus != pb.HostStatus_HOST_STATUS_WORKING && advance("turn/"+k, s.sum.LastTurnEndedAtMs):
 				hit = true
 				lines = append(lines, memberName(s.sum)+" finished a turn")
 			}
 		}
 		if wantCards {
 			for _, ix := range h.openCardsLocked(k) {
-				if ck := caller + "\x00" + ix.Id; !h.team.seenCard[ck] {
-					h.team.seenCard[ck] = true
+				if advance("card/"+ix.Id, 1) {
 					hit = true
 					lines = append(lines, fmt.Sprintf("%s asks: %s (bonfire team answer %s …)", memberName(s.sum), clipTo(plain(cardText(ix)), 200), ix.Id))
 				}
@@ -125,11 +141,17 @@ func (h *Hub) waitHitsLocked(caller string, keys []string, until pb.TeamWaitUnti
 			r.Members = append(r.Members, h.memberLocked(s))
 		}
 	}
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	if len(r.Members) == 0 {
-		return nil
+		return nil, nil
 	}
 	r.Message = strings.Join(lines, "\n")
-	return r
+	return r, nil
 }
 
 func (h *Hub) teamAnswer(caller string, op *pb.TeamAnswer) (*pb.TeamReply, error) {
@@ -362,7 +384,11 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 	}
 	below := h.runningBelowLocked(caller)
 	now := h.now().UnixMilli()
-	c.sum.DoneAtMs, c.sum.Escalation = now, nil
+	before := proto.CloneOf(c.sum)
+	if c.sum.DoneAtMs == 0 {
+		c.sum.DoneAtMs = now
+	}
+	c.sum.Escalation = nil
 	if c.sum.Trouble.GetKind() == interruptedTrouble {
 		c.sum.Trouble = nil
 	}
@@ -374,15 +400,19 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 		b.Outcome, b.Source, b.UpdatedAtMs = out, pb.BriefSource_BRIEF_SOURCE_AGENT, now
 		c.sum.Brief = b
 	}
-	h.publishLocked([]proto.Message{c.sum}, nil)
+	if err := h.publishWithLocked([]proto.Message{c.sum}, nil, func(tx *sql.Tx) error {
+		return scheduleTimer(tx, "end-idle", caller, fmt.Sprint(c.sum.DoneAtMs), time.UnixMilli(c.sum.DoneAtMs).Add(doneEndDelay))
+	}); err != nil {
+		c.sum = before
+		h.mu.Unlock()
+		return nil, err
+	}
 	if err := h.finishTaskLocked(c.sum); err != nil {
 		h.mu.Unlock()
 		return nil, err
 	}
-	self := cloneRef(c.sum.Ref)
 	h.mu.Unlock()
 	n, _ := h.endAll(below)
-	go h.endWhenIdle(self)
 	return &pb.TeamReply{Message: fmt.Sprintf("done: ended %d of %d team members; this session ends now", n, len(below))}, nil
 }
 
@@ -497,36 +527,4 @@ func (h *Hub) keeperTargetLocked(p *pb.Project, loc *pb.ProjectLocation) (*pb.Se
 	}
 	return nil, &pb.StartSession{MachineId: loc.MachineId, EnvId: loc.EnvId, Cwd: loc.Dir, Workspace: p.Name,
 		Role: pb.SessionRole_SESSION_ROLE_KEEPER, TaskTitle: keeperTitle, Launcher: last.GetLauncher()}
-}
-
-// endWhenIdle ends a done leader once its turn is over: it runs `bonfire
-// team done` from within a turn, and the daemon will not end an agent at
-// work. Gives up after doneEndWait.
-func (h *Hub) endWhenIdle(ref *pb.SessionRef) {
-	time.Sleep(doneEndDelay)
-	deadline := h.now().Add(doneEndWait)
-	for {
-		h.mu.Lock()
-		c := h.sessions[sessionKey(ref)]
-		gone := c == nil || c.sum.State == pb.SessionState_SESSION_STATE_OFFLINE
-		busy := c != nil && c.sum.State == pb.SessionState_SESSION_STATE_WORKING
-		h.mu.Unlock()
-		if gone {
-			return
-		}
-		if !busy {
-			err := h.endSession(ref, false)
-			if err == nil {
-				return
-			}
-			if !h.now().Before(deadline) {
-				h.log.Info("ending a done leader failed", "session", sessionKey(ref), "err", err)
-				return
-			}
-		} else if !h.now().Before(deadline) {
-			h.log.Info("a done leader is still at work; left running", "session", sessionKey(ref))
-			return
-		}
-		time.Sleep(doneEndPoll)
-	}
 }

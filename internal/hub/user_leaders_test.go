@@ -36,6 +36,7 @@ func TestUserLeaderStart(t *testing.T) {
 			r := newTeamRig(t)
 			project := seedProject(t, r.testHub, "native", leaderProjectDir, "")
 			reportKeeper := func() {
+				r.seedTeamMember(r.skey("claude:k"), pb.SessionRole_SESSION_ROLE_KEEPER, "")
 				r.put(t, &pb.DaemonSession{SessionId: "claude:k", Cwd: leaderProjectDir,
 					TeamRole: pb.SessionRole_SESSION_ROLE_KEEPER, HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
 				waitFor(t, "Keeper with a project", func() bool {
@@ -141,6 +142,7 @@ func TestUserLeaderReportBeforeStartReply(t *testing.T) {
 	h := newTestHub(t)
 	d := h.connect(t)
 	seedProject(t, h, "native", leaderProjectDir, "")
+	h.seedTeamMember(h.skey("claude:k"), pb.SessionRole_SESSION_ROLE_KEEPER, "")
 	d.send(t, reportIn("native", &pb.DaemonSession{SessionId: "claude:k", Cwd: leaderProjectDir,
 		TeamRole: pb.SessionRole_SESSION_ROLE_KEEPER, HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
 	waitFor(t, "running Keeper", func() bool {
@@ -425,10 +427,10 @@ func TestUserLeaderRouting(t *testing.T) {
 		r.Hub.mu.Lock()
 		s := r.sessions[r.skey("claude:s1")].sum
 		s.HostStatus, s.LastTurnEndedAtMs = pb.HostStatus_HOST_STATUS_DONE, r.clock.now().UnixMilli()
-		hit := r.waitHitsLocked(r.skey("claude:k"), []string{r.skey("claude:s1")}, pb.TeamWaitUntil_TEAM_WAIT_UNTIL_ANY)
+		hit, err := r.waitHitsLocked(r.skey("claude:k"), []string{r.skey("claude:s1")}, pb.TeamWaitUntil_TEAM_WAIT_UNTIL_ANY)
 		r.Hub.mu.Unlock()
-		if hit != nil {
-			t.Fatalf("Leader woke Keeper: %v", hit)
+		if hit != nil || err != nil {
+			t.Fatalf("Leader woke Keeper: %v %v", hit, err)
 		}
 	})
 	t.Run("Keeper controls", func(t *testing.T) {

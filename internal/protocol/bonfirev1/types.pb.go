@@ -3126,10 +3126,8 @@ type SessionSummary struct {
 	// docs/protocol.md §5.12); unset: none. The hub sets state ASK when the
 	// session ends with the worktree still there.
 	Worktree *SessionWorktree `protobuf:"bytes,84,opt,name=worktree,proto3" json:"worktree,omitempty"`
-	// A leader the user started from an app and drives (docs/architecture.md
-	// §5.8): its escalations and the cards its workers pass up go to the
-	// user, not to the project's keeper; the keeper sees it but may not send
-	// it words, answer its cards or stop it. Set by the hub.
+	// Started by the user. A user-started Worker still reports to its
+	// Leader. Only user-started Leaders bypass their Keeper.
 	UserDriven    bool   `protobuf:"varint,85,opt,name=user_driven,json=userDriven,proto3" json:"user_driven,omitempty"`
 	Rev           uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
 	unknownFields protoimpl.UnknownFields

@@ -35,19 +35,8 @@ func (h *Hub) commandEscalate(caller, id string, op *pb.TeamEscalate) (*pb.TeamR
 				return err
 			}
 			old := proto.CloneOf(it.ix)
-			routed, wasRouted := h.team.routedAt[old.Id]
-			told, wasTold := h.team.told[old.Id]
 			undo := t.undo
-			t.undo = func() {
-				undo()
-				it.ix = old
-				if wasRouted {
-					h.team.routedAt[old.Id] = routed
-				}
-				if wasTold {
-					h.team.told[old.Id] = told
-				}
-			}
+			t.undo = func() { undo(); it.ix = old }
 			if up != nil {
 				it.ix.HandledBy = cloneRef(up.sum.Ref)
 				t.objects = []proto.Message{it.ix}
@@ -55,7 +44,6 @@ func (h *Hub) commandEscalate(caller, id string, op *pb.TeamEscalate) (*pb.TeamR
 					if len(files) > 0 {
 						h.relayLocked(sessionKey(up.sum.Ref), c.sum.Ref, files)
 					}
-					h.handToLocked(it.ix, up, now)
 				}
 				t.teamReply(&pb.TeamReply{Message: "passed the card to " + memberName(up.sum)})
 			} else {

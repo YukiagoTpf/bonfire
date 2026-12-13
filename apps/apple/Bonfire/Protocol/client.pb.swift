@@ -948,8 +948,7 @@ public nonisolated struct Bonfire_V1_StartSession: @unchecked Sendable {
   /// §5.12): the daemon adds <repo>/.bonfire/worktrees/<name> on a new
   /// branch and starts the agent there. Only to environments that list
   /// "worktrees" in EnvInfo.caps; the hub refuses it for others instead of
-  /// starting in the main checkout. An owner may send it with or without
-  /// role = SESSION_ROLE_LEADER.
+  /// starting in the main checkout.
   public var worktree: Bonfire_V1_WorktreeRequest {
     get {_storage._worktree ?? Bonfire_V1_WorktreeRequest()}
     set {_uniqueStorage()._worktree = newValue}
@@ -958,6 +957,19 @@ public nonisolated struct Bonfire_V1_StartSession: @unchecked Sendable {
   public var hasWorktree: Bool {_storage._worktree != nil}
   /// Clears the value of `worktree`. Subsequent reads from it will return its default value.
   public mutating func clearWorktree() {_uniqueStorage()._worktree = nil}
+
+  /// Owner with user_workers: the Leader in machine_id/env_id. The hub
+  /// resolves this before forwarding a Worker launch.
+  public var parentSessionID: String {
+    get {_storage._parentSessionID}
+    set {_uniqueStorage()._parentSessionID = newValue}
+  }
+
+  /// Hub to a team_limits runtime: adopt uploads now, wait for SendMessage.
+  public var deferFirstMessage: Bool {
+    get {_storage._deferFirstMessage}
+    set {_uniqueStorage()._deferFirstMessage = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -3671,7 +3683,7 @@ nonisolated extension Bonfire_V1_ItemFullRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StartSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0\u{3}validate_headless_move\0\u{1}agent\0\u{1}worktree\0\u{4}\u{b}request_id\0\u{3}effect_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0\u{3}validate_headless_move\0\u{1}agent\0\u{1}worktree\0\u{4}\u{b}request_id\0\u{3}effect_id\0\u{3}parent_session_id\0\u{3}defer_first_message\0")
 
   fileprivate class _StorageClass {
     var _requestID: String = String()
@@ -3695,6 +3707,8 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     var _validateHeadlessMove: Bool = false
     var _agent: String = String()
     var _worktree: Bonfire_V1_WorktreeRequest? = nil
+    var _parentSessionID: String = String()
+    var _deferFirstMessage: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3726,6 +3740,8 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       _validateHeadlessMove = source._validateHeadlessMove
       _agent = source._agent
       _worktree = source._worktree
+      _parentSessionID = source._parentSessionID
+      _deferFirstMessage = source._deferFirstMessage
     }
   }
 
@@ -3765,6 +3781,8 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
         case 19: try { try decoder.decodeSingularMessageField(value: &_storage._worktree) }()
         case 30: try { try decoder.decodeSingularStringField(value: &_storage._requestID) }()
         case 31: try { try decoder.decodeSingularStringField(value: &_storage._effectID) }()
+        case 32: try { try decoder.decodeSingularStringField(value: &_storage._parentSessionID) }()
+        case 33: try { try decoder.decodeSingularBoolField(value: &_storage._deferFirstMessage) }()
         default: break
         }
       }
@@ -3840,6 +3858,12 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       if !_storage._effectID.isEmpty {
         try visitor.visitSingularStringField(value: _storage._effectID, fieldNumber: 31)
       }
+      if !_storage._parentSessionID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._parentSessionID, fieldNumber: 32)
+      }
+      if _storage._deferFirstMessage != false {
+        try visitor.visitSingularBoolField(value: _storage._deferFirstMessage, fieldNumber: 33)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3870,6 +3894,8 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
         if _storage._validateHeadlessMove != rhs_storage._validateHeadlessMove {return false}
         if _storage._agent != rhs_storage._agent {return false}
         if _storage._worktree != rhs_storage._worktree {return false}
+        if _storage._parentSessionID != rhs_storage._parentSessionID {return false}
+        if _storage._deferFirstMessage != rhs_storage._deferFirstMessage {return false}
         return true
       }
       if !storagesAreEqual {return false}

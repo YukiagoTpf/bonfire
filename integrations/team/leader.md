@@ -1,6 +1,6 @@
 # Bonfire Leader tools
 
-A Leader is a Bonfire session for a project task. Workers are Bonfire sessions started by a Leader with `bonfire team spawn --role worker <task>`.
+A Leader is a Bonfire session for a project task. A Worker belongs to its Leader whether the user started it under that Leader or the Leader used `bonfire team spawn --role worker <task>`.
 
 ## Team commands
 
@@ -9,7 +9,7 @@ Team commands accept `--json` for the hub's reply. A session can be identified b
 | Command | Result |
 | --- | --- |
 | `bonfire team spawn --role worker [--dir <dir>] [--title <name>] [--agent <launcher>] [--machine <name>] [--model <model>] [--effort <effort>] [--mode <mode>] "<task>"` | Starts a Worker session and returns its ID. |
-| `bonfire team status [<session>…]` | Returns Worker states, last messages and open cards. |
+| `bonfire team status [<session>…]` | Returns Worker states, last messages and open cards. A Worker started by the user is marked `(started by the user)`. |
 | `bonfire team wait [<session>…] [--until done\|needs\|any] [--timeout <seconds>]` | Waits for a Worker to finish a turn or open a card. Defaults to `any` and a 600-second timeout. |
 | `bonfire team send <session> "<text>"` | Sends a message to a Worker. |
 | `bonfire team answer <card> <answer>…` | Answers a pending Worker card by ID or ID prefix. |

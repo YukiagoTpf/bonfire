@@ -295,9 +295,13 @@ message StartSession {
   // §5.12): the daemon adds <repo>/.bonfire/worktrees/<name> on a new
   // branch and starts the agent there. Only to environments that list
   // "worktrees" in EnvInfo.caps; the hub refuses it for others instead of
-  // starting in the main checkout. An owner may send it with or without
-  // role = SESSION_ROLE_LEADER.
+  // starting in the main checkout.
   WorktreeRequest worktree = 19;
+  // Owner with user_workers: the Leader in machine_id/env_id. The hub
+  // resolves this before forwarding a Worker launch.
+  string parent_session_id = 32;
+  // Hub to a team_limits runtime: adopt uploads now, wait for SendMessage.
+  bool defer_first_message = 33;
 }
 
 // What StartSession.worktree asks for (docs/protocol.md §5.12).

@@ -85,6 +85,8 @@ const (
 	// .worktree from owners, SessionSummary.user_driven and .worktree,
 	// ResolveWorktree. The hub announces it to owners that announced it.
 	CapUserLeaders = "user_leaders"
+	// Workers the owner starts under a Leader (docs/protocol.md §5.12).
+	CapUserWorkers = "user_workers"
 )
 
 // What clients may do in an environment whose host is not herdr: a
@@ -110,6 +112,8 @@ const (
 	// StartSession.worktree and RemoveWorktree (docs/protocol.md §5.12).
 	// Listed by runtime environments whose daemon makes worktrees.
 	EnvCapWorktrees = "worktrees"
+	// The runtime enforces [team] limits for team starts.
+	EnvCapTeamLimits = "team_limits"
 )
 
 // CapBoard is what a plugin announces in DaemonHello.capabilities when it

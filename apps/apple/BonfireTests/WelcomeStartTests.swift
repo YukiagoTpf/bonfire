@@ -4,6 +4,42 @@ import Testing
 
 @MainActor
 struct WelcomeStartTests {
+    @Test func workerTransportNegotiatesCapability() {
+        #expect(HubLink.clientCapabilities.contains("user_workers"))
+    }
+
+    @Test func workerTransportPreservesLeaderAndRetryID() async throws {
+        let parent = Bonfire_V1_SessionRef.with {
+            $0.machineID = "lab"
+            $0.envID = "runtime"
+            $0.sessionID = "leader"
+        }
+        let request = Bonfire_V1_StartSession.with {
+            $0.requestID = "same"
+            $0.prompt = "test"
+            $0.worktree.branch = "tests"
+        }
+        let worker = try await Hub.startWorker(under: parent, request: request, supported: true) { body, timeout in
+            let sent = body.startSession
+            #expect(sent.machineID == "lab" && sent.envID == "runtime")
+            #expect(sent.parentSessionID == "leader" && sent.role == .worker)
+            #expect(sent.requestID == "same" && sent.effectID.isEmpty)
+            #expect(sent.prompt == "test" && sent.worktree.branch == "tests")
+            #expect(timeout == .seconds(150))
+            return .with { $0.sessionSummary.parent = parent }
+        }
+        #expect(worker.parent == parent)
+        do {
+            _ = try await Hub.startWorker(under: parent, request: request, supported: false) { _, _ in
+                Issue.record("sent an unsupported Worker request")
+                return .init()
+            }
+            Issue.record("missing capability did not fail")
+        } catch let error as HubError {
+            #expect(error.code == "unsupported")
+        }
+    }
+
     private func fixedDate(month: Int, day: Int) -> Date {
         var comps = DateComponents()
         comps.calendar = Calendar(identifier: .gregorian)

@@ -1,54 +1,102 @@
 package hub
 
 import (
+	"database/sql"
 	"time"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-// A card whose session the hub cannot place yet (cardWaitsOnTeam) is not
-// pushed at once: it may be a worker's, which goes to its leader once the
-// hub knows (docs/protocol.md §11.12). After teamCardWait it is decided
-// again: handed to a leader by then, no push; still the user's, pushed.
-
-// teamCardWait is how long such a card waits (a variable for tests).
 var teamCardWait = 60 * time.Second
 
-// teamHold is a card held back for teamCardWait.
-type teamHold struct{ t *time.Timer }
-
-// holdForTeam holds a new card back for teamCardWait.
-func (p *pusher) holdForTeam(key string, ix *pb.Interaction) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if old := p.teamHeld[ix.Id]; old != nil {
-		old.t.Stop()
+// Keep a card off devices until we know who answers it. Even a session
+// reported before its launch reply may still be waiting for its binding.
+func (h *Hub) schedulePushLocked(tx *sql.Tx, ix *pb.Interaction) error {
+	key := sessionKey(ix.Session)
+	s := h.sessions[key]
+	wait := s == nil || s.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && !s.sum.TakenOver && h.liveLocked(s.sum.Parent) == nil && !h.escalatedLocked(ix.Id)
+	if s != nil && s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+		err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM team_relations WHERE child_key IS NULL AND role=? AND env_key=?)", pb.SessionRole_SESSION_ROLE_WORKER, ix.Session.MachineId+"/"+ix.Session.EnvId).Scan(&wait)
+		if err != nil {
+			return err
+		}
 	}
-	w := &teamHold{}
-	w.t = time.AfterFunc(teamCardWait, func() { p.teamDecided(key, ix, w) })
-	p.teamHeld[ix.Id] = w
+	if wait {
+		return scheduleTimer(tx, "push-card", ix.Id, "team", h.now().Add(teamCardWait))
+	}
+	if h.sessionWatchedLocked(key) {
+		return scheduleTimer(tx, "push-card", ix.Id, "watched", h.now().Add(cardUnwatched))
+	}
+	return nil
 }
 
-// teamDecided pushes a held card if it is still the user's and its
-// session's notification is not up.
-func (p *pusher) teamDecided(key string, ix *pb.Interaction, w *teamHold) {
-	p.mu.Lock()
-	if p.teamHeld[ix.Id] != w {
-		p.mu.Unlock()
+func (p *pusher) deferred(id string) bool {
+	var held bool
+	if err := p.h.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM outbox WHERE id=?)", timerID("push-card", id)).Scan(&held); err != nil {
+		p.h.log.Error("checking card push", "err", err)
+		return true
+	}
+	return held
+}
+
+// Recheck the current card under the hub lock. A snapshot seeds p.cards,
+// but only a committed timer can trigger a push for an existing card.
+func (p *pusher) deliverCardTimers() {
+	if !p.started {
 		return
 	}
-	delete(p.teamHeld, ix.Id)
-	push := p.cards[key][ix.Id] && p.shown[key].id == ""
-	p.mu.Unlock()
-	if push {
-		p.pushCard(key, ix)
+	h := p.h
+	timers, err := h.store.timers("push-card")
+	if err != nil {
+		h.log.Error("reading card deadlines", "err", err)
+		return
 	}
-}
-
-// stopTeamHeldLocked forgets every held card.
-func (p *pusher) stopTeamHeldLocked() {
-	for id, w := range p.teamHeld {
-		w.t.Stop()
-		delete(p.teamHeld, id)
+	for _, t := range timers {
+		ix := p.ixs[t.key]
+		if ix == nil {
+			continue
+		}
+		key := sessionKey(ix.Session)
+		h.mu.Lock()
+		it := h.ixs[t.key]
+		if it == nil || it.ix.State != pb.InteractionState_INTERACTION_STATE_PENDING || it.ix.HandledBy != nil || it.ix.Rev != ix.Rev {
+			h.mu.Unlock()
+			continue
+		}
+		now := h.now()
+		if t.due > now.UnixMilli() && t.payload == "team" {
+			h.mu.Unlock()
+			continue
+		}
+		if h.sessionWatchedLocked(key) {
+			_, err = h.store.db.Exec("UPDATE outbox SET payload='watched',available_at=? WHERE id=?", now.Add(cardUnwatched).UnixMilli(), timerID("push-card", t.key))
+			h.mu.Unlock()
+			if err != nil {
+				h.log.Error("extending watched card deadline", "err", err)
+			}
+			continue
+		}
+		if t.due > now.UnixMilli() {
+			h.mu.Unlock()
+			continue
+		}
+		claimed, err := h.store.claimPush("push-card", t)
+		h.mu.Unlock()
+		if err != nil {
+			h.log.Error("consuming card deadline", "err", err)
+			continue
+		}
+		if !claimed {
+			continue
+		}
+		p.mu.Lock()
+		if _, ok := p.cards[key][t.key]; ok {
+			p.cards[key][t.key] = true
+		}
+		show := !paneUnverified(p.sessions[key])
+		p.mu.Unlock()
+		if show {
+			p.showCard(key, ix)
+		}
 	}
 }

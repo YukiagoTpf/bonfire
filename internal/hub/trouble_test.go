@@ -275,7 +275,7 @@ func TestTroubleRestartBatch(t *testing.T) {
 				for _, id := range []string{"claude:a", "b", "c", "d"} {
 					rows = append(rows, troubleRow(id, pb.HostStatus_HOST_STATUS_WORKING))
 				}
-				rows[3].TeamRole = pb.SessionRole_SESSION_ROLE_WORKER
+				r.seedTeamMember(r.skey(rows[3].SessionId), pb.SessionRole_SESSION_ROLE_WORKER, "")
 				troubleReport(r, rows...)
 				restartTestHerdr(r.testHub, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 				if split {
@@ -329,7 +329,7 @@ func TestTroublePushOnEscalation(t *testing.T) {
 	parent := troubleRow("claude:a", pb.HostStatus_HOST_STATUS_WORKING)
 	parent.PaneId = "p1"
 	child := troubleRow("worker", pb.HostStatus_HOST_STATUS_WORKING)
-	child.TeamRole, child.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
+	r.seedTeamMember(r.skey(child.SessionId), pb.SessionRole_SESSION_ROLE_WORKER, r.skey(parent.SessionId))
 	child.StalledSinceMs, child.StallStep = r.now().Add(-12*time.Minute).UnixMilli(), 1
 	troubleReport(r, parent, child)
 	if !r.fleet.session(r.skey(child.SessionId)).GetTrouble().GetParentTold() {
@@ -433,7 +433,7 @@ func TestTroubleNudge(t *testing.T) {
 				req := &pb.Envelope{Body: &pb.Envelope_NudgeSession{NudgeSession: &pb.NudgeSession{Session: ref}}}
 				result := make(chan error, 1)
 				if mode == "keeper" {
-					row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
+					r.seedTeamMember(r.skey(row.SessionId), pb.SessionRole_SESSION_ROLE_KEEPER, "")
 					row.StallStep, row.StalledSinceMs = 1, r.now().Add(-12*time.Minute).UnixMilli()
 					for range 3 {
 						troubleReport(r, row)

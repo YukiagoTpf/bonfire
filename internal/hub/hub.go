@@ -131,8 +131,6 @@ type Hub struct {
 	// Agent teams beyond the summaries (team.go). Under mu.
 	team   teamState
 	ledger ledgerState
-	// New user-owned Leaders whose daemon has not replied yet, by environment.
-	userLeaderStarts map[string]int
 	// Terminal-to-runtime moves, keyed by the old session. Under mu.
 	headlessMoves map[string]*headlessMove
 	headlessWaits headlessMoveWaits
@@ -160,24 +158,17 @@ type session struct {
 	// until read from the store.
 	edits map[string][]*pb.FileEdit
 	// To-do calls whose results are still to come, by tool_use_id.
-	todoCalls map[string]todoCall
-	recent    []recentLine
-	// LastTurnEndedAtMs when the turn that ended then was the team's and
-	// news to nobody (quietTurn): no push for it.
-	quietEnd int64
-	// When a team request started it and the daemon has not reported it
-	// yet; zero once reported (team.go teamSpawnGrace).
-	teamStarted time.Time
+	todoCalls      map[string]todoCall
+	recent         []recentLine
+	queueTurnPush  bool // set by the fold, consumed by the next fleet commit
+	awaitingReport bool // committed launch not yet seen in a full report
 	// Worktree operations on this session, guarded by Hub.mu.
 	worktreeRemoving bool
 	worktreeResuming int
 	// Native conversation id and previous hub id, from the latest reports.
 	agentSessionID, reportRenamedFrom string
 	headlessStart                     *headlessStart
-	// The team place the daemon gave its pane, from the latest report
-	// (DaemonSession.team_role, team_parent_pane).
-	teamHint       pb.SessionRole
-	teamParentPane string
+	reportedFire                      bool // exclude a provisional Fire Keeper from project discovery
 	// When the agent was seen to stop working, and when items last came:
 	// for a turn its transcript leaves open (stalled.go).
 	stoppedAt, itemsAt time.Time
@@ -283,9 +274,15 @@ func (h *Hub) load() error {
 			return err
 		}
 	}
+	if err := h.loadUnreported(); err != nil {
+		return err
+	}
 	// Nothing is connected yet.
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if err := h.upgradeTeamTimersLocked(); err != nil {
+		return err
+	}
 	now := h.now()
 	var changed []proto.Message
 	for id, m := range h.machines {
@@ -628,7 +625,19 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		changes = append(changes, Change{Kind: d.Kind, Key: d.Key})
 		upd.Deleted = append(upd.Deleted, d)
 	}
-	got, err := h.store.put(changes, write)
+	// Loading the rules can query SQLite. Do it before taking the connection.
+	var handoffAfter time.Duration
+	if len(upd.Interactions) != 0 {
+		handoffAfter = h.escalateAfterLocked()
+	}
+	got, err := h.store.put(changes, func(tx *sql.Tx) error {
+		if write != nil {
+			if err := write(tx); err != nil {
+				return err
+			}
+		}
+		return h.storeTeamLocked(tx, upd, handoffAfter)
+	})
 	if err != nil {
 		return err
 	}
@@ -638,6 +647,14 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		h.log.Error("fleet revision out of step", "want", rev, "got", got)
 	}
 	h.rev = got
+	for _, sum := range upd.Sessions {
+		if s := h.sessions[sessionKey(sum.Ref)]; s != nil {
+			s.queueTurnPush = false
+		}
+	}
+	if len(upd.Interactions) > 0 {
+		h.dispatchLocked()
+	}
 	h.team.kickLocked()
 	h.pluginFleetLocked(upd)
 	events := map[fleetCaps]*pb.Envelope{}

@@ -40,10 +40,17 @@ func (s *Store) prepareCommands() error {
 	var upgrading bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='meta')
  AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='commands')`).Scan(&upgrading)
+	if err != nil {
+		return err
+	}
+	if upgrading {
+		return s.backupProjectStore("before-commands")
+	}
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='commands') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='team_relations')`).Scan(&upgrading)
 	if err != nil || !upgrading {
 		return err
 	}
-	return s.backupProjectStore("before-commands")
+	return s.backupProjectStore("before-team-relations")
 }
 
 type command struct {
@@ -103,8 +110,10 @@ type effectPlan struct {
 	Parent     string `json:",omitempty"`
 	Project    string `json:",omitempty"`
 	Prompt     string `json:",omitempty"`
+	Card       string `json:",omitempty"`
 	Caller     string `json:",omitempty"`
 	Message    string `json:",omitempty"`
+	UserWorker bool   `json:",omitempty"`
 	UserLeader bool   `json:",omitempty"`
 	Fire       bool   `json:",omitempty"`
 	Resume     string `json:",omitempty"`
@@ -133,6 +142,9 @@ func (e *effect) insert(tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	if err := e.recordRelation(tx); err != nil {
+		return err
+	}
 	_, err = tx.Exec(`INSERT INTO outbox(id,command_id,session_key,kind,payload,available_at) VALUES(?,?,?,?,?,?)`,
 		e.id, e.ID, e.Key, e.kind, data, time.Now().UnixMilli())
 	return err
@@ -154,6 +166,9 @@ func (s *Store) readEffect(id string) (*effect, error) {
 	}
 	if e.req.GetStartSession() == nil && e.req.GetSendMessage() == nil {
 		return nil, fmt.Errorf("invalid %s effect", e.kind)
+	}
+	if err := s.readRelation(e); err != nil {
+		return nil, err
 	}
 	return e, nil
 }

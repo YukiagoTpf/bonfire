@@ -503,7 +503,7 @@ struct HSmithRow: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
-                .accessibilityLabel(dispatching ? "收起派活给 \(HNames.projectKeeper(item.project)) 的输入框" : "派活给 \(HNames.projectKeeper(item.project))")
+                .accessibilityLabel(dispatching ? "收起交给 \(HNames.projectKeeper(item.project)) 的输入框" : "交给 \(HNames.projectKeeper(item.project))")
             }
             if asks.isOpen(item) {
                 HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
@@ -1093,7 +1093,7 @@ struct HDispatchLine: View {
                 Text(meta).font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
-                TextField("派活给 \(name)", text: $text, axis: .vertical)
+                TextField("交给 \(name)", text: $text, axis: .vertical)
                     .lineLimit(1...4)
                     .focused($focused)
                     .submitLabel(.send)

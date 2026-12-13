@@ -130,7 +130,7 @@ enum PushContent {
         case "trouble":
             let lead = switch d["trouble_kind"] {
             case "stalled": "卡住了"
-            case "interrupted": "中断了"
+            case "interrupted": "已中断"
             default: ""
             }
             c.subtitle = joined(lead, machine)

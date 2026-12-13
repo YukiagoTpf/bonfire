@@ -26,7 +26,7 @@ test.describe("layout I: start and open Smiths and sessions", () => {
   test("「新建任务」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
     await page.getByRole("navigation").getByRole("button", { name: "新建任务" }).click();
-    const dispatch = page.getByRole("dialog", { name: "派活" });
+    const dispatch = page.getByRole("dialog", { name: "新建任务" });
     await dispatch.getByRole("tab", { name: "自己开", exact: true }).click();
     await expect(dispatch.getByRole("button", { name: /选择电脑和项目.*notes/u })).toBeVisible();
     const composer = dispatch.getByRole("textbox", { name: "输入首条消息" });
@@ -37,10 +37,10 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await expect(page.locator("[data-session-scroller]").getByText(message).first()).toBeVisible();
   });
 
-  test("the light 「新建任务」 button on NoSmith opens NewSessionForm prefilled with the project's location", async ({ page }) => {
+  test("the light 「新建会话」 button on NoSmith opens NewSessionForm prefilled with the project's location", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
-    await page.locator("[data-smith-pane]").getByRole("button", { name: "新建任务" }).click();
-    const sheet = page.getByRole("dialog", { name: "新建任务" });
+    await page.locator("[data-smith-pane]").getByRole("button", { name: "新建会话" }).click();
+    const sheet = page.getByRole("dialog", { name: "新建会话" });
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("textbox", { name: "工作目录" })).toHaveValue("/home/me/notes");
     await sheet.getByRole("button", { name: "开启会话" }).click();
@@ -59,7 +59,7 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await sheet.getByRole("button", { name: "添加项目", exact: true }).click();
     await expect(sheet).toHaveCount(0);
     await expect(page.getByText("ui-kit 还没有 Keeper")).toBeVisible();
-    await expect(page.locator("[data-smith-pane]").getByRole("button", { name: "新建任务" })).toBeVisible();
+    await expect(page.locator("[data-smith-pane]").getByRole("button", { name: "新建会话" })).toBeVisible();
   });
 
   // Below 1100 px (layout H) a Leader's Workers open from the sub-bar sheet (TeamTree + Activity) and push read-only.
@@ -102,8 +102,8 @@ for (const width of [402, 1440]) {
 test("the phone root still opens the dispatch sheet", async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   await page.goto("/dev/frame/main/default?theme=light");
-  await page.getByRole("button", { name: "派活", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "派活" })).toBeVisible();
+  await page.getByRole("button", { name: "新建任务", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "新建任务" })).toBeVisible();
 });
 
 test("add project sheet avoids focusing input or close button on touch devices", async ({ browser }) => {

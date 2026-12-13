@@ -53,7 +53,7 @@ func DefaultLaunchers() []runtime.LauncherConfig {
 			Name:        "agy",
 			Agent:       runtime.KindAgy,
 			Command:     []string{"agy", "acp"},
-			Description: "Agy (ACP)",
+			Description: "Antigravity (ACP)",
 		},
 		{
 			Name:        "grok",

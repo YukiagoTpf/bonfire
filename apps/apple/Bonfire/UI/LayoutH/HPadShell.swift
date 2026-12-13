@@ -409,7 +409,7 @@ struct HPadShell: View {
         .navigationTitle(activeHub?.name ?? "Bonfire")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("派活", systemImage: "plus") { actions.askKeeper(KeeperAsk()) }
+                Button("新建任务", systemImage: "plus") { actions.askKeeper(KeeperAsk()) }
                 Button("设置", systemImage: "gearshape") { selection = .settings }
             }
         }

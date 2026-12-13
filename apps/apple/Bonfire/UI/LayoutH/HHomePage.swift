@@ -114,7 +114,7 @@ struct HHomePage: View {
                     ContentUnavailableView {
                         Label("还没有会话", systemImage: "flame")
                     } description: {
-                        Text("点右下角「派活」给 Keeper 安排任务，或自己开一个会话。")
+                        Text("点右下角「新建任务」，交给 Keeper 或自己开始。")
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -662,7 +662,7 @@ struct HHomePage: View {
         Button {
             actions.askKeeper(KeeperAsk())
         } label: {
-            Label("派活", systemImage: "plus")
+            Label("新建任务", systemImage: "plus")
                 .font(.dsBaseMedium)
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xs)
@@ -672,7 +672,7 @@ struct HHomePage: View {
         .foregroundStyle(Color.onInk)
         .buttonBorderShape(.capsule)
         .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
-        .accessibilityLabel("派活")
+        .accessibilityLabel("新建任务")
     }
 
     // MARK: - Quick Allow (design-system 7.1)

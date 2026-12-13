@@ -87,7 +87,7 @@ interface Props {
 /**
  * Desktop 「本机」 side panel (docs/desktop.md §4–5, docs/layout.md §12.5):
  * daemon state, local environments (including WSL), running agents with
- * state marks, and the nested 「新建任务」 form.
+ * state marks, and the nested 「新建会话」 form.
  */
 export default function LocalPanel({ local, bridge, open, close, onClosed, finalFocus, snapshot, machineId, homeHub, openSession, newSession, launcher }: Props) {
   const [error, setError] = useState("");
@@ -108,7 +108,7 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
   };
 
   return (
-    <DesktopSheet title={launcher ? "新建任务" : "本机"} open={open} onOpenChange={(next) => { if (!next) close(); }} onClosed={onClosed} finalFocus={finalFocus}>
+    <DesktopSheet title={launcher ? "新建会话" : "本机"} open={open} onOpenChange={(next) => { if (!next) close(); }} onClosed={onClosed} finalFocus={finalFocus}>
       <div key={launcher ? "launcher" : "overview"} data-desktop-local-panel="" className="flex flex-col gap-6 motion-fade">
         {launcher ?? <>
           <section aria-label="本机服务状态" className="flex flex-col gap-2">
@@ -184,8 +184,8 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
                   <SkeletonRow />
                 </Card>
               </section>
-              <section aria-label="本机运行中的 agent" className="flex flex-col gap-2">
-                <SectionHeader inset title="运行中的 agent" />
+              <section aria-label="本机工作中的 agent" className="flex flex-col gap-2">
+                <SectionHeader inset title="工作中的 agent" />
                 <Card padding="none">
                   <SkeletonRow />
                   <SkeletonRow />
@@ -266,12 +266,12 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
           ) : null}
 
           {(machine || newSession) ? (
-            <section aria-label="本机运行中的 agent" className="flex flex-col gap-2">
+            <section aria-label="本机工作中的 agent" className="flex flex-col gap-2">
               <SectionHeader
                 inset
-                title="运行中的 agent"
+                title="工作中的 agent"
                 count={sessions.length || undefined}
-                trailing={newSession && sessions.length > 0 ? <Button size="sm" variant="secondary" onClick={() => newSession()}>新建任务</Button> : undefined}
+                trailing={newSession && sessions.length > 0 ? <Button size="sm" variant="secondary" onClick={() => newSession()}>新建会话</Button> : undefined}
               />
               {sessions.length ? (
                 <Card padding="none">
@@ -329,8 +329,8 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
                 <EmptyState
                   icon={AskKeeperIcon}
                   title="本机没有正在运行的 agent"
-                  detail={newSession ? "可以从这里新建一个会话，或在项目里派活。" : undefined}
-                  action={newSession ? <Button variant="secondary" onClick={() => newSession()}>新建任务</Button> : undefined}
+                  detail={newSession ? "可以从这里新建一个会话，或在项目里新建任务。" : undefined}
+                  action={newSession ? <Button variant="secondary" onClick={() => newSession()}>新建会话</Button> : undefined}
                 />
               )}
             </section>

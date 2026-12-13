@@ -54,7 +54,7 @@ export function ProjectSessionsTab({
           </ul>
         </Card>
       ) : (
-        <p className="px-1 text-sm text-secondary">{`还没有 ${NAMES.keeper(project.name)}。派活给它时会开一个。`}</p>
+        <p className="px-1 text-sm text-secondary">{`新建任务时会开启 ${NAMES.keeper(project.name)}。`}</p>
       )}
 
       {leaders.length > 0 ? (

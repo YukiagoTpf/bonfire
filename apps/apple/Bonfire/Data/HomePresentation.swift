@@ -146,7 +146,7 @@ enum HomeSectionKind: Equatable {
 /// prominent-button invariants stay covered by unit tests.
 enum HomeLayoutRules {
     /// The single prominent button allowed on Home (design-system 2.3, 7.1).
-    static let prominentButtons: [String] = ["派活"]
+    static let prominentButtons: [String] = ["新建任务"]
 
     /// Selects at most one banner in priority order:
     /// offline/cache > pending login request > plugin write approval (design-system 7.1).

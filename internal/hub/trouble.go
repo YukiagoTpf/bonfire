@@ -130,7 +130,7 @@ func stallMinutes(tr *pb.SessionTrouble, now time.Time) int64 {
 
 func troubleLine(s *pb.SessionSummary, now time.Time) string {
 	if s.Trouble.Kind == interruptedTrouble {
-		return memberName(s) + " 在工作中中断了"
+		return memberName(s) + " 已中断"
 	}
 	return fmt.Sprintf("%s %d 分钟没有进展", memberName(s), stallMinutes(s.Trouble, now))
 }

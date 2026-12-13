@@ -61,7 +61,7 @@
       "needYou": {
         "visible": [
           {"targetSessionId":"remote/native/danger","kind":"destructive","since":10,"canAllowOnce":false,"subtitle":"example --erase","interactionId":"danger-card","interactionSessionId":"remote/native/danger"},
-          {"targetSessionId":"local/native/interrupted","kind":"error","since":20,"canAllowOnce":false,"subtitle":"工作中中断了"},
+          {"targetSessionId":"local/native/interrupted","kind":"error","since":20,"canAllowOnce":false,"subtitle":"已中断"},
           {"targetSessionId":"remote/native/prompt","kind":"question","since":30,"canAllowOnce":false,"subtitle":"Choose a path","interactionId":"prompt-card","interactionSessionId":"remote/native/prompt"}
         ],
         "overflow": [
@@ -581,7 +581,7 @@
     "expected": {
       "needYou": {
         "visible": [
-          {"targetSessionId":"trouble-only/native/interrupted-solo","kind":"error","since":30,"canAllowOnce":false,"subtitle":"工作中中断了"}
+          {"targetSessionId":"trouble-only/native/interrupted-solo","kind":"error","since":30,"canAllowOnce":false,"subtitle":"已中断"}
         ],
         "overflow": []
       },

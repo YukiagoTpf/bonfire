@@ -114,7 +114,7 @@ struct ControlBar: View {
                                 .pickerStyle(.inline)
                                 // Listed only as what it runs in now: no switching to it.
                                 if startOnly(s.agent, s.permissionMode) {
-                                    Text("\(p.name) 只能在开会话时选（新建会话里的权限）")
+                                    Text("\(p.name) 只能在启动时选择")
                                 }
                             } label: {
                                 Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .warning : nil, menu: s.state != .working,

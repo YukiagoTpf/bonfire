@@ -300,7 +300,7 @@ func TestTroubleRestartBatch(t *testing.T) {
 				if !slices.Equal(r.fs.kinds(), []string{"trouble"}) {
 					t.Fatal(r.fs.kinds())
 				}
-				if m := r.fs.last(); m.Data["text"] != "4 个会话中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "4" ||
+				if m := r.fs.last(); m.Data["text"] != "4 个会话已中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "4" ||
 					m.Data["session"] == r.skey("d") || m.CollapseKey != "b:"+batch {
 					t.Fatal(m)
 				}
@@ -318,7 +318,7 @@ func TestTroubleSingleInterruptionText(t *testing.T) {
 		p.pushTroubleLocked(s)
 		waitFor(t, "interruption push", func() bool { return len(r.fs.kinds()) == int(size)+1 })
 		m := r.fs.last()
-		if m.Data["text"] != "工作中中断了" || m.CollapseKey != "t:"+sessionKey(s.Ref) {
+		if m.Data["text"] != "已中断" || m.CollapseKey != "t:"+sessionKey(s.Ref) {
 			t.Errorf("batch size %d: %v", size, m)
 		}
 	}
@@ -391,7 +391,7 @@ func TestTroubleWorkerRouting(t *testing.T) {
 	if s := r.sum(worker.SessionId); !s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_TEAM {
 		t.Fatal(s)
 	}
-	checkWait(worker.Title + " 在工作中中断了")
+	checkWait(worker.Title + " 已中断")
 	select {
 	case msg := <-r.d.sends:
 		if msg.Text == line {

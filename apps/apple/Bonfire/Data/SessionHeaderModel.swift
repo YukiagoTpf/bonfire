@@ -240,7 +240,7 @@ enum TeamActivityBuilder {
             let action: String = switch child.markState {
             case .asks: "待处理"
             case .error: "遇到出错"
-            case .working: "正在处理"
+            case .working: "工作中"
             case .ended: "已完成"
             default: "最近进展"
             }
@@ -280,7 +280,7 @@ enum TeamActivityBuilder {
                     TeamActivityEntry(
                         id: "\(parent.id):summary",
                         actor: parent.role == .leader ? "Leader" : parent.goal,
-                        action: tone == .needs ? "待处理" : tone == .error ? "遇到出错" : tone == .working ? "正在处理" : "最近进展",
+                        action: tone == .needs ? "待处理" : tone == .error ? "遇到出错" : tone == .working ? "工作中" : "最近进展",
                         target: summary,
                         isMono: false,
                         suffix: nil,

@@ -220,7 +220,7 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
         </div>
       ) : canTakeOver ? (
         <div className="flex items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm text-secondary">
-          <span className="min-w-0 flex-1">这是 Leader 派的 Worker，接管后它的卡片会直接发给你并通知 Leader</span>
+          <span className="min-w-0 flex-1">这是 Leader 开的 Worker。接管后，提问和审批请求会直接发给你，Leader 也会收到通知</span>
           <Button size="sm" variant="outline" busy={busy} onClick={() => setConfirmTakeOver(true)}>
             接管
           </Button>

@@ -71,11 +71,11 @@ export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => vo
     <EmptyState
       icon={AskKeeperIcon}
       title="还没有会话"
-      detail="派活给一个 Keeper，它会拆成任务、开会话。"
+      detail="把任务交给 Keeper，或自己开始。"
       action={
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="primary" onClick={onDispatch}>
-            派活
+            新建任务
           </Button>
           {onAddProject ? (
             <Button variant="secondary" aria-label="添加项目" onClick={onAddProject}>
@@ -223,7 +223,7 @@ function fireKeeperSummaryText(
     return "还没有开启，点这里开启";
   }
   const fkLast = runningFk ? lastWords(hub, runningFk.id) || runningFk.brief?.now : undefined;
-  return fkLast || "全部项目空闲 · 随时可派活";
+  return fkLast || "全部项目空闲 · 可新建任务";
 }
 
 function machineCountsText(machine: HomeMachine): string {
@@ -965,7 +965,7 @@ export function RootList({
           <div className="pointer-events-auto rounded-full shadow-dialog">
             <Button variant="primary" size="lg" shape="pill" onClick={onDispatch}>
               <AddIcon aria-hidden className="size-4" />
-              派活
+              新建任务
             </Button>
           </div>
         </div>

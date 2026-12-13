@@ -426,8 +426,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     const smithRepo = repos.find((r) => r.key === activeRepo?.key && r.smith) ?? repos.find((r) => r.smith);
     const hasProjects = repos.length > 0;
     const elsewhere = {
-      detail: `还没有 ${NAMES.superAgent}。派活找各项目的 ${NAMES.keeperWord}，在左边的项目里。`,
-      label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : hasProjects ? "派活" : "",
+      detail: `${NAMES.superAgent} 未开启。可从左侧项目新建任务，交给 ${NAMES.keeperWord}。`,
+      label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : hasProjects ? "新建任务" : "",
       go: smithRepo ? () => goProject(smithRepo.key) : hasProjects ? () => openDispatch("keeper") : undefined,
     };
     const activeSuper = fireKeeperForList(hub);

@@ -42,13 +42,13 @@ struct ProjectMenu: View {
         }
         if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
             if canStartLeader {
-                Button("开 Leader", systemImage: "person.3") {
+                Button("新建 Leader", systemImage: "person.3") {
                     var leaderSeed = seed
                     leaderSeed.role = .leader
                     new(leaderSeed)
                 }
             }
-            Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
+            Button(canStartLeader ? "在这个项目里新建任务" : "在这个项目里新建会话", systemImage: "plus") { new(seed) }
         }
         if let dir = project.directories.first {
             Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = dir }
@@ -391,12 +391,12 @@ struct ProjectPage: View {
             if keepers.isEmpty || at.map({ !KeeperTargets.has(keepers, at: $0) }) == true,
                actions.newSession != nil, project.sessions.contains(where: { hubs.hub($0.hubId)?.canSteer == true }) {
                 Section {
-                    Button("派活", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
+                    Button("新建任务", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
                 }
             }
             if let new = actions.newSession, let seed = newSessionSeed(project, fleet: hubs.hub(project.hubId ?? "").map { hold.fleet($0) }) {
                 Section {
-                    Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
+                    Button(hubs.hub(seed.hubId)?.hasUserLeaders == true ? "在这个项目里新建任务" : "在这个项目里新建会话", systemImage: "plus") { new(seed) }
                 }
             }
             if !parts.leaders.isEmpty { leaders(parts.leaders, home) }

@@ -152,11 +152,6 @@
   {
     "file": "apps/apple/Bonfire/UI/LayoutH/HPages.swift",
     "rule": "empty-filler",
-    "text": "还没有 {}。返回首页派活给各项目的 Keeper。"
-  },
-  {
-    "file": "apps/apple/Bonfire/UI/LayoutH/HPages.swift",
-    "rule": "empty-filler",
     "text": "还没有 {}，需由 owner 设备开启。"
   },
   {
@@ -472,11 +467,6 @@
   {
     "file": "apps/web/src/screens/main/layoutH/FireKeeperPage.tsx",
     "rule": "empty-filler",
-    "text": "还没有 {}。要派活，打开项目找它的 {}。"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutH/FireKeeperPage.tsx",
-    "rule": "empty-filler",
     "text": "还没有 {}，需由 owner 设备开启"
   },
   {
@@ -551,11 +541,6 @@
   },
   {
     "file": "apps/web/src/screens/main/layoutI/PcI.tsx",
-    "rule": "empty-filler",
-    "text": "还没有 {}。派活找各项目的 {}，在左边的项目里。"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutI/PcI.tsx",
     "rule": "implementation-word",
     "text": "看板卡片会话"
   },
@@ -625,11 +610,6 @@
     "text": "还没有沉淀"
   },
   {
-    "file": "apps/web/src/screens/project/ProjectActions.tsx",
-    "rule": "empty-filler",
-    "text": "还没有 {}。派活给它时会开一个。"
-  },
-  {
     "file": "apps/web/src/screens/project/ProjectPage.tsx",
     "rule": "empty-filler",
     "text": "还没有改动"
@@ -658,11 +638,6 @@
     "file": "apps/web/src/screens/session/SessionParts.tsx",
     "rule": "implementation-word",
     "text": "已接管：这个 Worker 的卡片会直接发给你"
-  },
-  {
-    "file": "apps/web/src/screens/session/SessionParts.tsx",
-    "rule": "implementation-word",
-    "text": "这是 Leader 派的 Worker，接管后它的卡片会直接发给你并通知 Leader"
   },
   {
     "file": "apps/web/src/screens/session/WorktreeCard.tsx",

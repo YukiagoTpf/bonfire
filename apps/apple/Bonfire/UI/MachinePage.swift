@@ -130,7 +130,7 @@ struct MachinePage: View {
             }
             if let new = actions.newSession, let seed = startSeed(hub, fleet, m) {
                 Section {
-                    Button("在这台电脑上新建会话", systemImage: "plus") { new(seed) }
+                    Button(hub.hasUserLeaders ? "在这台电脑上新建任务" : "在这台电脑上新建会话", systemImage: "plus") { new(seed) }
                 }
             }
             if !stale && !hiddenSessions.isEmpty {

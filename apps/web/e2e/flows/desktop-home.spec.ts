@@ -15,7 +15,7 @@ test.describe("desktop S4 flows (design-system 7.4)", () => {
     await expect(overview.locator("[data-rhythm]").first()).toBeVisible();
     await expect(overview.locator("[data-activity-timeline]")).toBeVisible();
     await expect(overview.getByText("最近文件夹")).toBeVisible();
-    await expect(overview.getByText("在这里开会话").first()).toBeVisible();
+    await expect(overview.getByText("在这里新建任务").first()).toBeVisible();
     await expect(overview.locator("button.bg-ink")).toHaveCount(0);
   });
 
@@ -26,7 +26,7 @@ test.describe("desktop S4 flows (design-system 7.4)", () => {
     await expect(page.locator("[data-local-overview]")).toBeVisible();
     await page.keyboard.press("ControlOrMeta+KeyN");
 
-    const dialog = page.getByRole("dialog", { name: "派活" });
+    const dialog = page.getByRole("dialog", { name: "新建任务" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("tab", { name: "给 Keeper", exact: true })).toBeVisible();
     const selfStartTab = dialog.getByRole("tab", { name: "自己开", exact: true });

@@ -398,8 +398,8 @@ describe("Session screens restyling", () => {
       </TransportProvider>,
     );
     expect(pinnedHtml).toContain("data-edge-fade");
-    // Only the card's own header cue is shown (no duplicate outer "待批准" header line).
-    expect(pinnedHtml.match(/>待批准</gu)?.length).toBe(1);
+    // Only the card's own header cue is shown (no duplicate outer "计划待批" header line).
+    expect(pinnedHtml.match(/>计划待批</gu)?.length).toBe(1);
   });
 
   it("wires ScrollToBottomButton and soft fade in layout I SessionPane and WorkerPane", () => {

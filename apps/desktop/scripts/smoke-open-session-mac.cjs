@@ -203,8 +203,8 @@ async function exercise(page, rig, step, shot) {
 
   await step('05-local-solo', async () => {
     await button('本机').click();
-    const form = dialog('新建任务');
-    await button('新建任务', dialog('本机')).click();
+    const form = dialog('新建会话');
+    await button('新建会话', dialog('本机')).click();
     await visible(form.getByLabel('电脑', { exact: true }));
     await expect(form.getByLabel('启动配置')).toHaveText(launcher, { timeout });
     const dir = rig.dirs['local-solo'];

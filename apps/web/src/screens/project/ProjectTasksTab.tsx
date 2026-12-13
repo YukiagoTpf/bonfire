@@ -60,11 +60,11 @@ export function ProjectTasksTab({
     return (
       <EmptyState
         title="还没有任务"
-        detail={`给 ${NAMES.keeper(project.name)} 派活时，它开的每个 Leader 都会在这里记成一个任务。`}
+        detail={`给 ${NAMES.keeper(project.name)} 安排任务时，它开的每个 Leader 都会在这里记成一个任务。`}
         action={
           hub.hub.caps.teams && canWrite && onDispatch ? (
             <Button variant="secondary" size="sm" onClick={onDispatch}>
-              {`派活给 ${NAMES.keeper(project.name)}`}
+              {`交给 ${NAMES.keeper(project.name)}`}
             </Button>
           ) : undefined
         }

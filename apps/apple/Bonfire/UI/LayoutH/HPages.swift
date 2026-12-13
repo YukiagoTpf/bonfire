@@ -211,7 +211,7 @@ struct HFireKeeperPage: View {
                 Text(HiddenPaneSessions.fireKeeperHiddenDescription)
                     .accessibilityIdentifier("fireKeeper.hidden")
             } else if !hasLedger {
-                Text("还没有 \(HNames.fireKeeper)。返回首页派活给各项目的 Keeper。")
+                Text("\(HNames.fireKeeper) 未开启。返回首页新建任务，交给项目 Keeper。")
             } else if !isOwner {
                 Text("还没有 \(HNames.fireKeeper)，需由 owner 设备开启。")
             } else if places.isEmpty {

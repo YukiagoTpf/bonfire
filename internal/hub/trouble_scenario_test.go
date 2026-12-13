@@ -274,7 +274,7 @@ func TestScenarioWorkerStall(t *testing.T) {
 		s.Attention != pb.Attention_ATTENTION_TEAM || s.State != pb.SessionState_SESSION_STATE_OFFLINE {
 		t.Fatalf("worker crash: %+v attention %v state %v", s.GetTrouble(), s.Attention, s.State)
 	}
-	if line := teamWaitLine(t, r, leader.SessionId); line != "tests 在工作中中断了" {
+	if line := teamWaitLine(t, r, leader.SessionId); line != "tests 已中断" {
 		t.Fatalf("TeamWait after crash %q", line)
 	}
 	r.mu.Lock()
@@ -641,7 +641,7 @@ func TestScenarioMassRestart(t *testing.T) {
 				t.Fatalf("batch pushed %d times", len(later))
 			}
 			m := got[0]
-			if m.Data["text"] != "3 个会话中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "3" ||
+			if m.Data["text"] != "3 个会话已中断" || m.Data["trouble_kind"] != "interrupted" || m.Data["batch_size"] != "3" ||
 				m.CollapseKey != "b:"+batch {
 				t.Fatalf("batch push %+v", m)
 			}
@@ -718,7 +718,7 @@ func TestScenarioMassRestart(t *testing.T) {
 					t.Fatalf("worker batch %q vs %q", batch, tr.GetBatchId())
 				}
 			}
-			if line := teamWaitLine(t, &teamRig{testHub: r.testHub, d: r.d}, parent.SessionId); !strings.Contains(line, "在工作中中断了") {
+			if line := teamWaitLine(t, &teamRig{testHub: r.testHub, d: r.d}, parent.SessionId); !strings.Contains(line, "已中断") {
 				t.Fatalf("parent TeamWait %q", line)
 			}
 			expectNoTroublePush(t, r.fs, 11*time.Second)

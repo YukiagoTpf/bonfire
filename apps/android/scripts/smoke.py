@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[3]
 ANDROID = ROOT / "apps/android"
 PHONE = "432x896"
 FOLD = "816x896"
-DISPATCH = "派活"
+DISPATCH = "新建任务"
 LIGHT = (241, 240, 236)
 DARK = (13, 13, 12)
 STAGES = (
@@ -322,9 +322,9 @@ class Smoke:
 
     def back(self):
         self.tap(DISPATCH)
-        self.expect("关闭派活")
+        self.expect("关闭新建任务")
         self.shell("input", "keyevent", "KEYCODE_BACK")
-        self.expect("Bonfire", DISPATCH, missing=("关闭派活",))
+        self.expect("Bonfire", DISPATCH, missing=("关闭新建任务",))
         require(self.resumed(), "First Back backgrounded the app")
         self.shell("input", "keyevent", "KEYCODE_BACK")
         wait_for("second Back to background the app", lambda: not self.resumed())

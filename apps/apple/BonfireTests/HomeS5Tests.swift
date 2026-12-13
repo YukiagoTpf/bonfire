@@ -117,7 +117,7 @@ struct HomeS5Tests {
 
     @Test func onlyDispatchIsProminentOnHomeScreen() {
         // design-system 2.3 & 7.1: 「派活」 is the single prominent button on Home.
-        #expect(HomeLayoutRules.prominentButtons == ["派活"])
+        #expect(HomeLayoutRules.prominentButtons == ["新建任务"])
         // Static verification against HHomePage.swift: exactly one `.borderedProminent` call exists.
         let srcURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

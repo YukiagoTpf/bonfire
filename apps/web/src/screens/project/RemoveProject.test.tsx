@@ -324,7 +324,7 @@ describe("RemoveProject UI & navigation", () => {
     });
     await flushMicrotasks();
     expect(phoneSolo?.textContent).toContain("Keeper");
-    const allSoloBtn = phoneSolo!.querySelector<HTMLButtonElement>('button[aria-label*="其他会话"]');
+    const allSoloBtn = phoneSolo!.querySelector<HTMLButtonElement>('button[aria-label^="查看全部 "][aria-label$="其他会话"]');
     expect(allSoloBtn).toBeTruthy();
     act(() => {
       allSoloBtn!.click();

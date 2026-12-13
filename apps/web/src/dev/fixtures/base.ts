@@ -619,7 +619,7 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Leader 派的任务：查 session 查询为什么慢，给出索引建议。",
+        prompt: "Leader 开的任务：查 session 查询为什么慢，给出索引建议。",
         startedAt: minutesAgo(12),
         state: "running",
         blocks: [
@@ -652,7 +652,7 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Leader 派的任务：补登录超时的回归测试，覆盖 503 路径。",
+        prompt: "Leader 开的任务：补登录超时的回归测试，覆盖 503 路径。",
         startedAt: minutesAgo(8),
         state: "running",
         blocks: [tools(read("test/login-timeout.test.ts"), edit("test/login-timeout.test.ts", TEST_DIFF, 6, 0), run("npm test -- login-timeout", undefined, { running: true, startedAt: NOW - 41_000 }))],
@@ -896,7 +896,7 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Leader 派的任务：在 staging 上建索引，记下花了多久。",
+        prompt: "Leader 开的任务：在 staging 上建索引，记下花了多久。",
         startedAt: minutesAgo(8),
         state: "running",
         blocks: [

@@ -754,7 +754,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       code: showcase("登录 · 旧 Firelink 配对码", () => <DesktopDemo signIn="code" />),
       add: showcase("添加 Firelink", () => <DesktopDemo paired panel="add" />),
       "local-paired": showcase("本机 · 已配对", () => <DesktopDemo paired panel="local" />),
-      "local-herdr-down": showcase("本机 · herdr 未运行（仍可新建任务）", () => (
+      "local-herdr-down": showcase("本机 · herdr 未运行（仍可新建会话）", () => (
         <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-down"]} herdrHostState="down" />
       )),
       "local-herdr-starting": showcase("本机 · 正在启动 herdr…", () => (
@@ -765,7 +765,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "machine-groups": showcase("机器优先分组：本机、两台在线、WSL、离线、无运行时", () => (
         <DesktopDemo paired scenario={SCENARIOS["machine-groups"]} />
       )),
-      "new-session-no-runtime": showcase("新建任务 · 所选机器没有运行时", () => (
+      "new-session-no-runtime": showcase("新建会话 · 所选机器没有运行时", () => (
         <DesktopDemo paired scenario={SCENARIOS["machine-groups"]} initialLaunching initialLaunchEnv="m-4/native" />
       )),
       "chrome-windows": showcase("Windows 标题栏", () => <DesktopDemo paired platform="windows" />),

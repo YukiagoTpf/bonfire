@@ -281,7 +281,7 @@ struct HProjectPage: View {
                 .disabled(!canDispatch && (actions.newSession == nil || seed == nil))
 
                 if let new = actions.newSession, let seed {
-                    Button("新建会话", systemImage: "plus") { new(seed) }
+                    Button(resolvedHub?.hasUserLeaders == true ? "新建任务" : "新建会话", systemImage: "plus") { new(seed) }
                         .buttonStyle(.bordered)
                         .listRowSeparator(.hidden)
                 }
@@ -338,28 +338,28 @@ struct HProjectPage: View {
         let hasMenu = canDispatch || (actions.newSession != nil && seed != nil) || pins != nil || !p.directories.isEmpty || canRemove
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canDispatch {
-                Button("新任务", systemImage: "plus") {
+                Button("新建任务", systemImage: "plus") {
                     actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                 }
             } else if let new = actions.newSession, let seed {
-                Button("新建会话", systemImage: "plus") { new(seed) }
+                Button(resolvedHub?.hasUserLeaders == true ? "新建任务" : "新建会话", systemImage: "plus") { new(seed) }
             }
             if hasMenu {
                 Menu("更多项目操作", systemImage: "ellipsis.circle") {
                     if canDispatch {
-                        Button("派活给 \(HNames.projectKeeper(p.name))", systemImage: "bubble.left") {
+                        Button("交给 \(HNames.projectKeeper(p.name))", systemImage: "bubble.left") {
                             actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                         }
                     }
                     if let new = actions.newSession, let seed {
                         if resolvedHub?.hasUserLeaders == true {
-                            Button("开 Leader", systemImage: "person.3") {
+                            Button("新建 Leader", systemImage: "person.3") {
                                 var leaderSeed = seed
                                 leaderSeed.role = .leader
                                 new(leaderSeed)
                             }
                         }
-                        Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
+                        Button(resolvedHub?.hasUserLeaders == true ? "在这个项目里新建任务" : "在这个项目里新建会话", systemImage: "plus") { new(seed) }
                     }
                     if let pins {
                         let pinned = pins.contains(p.name)

@@ -13,7 +13,7 @@ import { keeperState, keeperWhere, lastWords, leadersOf, sessionById, sessionNam
 import { hasParentToldTrouble, hasUserTrouble, parentToldLabel, stalledParentToldText } from "./trouble";
 import type { Resolution, Transport } from "./transport";
 import type { AgentKind, HubSnapshot, InteractionView, SessionView } from "./types";
-import { ATTENTION_TONE, ATTENTION_WORD, permissionToolWords } from "./words";
+import { ATTENTION_TONE, ATTENTION_WORD, pendingWord, permissionToolWords } from "./words";
 
 /** A time on a card: never cut (ui-guidelines 7.8); one that runs goes by the minute. */
 export type CardTime = { text: string } | { since: number; now: number; style: "for" | "ago" };
@@ -207,7 +207,7 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
     return {
       emoji: session.emoji,
       title,
-      ask: trouble.kind === "stalled" ? stalledProgressText(Math.max(0, snapshot.now - trouble.sinceMs)) : "工作中中断了",
+      ask: trouble.kind === "stalled" ? stalledProgressText(Math.max(0, snapshot.now - trouble.sinceMs)) : "已中断",
       meta:
         place === "home"
           ? { text: session.project || sessionName(session), detail, ...(troubleTime ? { time: troubleTime } : {}) }
@@ -232,7 +232,7 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
     meta:
       place === "home"
         ? { text: session.project || sessionName(session), detail, time: { since: at, now: snapshot.now, style: "ago" } }
-        : { tone: "waiting", text: permission ? "待批准" : card?.kind === "plan" ? "计划待批" : ATTENTION_WORD.waiting, time: { since: at, now: snapshot.now, style: "ago" } },
+        : { tone: "waiting", text: pendingWord(card?.state === "pending" ? card.kind : "question"), time: { since: at, now: snapshot.now, style: "ago" } },
     files: filesOf(session),
     answer: answerData(snapshot, session),
   };

@@ -259,7 +259,7 @@ function attention(
     if (trouble && !trouble.parentTold && (interrupted || (live && waiting))) {
       offer({
         kind: "error", since: Number(trouble.sinceMs) || updated(session),
-        subtitle: interrupted ? "工作中中断了" : "没有进展", canAllowOnce: false,
+        subtitle: interrupted ? "已中断" : "没有进展", canAllowOnce: false,
       });
     }
     for (const card of pending) {

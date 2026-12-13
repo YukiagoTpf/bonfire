@@ -226,7 +226,7 @@
       "forbidden": [
         {
           "text": "开新会话",
-          "reason": "创建会话的入口统一叫「新建会话」。"
+          "reason": "创建普通会话的入口统一叫「新建会话」。"
         },
         {
           "text": "新对话",
@@ -236,16 +236,21 @@
       "alsoAllowed": [
         "自己开一个会话"
       ],
-      "notes": "和「跟 Keeper 说」并排时用「自己开一个会话」。",
+      "notes": "只用于直接启动无角色的普通会话，例如只选电脑、目录和 agent 的会话表单。和「跟 Keeper 说」并排时可用「自己开一个会话」。",
       "section": "11.8"
     },
     {
       "id": "new-task",
       "canonical": "新建任务",
       "status": "approved",
-      "forbidden": [],
+      "forbidden": [
+        {
+          "text": "派活",
+          "reason": "创建任务的入口和面板标题统一写「新建任务」。"
+        }
+      ],
       "alsoAllowed": [],
-      "notes": "电脑端开任务的入口；手机上仍是新建会话",
+      "notes": "手机、折叠屏、平板、网页和电脑端创建任务的入口都写「新建任务」。只有直接启动无角色的普通会话时才写「新建会话」。",
       "section": "11.8"
     },
     {
@@ -286,16 +291,21 @@
       "status": "approved",
       "forbidden": [],
       "alsoAllowed": [],
-      "notes": "Leader 本轮结束，仍有 Worker 工作中。",
+      "notes": "Leader 本轮结束，仍有 Worker 在工作。",
       "section": "11.8"
     },
     {
       "id": "interrupted",
       "canonical": "已中断",
       "status": "approved",
-      "forbidden": [],
+      "forbidden": [
+        {
+          "text": "工作中中断了",
+          "reason": "中断后只显示当前状态「已中断」。"
+        }
+      ],
       "alsoAllowed": [],
-      "notes": "被打断且未完成的 Worker。",
+      "notes": "被打断且未完成的 Worker 或会话。",
       "section": "11.8"
     },
     {

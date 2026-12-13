@@ -5,8 +5,8 @@ import { ATTENTION_WORD, SUPERAGENT_NAME } from "./words";
  * What the screens call the user's own agent and a project's Keeper
  * (docs/layout.md section 12, ui-guidelines 11.8): 「Fire Keeper」 in every
  * language, a project's Keeper 「acme-api Keeper」. Leader and Worker keep
- * theirs. A session waiting on the user is a red dot and 「要你回答」, never
- * 「等你」. Only the words on screen: code, fields and the protocol keep
+ * theirs. Pending actions share a red ring and the heading 「待处理」.
+ * Only the words on screen change. Code, fields and the protocol keep
  * `super` and `keeper`.
  */
 export interface Names {

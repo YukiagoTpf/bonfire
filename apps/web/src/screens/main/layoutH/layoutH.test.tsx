@@ -43,10 +43,10 @@ function renderWithDemo(node: ReactNode): string {
 }
 
 describe("layoutH components", () => {
-  it("renders RootList from buildHomeModel with toolbar, 待处理 cap + overflow, Fire Keeper filament, machines, task ring, and single solid 派活", () => {
+  it("renders RootList from buildHomeModel with toolbar, 待处理 cap + overflow, Fire Keeper filament, machines, task ring, and single solid 新建任务", () => {
     const emptyHtml = renderToStaticMarkup(<NoSessionsH onDispatch={noop} />);
     expect(emptyHtml).toContain("还没有会话");
-    expect(emptyHtml).toContain("派活");
+    expect(emptyHtml).toContain("新建任务");
 
     const rootHtml = renderWithDemo(
       <RootList
@@ -77,10 +77,10 @@ describe("layoutH components", () => {
     expect(rootHtml).toContain("data-card=");
     expect(rootHtml).toContain('aria-label="管理"');
     expect(rootHtml).toContain('aria-label="my-mac 详情"');
-    // Old 3 top-right icons (派活给一个 Keeper / 新建会话) are gone; single solid 「派活」 lives bottom-right.
-    expect(rootHtml).not.toContain('aria-label="派活给一个 Keeper"');
+    // Old 3 top-right icons (派活给一个 Keeper / 新建会话) are gone; single solid 「新建任务」 lives bottom-right.
+    expect(rootHtml).not.toContain('aria-label="交给一个 Keeper"');
     expect(rootHtml).not.toContain('aria-label="新建会话"');
-    expect(rootHtml).toContain("派活");
+    expect(rootHtml).toContain("新建任务");
 
     // When a safe once-scoped command permission sits in the top 3, quick allow renders as a light button.
     const quickAllowSnap = SCENARIOS.default.snapshot();

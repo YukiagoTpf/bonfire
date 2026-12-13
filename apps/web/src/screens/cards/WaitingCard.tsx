@@ -1,4 +1,5 @@
 import type { AnswerPick, WaitingCardData } from "@/model/cards";
+import { pendingWord } from "@/model/words";
 import { Card } from "@/ui/Card";
 import { Notice } from "@/ui/Notice";
 import { StatusDot } from "@/ui/StatusDot";
@@ -29,11 +30,12 @@ export function WaitingCard({
   onAnswer: (pick: AnswerPick) => Promise<void>;
 }) {
   const { state, send, dismiss } = useCardAnswer(data, onAnswer);
+  const status = data.card ? pendingWord(data.card) : "待处理";
   return (
     <Card
       selected={selected}
       onOpen={onOpen}
-      label={`${data.title}，${state.kind === "done" ? state.line : `${data.card === "permission" ? "待批准" : data.card === "plan" ? "计划待批" : data.card ? "待回答" : "待处理"}，${data.ask}${data.code ? ` ${data.code}` : ""}`}`}
+      label={`${data.title}，${state.kind === "done" ? state.line : `${status}，${data.ask}${data.code ? ` ${data.code}` : ""}`}`}
       trailing={<AnswerButtons answer={data.answer} state={state} onAnswer={(pick) => void send(pick)} onOpen={onOpen} />}
       footer={
         state.kind === "failed" ? (

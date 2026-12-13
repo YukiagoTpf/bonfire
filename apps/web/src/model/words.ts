@@ -1,4 +1,4 @@
-import type { AgentKind, Attention, Delivery, LedgerNoteKind, LedgerSource, TaskState } from "./types";
+import type { AgentKind, Attention, Delivery, InteractionView, LedgerNoteKind, LedgerSource, TaskState } from "./types";
 import type { StateTone } from "@/ui/StatusDot";
 
 // The words the screens use for states and agents (ui-guidelines 11.8).
@@ -26,6 +26,13 @@ export const ATTENTION_WORD: Record<Attention, string> = {
   quiet: "空闲",
   archived: "已归档",
 };
+
+/** Use the same state for a card's visible and spoken labels. */
+export function pendingWord(kind: InteractionView["kind"]): string {
+  if (kind === "permission") return "待批准";
+  if (kind === "plan") return "计划待批";
+  return ATTENTION_WORD.waiting;
+}
 
 export const ATTENTION_TONE: Record<Attention, StateTone> = {
   waiting: "waiting",

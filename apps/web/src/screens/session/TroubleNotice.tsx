@@ -24,9 +24,9 @@ import { useTerminalActions } from "../terminal/TerminalOverlay";
 
 type ActionKind = "nudge" | "end" | "resume" | "dismiss" | "done" | "abandon";
 
-const interruptedElapsedText = (ms: number) => `工作中中断了 · ${agoFor(ms)}`;
+const interruptedElapsedText = (ms: number) => `已中断 · ${agoFor(ms)}`;
 
-/** Live minute-ticking trouble line (`12 分钟没有进展` / `工作中中断了 · 5 分钟前`). */
+/** Live minute-ticking trouble line (`12 分钟没有进展` / `已中断 · 5 分钟前`). */
 export function TroubleText({ trouble }: { trouble: TroubleView }) {
   const hub = useHub();
   if (trouble.kind === "stalled") {

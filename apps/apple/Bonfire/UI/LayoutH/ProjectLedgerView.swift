@@ -296,12 +296,12 @@ struct ProjectLedgerPage: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu("项目操作", systemImage: "ellipsis.circle") {
                 if hub.hasTeams && hub.canSteer {
-                    Button("派活给 \(projectTitle(canonical.name)) Keeper", systemImage: "bubble.left") {
+                    Button("交给 \(projectTitle(canonical.name)) Keeper", systemImage: "bubble.left") {
                         actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                     }
                 }
                 if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
-                    Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
+                    Button(hub.hasUserLeaders ? "在这个项目里新建任务" : "在这个项目里新建会话", systemImage: "plus") { new(seed) }
                 }
                 let pinned = pins.contains(canonical.name)
                 Button(pinned ? "取消置顶" : "置顶项目", systemImage: pinned ? "pin.slash" : "pin") {
@@ -569,7 +569,7 @@ struct ProjectLedgerPage: View {
                         }
                         .buttonStyle(.plain)
                         if hub.canSteer {
-                            Button("派活") {
+                            Button("新建任务") {
                                 actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: KeeperPlace(k)))
                             }
                             .buttonStyle(.bordered)
@@ -651,17 +651,17 @@ struct ProjectLedgerPage: View {
                 ContentUnavailableView {
                     Label("还没有会话", systemImage: "bubble.left.and.text.bubble.right")
                 } description: {
-                    Text("给 \(projectTitle(canonical.name)) Keeper 派活，或在这里新建一个会话。")
+                    Text("交给 \(projectTitle(canonical.name)) Keeper，或自己开始。")
                 } actions: {
                     VStack(spacing: 10) {
                         if hub.hasTeams && hub.canSteer {
-                            Button("派活给 \(projectTitle(canonical.name)) Keeper") {
+                            Button("交给 \(projectTitle(canonical.name)) Keeper") {
                                 actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                             }
                             .buttonStyle(.bordered)
                         }
                         if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
-                            Button("新建会话") { new(seed) }
+                            Button(hub.hasUserLeaders ? "新建任务" : "新建会话") { new(seed) }
                                 .buttonStyle(.bordered)
                         }
                     }
@@ -1187,10 +1187,10 @@ struct ProjectLedgerPage: View {
                 ContentUnavailableView {
                     Label("还没有任务", systemImage: "checklist")
                 } description: {
-                    Text("给 \(projectTitle(canonical.name)) Keeper 派活时，它开的每个 Leader 都会在这里记成一个任务。")
+                    Text("给 \(projectTitle(canonical.name)) Keeper 安排任务时，它开的每个 Leader 都会在这里记成一个任务。")
                 } actions: {
                     if hub.hasTeams && hub.canSteer {
-                        Button("派活给 \(projectTitle(canonical.name)) Keeper") {
+                        Button("交给 \(projectTitle(canonical.name)) Keeper") {
                             actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                         }
                         .buttonStyle(.bordered)

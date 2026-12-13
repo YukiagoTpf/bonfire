@@ -471,6 +471,8 @@ function OwnerLeaderPill({
           data-create-owner-pill=""
           className={cn(pillBase, "text-text")}
         >
+          {/* Visible role prefix: the Leader name may fall back to the agent label, which would read like the agent pill next to it. */}
+          <span className="text-tertiary">Leader</span>
           <AgentMark agent={selected.agent} />
           <span className="max-w-32 truncate font-medium">{leaderLabel(selected, taskTitle)}</span>
           <ExpandIcon aria-hidden className="size-3.5 text-tertiary" />

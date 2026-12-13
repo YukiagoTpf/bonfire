@@ -4,6 +4,7 @@
 
 | 文件 | 来源 | 许可证 |
 | --- | --- | --- |
+| `scripts/check-copy.mjs`、`scripts/copy/rules.mjs`、`scripts/generate-glossary-doc.mjs` | 改写自 [Cindy](https://github.com/makecindy/cindy/tree/a8cceb06b1/scripts) 的 `check-i18n-glossary.mjs`、`shared/glossary-rules.mjs`、`generate-glossary-doc.mjs` 和 `shared/glossary-doc.mjs`（Copyright 2026 XD Inc.） | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | `apps/android/gradlew`、`apps/android/gradlew.bat`、`apps/android/gradle/wrapper/gradle-wrapper.jar` | [Gradle](https://github.com/gradle/gradle) 9.8.2 生成的 wrapper | Apache-2.0 |
 | `apps/web/lint/rules/no-native-title.ts`、`apps/web/lint/rules/require-suppression-reason.ts` | 改写自 [t3code](https://github.com/pingdotgg/t3code) 的 `oxlint-plugin-t3code`（`no-native-title-tooltip`、`require-suppression-reason`）（Copyright (c) 2026 T3 Tools Inc.） | MIT |
 | `apps/web/src/ui/Overlay.tsx`、`apps/web/src/ui/Button.tsx`、`apps/web/src/ui/Card.tsx` | 改写自 [coss ui](https://github.com/cosscom/ui) 的 `packages/ui/src/components/{drawer,button,card}.tsx`（抽屉拖拽进度、按钮内高光与按下、托盘卡片高光）（Copyright (c) 2025 coss.com and Origin UI） | MIT |

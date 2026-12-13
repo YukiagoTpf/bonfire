@@ -353,19 +353,19 @@ describe("DispatchSheet", () => {
     });
     await flush();
 
-    // Open DispatchSheet from RootList's 「新建任务」 button (layout 14.1).
+    // Open NewTaskSheet from RootList's 「新建任务」 button (layout 14.1, 14.3).
     const dispatchBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "新建任务",
     )!;
     act(() => dispatchBtn.click());
     await flush();
-    expect(document.body.querySelector("[data-dispatch-sheet]")).not.toBeNull();
+    expect(document.body.querySelector('[data-new-task-sheet="task"]')).not.toBeNull();
 
-    // Open ProjectPicker -> click 「添加文件夹…」 -> pick ui-kit -> submit AddProjectSheet.
+    // Open target picker -> click 「添加项目」 -> pick ui-kit -> submit AddProjectSheet.
     act(() => document.body.querySelector<HTMLButtonElement>("[data-start-project-trigger]")!.click());
     await flush();
     const addFolderBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.includes("添加文件夹"),
+      (b) => b.textContent?.includes("添加项目"),
     )!;
     act(() => addFolderBtn.click());
     await flush();

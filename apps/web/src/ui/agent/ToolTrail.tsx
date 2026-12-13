@@ -19,6 +19,7 @@ import {
   stepTime,
   turnFileEdits,
   type BatchFamily,
+  type ProcessCountChip,
 } from "@/model/process";
 import type { Block, ToolCall, ToolKind } from "@/model/types";
 
@@ -44,6 +45,7 @@ import { Spinner } from "../Spinner";
 import { Tooltip } from "../Tooltip";
 import { copyIconProps, useCopy } from "../useCopy";
 import { FoldSection } from "./FoldPanel";
+import { Rhythm, type RhythmBar } from "./Rhythm";
 
 export type ToolTrailKind = ToolKind;
 export type ToolTrailStatus = "done" | "running" | "error";
@@ -104,6 +106,12 @@ export interface ToolTrailFile {
 export interface ToolTrailProps {
   /** Folded header text, e.g. 「已处理 1 分 12 秒 · 4 次工具调用」. */
   summary: ReactNode;
+  /** Compact header prefix (「已处理 1 分 12 秒」) paired with `chips` and `rhythm` (layout 13.5). */
+  header?: string;
+  /** Compact icon + count chips rendered beside `header` with hover tooltips. */
+  chips?: readonly ProcessCountChip[];
+  /** Micro-rhythm strip rendered at the tail of the folded turn row. */
+  rhythm?: readonly RhythmBar[];
   /** Optional failed count displayed in danger tone on the header. */
   failedCount?: number;
   /** Flat tool rows (used when not supplying batched `entries` or custom `children`). */
@@ -205,6 +213,29 @@ export function toolCallToTrailRow(
   };
 }
 
+function blocksToRhythm(blocks: readonly Block[]): RhythmBar[] {
+  const bars: RhythmBar[] = [];
+  for (const block of blocks) {
+    if (block.kind === "thinking") {
+      bars.push({ id: block.id, kind: "think" });
+    } else if (block.kind === "tools") {
+      for (const call of block.calls) {
+        const kind = call.failed
+          ? "error"
+          : call.kind === "edit"
+            ? "edit"
+            : call.kind === "run"
+              ? "run"
+              : "read";
+        bars.push({ id: call.id, kind, label: call.summary || STEP_VERB[call.kind] });
+      }
+    } else if (block.kind === "subagent") {
+      bars.push({ id: block.id, kind: block.state === "failed" ? "error" : "run", label: block.name });
+    }
+  }
+  return bars.slice(-16);
+}
+
 /** Map finished-turn `Block[]` into batched `ToolTrailProps` (preserving `batchToolCalls`). */
 export function turnBlocksToToolTrail(
   blocks: readonly Block[],
@@ -213,7 +244,7 @@ export function turnBlocksToToolTrail(
   now?: number,
   opts?: { activeBatchOpen?: boolean },
 ): ToolTrailProps {
-  const { header, parts, failed } = processSummary(blocks, durationMs);
+  const { header, parts, chips, failed } = processSummary(blocks, durationMs);
   const allCalls: ToolCall[] = [];
   for (const block of blocks) {
     if (block.kind === "tools") allCalls.push(...block.calls);
@@ -246,8 +277,12 @@ export function turnBlocksToToolTrail(
     add: f.added,
     del: f.removed,
   }));
+  const rhythm = blocksToRhythm(blocks);
   return {
     summary: parts.length > 0 ? `${header} · ${parts.join(" · ")}` : header,
+    header,
+    chips: chips.length > 0 ? chips : undefined,
+    rhythm: rhythm.length > 0 ? rhythm : undefined,
     failedCount: failed,
     entries,
     files: files.length > 0 ? files : undefined,
@@ -573,6 +608,9 @@ function TrailBatchView({ batch, defaultOpen = false }: { batch: ToolTrailBatch;
  */
 export function ToolTrail({
   summary,
+  header,
+  chips,
+  rhythm,
   failedCount = 0,
   rows,
   entries,
@@ -648,18 +686,43 @@ export function ToolTrail({
         trigger={
           <button
             type="button"
-            className="inline-flex min-h-ctl-sm max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm font-medium text-secondary transition-colors duration-fast ease-out outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+            className="inline-flex min-h-ctl-sm max-w-full cursor-pointer flex-wrap items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm font-medium text-secondary transition-colors duration-fast ease-out outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
           >
             <span className="inline-grid size-4 shrink-0 place-items-center">
-              <ForwardIcon
-                aria-hidden
+              <span
                 className={cn(
-                  "size-3.5 text-tertiary transition-transform duration-fast ease-out",
+                  "inline-flex transition-transform duration-fast ease-out",
                   isOpen && "rotate-90",
                 )}
-              />
+              >
+                <ForwardIcon aria-hidden className="size-3.5 text-tertiary" />
+              </span>
             </span>
-            <span className="min-w-0 truncate tabular-nums">{summary}</span>
+            {header && chips && chips.length > 0 ? (
+              <span className="inline-flex min-w-0 flex-wrap items-center gap-2 tabular-nums">
+                <span className="shrink-0">{header}</span>
+                {chips.map((chip) => {
+                  const IconGlyph = KIND_ICON[chip.kind];
+                  return (
+                    <Tooltip key={chip.kind} label={chip.label}>
+                      <span
+                        aria-label={chip.label}
+                        className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-secondary tabular-nums"
+                      >
+                        <IconGlyph aria-hidden className="size-3.5 text-tertiary" />
+                        <span>{chip.count}</span>
+                        {chip.kind === "edit" && (chip.added || chip.removed) ? (
+                          <DiffCounts added={chip.added ?? 0} removed={chip.removed ?? 0} />
+                        ) : null}
+                      </span>
+                    </Tooltip>
+                  );
+                })}
+              </span>
+            ) : (
+              <span className="min-w-0 truncate tabular-nums">{summary}</span>
+            )}
+            {rhythm && rhythm.length > 0 ? <Rhythm size="sm" hideCaption bars={rhythm} /> : null}
             {failedCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger tabular-nums">
                 <AlertIcon aria-hidden className="size-3.5 text-danger" />

@@ -8,6 +8,7 @@ import type { Resolution } from "@/model/transport";
 import type { AttachmentView, HandoffView, SessionView, TurnView } from "@/model/types";
 import { ThinkingLine } from "@/ui/agent";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
+import { InterjectIcon } from "@/ui/icons";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 
@@ -145,10 +146,24 @@ function ChatRow({
 }
 
 /** Yours: right-aligned soft grey bubble, radius 18, max 75% width. */
-function YourBubble({ text, attachments }: { text: string; attachments?: AttachmentView[] }) {
+function YourBubble({
+  text,
+  attachments,
+  interjection = false,
+}: {
+  text: string;
+  attachments?: AttachmentView[];
+  interjection?: boolean;
+}) {
   return (
     <div className="flex justify-end">
       <div className="flex min-w-0 max-w-3/4 flex-col items-end gap-1.5">
+        {interjection ? (
+          <span className="inline-flex items-center gap-1 text-xs text-tertiary">
+            <InterjectIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+            <span>中途补充</span>
+          </span>
+        ) : null}
         {attachments?.length ? <MediaBlock files={attachments} align="end" /> : null}
         {text ? (
           <p className="min-w-0 rounded-bubble bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text">{text}</p>
@@ -297,7 +312,7 @@ function Part({
     case "interjection":
       return (
         <div className="motion-appear py-1.5">
-          <YourBubble text={part.text} attachments={part.attachments} />
+          <YourBubble text={part.text} attachments={part.attachments} interjection />
         </div>
       );
     case "card": {

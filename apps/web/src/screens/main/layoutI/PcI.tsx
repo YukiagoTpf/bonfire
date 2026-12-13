@@ -43,6 +43,7 @@ import { Palette } from "./Palette";
 import { SessionPane, SmithPane } from "./Panes";
 import { RepoSidebar, type View } from "./Sidebar";
 import { buildDesktopModel, type DesktopNeedItem } from "./taskModel";
+import { TaskWorkspace } from "./TaskWorkspace";
 import { TitlebarNeeds } from "./TitlebarNeeds";
 import { WelcomePage } from "./WelcomePage";
 
@@ -67,6 +68,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
   const givenRepo = given && given.role !== "super" && given.role !== "solo" ? repoOfSession(hub, repos, given.id) : undefined;
 
+  const desktopModel = useMemo(() => buildDesktopModel(hub, localMachine), [hub, localMachine]);
+  const initialTaskForGiven = given ? desktopModel.taskBySessionId.get(given.id) : undefined;
+
   const [view, setView] = useState<View>(() => {
     if (initial?.start) return { kind: "start", seed: initial.start === true ? undefined : initial.start };
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
@@ -75,6 +79,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (given?.role === "super") return { kind: "fire-keeper" };
     if (given && initial?.page === "agents") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
+      if (initialTaskForGiven) return { kind: "task", id: initialTaskForGiven.id };
       const givenParent = given.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
       if (givenParent && !givenParent.paneUnverified) return { kind: "session", id: givenParent.id };
       return { kind: "session", id: given.id };
@@ -99,15 +104,27 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     return Boolean(givenParent && !givenParent.paneUnverified && initial?.page === "agents");
   });
 
-  const [lastTarget, setLastTarget] = useState<Extract<View, { kind: "home" | "project" | "session" }>>(() => {
+  const [lastTarget, setLastTarget] = useState<Extract<View, { kind: "home" | "task" | "project" | "session" }>>(() => {
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
     if (given && initial?.page === "agents" && given.role !== "super") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
+      if (initialTaskForGiven) return { kind: "task", id: initialTaskForGiven.id };
       const givenParent = given.role === "worker" && given.parentId ? sessionById(hub, given.parentId) : undefined;
       if (givenParent && !givenParent.paneUnverified) return { kind: "session", id: givenParent.id };
       return { kind: "session", id: given.id };
     }
     return { kind: "home" };
+  });
+  const [focusedLeaderByTask, setFocusedLeaderByTask] = useState<Record<string, string | undefined>>(() => {
+    if (!initialTaskForGiven || !given || initial?.page !== "agents") return {};
+    if (given.role === "leader") return { [initialTaskForGiven.id]: given.id };
+    if (given.role === "worker" && given.parentId) return { [initialTaskForGiven.id]: given.parentId };
+    return {};
+  });
+  const [taskWorkerPanel, setTaskWorkerPanel] = useState<Record<string, string | undefined>>(() => {
+    if (!initialTaskForGiven || !given || initial?.page !== "agents") return {};
+    if (given.role === "worker") return { [initialTaskForGiven.id]: given.id };
+    return {};
   });
 
   const [inspector, setInspector] = useState(() =>
@@ -128,7 +145,6 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
 
   const toast = useToast();
-  const desktopModel = useMemo(() => buildDesktopModel(hub, localMachine), [hub, localMachine]);
   const openPalette = () => setPalette(true);
   useRegisterDesktopSearch(openPalette);
 
@@ -152,12 +168,15 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     }
   };
 
+  const activeTask = view.kind === "task" ? desktopModel.taskById.get(view.id) : undefined;
   const activeRepo =
     view.kind === "project"
       ? repos.find((r) => r.key === view.key)
-      : view.kind === "session"
-        ? repoOfSession(hub, repos, view.id)
-        : undefined;
+      : view.kind === "task" && activeTask
+        ? repos.find((r) => r.key === activeTask.projectKey || (activeTask.projectId && r.projectId === activeTask.projectId))
+        : view.kind === "session"
+          ? repoOfSession(hub, repos, view.id)
+          : undefined;
   const activeSession = view.kind === "session" ? sessionById(hub, view.id) : undefined;
   const activeSmith =
     view.kind === "project" && activeRepo
@@ -189,6 +208,25 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (openInspector !== undefined) setInspector(openInspector);
   };
 
+  const openTask = (taskId: string, opts?: { leaderId?: string; workerId?: string }) => {
+    const target = desktopModel.taskById.get(taskId);
+    if (!target) return;
+    if (target.projectKey) ensureExpanded(target.projectKey);
+    if (opts?.leaderId) {
+      setFocusedLeaderByTask((prev) => ({ ...prev, [taskId]: opts.leaderId }));
+    }
+    if (opts?.workerId) {
+      setTaskWorkerPanel((prev) => ({ ...prev, [taskId]: opts.workerId }));
+      setWorkerFocused(true);
+      setInspector(false);
+    } else {
+      setWorkerFocused(false);
+    }
+    const next: View = { kind: "task", id: taskId };
+    setLastTarget(next);
+    setView(next);
+  };
+
   const openSession = (id: string) => {
     const target = sessionById(hub, id);
     if (!target) {
@@ -207,9 +245,21 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         return;
       }
     }
+    if (target.role === "leader") {
+      const task = desktopModel.taskBySessionId.get(target.id);
+      if (task) {
+        openTask(task.id, { leaderId: target.id });
+        return;
+      }
+    }
     if (target.role === "worker" && target.parentId) {
       const parent = sessionById(hub, target.parentId);
       if (parent && !parent.paneUnverified) {
+        const task = desktopModel.taskBySessionId.get(parent.id);
+        if (task) {
+          openTask(task.id, { leaderId: parent.id, workerId: target.id });
+          return;
+        }
         const leaderId = parent.id;
         const repo = repoOfSession(hub, repos, leaderId);
         if (repo && !repo.isSolo) ensureExpanded(repo.key);
@@ -307,12 +357,6 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     setView({ kind: "start", seed });
   };
 
-  const openTask = (taskId: string) => {
-    const target = desktopModel.taskById.get(taskId);
-    const primary = target?.leaders[0] ?? target?.allLeaders[0];
-    if (primary) openSession(primary.id);
-  };
-
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     setAddingProject(false);
@@ -331,6 +375,19 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const focusedSession: Session | undefined = (() => {
     if (view.kind === "project") return activeSmith;
+    if (view.kind === "task" && activeTask) {
+      const workerId = workerFocused ? taskWorkerPanel[activeTask.id] : undefined;
+      if (workerId) {
+        const ws = sessionById(hub, workerId);
+        if (ws) return ws;
+      }
+      const focusedLeaderId = focusedLeaderByTask[activeTask.id];
+      return (
+        activeTask.leaders.find((l) => l.id === focusedLeaderId) ??
+        activeTask.leaders[0] ??
+        activeTask.allLeaders[0]
+      );
+    }
     if (view.kind === "session" && activeSession) {
       const workerId = workerFocused ? openWorkers[activeSession.id] : undefined;
       return sessionById(hub, workerId) ?? activeSession;
@@ -341,7 +398,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   useReportPlace(
     {
       page: view.kind === "home" || view.kind === "local" ? "local" : view.kind === "fire-keeper" ? "fire-keeper" : "agents",
-      session: view.kind === "project" ? activeSmith?.id : view.kind === "board" ? view.sessionId : view.kind === "session" ? focusedSession?.id : undefined,
+      session:
+        view.kind === "project"
+          ? activeSmith?.id
+          : view.kind === "board"
+            ? view.sessionId
+            : view.kind === "session" || view.kind === "task"
+              ? focusedSession?.id
+              : undefined,
       board: view.kind === "board" ? view.id : undefined,
       project: view.kind === "project" && inspector ? activeRepo?.projectId : undefined,
       ...(view.kind === "start" ? { start: view.seed ?? true } : {}),
@@ -375,6 +439,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       case "fire-keeper":
         if (view.kind === "fire-keeper") {
           if (lastTarget.kind === "project") goProject(lastTarget.key, lastTarget.smithId);
+          else if (lastTarget.kind === "task") openTask(lastTarget.id);
           else if (lastTarget.kind === "session") openSession(lastTarget.id);
           else goHome();
         } else {
@@ -432,6 +497,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     }
     if (next.kind === "project") {
       goProject(next.key, next.smithId);
+      return;
+    }
+    if (next.kind === "task") {
+      openTask(next.id);
       return;
     }
     if (next.kind === "session") {
@@ -532,6 +601,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onBack={() => {
           setOpenPlugins(false);
           if (lastTarget.kind === "project") goProject(lastTarget.key, lastTarget.smithId);
+          else if (lastTarget.kind === "task") openTask(lastTarget.id);
           else if (lastTarget.kind === "session") openSession(lastTarget.id);
           else goHome();
         }}
@@ -577,6 +647,49 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           </aside>
         ) : null}
       </div>
+    );
+  } else if (view.kind === "task" && activeTask) {
+    const openWorkerId = taskWorkerPanel[activeTask.id];
+    main = (
+      <TaskWorkspace
+        task={activeTask}
+        caps={desktopModel.caps}
+        focusedLeaderId={focusedLeaderByTask[activeTask.id]}
+        openWorkerId={openWorkerId}
+        workerPanelOpen={Boolean(openWorkerId)}
+        inspector={inspector}
+        onFocusLeader={(leaderId) => {
+          setFocusedLeaderByTask((prev) => ({ ...prev, [activeTask.id]: leaderId }));
+          setWorkerFocused(false);
+        }}
+        onToggleWorkerPanel={() => {
+          setTaskWorkerPanel((prev) => {
+            const cur = prev[activeTask.id];
+            if (cur) return { ...prev, [activeTask.id]: undefined };
+            const first = activeTask.workers[0]?.id;
+            return { ...prev, [activeTask.id]: first };
+          });
+          setInspector(false);
+        }}
+        onOpenWorker={(workerId) => {
+          setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: workerId }));
+          setWorkerFocused(true);
+          setInspector(false);
+        }}
+        onFocusWorker={() => setWorkerFocused(true)}
+        onOpenSession={openSession}
+        onReplaceSession={openSession}
+        onFinishTask={desktopModel.caps.canFinish ? () => handleSidebarFinishTask(activeTask.id) : undefined}
+        onInspector={() => {
+          setInspector((v) => {
+            const next = !v;
+            if (next) setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: undefined }));
+            return next;
+          });
+        }}
+        defaultContextOpen={initial?.contextOpen}
+        composerStopping={initial?.composerStopping}
+      />
     );
   } else if (view.kind === "project" && activeRepo) {
     main = (
@@ -624,15 +737,19 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   }
 
   const showInspector =
-    inspector && ((view.kind === "project" && Boolean(activeRepo)) || (view.kind === "session" && Boolean(focusedSession)));
+    inspector &&
+    ((view.kind === "project" && Boolean(activeRepo)) ||
+      ((view.kind === "session" || view.kind === "task") && Boolean(focusedSession)));
   const viewFadeKey =
     view.kind === "project"
       ? `project:${activeRepo?.key ?? ""}`
-      : view.kind === "board"
-        ? `board:${view.id}`
-        : view.kind === "session"
-          ? `session:${activeSession?.id ?? ""}`
-          : view.kind;
+      : view.kind === "task"
+        ? `task:${activeTask?.id ?? view.id}`
+        : view.kind === "board"
+          ? `board:${view.id}`
+          : view.kind === "session"
+            ? `session:${activeSession?.id ?? ""}`
+            : view.kind;
 
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-tray">
@@ -698,7 +815,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border-hairline border-border bg-bg shadow-card">
           <ConnectionLine />
           {view.kind !== "settings" ? <PairRequestCards /> : null}
-          {view.kind === "project" || view.kind === "session" || view.kind === "home" || view.kind === "local" ? (
+          {view.kind === "project" || view.kind === "session" || view.kind === "task" || view.kind === "home" || view.kind === "local" ? (
             <HubPluginApprovalNotice
               onOpen={() => {
                 setOpenPlugins(true);

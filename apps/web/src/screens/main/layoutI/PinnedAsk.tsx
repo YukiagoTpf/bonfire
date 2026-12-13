@@ -2,15 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { resolutionLine } from "@/model/answered";
 import type { QuestionAnswer } from "@/model/choices";
+import { clock } from "@/model/format";
 import type { FormValues } from "@/model/formSchema";
 import { useHub, useTransport } from "@/model/hub";
 import { useNames } from "@/model/names";
 import { failureText, type Resolution } from "@/model/transport";
 import type { PermissionScope, SessionView as Session } from "@/model/types";
+import { permissionToolWords } from "@/model/words";
 import {
   APPROVAL_HOLD_MS,
-  ApprovalCommand,
-  ApprovalDestructiveWarning,
   ApprovalReceipt,
   StatusMark,
 } from "@/ui/agent";
@@ -119,13 +119,19 @@ interface DockNav {
  */
 export function PinnedAsk({
   session,
+  openWorkerId,
   onOpenWorker,
+  onFocusWorker,
   onOpenTerminal,
   onReceiptSettled,
   className,
 }: {
   session: Session;
+  /** Worker currently open in the right panel: Leader collapses that Worker's card to a 1-line pointer (layout 13.5). */
+  openWorkerId?: string;
   onOpenWorker: (workerId: string) => void;
+  /** Focuses the already-open Worker right panel when clicking the 1-line pointer. */
+  onFocusWorker?: () => void;
   onOpenTerminal?: () => void;
   /** Called when a receipt finishes holding and no cards remain, so the caller can move focus to the composer. */
   onReceiptSettled?: () => void;
@@ -141,6 +147,7 @@ export function PinnedAsk({
   const [slowConfirmIds, setSlowConfirmIds] = useState<ReadonlySet<string>>(() => new Set());
   const [receipt, setReceipt] = useState<{
     text: string;
+    time: string;
     key: string;
     answeredKey: string;
     resumeKey: string | null;
@@ -317,7 +324,7 @@ export function PinnedAsk({
     knownKeys: ReadonlySet<string>,
   ) => {
     if (receiptTimer.current !== null) clearTimeout(receiptTimer.current);
-    setReceipt({ text, key, answeredKey, resumeKey, knownKeys });
+    setReceipt({ text, time: clock(Date.now()), key, answeredKey, resumeKey, knownKeys });
     receiptTimer.current = setTimeout(() => {
       receiptTimer.current = null;
       pendingFocusRef.current = true;
@@ -395,7 +402,7 @@ export function PinnedAsk({
 
   const receiptNode = receipt ? (
     <section data-pinned-ask="receipt" aria-label={`${nameOf(session)}处理结果`} className="px-1 py-1.5">
-      <ApprovalReceipt key={receipt.key} text={receipt.text} fresh />
+      <ApprovalReceipt key={receipt.key} text={receipt.text} time={receipt.time} fresh />
     </section>
   ) : null;
 
@@ -407,9 +414,43 @@ export function PinnedAsk({
     );
   }
 
+  const workerStatusWord =
+    item.kind === "worker"
+      ? item.interaction.kind === "permission"
+        ? "待批准"
+        : item.interaction.kind === "plan"
+          ? "计划待批"
+          : "待回答"
+      : "";
+
+  // When this Worker is already open in the right panel, Leader collapses its card to one pointer line (layout 13.5).
+  if (item.kind === "worker" && openWorkerId && openWorkerId === item.worker.id) {
+    return (
+      <div ref={dockRef} className={className}>
+        {receiptNode}
+        <button
+          type="button"
+          data-pinned-ask={item.key}
+          data-worker-ask-pointer={item.worker.id}
+          onClick={() => (onFocusWorker ? onFocusWorker() : onOpenWorker(item.worker.id))}
+          className="flex min-h-ctl-md w-full cursor-pointer items-center gap-2 rounded-lg border-hairline border-border bg-surface px-3 py-1.5 text-left text-sm text-secondary outline-none transition-colors duration-fast hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/45"
+        >
+          <StatusMark state="needs" slot={false} />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium text-text">{nameOf(item.worker)}</span>
+            {` · ${workerStatusWord}`}
+          </span>
+          <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+        </button>
+      </div>
+    );
+  }
+
   const title =
     item.kind === "worker"
-      ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "待批准" : item.interaction.kind === "plan" ? "计划待批" : "待回答"}`
+      ? item.interaction.kind === "permission"
+        ? `「${nameOf(item.worker)}」${item.interaction.tool === "shell" ? "申请运行命令" : permissionToolWords(item.interaction.tool).title}`
+        : `「${nameOf(item.worker)}」${workerStatusWord}`
       : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "permission" ? "待批准" : item.kind === "own" && item.interaction.kind === "plan" ? "计划待批" : "待回答"}`;
 
   const stepper =
@@ -423,21 +464,21 @@ export function PinnedAsk({
       </span>
     ) : undefined;
 
-  const destructiveWorker =
-    item.kind === "worker" && item.interaction.kind === "permission" && item.interaction.destructive
-      ? { worker: item.worker, interaction: item.interaction }
-      : null;
-  const usesOwnCard = item.kind === "message" || destructiveWorker !== null;
+  const usesOwnCard = item.kind === "message";
+
+  const openChatBtn =
+    item.kind === "worker" ? (
+      <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
+        看对话
+      </Button>
+    ) : undefined;
 
   const header =
     item.kind === "worker"
       ? {
           title,
-          action: !destructiveWorker ? (
-            <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
-              去 Worker 里看
-            </Button>
-          ) : undefined,
+          action: item.interaction.kind !== "permission" ? openChatBtn : undefined,
+          leftAction: item.interaction.kind === "permission" ? openChatBtn : undefined,
           trailing: stepper,
         }
       : stepper
@@ -472,19 +513,7 @@ export function PinnedAsk({
                         <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{title}</h3>
                         {stepper}
                       </div>
-                      {destructiveWorker ? (
-                        <>
-                          <ApprovalCommand command={destructiveWorker.interaction.summary} />
-                          <ApprovalDestructiveWarning reason={destructiveWorker.interaction.destructiveReason} />
-                          <div className="flex justify-end">
-                            <Button size="sm" variant="outline" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
-                              进去看
-                            </Button>
-                          </div>
-                        </>
-                      ) : (
-                        <MessageAsk key={item.key} session={session} onOpenWorker={onOpenWorker} />
-                      )}
+                      <MessageAsk key={item.key} session={session} onOpenWorker={onOpenWorker} />
                     </div>
                   </Card>
                 </div>
@@ -557,7 +586,7 @@ function MessageAsk({ session, onOpenWorker }: { session: Session; onOpenWorker:
       ) : escalatedWorkerId ? (
         <div className="flex justify-end">
           <Button size="sm" variant="outline" onClick={() => onOpenWorker(escalatedWorkerId)}>
-            去 Worker 里看
+            看对话
           </Button>
         </div>
       ) : (

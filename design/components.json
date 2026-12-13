@@ -42,7 +42,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "两端折行仍用文字汇总，缺图标计数和节奏条。"
+      "notes": "桌面/Web 端已接入图标计数和节奏条；iOS 仍用文字汇总。"
     },
     {
       "id": "subagent",
@@ -67,6 +67,7 @@
       "id": "workerCard",
       "meaning": "Worker 卡",
       "react": [
+        "apps/web/src/screens/main/layoutI/WorkerCard.tsx",
         "apps/web/src/screens/session/WorkerDisclosure.tsx",
         "apps/web/src/screens/session/WorkerPane.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
@@ -82,13 +83,14 @@
         "session/claude"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "completedWorkers",
       "meaning": "已完成 Worker 折叠行",
       "react": [
+        "apps/web/src/screens/main/layoutI/WorkerCard.tsx",
         "apps/web/src/ui/agent/TeamTree.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
@@ -101,13 +103,15 @@
         "agent/team"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "waitingForWorkers",
       "meaning": "在等 Worker 行",
       "react": [
+        "apps/web/src/screens/main/layoutI/WorkerCard.tsx",
+        "apps/web/src/screens/main/layoutI/TaskWorkspace.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
@@ -117,8 +121,8 @@
       "testdata": null,
       "gallery": [],
       "preview": [],
-      "status": "pending",
-      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "thinking",
@@ -147,6 +151,7 @@
       "meaning": "来源气泡",
       "react": [
         "apps/web/src/screens/session/Timeline.tsx",
+        "apps/web/src/screens/main/layoutI/TaskWorkspace.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
@@ -160,8 +165,8 @@
         "session/codex"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "changes",
@@ -272,8 +277,8 @@
         "agent/decisions"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 会话卡片区回执已附时间，React 端待补。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "composer",
@@ -299,6 +304,8 @@
       "meaning": "模型、强度和权限三栏",
       "react": [
         "apps/web/src/screens/session/ModelPill.tsx",
+        "apps/web/src/screens/main/layoutI/DesktopStartControls.tsx",
+        "apps/web/src/screens/main/layoutI/SendBox.tsx",
         "apps/web/src/screens/session/SessionView.tsx"
       ],
       "swift": [
@@ -311,12 +318,15 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "iOS 还用列表和模型子页，桌面部分入口只接了模型。"
+      "notes": "桌面/Web 端已全部接入连续配置三栏与底行忙态提示；iOS 仍用列表和模型子页。"
     },
     {
       "id": "permission",
       "meaning": "权限胶囊",
       "react": [
+        "apps/web/src/screens/session/ModelPill.tsx",
+        "apps/web/src/screens/main/layoutI/DesktopStartControls.tsx",
+        "apps/web/src/screens/main/layoutI/SendBox.tsx",
         "apps/web/src/screens/session/SessionView.tsx"
       ],
       "swift": [
@@ -328,7 +338,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "iOS 只有权限菜单，缺非默认权限胶囊。"
+      "notes": "桌面/Web 端已全部接入非默认权限胶囊；iOS 只有权限菜单，缺非默认权限胶囊。"
     },
     {
       "id": "contextRing",
@@ -405,6 +415,8 @@
       "id": "workerCount",
       "meaning": "Worker 计数胶囊",
       "react": [
+        "apps/web/src/screens/main/layoutI/WorkerCard.tsx",
+        "apps/web/src/screens/main/layoutI/TaskWorkspace.tsx",
         "apps/web/src/screens/session/WorkerDisclosure.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
@@ -418,8 +430,8 @@
         "session/claude"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "React 手机端和 iOS 都已实现；桌面端待对齐。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "rhythm",

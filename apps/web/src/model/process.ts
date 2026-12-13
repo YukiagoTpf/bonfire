@@ -190,11 +190,21 @@ export function relativeToCwd(target: string, cwd?: string): string {
   return slashTarget.slice(prefix.length) || ".";
 }
 
+export interface ProcessCountChip {
+  kind: ToolKind;
+  count: number;
+  label: string;
+  added?: number;
+  removed?: number;
+}
+
 export interface ProcessSummary {
   /** 「已处理 2 分 10 秒」 or 「已处理」 when under 1 s / unknown. */
   header: string;
   /** 「运行 5 条命令」「查看 12 个文件」「修改 3 个文件 +40 −8」, in first-seen order. */
   parts: string[];
+  /** Structured counts per tool kind for compact icon + count fold headers (layout 13.5, multiplatform 3.5). */
+  chips: ProcessCountChip[];
   /** Steps that failed. */
   failed: number;
   /** Time spent, ms (turn duration when passed >= 1 s, else sum of step times). */
@@ -253,24 +263,34 @@ export function processSummary(blocks: readonly Block[], durationMs?: number): P
     }
   }
 
-  const parts = [...counts]
-    .map(([key, n]) => {
-      if (n <= 0) return "";
-      if (key === "other") return `其它工具 ${n} 次`;
-      if (key === "edit") {
-        const files = editFiles.size + unnamedEdits;
-        if (files <= 0) return "";
-        const base = `修改 ${files} 个文件`;
-        return added || removed ? `${base} +${added} −${removed}` : base;
-      }
-      const [verb, unit] = TALLY_UNIT[key];
-      return `${verb} ${n}${unit}`;
-    })
-    .filter(Boolean);
+  const chips: ProcessCountChip[] = [];
+  const parts: string[] = [];
+  for (const [key, n] of counts) {
+    if (n <= 0) continue;
+    if (key === "other") {
+      const label = `其它工具 ${n} 次`;
+      parts.push(label);
+      chips.push({ kind: key, count: n, label });
+      continue;
+    }
+    if (key === "edit") {
+      const files = editFiles.size + unnamedEdits;
+      if (files <= 0) continue;
+      const base = `修改 ${files} 个文件`;
+      const label = added || removed ? `${base} +${added} −${removed}` : base;
+      parts.push(label);
+      chips.push({ kind: key, count: files, label, added, removed });
+      continue;
+    }
+    const [verb, unit] = TALLY_UNIT[key];
+    const label = `${verb} ${n}${unit}`;
+    parts.push(label);
+    chips.push({ kind: key, count: n, label });
+  }
 
   const ms = durationMs !== undefined && durationMs >= 1000 ? durationMs : stepMs;
   const took = stepTime(ms);
-  return { header: took ? `已处理 ${took}` : "已处理", parts, failed, ms };
+  return { header: took ? `已处理 ${took}` : "已处理", parts, chips, failed, ms };
 }
 
 export type FinishedTurnPiece =

@@ -36,6 +36,7 @@ import { RunBox, useSessionCwd } from "./ToolCalls";
 export interface InteractionHeader {
   title?: string;
   action?: ReactNode;
+  leftAction?: ReactNode;
   trailing?: ReactNode;
 }
 
@@ -345,6 +346,7 @@ function PermissionCard({
         reason={interaction.destructiveReason}
         confirmPrompt={destructiveConfirm(hasSubject ? interaction : { ...interaction, summary: interaction.tool })}
         headerAction={header?.action}
+        leftAction={header?.leftAction}
         headerTrailing={header?.trailing}
         denySlot={denySlot}
         footerOverride={footerOverride}

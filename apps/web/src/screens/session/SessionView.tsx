@@ -1126,7 +1126,7 @@ function SessionComposer({
       <>
         {hiddenFileInput}
         <IconButton
-          icon={AddIcon}
+          icon={AttachIcon}
           size="sm"
           shape="round"
           variant="secondary"

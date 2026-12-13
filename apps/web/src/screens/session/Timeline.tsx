@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { currentActivity } from "@/model/activity";
 import { clock } from "@/model/format";
 import {
@@ -8,13 +10,16 @@ import {
 } from "@/model/process";
 import type { OutgoingMessage } from "@/model/outgoingMessages";
 import type { Resolution } from "@/model/transport";
-import type { AttachmentView, Block, SessionView, TurnCause, TurnView } from "@/model/types";
+import type { AgentKind, AttachmentView, Block, SessionView, TurnCause, TurnView } from "@/model/types";
 import { Changes, ThinkingLine, turnChangesToProps } from "@/ui/agent";
+import { AgentMark } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
 import {
   BackgroundTaskIcon,
   ContinuesIcon,
+  InterjectIcon,
+  ProjectKeeperIcon,
   TeamIcon,
   WakeIcon,
   type Icon,
@@ -53,9 +58,23 @@ function CauseMark({ cause }: { cause: TurnCause }) {
   return <IconGlyph aria-hidden className="size-3.5 shrink-0 text-tertiary" />;
 }
 
+/** Who sent the opening instruction to a Keeper-started Leader or Leader-started Worker (layout 13.5, 13.6). */
+export type TimelineOrigin =
+  | { kind: "keeper"; label: string }
+  | { kind: "leader"; label: string; agent: AgentKind };
+
+function hasSubstantiveTurnContent(turn: TurnView): boolean {
+  if (turn.launchedWorkers && turn.launchedWorkers.length > 0) return true;
+  return turn.blocks.some((b) => {
+    if (b.kind === "team") return false;
+    if (b.kind === "text") return b.text.trim() !== "";
+    return true;
+  });
+}
+
 /**
- * The conversation, every turn in full (docs/layout.md 11.3): your words and
- * the agent's replies always show. The only fold is inside a finished turn,
+ * The conversation, every turn in full (docs/layout.md 11.3, 13.5): your words
+ * and the agent's replies always show. The only fold is inside a finished turn,
  * where the steps before the final reply become one 「已处理 …」 line.
  *
  * While the agent works, one line at the end of the running turn says what
@@ -68,13 +87,15 @@ export function Timeline({
   cwd,
   live,
   now,
+  origin,
+  renderOriginPrompt,
+  hideInternalWakes = false,
+  renderLaunchedWorkers,
+  waitingForWorkers,
   onRespond,
   onOpenSession,
   onRetryOutgoing,
   onOpenTerminal,
-  renderOriginPrompt,
-  renderLaunchedWorkers,
-  hideInternalWakes = false,
 }: {
   turns: TurnView[];
   /** Optimistic local user bubbles for in-flight or unconfirmed sends. */
@@ -87,35 +108,40 @@ export function Timeline({
   live: boolean;
   /** The Firelink's clock, for the times that run. */
   now: number;
+  /** Sender shown above the first turn's incoming left bubble (Keeper -> Leader, or Leader -> Worker). */
+  origin?: TimelineOrigin;
+  /** Optional custom renderer for the first Leader/Keeper prompt bubble (docs/layout.md 13.5, 14.2). */
+  renderOriginPrompt?: (turn: TurnView, index: number) => ReactNode;
+  /** Hide pure internal Leader/Worker wake dividers and chatter (layout 13.1, 13.5). */
+  hideInternalWakes?: boolean;
+  /** Render inline Worker cards right after a turn that launched Workers (layout 13.5, 14.2). */
+  renderLaunchedWorkers?: (workerIds: readonly string[], turn: TurnView) => ReactNode;
+  /** End-of-timeline 「在等 Worker」 indicator when the Leader finished while Workers still run. */
+  waitingForWorkers?: ReactNode;
   onRespond: (interactionId: string, resolution: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onRetryOutgoing?: (localId: string) => void;
   onOpenTerminal?: () => void;
-  /** Optional renderer for the first Leader/Keeper prompt bubble (docs/layout.md 13.5, 14.2). */
-  renderOriginPrompt?: (turn: TurnView, index: number) => React.ReactNode;
-  /** Optional renderer for inline Worker cards launched during a turn (docs/layout.md 13.5, 14.2). */
-  renderLaunchedWorkers?: (workerIds: readonly string[], turn: TurnView) => React.ReactNode;
-  /** Suppress pure internal wake prompts with no visible output (docs/layout.md 13.1, 13.5). */
-  hideInternalWakes?: boolean;
 }) {
+  const visibleTurns = hideInternalWakes
+    ? turns.filter((turn, index) => {
+        if (index === 0 && (origin || renderOriginPrompt) && turn.prompt.trim()) return true;
+        if (turn.cause === "wake" || turn.cause === "team") {
+          return hasSubstantiveTurnContent(turn);
+        }
+        return true;
+      })
+    : turns;
   // One live line per timeline: only the newest running turn says what the agent does (design-system 6).
-  const liveTurnId = live ? turns.findLast((t) => t.state === "running")?.id : undefined;
+  const liveTurnId = live ? visibleTurns.findLast((t) => t.state === "running")?.id : undefined;
   return (
     <SessionCwdProvider cwd={cwd}>
       <ol className="flex flex-col gap-6">
-        {turns.map((turn, index) => {
-          if (
-            hideInternalWakes &&
-            turn.cause === "wake" &&
-            turn.blocks.length === 0 &&
-            !(turn.launchedWorkers && turn.launchedWorkers.length > 0)
-          ) {
-            return null;
-          }
+        {visibleTurns.map((turn, index) => {
           const originNode = renderOriginPrompt?.(turn, index) ?? null;
-          const workersNode =
-            turn.launchedWorkers && turn.launchedWorkers.length > 0
-              ? (renderLaunchedWorkers?.(turn.launchedWorkers, turn) ?? null)
+          const launchedWorkersNode =
+            renderLaunchedWorkers && turn.launchedWorkers && turn.launchedWorkers.length > 0
+              ? renderLaunchedWorkers(turn.launchedWorkers, turn)
               : null;
           return (
             <li key={turn.id} className="flex flex-col">
@@ -125,9 +151,10 @@ export function Timeline({
                 appear
                 live={turn.id === liveTurnId}
                 now={now}
+                origin={index === 0 ? origin : undefined}
                 originNode={originNode}
-                workersNode={workersNode}
-                hideWakePrompt={hideInternalWakes && turn.cause === "wake"}
+                hideInternalWakes={hideInternalWakes}
+                launchedWorkersNode={launchedWorkersNode}
                 onRespond={onRespond}
                 onOpenSession={onOpenSession}
                 onOpenTerminal={onOpenTerminal}
@@ -140,6 +167,7 @@ export function Timeline({
             <OutgoingBubble message={item} onRetry={onRetryOutgoing} onOpenTerminal={onOpenTerminal} />
           </li>
         ))}
+        {!live && waitingForWorkers ? <li className="flex flex-col">{waitingForWorkers}</li> : null}
       </ol>
     </SessionCwdProvider>
   );
@@ -151,9 +179,10 @@ function TurnBody({
   appear = false,
   live,
   now,
+  origin,
   originNode,
-  workersNode,
-  hideWakePrompt = false,
+  hideInternalWakes = false,
+  launchedWorkersNode,
   onRespond,
   onOpenSession,
   onOpenTerminal,
@@ -163,15 +192,17 @@ function TurnBody({
   appear?: boolean;
   live: boolean;
   now: number;
-  originNode?: React.ReactNode;
-  workersNode?: React.ReactNode;
-  hideWakePrompt?: boolean;
+  origin?: TimelineOrigin;
+  originNode?: ReactNode;
+  hideInternalWakes?: boolean;
+  launchedWorkersNode?: ReactNode;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onOpenTerminal?: () => void;
 }) {
   const finished = turn.state === "done" || turn.state === "interrupted";
-  const lastText = turn.blocks.findLast((b) => b.kind === "text" && b.text.trim() !== "");
+  const filteredBlocks = hideInternalWakes ? turn.blocks.filter((b) => b.kind !== "team") : turn.blocks;
+  const lastText = filteredBlocks.findLast((b) => b.kind === "text" && b.text.trim() !== "");
   const renderOutside = (block: Block) => {
     const node = <BlockView key={block.id} block={block} onRespond={onRespond} onOpenSession={onOpenSession} onOpenTerminal={onOpenTerminal} />;
     if (block.kind === "text" && block === lastText && session) {
@@ -187,15 +218,15 @@ function TurnBody({
 
   const cwd = useSessionCwd();
   if (finished) {
-    const pieces = splitFinishedTurn(turn.blocks);
+    const pieces = splitFinishedTurn(filteredBlocks);
     const foldCount = pieces.filter((p) => p.kind === "fold").length;
     const turnDuration =
       foldCount === 1 && turn.endedAt !== undefined && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
-    const changes = turnFileEdits(turn.blocks);
+    const changes = turnFileEdits(filteredBlocks);
 
     return (
       <article className={cn("flex flex-col gap-4", appear && "motion-appear")}>
-        {originNode ?? (hideWakePrompt ? null : <TurnStart turn={turn} />)}
+        {originNode ?? <TurnStart turn={turn} origin={origin} hideInternalWakes={hideInternalWakes} />}
         {pieces.map((piece) =>
           piece.kind === "fold" ? (
             <ProcessFold
@@ -211,17 +242,17 @@ function TurnBody({
           ),
         )}
         {changes.files.length > 0 ? <Changes {...turnChangesToProps(changes, cwd, { maxVisible: 3 })} /> : null}
-        {workersNode}
+        {launchedWorkersNode}
         <TurnEnd turn={turn} session={session} live={live} now={now} />
         {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
       </article>
     );
   }
 
-  const blocks = mergeAdjacentTools(turn.blocks);
+  const blocks = mergeAdjacentTools(filteredBlocks);
   return (
     <article className={cn("flex flex-col gap-4", appear && "motion-appear")}>
-      {originNode ?? (hideWakePrompt ? null : <TurnStart turn={turn} />)}
+      {originNode ?? <TurnStart turn={turn} origin={origin} hideInternalWakes={hideInternalWakes} />}
       {blocks.map((block, index) => {
         if (block.kind === "tools") {
           return <ToolsBlockView key={block.id} calls={block.calls} activeBatchOpen={index === blocks.length - 1} />;
@@ -230,7 +261,7 @@ function TurnBody({
         if (block.kind === "subagent") return <SubagentStep key={block.id} block={block} />;
         return renderOutside(block);
       })}
-      {workersNode}
+      {launchedWorkersNode}
       <TurnEnd turn={turn} session={session} live={live} now={now} />
       {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
     </article>
@@ -267,11 +298,13 @@ function UserMessageBubble({
   text,
   attachments,
   label,
+  interjection = false,
   appear = false,
 }: {
   text: string;
   attachments?: readonly AttachmentView[];
   label?: string;
+  interjection?: boolean;
   appear?: boolean;
 }) {
   const { state, copy } = useCopy();
@@ -279,7 +312,12 @@ function UserMessageBubble({
   const files = attachments ?? [];
   return (
     <div className={cn("group/msg flex max-w-3/4 flex-col items-end gap-1 self-end", appear && "motion-appear")}>
-      {label ? <span className="text-xs text-tertiary">{label}</span> : null}
+      {label ? (
+        <span className="inline-flex items-center gap-1 text-xs text-tertiary">
+          {interjection ? <InterjectIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" /> : null}
+          <span>{label}</span>
+        </span>
+      ) : null}
       {files.length > 0 ? <MediaBlock files={files} align="end" /> : null}
       {text ? (
         <>
@@ -304,9 +342,42 @@ function UserMessageBubble({
   );
 }
 
-function TurnStart({ turn }: { turn: TurnView }) {
+/** Left-aligned opening instruction bubble sent by a project Keeper or owning Leader (layout 13.5, 13.6). */
+function OriginMessageBubble({ origin, text }: { origin: TimelineOrigin; text: string }) {
+  return (
+    <div data-origin-bubble={origin.kind} className="flex max-w-3/4 flex-col items-start gap-1 self-start">
+      <div className="flex items-center gap-1.5 text-xs text-secondary">
+        {origin.kind === "keeper" ? (
+          <ProjectKeeperIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+        ) : (
+          <AgentMark agent={origin.agent} />
+        )}
+        <span className="truncate font-medium">{origin.label}</span>
+      </div>
+      <div className="rounded-bubble border-hairline border-border bg-surface px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text">
+        {text}
+      </div>
+    </div>
+  );
+}
+
+function TurnStart({
+  turn,
+  origin,
+  hideInternalWakes = false,
+}: {
+  turn: TurnView;
+  origin?: TimelineOrigin;
+  hideInternalWakes?: boolean;
+}) {
+  if (origin && turn.prompt.trim()) {
+    return <OriginMessageBubble origin={origin} text={turn.prompt} />;
+  }
   if (turn.cause === "you") {
     return <UserMessageBubble text={turn.prompt} attachments={turn.attachments} />;
+  }
+  if (hideInternalWakes && (turn.cause === "team" || turn.cause === "wake")) {
+    return null;
   }
   if (turn.cause === "team") {
     return <TeamWords texts={[turn.prompt]} />;
@@ -376,7 +447,7 @@ function BlockView({
     case "files":
       return <MediaBlock files={block.files} />;
     case "interjection":
-      return <UserMessageBubble text={block.text} attachments={block.attachments} label="中途补充" appear />;
+      return <UserMessageBubble text={block.text} attachments={block.attachments} label="中途补充" interjection appear />;
     case "team":
       return <TeamWords texts={block.texts} />;
     case "leader":

@@ -28,7 +28,7 @@ import { enterAction, escapeAction } from "@/ui/enterToSend";
 import { Notice } from "@/ui/Notice";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
-import { SessionModelPill } from "../../session/ModelPill";
+import { SessionModelPill, SessionPermissionPill } from "../../session/ModelPill";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, type useSessionAttachments } from "../../session/SessionAttachments";
 import type { useSessionCompact } from "../../session/SessionCompaction";
 import { ANSWERED_MS } from "../layoutH/useAsks";
@@ -65,6 +65,8 @@ export interface SendBoxHandle extends ComposerHandle {
 export const SendBox = forwardRef<SendBoxHandle, {
   session: Session;
   name: string;
+  /** Optional custom placeholder when idle (e.g. 「跟 Leader 说…」 or 「跟 Worker 说…」). */
+  placeholder?: string;
   line?: boolean;
   focusOnMount?: boolean;
   defaultContextOpen?: boolean;
@@ -77,7 +79,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   onCancel?: () => void;
   onOpenTerminal?: () => void;
   files?: ReturnType<typeof useSessionAttachments>;
-}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, needs = false, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, onOpenTerminal, files }, ref) {
+}>(function SendBox({ session, name, placeholder: customPlaceholder, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, needs = false, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, onOpenTerminal, files }, ref) {
   const transport = useTransport();
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
@@ -198,7 +200,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   };
 
   const placeholder = !working
-    ? `跟「${name}」说…`
+    ? (customPlaceholder ?? `跟「${name}」说…`)
     : files?.queueOnly
       ? ATTACHMENT_QUEUE_LABEL
       : canSteer
@@ -257,6 +259,12 @@ export const SendBox = forwardRef<SendBoxHandle, {
       <Notice tone="done">{SENT_WORDS[said]}</Notice>
     ) : null);
 
+  const setSessionOption = (option: "effort" | "permissionMode") => (next: string) => {
+    void transport
+      .setOption(session.id, option, next)
+      .catch((e: unknown) => setError({ text: failureText("没换成功", e) }));
+  };
+
   const modelPill = !line ? (
     <SessionModelPill
       key={session.id}
@@ -267,7 +275,13 @@ export const SendBox = forwardRef<SendBoxHandle, {
           .setOption(session.id, "model", next, relaunch ? { relaunch: true } : undefined)
           .catch((e: unknown) => setError({ text: failureText("没换成功", e) }))
       }
+      onEffort={setSessionOption("effort")}
+      onPermission={setSessionOption("permissionMode")}
     />
+  ) : null;
+
+  const permissionPill = !line ? (
+    <SessionPermissionPill session={session} onPermission={setSessionOption("permissionMode")} />
   ) : null;
 
   return (
@@ -307,9 +321,10 @@ export const SendBox = forwardRef<SendBoxHandle, {
             }}
             className={line ? composerFieldLine : composerFieldRow}
           />
-          {!line && (modelPill || contextRing) ? (
+          {!line && (modelPill || permissionPill || contextRing) ? (
             <div className="flex shrink-0 items-center gap-1.5">
               {modelPill}
+              {permissionPill}
               {contextRing}
             </div>
           ) : null}

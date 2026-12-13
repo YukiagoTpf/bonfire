@@ -111,8 +111,12 @@ const batchTwoLeftSnapshot = (): HubSnapshot => {
 
 const batchOneLeftSnapshot = (): HubSnapshot => {
   const snap = batchTwoLeftSnapshot();
+  snap.boards = [];
+  snap.details = {};
   snap.sessions = snap.sessions.map((s) =>
-    s.id === "grok:l-ci" ? { ...s, ended: false, attention: "quiet", trouble: undefined } : s,
+    s.id === "grok:s-research"
+      ? s
+      : { ...s, ended: false, attention: "quiet" as const, escalation: undefined, trouble: undefined, pendingCards: 0 },
   );
   return snap;
 };
@@ -410,18 +414,18 @@ describe("TroubleNotice & trouble UI integration", () => {
     expect(host.textContent).toContain("herdr 重启，2 个会话已中断");
     twoLeftTransport.dispose();
 
-    // One remaining (even with stale batchSize: 3) -> normal single interrupted row with one light 处理 button.
+    // One remaining (even with stale batchSize: 3) -> degrades out of batch into a single row opening DecisionSheet.
     const oneLeftTransport = makeTransport(batchOneLeftSnapshot);
     const openedSingle: Array<string | undefined> = [];
     await mountWith(oneLeftTransport, renderTroubleRootList((key) => openedSingle.push(key)));
     expect(host.textContent).not.toContain("herdr 重启，");
     expect(host.querySelector("[data-batch-interrupted]")).toBeNull();
-    expect(host.querySelector('[data-need-you="grok:s-research"]')).not.toBeNull();
-    expect(host.textContent).toContain("已中断 · 3 分钟前");
-    const singleAction = findButton(host, "处理");
-    expect(singleAction).toBeDefined();
+    const singleRow = host.querySelector('[data-need-you="grok:s-research"]');
+    expect(singleRow).not.toBeNull();
+    const singleTrigger = singleRow!.querySelector<HTMLButtonElement>("button");
+    expect(singleTrigger).not.toBeNull();
     await act(async () => {
-      singleAction?.click();
+      singleTrigger?.click();
     });
     expect(openedSingle).toEqual(["grok:s-research:error"]);
     oneLeftTransport.dispose();

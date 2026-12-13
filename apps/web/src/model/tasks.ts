@@ -181,7 +181,7 @@ function lastTurn(hub: HubSnapshot, sessionId: string) {
   return hub.details[sessionId]?.turns.at(-1);
 }
 
-function lastTurnFailed(hub: HubSnapshot, session: SessionView): boolean {
+export function lastTurnFailed(hub: HubSnapshot, session: SessionView): boolean {
   const turn = lastTurn(hub, session.id);
   return Boolean(turn?.blocks.some((b) => b.kind === "notice" && b.tone === "error"));
 }
@@ -257,6 +257,37 @@ function sessionNeedsNow(
   if (session.ended) return false;
   if (pendingInteractionsOf(hub, session.id).length > 0) return true;
   return session.attention === "waiting" || (session.pendingCards ?? 0) > 0;
+}
+
+export interface OtherSessionSummary {
+  counts: Pick<WorkerCounts, "error" | "needs" | "working">;
+  expandedByDefault: boolean;
+  previewIds: string[];
+}
+
+/** One mark per session, even when it has several pending interactions. */
+export function otherSessionState(hub: HubSnapshot, session: SessionView): "error" | "needs" | "working" | "idle" {
+  if (lastTurnFailed(hub, session) || (session.workers?.failed ?? 0) > 0) return "error";
+  if (sessionNeedsNow(hub, session, EMPTY_SET)) return "needs";
+  if (isSessionBusy(session)) return "working";
+  return "idle";
+}
+
+/** Layout 13.1 keeps the full order for search and the all-sessions list. */
+export function groupOtherSessions(hub: HubSnapshot, sessions: readonly SessionView[]) {
+  const counts = { error: 0, needs: 0, working: 0 };
+  const rows = sessions.map((session) => {
+    const state = otherSessionState(hub, session);
+    if (state !== "idle") counts[state]++;
+    return { id: session.id, state, lastActivityAt: Math.max(session.updatedAt, session.turnStartedAt ?? 0) };
+  });
+  const otherSessionIds = sortTasksByPriority(rows).map((row) => row.id);
+  const otherSessionSummary: OtherSessionSummary = {
+    counts,
+    expandedByDefault: counts.error + counts.needs + counts.working > 0,
+    previewIds: otherSessionIds.slice(0, 5),
+  };
+  return { otherSessionIds, otherSessionSummary };
 }
 
 export function workerStateOf(

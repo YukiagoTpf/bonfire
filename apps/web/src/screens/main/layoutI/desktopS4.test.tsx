@@ -350,6 +350,57 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     expect(changesTab.getAttribute("aria-selected")).toBe("true");
   });
 
+  it("keeps other-session overrides across remounts and opens a session beyond the preview", () => {
+    const snap = SCENARIOS.default.snapshot();
+    const solo = snap.sessions.find((s) => s.role === "solo")!;
+    snap.sessions = Array.from({ length: 7 }, (_, i) => ({
+      ...solo, machineId: "m-1", machine: "my-mac", id: `other-${i}`, title: `Session ${i}`,
+      project: "acme-api", projectId: "acme-api", attention: i === 1 ? "working" : "quiet",
+      updatedAt: snap.now - 1000 + i, turnStartedAt: undefined, pendingCards: 0, ended: false,
+    }));
+    snap.tasks = [];
+    snap.details = {
+      "other-0": {
+        queued: [], background: [],
+        turns: [{
+          id: "turn", cause: "you", prompt: "Build", state: "done", startedAt: snap.now - 1000,
+          blocks: [{ kind: "notice", id: "notice", tone: "error", text: "Build failed" }],
+        }],
+      },
+    };
+    const transport = new FakeTransport({ title: "other sessions", snapshot: () => snap });
+    const onView = vi.fn();
+    const sidebar = (
+      <TooltipProvider>
+        <LocalMachine value={{ spaceId: "other", machineId: "m-1", inDesktop: true }}>
+          <TransportProvider transport={transport}>
+            <RepoSidebar view={{ kind: "session", id: "other-0" }} onView={onView} />
+          </TransportProvider>
+        </LocalMachine>
+      </TooltipProvider>
+    );
+    act(() => root.render(sidebar));
+    const toggle = () => host.querySelector<HTMLButtonElement>("[data-solo-toggle]")!;
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(toggle().querySelector('[aria-label="1 个出错"]')).not.toBeNull();
+    expect(toggle().querySelector('[aria-label="1 个工作中"]')).not.toBeNull();
+    expect(Array.from(host.querySelectorAll("[data-solo-session]"), (row) => row.getAttribute("data-solo-session")))
+      .toEqual(["other-0", "other-1", "other-6", "other-5", "other-4"]);
+    act(() => toggle().click());
+    act(() => root.render(null));
+    act(() => root.render(sidebar));
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-solo-session]")).toBeNull();
+    act(() => toggle().click());
+    const all = host.querySelector<HTMLButtonElement>("[data-all-sessions]")!;
+    expect(all.textContent).toBe("全部 7 个其他会话");
+    act(() => all.click());
+    const popup = document.querySelector("[data-popover-popup]")!;
+    expect(popup.querySelectorAll("[data-solo-session]")).toHaveLength(7);
+    act(() => popup.querySelector<HTMLButtonElement>('[data-solo-session="other-3"] button')!.click());
+    expect(onView).toHaveBeenCalledWith({ kind: "session", id: "other-3" });
+  });
+
   it("keeps local WSL under 本机, limits Fire Keeper row to its own state, and auto-opens 已完成 for ended Leaders (rev1 #5, #8, #9, #10)", () => {
     const snap = SCENARIOS.default.snapshot();
     // Ensure Fire Keeper is quiet while other sessions are working.
@@ -375,6 +426,16 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
       rev: 1,
       createdAt: snap.now - 1000,
     });
+    snap.projects.push({
+      id: "proj-remote",
+      name: "remote-docs",
+      dirs: ["/home/me/remote-docs"],
+      machines: ["dev-box"],
+      locations: [{ machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/remote-docs" }],
+      keys: [],
+      rev: 1,
+      createdAt: snap.now - 2000,
+    });
     const transport = new FakeTransport({ title: "s4-wsl-sidebar", snapshot: () => snap });
 
     act(() => {
@@ -393,7 +454,23 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     const otherSection = host.querySelector('[data-list="其他电脑"]');
     expect(otherSection?.textContent).not.toContain("wsl-app");
     const localSection = host.querySelector('[data-machine-group="m-1/native"]');
+    const localToggle = localSection!.querySelector<HTMLButtonElement>("[data-quiet-projects-toggle]")!;
+    expect(localToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(localSection?.textContent).not.toContain("wsl-app");
+    act(() => localToggle.click());
     expect(localSection?.textContent).toContain("wsl-app");
+    expect(localSection?.textContent).not.toContain("remote-docs");
+    act(() => host.querySelector<HTMLButtonElement>("[data-other-machines-toggle]")!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-machine-toggle="m-2/native"]')!.click());
+    const remoteToggle = otherSection!.querySelector<HTMLButtonElement>('[data-quiet-projects-toggle="m-2/native"]')!;
+    expect(remoteToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(otherSection?.textContent).not.toContain("remote-docs");
+    act(() => remoteToggle.click());
+    expect(otherSection?.textContent).toContain("remote-docs");
+    expect(otherSection?.textContent).not.toContain("wsl-app");
+    act(() => localToggle.click());
+    expect(localSection?.textContent).not.toContain("wsl-app");
+    expect(otherSection?.textContent).toContain("remote-docs");
 
     // Rev1 #10: Fire Keeper row has no working dot when Fire Keeper itself is idle.
     const fkRow = host.querySelector("[data-fire-keeper-row]");

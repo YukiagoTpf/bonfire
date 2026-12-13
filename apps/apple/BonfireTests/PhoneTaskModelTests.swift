@@ -108,6 +108,23 @@ struct PhoneTaskModelTests {
             )
             let actual = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(model)) as? NSDictionary)
             #expect(actual == expected, "\(name): \(actual)")
+
+            // Compare every computer before filtering so the native UI exercises the same project cases.
+            let native = buildPhoneHomeModel(
+                fleet, now: now, ledger: !legacy, worktrees: !legacy, trouble: !legacy,
+                hiddenTaskIds: finishingTaskIds, hiddenSessionKeys: finishingSessionIds
+            )
+            for machine in model.machines {
+                let group = try #require(native.machines.first { $0.id == machine.id })
+                #expect(group.projects.map(\.id) == machine.projects.map(\.id), "\(name) active")
+                #expect(group.quietProjects.map(\.id) == machine.quietProjects.map(\.id), "\(name) quiet")
+                #expect((group.soloSessionIds ?? []) == machine.otherSessionIds, "\(name) other session order")
+                #expect(group.otherSessionSummary == machine.otherSessionSummary, "\(name) other session summary")
+                for project in group.quietProjects {
+                    let shared = try #require(machine.quietProjects.first { $0.id == project.id })
+                    #expect((project.finishedTaskCount ?? 0) == shared.doneTaskIds.count)
+                }
+            }
         }
     }
 
@@ -234,7 +251,7 @@ struct PhoneTaskModelTests {
 
         // Hiding an active task during the 5 s undo window removes it from active tasks and needs.
         let hiddenModel = buildPhoneHomeModel(fleet, now: 10_000, hiddenTaskIds: ["t-auth"])
-        let hiddenApi = try #require(hiddenModel.machines.first?.projects.first { $0.id == "p-api" })
+        let hiddenApi = try #require(hiddenModel.machines.first?.quietProjects.first { $0.id == "p-api" })
         #expect(hiddenApi.tasks.isEmpty)
         #expect(hiddenModel.needs.total == 0)
     }

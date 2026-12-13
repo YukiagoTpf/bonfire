@@ -314,16 +314,21 @@ describe("RemoveProject UI & navigation", () => {
     await flushMicrotasks();
 
     expect(host.querySelector('[data-root-list] [data-repo="acme-api"]')).toBeNull();
-    // Orphaned sessions surface under the computer's 「其他会话 N」 row and push into 其他会话 (layout 14.1).
+    // Orphaned sessions join the open preview. The full list remains reachable beyond its five rows.
     const otherRow = host.querySelector<HTMLButtonElement>('[data-root-list] [data-other-sessions-row="m-1"]');
-    expect(otherRow).toBeTruthy();
-    expect(otherRow?.textContent).toContain("其他会话");
+    expect(otherRow?.getAttribute("aria-expanded")).toBe("true");
+    const group = otherRow!.closest('[data-machine-group="m-1"]')!;
+    expect(group.querySelectorAll("[data-other-session]")).toHaveLength(5);
+    const all = buttonWithText(group, "全部 8 个其他会话");
+    expect(all).toBeTruthy();
     act(() => {
-      otherRow!.click();
+      all!.click();
     });
     await flushMicrotasks();
-    expect(host.textContent).toContain("Keeper");
-    expect(host.textContent).toContain("修登录超时");
+    const rows = Array.from(host.querySelectorAll('ul[aria-label="其他会话"] > li'), (row) => row.textContent);
+    expect(rows).toHaveLength(8);
+    expect(rows.some((text) => text?.includes("Keeper"))).toBe(true);
+    expect(rows.some((text) => text?.includes("修登录超时"))).toBe(true);
     phoneTransport.dispose();
     window.localStorage.clear();
 

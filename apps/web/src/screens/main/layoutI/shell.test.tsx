@@ -257,7 +257,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toContain("草稿");
   });
 
-  it("folds local solo sessions into one 「其他会话」 row, collapsed by default and without sidebar pending list (layout.md 13.2)", () => {
+  it("opens local other sessions with pending work without duplicating the pending list (layout.md 13.2)", () => {
     const html = renderToStaticMarkup(
       <TransportProvider transport={makeTransport()}>
         <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} />
@@ -266,12 +266,12 @@ describe("Layout I shell & desktop title bar", () => {
     const branches = [...html.matchAll(/data-solo-toggle="[^"]*"[\s\S]*?<\/button>/gu)].map((m) => m[0]);
     expect(branches.length).toBeGreaterThan(0);
     const first = branches[0]!;
-    expect(first).toContain('aria-expanded="false"');
-    expect(first).toContain("其他会话");
-    expect(first).toContain(">5<");
+    expect(first).toContain('aria-expanded="true"');
+    expect(first).toContain("其他会话 5");
+    expect(first).toContain('data-status-mark="needs"');
     expect(first).not.toContain("data-project-avatar");
-    // Closed: solo sessions are folded, and sidebar never shows pending-needs rows.
-    expect(html).not.toContain('data-solo-session="claude:s-plan"');
+    expect(html).toContain('data-solo-session="claude:s-plan"');
+    expect(html).not.toContain("全部 5 个其他会话");
     expect(html).not.toContain("data-need-you=");
   });
 
@@ -325,7 +325,9 @@ describe("Layout I shell & desktop title bar", () => {
     );
 
     expect(html).toContain('data-project-row="acme-api"');
-    expect(html).toContain('data-project-row="empty-repo"');
+    expect(html).not.toContain('data-project-row="empty-repo"');
+    expect(html).toContain('data-quiet-projects-toggle="m-1/native" aria-expanded="false"');
+    expect(html).toMatch(/data-task-row="t-login".*其他项目 1.*其他会话/su);
     expect(html).toContain('class="flex flex-col gap-0.5 pl-3"');
     expect(html).toContain('data-task-row="t-login"');
     expect(html).toContain('data-finish-task="t-login"');

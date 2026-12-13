@@ -3,7 +3,9 @@
 // shaping: local vs other-machine sections, sidebar project groups, Rhythm bars,
 // and hydrated SessionView/TaskView references.
 
-import { sessionById, sessionName, sessionProjectKey, taskById } from "@/model/selectors";
+import { scopeForSession } from "@/model/machine";
+import { splitProjects } from "@/model/projectGroups";
+import { projectById, sessionById, sessionName, sessionProjectKey, taskById } from "@/model/selectors";
 import {
   buildTaskModel,
   isSessionBusy,
@@ -80,12 +82,27 @@ export interface DesktopProjectGroup {
   doneTasks: DesktopTaskItem[];
   needCount: number;
   hasUnread: boolean;
+  keeperWorking: boolean;
+  lastActivityAt: number;
 }
 
 export interface DesktopMachineSection {
   group: MachineGroup;
   projects: DesktopProjectGroup[];
+  quietProjects: DesktopProjectGroup[];
   solo: Session[];
+}
+
+export function splitDesktopProjects(groups: readonly DesktopProjectGroup[]) {
+  return splitProjects(groups.map((project) => ({
+    project,
+    id: project.key,
+    lastActivityAt: project.lastActivityAt,
+    hasUnfinishedTasks: project.activeTasks.length > 0,
+    hasNeeds: project.needCount > 0,
+    hasUnread: project.hasUnread,
+    keeperWorking: project.keeperWorking,
+  })));
 }
 
 export interface DesktopModel {
@@ -122,8 +139,7 @@ function repoMatchesLeader(hub: HubSnapshot, repo: Repo, leader: Session): boole
   const pKey = sessionProjectKey(hub, leader);
   if (repo.projectId) {
     if (pKey !== repo.projectId) return false;
-    if (repo.machineId && leader.machineId && repo.machineId !== leader.machineId) return false;
-    return true;
+    return !repo.machineKey || repo.machineKey === scopeForSession(hub, leader).key;
   }
   return Boolean(repo.project && leader.project === repo.project && (!repo.machine || leader.machine === repo.machine));
 }
@@ -227,10 +243,13 @@ export function buildDesktopModel(
     return projectKey ? { ...n, projectKey } : { ...n };
   });
 
-  const needCountByRepo = new Map<string, number>();
+  const needsByRepo = new Map<string, { count: number; latest: number }>();
   for (const n of needs) {
     if (!n.projectKey) continue;
-    needCountByRepo.set(n.projectKey, (needCountByRepo.get(n.projectKey) ?? 0) + 1);
+    const activity = needsByRepo.get(n.projectKey) ?? { count: 0, latest: 0 };
+    activity.count++;
+    activity.latest = Math.max(activity.latest, n.since, sessionById(hub, n.sessionId)?.updatedAt ?? 0);
+    needsByRepo.set(n.projectKey, activity);
   }
 
   const projects: DesktopProjectGroup[] = [];
@@ -244,9 +263,17 @@ export function buildDesktopModel(
     );
     const activeTasks = bucket.filter((t) => !t.done);
     const repoDoneTasks = bucket.filter((t) => t.done);
-    const hasUnread =
-      activeTasks.some((t) => t.state === "new") ||
-      Boolean(repo.smith && !repo.smith.ended && repo.smith.attention === "new");
+    const keepers = (repo.smiths ?? (repo.smith ? [repo.smith] : []))
+      .filter((s) => !s.ended && !isSessionFinished(s, finishingSessionIds));
+    const hasUnread = activeTasks.some((t) => t.state === "new") || keepers.some((s) => s.attention === "new");
+    const needActivity = needsByRepo.get(repo.key);
+    const lastActivityAt = Math.max(
+      projectById(hub, repo.projectId)?.createdAt ?? 0,
+      needActivity?.latest ?? 0,
+      repo.lastSmith?.updatedAt ?? 0,
+      ...keepers.map((s) => Math.max(s.updatedAt, s.turnStartedAt ?? 0)),
+      ...bucket.map((t) => t.lastActivityAt),
+    );
 
     const group: DesktopProjectGroup = {
       key: repo.key,
@@ -261,8 +288,10 @@ export function buildDesktopModel(
       lastKeeper: repo.lastSmith,
       activeTasks,
       doneTasks: repoDoneTasks,
-      needCount: needCountByRepo.get(repo.key) ?? 0,
+      needCount: needActivity?.count ?? 0,
       hasUnread,
+      keeperWorking: keepers.some(isSessionBusy),
+      lastActivityAt,
     };
     projects.push(group);
     projectByKey.set(repo.key, group);
@@ -270,7 +299,7 @@ export function buildDesktopModel(
 
   const sections: DesktopMachineSection[] = machineGroups.map((group) => ({
     group,
-    projects: group.repos.map((r) => projectByKey.get(r.key)).filter((p): p is DesktopProjectGroup => Boolean(p)),
+    ...splitDesktopProjects(group.repos.map((r) => projectByKey.get(r.key)).filter((p): p is DesktopProjectGroup => Boolean(p))),
     solo: group.solo.filter((s) => !isSessionFinished(s, finishingSessionIds)),
   }));
 

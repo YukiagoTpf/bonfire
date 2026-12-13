@@ -148,6 +148,8 @@
               ]
             }
           ],
+          "quietProjects": [],
+          "otherSessionSummary": { "counts": { "error": 0, "needs": 0, "working": 0 }, "expandedByDefault": false, "previewIds": [] },
           "soloCount": 0
         },
         {
@@ -184,6 +186,8 @@
               ]
             }
           ],
+          "quietProjects": [],
+          "otherSessionSummary": { "counts": { "error": 0, "needs": 0, "working": 0 }, "expandedByDefault": false, "previewIds": [] },
           "soloCount": 0
         },
         {
@@ -195,6 +199,8 @@
           "waiting": 0,
           "working": 0,
           "projects": [],
+          "quietProjects": [],
+          "otherSessionSummary": { "counts": { "error": 0, "needs": 0, "working": 0 }, "expandedByDefault": false, "previewIds": [] },
           "soloCount": 0
         }
       ]
@@ -282,6 +288,8 @@
               ]
             }
           ],
+          "quietProjects": [],
+          "otherSessionSummary": { "counts": { "error": 0, "needs": 0, "working": 0 }, "expandedByDefault": false, "previewIds": [] },
           "soloCount": 0
         }
       ]
@@ -351,6 +359,8 @@
               ]
             }
           ],
+          "quietProjects": [],
+          "otherSessionSummary": { "counts": { "error": 0, "needs": 0, "working": 0 }, "expandedByDefault": false, "previewIds": [] },
           "soloCount": 0
         }
       ]

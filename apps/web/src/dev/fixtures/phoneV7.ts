@@ -2,6 +2,7 @@ import type { HubSnapshot, SessionDetail, SessionView, TaskView } from "@/model/
 
 import { minutesAgo, NOW } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
+import { withQuietProjects } from "./quietProjects";
 import type { Scenario } from "./scenarios";
 
 function makeSession(
@@ -797,7 +798,7 @@ export function phoneV7Snapshot(opts?: { legacy?: boolean }): HubSnapshot {
 
 export const PHONE_V7_SCENARIO: Scenario = {
   title: "手机多电脑 v7（全部电脑、双 Leader、Worker 面板）",
-  snapshot: () => phoneV7Snapshot(),
+  snapshot: () => withQuietProjects(phoneV7Snapshot()),
   fake: { instantLaunchers: true, instantFolders: true },
 };
 

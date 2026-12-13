@@ -5,6 +5,7 @@ import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { hasSessionDraft, projectById } from "@/model/selectors";
+import { groupOtherSessions, otherSessionState } from "@/model/tasks";
 import type { ProjectView, SessionView as Session } from "@/model/types";
 import { boardEntryTitle } from "@/screens/board/boardState";
 import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "@/screens/project/ProjectDialogs";
@@ -19,6 +20,7 @@ import {
   CompleteIcon,
   ExpandIcon,
   NewTaskIcon,
+  ProjectIcon,
   ProjectKeeperIcon,
   SettingsIcon,
   SoloIcon,
@@ -27,18 +29,21 @@ import {
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
 import { ContextMenu, MenuItem } from "@/ui/Menu";
+import { Popover } from "@/ui/Popover";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Separator } from "@/ui/Separator";
 import { Tooltip } from "@/ui/Tooltip";
 
 import { DraftMark } from "../DraftMark";
 import { nameOf } from "../layoutH/names";
+import { CountPill } from "../layoutH/SwipeableTaskRow";
 import type { StartPageSeed } from "../start/StartPage";
 import type { StartRole } from "../start/startPrefs";
+import { useOtherSessionExpansion } from "../useOtherSessionExpansion";
 import { MOD } from "./keys";
-import { sessionState, type IState } from "./model";
 import {
   buildDesktopModel,
+  splitDesktopProjects,
   type DesktopMachineSection,
   type DesktopModel,
   type DesktopProjectGroup,
@@ -75,28 +80,46 @@ function taskStateToMark(state: DesktopTaskState): StatusMarkState {
   }
 }
 
-function iStateToMark(state: IState): StatusMarkState {
-  switch (state) {
-    case "asks":
-      return "needs";
-    case "error":
-      return "error";
-    case "working":
-      return "working";
-    case "unseen":
-      return "unread";
-    case "ended":
-      return "done";
-    case "idle":
-      return "idle";
-  }
-}
-
 const rowBase =
   "mx-2 flex min-h-ctl-row items-center rounded-md transition-colors duration-instant hover:bg-hover";
 
 const rowBtn =
   "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45";
+
+function SidebarDisclosure({
+  kind, id, count, open, onToggle,
+}: {
+  kind: "done" | "projects";
+  id: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const Icon = kind === "done" ? CompleteIcon : ProjectIcon;
+  return (
+    <button
+      type="button"
+      data-done-toggle={kind === "done" ? id : undefined}
+      data-quiet-projects-toggle={kind === "projects" ? id : undefined}
+      aria-expanded={open}
+      onClick={onToggle}
+      className={cn(
+        rowBase,
+        "cursor-pointer gap-2 px-2 text-left text-sm font-normal text-tertiary outline-none select-none hover:text-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+      )}
+    >
+      <span className="inline-flex size-4 shrink-0 items-center justify-center">
+        <Icon aria-hidden className="size-3.5 text-tertiary" />
+      </span>
+      <span className="min-w-0 flex-1 truncate tabular-nums">{kind === "done" ? "已完成" : "其他项目"} {count}</span>
+      {kind === "projects" ? (
+        <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast", !open && "-rotate-90")}>
+          <ExpandIcon className="size-3.5" />
+        </span>
+      ) : null}
+    </button>
+  );
+}
 
 /**
  * Layout I's desktop sidebar, 248 px (layout.md 13.2, design-system 4.2, 7.4):
@@ -145,7 +168,9 @@ export function RepoSidebar({
   const machineExpansion = useMachineExpansion(local?.spaceId);
 
   const [doneExpanded, setDoneExpanded] = useState<Record<string, boolean>>({});
-  const [soloExpanded, setSoloExpanded] = useState<Record<string, boolean>>({});
+  const [quietExpanded, setQuietExpanded] = useState<Record<string, boolean>>({});
+  const otherExpansion = useOtherSessionExpansion();
+  const [allSessionsGroup, setAllSessionsGroup] = useState<string | null>(null);
   const [otherMachinesOpen, setOtherMachinesOpen] = useState(false);
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
   const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
@@ -175,6 +200,7 @@ export function RepoSidebar({
           latestAt: 0,
         },
         projects: [],
+        quietProjects: [],
         solo: [],
       }));
     return [...base, ...extras];
@@ -192,7 +218,10 @@ export function RepoSidebar({
   const localMachineOffline =
     localMachineMissing || (hasLocalId && localSections.every((s) => !s.group.online));
   const localGroupKey = localSections[0]?.group.key ?? "local";
-  const localProjects = localSections.flatMap((s) => s.projects);
+  // Native and WSL share a single local disclosure and one activity order.
+  const localProjects = localSections.length === 1
+    ? localSections[0]!
+    : splitDesktopProjects(localSections.flatMap((s) => [...s.projects, ...s.quietProjects]));
   const localSolo = localSections.flatMap((s) => s.solo);
 
   const activeSessionId = view.kind === "session" ? view.id : view.kind === "board" ? view.sessionId : undefined;
@@ -404,21 +433,13 @@ export function RepoSidebar({
             {project.activeTasks.map((task) => renderTaskRow(project, task, false))}
             {project.doneTasks.length > 0 ? (
               <div className="flex flex-col gap-0.5">
-                <button
-                  type="button"
-                  data-done-toggle={project.key}
-                  aria-expanded={isDoneOpen}
-                  onClick={() => setDoneExpanded((prev) => ({ ...prev, [project.key]: !prev[project.key] }))}
-                  className={cn(
-                    rowBase,
-                    "cursor-pointer gap-2 px-2 text-left text-sm font-normal text-tertiary outline-none select-none hover:text-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-                  )}
-                >
-                  <span className="inline-flex size-4 shrink-0 items-center justify-center">
-                    <CompleteIcon aria-hidden className="size-3.5 text-tertiary" />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate tabular-nums">{`已完成 ${project.doneTasks.length}`}</span>
-                </button>
+                <SidebarDisclosure
+                  kind="done"
+                  id={project.key}
+                  count={project.doneTasks.length}
+                  open={isDoneOpen}
+                  onToggle={() => setDoneExpanded((prev) => ({ ...prev, [project.key]: !prev[project.key] }))}
+                />
                 {isDoneOpen ? project.doneTasks.map((task) => renderTaskRow(project, task, true)) : null}
               </div>
             ) : null}
@@ -428,18 +449,66 @@ export function RepoSidebar({
     );
   };
 
+  const renderProjects = (groupKey: string, { projects, quietProjects }: Pick<DesktopMachineSection, "projects" | "quietProjects">) => {
+    const open = quietExpanded[groupKey] ?? quietProjects.some((project) =>
+      (view.kind === "project" && view.key === project.key) ||
+      (activeTaskId && project.doneTasks.some((task) => task.id === activeTaskId)),
+    );
+    return (
+      <>
+        {projects.map(renderProjectGroup)}
+        {quietProjects.length > 0 ? (
+          <SidebarDisclosure
+            kind="projects"
+            id={groupKey}
+            count={quietProjects.length}
+            open={open}
+            onToggle={() => setQuietExpanded((prev) => ({ ...prev, [groupKey]: !open }))}
+          />
+        ) : null}
+        {open ? quietProjects.map(renderProjectGroup) : null}
+      </>
+    );
+  };
+
   const renderSoloGroup = (groupKey: string, sessions: readonly Session[]) => {
     if (sessions.length === 0) return null;
-    const hasSelected = Boolean(activeSessionId && sessions.some((s) => s.id === activeSessionId));
-    const isOpen = hasSelected || Boolean(soloExpanded[groupKey]);
+    const { otherSessionIds, otherSessionSummary } = groupOtherSessions(hub, sessions);
+    const { counts, previewIds, expandedByDefault } = otherSessionSummary;
+    const { open, toggle } = otherExpansion(groupKey === "local" ? localGroupKey : groupKey, expandedByDefault);
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const renderSession = (id: string) => {
+      const session = byId.get(id)!;
+      const selected = activeSessionId === id;
+      const state = otherSessionState(hub, session);
+      return (
+        <div key={id} data-solo-session={id} className={cn(rowBase, selected && "bg-selected")}>
+          <button
+            type="button"
+            onClick={() => {
+              setAllSessionsGroup(null);
+              onView({ kind: "session", id });
+            }}
+            aria-current={selected ? "page" : undefined}
+            className={rowBtn}
+          >
+            <StatusMark state={state === "idle" && session.attention === "new" ? "unread" : state} leading />
+            <span className={cn("min-w-0 flex-1 truncate", selected ? "font-medium" : "font-normal")}>
+              {nameOf(session)}
+            </span>
+            {hasSessionDraft(session) ? <DraftMark /> : null}
+          </button>
+        </div>
+      );
+    };
     return (
       <div className="flex flex-col gap-0.5">
-        <Tooltip label="在终端里直接开的、不在项目文件夹里的会话">
+        <Tooltip label="在终端里直接开的会话">
           <button
             type="button"
             data-solo-toggle={groupKey}
-            aria-expanded={isOpen}
-            onClick={() => setSoloExpanded((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }))}
+            aria-expanded={open}
+            onClick={toggle}
             className={cn(
               rowBase,
               "cursor-pointer gap-2 px-2 text-left text-base font-medium text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -448,32 +517,37 @@ export function RepoSidebar({
             <span className="inline-flex size-4 shrink-0 items-center justify-center text-secondary">
               <SoloIcon aria-hidden className="size-4" />
             </span>
-            <span className="min-w-0 flex-1 truncate">其他会话</span>
-            <span className="shrink-0 text-xs font-normal text-secondary tabular-nums">{sessions.length}</span>
+            <span className="min-w-0 flex-1 truncate tabular-nums">其他会话 {sessions.length}</span>
+            <CountPill state="error" count={counts.error} label={`${counts.error} 个出错`} />
+            <CountPill state="needs" count={counts.needs} label={`${counts.needs} 个待处理`} />
+            <CountPill state="working" count={counts.working} label={`${counts.working} 个工作中`} />
+            <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast", !open && "-rotate-90")}>
+              <ExpandIcon className="size-3.5 text-tertiary" />
+            </span>
           </button>
         </Tooltip>
-        {isOpen ? (
+        {open ? (
           <div className="flex flex-col gap-0.5 pl-3">
-            {sessions.map((s) => {
-              const selected = activeSessionId === s.id;
-              const state = sessionState(hub, s, true);
-              return (
-                <div key={s.id} data-solo-session={s.id} className={cn(rowBase, selected && "bg-selected")}>
-                  <button
-                    type="button"
-                    onClick={() => onView({ kind: "session", id: s.id })}
-                    aria-current={selected ? "page" : undefined}
-                    className={rowBtn}
-                  >
-                    <StatusMark state={iStateToMark(state)} leading />
-                    <span className={cn("min-w-0 flex-1 truncate", selected ? "font-medium" : "font-normal")}>
-                      {nameOf(s)}
-                    </span>
-                    {hasSessionDraft(s) ? <DraftMark /> : null}
+            {previewIds.map(renderSession)}
+            {sessions.length > previewIds.length ? (
+              <Popover
+                open={allSessionsGroup === groupKey}
+                onOpenChange={(next) => setAllSessionsGroup(next ? groupKey : null)}
+                side="right"
+                align="start"
+                className="w-80"
+                ariaLabel={`全部 ${sessions.length} 个其他会话`}
+                trigger={
+                  <button type="button" data-all-sessions={groupKey} className={cn(rowBase, "cursor-pointer px-2 text-sm text-secondary")}>
+                    全部 {sessions.length} 个其他会话
                   </button>
+                }
+              >
+                <div className="-m-2 flex max-h-80 flex-col gap-0.5 overflow-y-auto">
+                  {otherSessionIds.map(renderSession)}
                 </div>
-              );
-            })}
+              </Popover>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -561,7 +635,7 @@ export function RepoSidebar({
 
             {localMachineMissing ? (
               <p className="px-4 py-1 text-xs text-tertiary">本机服务离线</p>
-            ) : localProjects.length === 0 && onAddProject ? (
+            ) : localProjects.projects.length === 0 && localProjects.quietProjects.length === 0 && onAddProject ? (
               <div className={rowBase}>
                 <button
                   type="button"
@@ -576,7 +650,7 @@ export function RepoSidebar({
               </div>
             ) : null}
 
-            {localProjects.map(renderProjectGroup)}
+            {renderProjects(localGroupKey, localProjects)}
 
             {hub.boards.map((board) => {
               const selected = view.kind === "board" && view.id === board.id;
@@ -667,7 +741,7 @@ export function RepoSidebar({
                           </button>
                           {isExpanded ? (
                             <div className="flex flex-col gap-0.5 pl-3">
-                              {section.projects.map(renderProjectGroup)}
+                              {renderProjects(g.key, section)}
                               {renderSoloGroup(g.key, section.solo)}
                             </div>
                           ) : null}

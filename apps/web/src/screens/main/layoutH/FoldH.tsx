@@ -31,7 +31,7 @@ import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
 import { NewTaskSheet, type NewTaskSheetMode } from "./NewTaskSheet";
 import { RoutePage, SoloPage } from "./Pages";
-import { buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
+import { allPhoneProjects, buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
 import { PhoneSearchSheet } from "./PhoneSearchSheet";
 import { ProjectScreen } from "./ProjectScreen";
 import { RootList } from "./RootList";
@@ -434,7 +434,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       const popToHere = () => setLeftStack((cur) => cur.slice(0, index));
       if (frame.kind === "done-tasks") {
         const machine = phoneModel.machines.find((m) => m.id === frame.machineId);
-        const proj = machine?.projects.find((p) => p.id === frame.projectId);
+        const proj = machine && allPhoneProjects(machine).find((p) => p.id === frame.projectId);
         const doneList = (proj?.doneTaskIds ?? [])
           .map((id) => phoneModel.doneTasks.find((t) => t.id === id))
           .filter((t): t is TaskEntry => Boolean(t));

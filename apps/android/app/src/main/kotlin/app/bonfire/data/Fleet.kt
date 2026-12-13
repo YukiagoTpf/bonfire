@@ -1,6 +1,7 @@
 package app.bonfire.data
 
 import bonfire.v1.Env
+import bonfire.v1.FleetCursor
 import bonfire.v1.FleetUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
@@ -32,32 +33,36 @@ data class Fleet(
     val personas: Map<String, Persona> = emptyMap(),
     /** Other spaces advertised by this hub over relay links (capability `spaces`, keyed by `hub_id`). */
     val spaces: Map<String, LinkedSpace> = emptyMap(),
+    val cursor: FleetCursor? = null,
 ) {
     fun apply(u: FleetUpdate): Fleet {
+        // Web owns gap recovery. Keep the native mirror at the same checkpoint.
+        if (!u.full && u.cursor != null && u.after_cursor != cursor) return this
         val base = if (u.full) Fleet() else this
         val machines = base.machines.toMutableMap()
         val envs = base.envs.toMutableMap()
         val sessions = base.sessions.toMutableMap()
         val interactions = base.interactions.toMutableMap()
         val personas = base.personas.toMutableMap()
-        // Proto contract: non-empty `spaces` replaces the map; omitted on incremental means unchanged.
-        val spaces = (if (u.spaces.isNotEmpty()) u.spaces.associateBy { it.hub_id } else base.spaces).toMutableMap()
-        u.machines.forEach { machines[it.machine_id] = it }
-        u.envs.forEach { envs[it.machine_id + "/" + it.env_id] = it }
-        u.sessions.forEach { sessions[it.ref.key()] = it }
-        u.interactions.forEach { interactions[it.id] = it }
-        u.personas.forEach { personas[it.family] = it }
-        for (d in u.deleted) {
-            when (d.kind) {
-                "machine" -> machines.remove(d.key)
-                "env" -> envs.remove(d.key)
-                "session" -> sessions.remove(d.key)
-                "interaction" -> interactions.remove(d.key)
-                "persona" -> personas.remove(d.key)
-                "space", "linked_space" -> spaces.remove(d.key)
+        val spaces = (if (u.replace_spaces || u.spaces.isNotEmpty()) u.spaces.associateBy { it.hub_id } else base.spaces).toMutableMap()
+        for (batch in u.replay + u) {
+            batch.machines.forEach { machines[it.machine_id] = it }
+            batch.envs.forEach { envs[it.machine_id + "/" + it.env_id] = it }
+            batch.sessions.forEach { sessions[it.ref.key()] = it }
+            batch.interactions.forEach { interactions[it.id] = it }
+            batch.personas.forEach { personas[it.family] = it }
+            for (d in batch.deleted) {
+                when (d.kind) {
+                    "machine" -> machines.remove(d.key)
+                    "env" -> envs.remove(d.key)
+                    "session" -> sessions.remove(d.key)
+                    "interaction" -> interactions.remove(d.key)
+                    "persona" -> personas.remove(d.key)
+                    "space", "linked_space" -> spaces.remove(d.key)
+                }
             }
         }
-        return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions, personas, spaces)
+        return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions, personas, spaces, u.cursor)
     }
 
     companion object {

@@ -421,8 +421,8 @@ public nonisolated struct Bonfire_V1_Subscribe: Sendable {
   /// "fleet", "session/<machine_id>/<env_id>/<session_id>", "terminal/...".
   public var topic: String = String()
 
-  /// fleet: last applied rev. session: last contiguous seq. terminal: last
-  /// seq of TerminalSubscribe.epoch.
+  /// Legacy fleet: last applied rev. Session: last contiguous seq.
+  /// Terminal: last seq of TerminalSubscribe.epoch.
   public var since: UInt64 = 0
 
   /// session: the history id the client's cache belongs to.
@@ -440,11 +440,38 @@ public nonisolated struct Bonfire_V1_Subscribe: Sendable {
   /// Clears the value of `terminal`. Subsequent reads from it will return its default value.
   public mutating func clearTerminal() {self._terminal = nil}
 
+  /// fleet_resume only. Absent requests a replacement snapshot.
+  public var fleetCursor: Bonfire_V1_FleetCursor {
+    get {_fleetCursor ?? Bonfire_V1_FleetCursor()}
+    set {_fleetCursor = newValue}
+  }
+  /// Returns true if `fleetCursor` has been explicitly set.
+  public var hasFleetCursor: Bool {self._fleetCursor != nil}
+  /// Clears the value of `fleetCursor`. Subsequent reads from it will return its default value.
+  public mutating func clearFleetCursor() {self._fleetCursor = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
 
   fileprivate var _terminal: Bonfire_V1_TerminalSubscribe? = nil
+  fileprivate var _fleetCursor: Bonfire_V1_FleetCursor? = nil
+}
+
+/// A position in one hub's change history and capability view. The epoch
+/// identifies this exact checkpoint, including across backup restores.
+public nonisolated struct Bonfire_V1_FleetCursor: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var seq: UInt64 = 0
+
+  public var epoch: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 public nonisolated struct Bonfire_V1_Unsubscribe: Sendable {
@@ -464,12 +491,12 @@ public nonisolated struct Bonfire_V1_Deleted: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "machine", "env", "session", "interaction", "persona".
+  /// "machine", "env", "session", "interaction", "persona", "project", "task".
   public var kind: String = String()
 
   /// machine: machine_id; env: "machine_id/env_id";
   /// session: "machine_id/env_id/session_id"; interaction: interaction id;
-  /// persona: its family.
+  /// persona: its family. Project and task use their ids.
   public var key: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -477,43 +504,111 @@ public nonisolated struct Bonfire_V1_Deleted: Sendable {
   public init() {}
 }
 
-/// Reply to Subscribe{fleet} (full or since `since`), and later pushed as an
-/// event for each change, in rev order.
-public nonisolated struct Bonfire_V1_FleetUpdate: Sendable {
+/// First event after Subscribe{fleet} (a full snapshot or catch-up),
+/// followed by live events in commit order.
+public nonisolated struct Bonfire_V1_FleetUpdate: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  public var rev: UInt64 = 0
+  public var rev: UInt64 {
+    get {_storage._rev}
+    set {_uniqueStorage()._rev = newValue}
+  }
 
   /// The client must drop its cache before applying this update.
-  public var full: Bool = false
+  public var full: Bool {
+    get {_storage._full}
+    set {_uniqueStorage()._full = newValue}
+  }
 
-  public var machines: [Bonfire_V1_Machine] = []
+  public var machines: [Bonfire_V1_Machine] {
+    get {_storage._machines}
+    set {_uniqueStorage()._machines = newValue}
+  }
 
-  public var envs: [Bonfire_V1_Env] = []
+  public var envs: [Bonfire_V1_Env] {
+    get {_storage._envs}
+    set {_uniqueStorage()._envs = newValue}
+  }
 
-  public var sessions: [Bonfire_V1_SessionSummary] = []
+  public var sessions: [Bonfire_V1_SessionSummary] {
+    get {_storage._sessions}
+    set {_uniqueStorage()._sessions = newValue}
+  }
 
-  public var interactions: [Bonfire_V1_Interaction] = []
+  public var interactions: [Bonfire_V1_Interaction] {
+    get {_storage._interactions}
+    set {_uniqueStorage()._interactions = newValue}
+  }
 
-  public var deleted: [Bonfire_V1_Deleted] = []
+  public var deleted: [Bonfire_V1_Deleted] {
+    get {_storage._deleted}
+    set {_uniqueStorage()._deleted = newValue}
+  }
 
   /// The hub's persona images (docs/protocol.md §5.3).
-  public var personas: [Bonfire_V1_Persona] = []
+  public var personas: [Bonfire_V1_Persona] {
+    get {_storage._personas}
+    set {_uniqueStorage()._personas = newValue}
+  }
 
-  public var projects: [Bonfire_V1_Project] = []
+  public var projects: [Bonfire_V1_Project] {
+    get {_storage._projects}
+    set {_uniqueStorage()._projects = newValue}
+  }
 
-  public var tasks: [Bonfire_V1_Task] = []
+  public var tasks: [Bonfire_V1_Task] {
+    get {_storage._tasks}
+    set {_uniqueStorage()._tasks = newValue}
+  }
 
   /// Linked spaces this hub relays to (capability "spaces", docs/spaces.md).
-  /// A non-empty list replaces the client's copy; omitted on an incremental
-  /// update means no change. A full snapshot lists every relay space.
-  public var spaces: [Bonfire_V1_LinkedSpace] = []
+  /// A non-empty list, full or replace_spaces replaces the client's copy.
+  /// Otherwise leave relay state unchanged.
+  public var spaces: [Bonfire_V1_LinkedSpace] {
+    get {_storage._spaces}
+    set {_uniqueStorage()._spaces = newValue}
+  }
+
+  /// fleet_resume only. Apply the whole frame before saving cursor. A
+  /// non-full frame starts at exactly the cached after_cursor.
+  public var cursor: Bonfire_V1_FleetCursor {
+    get {_storage._cursor ?? Bonfire_V1_FleetCursor()}
+    set {_uniqueStorage()._cursor = newValue}
+  }
+  /// Returns true if `cursor` has been explicitly set.
+  public var hasCursor: Bool {_storage._cursor != nil}
+  /// Clears the value of `cursor`. Subsequent reads from it will return its default value.
+  public mutating func clearCursor() {_uniqueStorage()._cursor = nil}
+
+  public var afterCursor: Bonfire_V1_FleetCursor {
+    get {_storage._afterCursor ?? Bonfire_V1_FleetCursor()}
+    set {_uniqueStorage()._afterCursor = newValue}
+  }
+  /// Returns true if `afterCursor` has been explicitly set.
+  public var hasAfterCursor: Bool {_storage._afterCursor != nil}
+  /// Clears the value of `afterCursor`. Subsequent reads from it will return its default value.
+  public mutating func clearAfterCursor() {_uniqueStorage()._afterCursor = nil}
+
+  /// Catch-up only, in commit order. Entries contain ordinary rev, upserts
+  /// and deletions, never nested replay or cursors.
+  public var replay: [Bonfire_V1_FleetUpdate] {
+    get {_storage._replay}
+    set {_uniqueStorage()._replay = newValue}
+  }
+
+  /// Refresh relay state even if the replacement list is empty.
+  public var replaceSpaces: Bool {
+    get {_storage._replaceSpaces}
+    set {_uniqueStorage()._replaceSpaces = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 /// A space this hub can relay to: no machines, sessions or items.
@@ -2976,7 +3071,7 @@ nonisolated extension Bonfire_V1_Ok: SwiftProtobuf.Message, SwiftProtobuf._Messa
 
 nonisolated extension Bonfire_V1_Subscribe: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Subscribe"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}topic\0\u{1}since\0\u{1}history\0\u{3}lazy_images\0\u{1}terminal\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}topic\0\u{1}since\0\u{1}history\0\u{3}lazy_images\0\u{1}terminal\0\u{3}fleet_cursor\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2989,6 +3084,7 @@ nonisolated extension Bonfire_V1_Subscribe: SwiftProtobuf.Message, SwiftProtobuf
       case 3: try { try decoder.decodeSingularStringField(value: &self.history) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.lazyImages) }()
       case 5: try { try decoder.decodeSingularMessageField(value: &self._terminal) }()
+      case 6: try { try decoder.decodeSingularMessageField(value: &self._fleetCursor) }()
       default: break
       }
     }
@@ -3014,6 +3110,9 @@ nonisolated extension Bonfire_V1_Subscribe: SwiftProtobuf.Message, SwiftProtobuf
     try { if let v = self._terminal {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
     } }()
+    try { if let v = self._fleetCursor {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 6)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3023,6 +3122,42 @@ nonisolated extension Bonfire_V1_Subscribe: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.history != rhs.history {return false}
     if lhs.lazyImages != rhs.lazyImages {return false}
     if lhs._terminal != rhs._terminal {return false}
+    if lhs._fleetCursor != rhs._fleetCursor {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_FleetCursor: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FleetCursor"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}epoch\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.seq) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.epoch) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.seq != 0 {
+      try visitor.visitSingularUInt64Field(value: self.seq, fieldNumber: 1)
+    }
+    if !self.epoch.isEmpty {
+      try visitor.visitSingularStringField(value: self.epoch, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_FleetCursor, rhs: Bonfire_V1_FleetCursor) -> Bool {
+    if lhs.seq != rhs.seq {return false}
+    if lhs.epoch != rhs.epoch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3095,79 +3230,167 @@ nonisolated extension Bonfire_V1_Deleted: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".FleetUpdate"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0\u{1}personas\0\u{1}projects\0\u{1}tasks\0\u{1}spaces\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0\u{1}personas\0\u{1}projects\0\u{1}tasks\0\u{1}spaces\0\u{1}cursor\0\u{3}after_cursor\0\u{1}replay\0\u{3}replace_spaces\0")
+
+  fileprivate class _StorageClass {
+    var _rev: UInt64 = 0
+    var _full: Bool = false
+    var _machines: [Bonfire_V1_Machine] = []
+    var _envs: [Bonfire_V1_Env] = []
+    var _sessions: [Bonfire_V1_SessionSummary] = []
+    var _interactions: [Bonfire_V1_Interaction] = []
+    var _deleted: [Bonfire_V1_Deleted] = []
+    var _personas: [Bonfire_V1_Persona] = []
+    var _projects: [Bonfire_V1_Project] = []
+    var _tasks: [Bonfire_V1_Task] = []
+    var _spaces: [Bonfire_V1_LinkedSpace] = []
+    var _cursor: Bonfire_V1_FleetCursor? = nil
+    var _afterCursor: Bonfire_V1_FleetCursor? = nil
+    var _replay: [Bonfire_V1_FleetUpdate] = []
+    var _replaceSpaces: Bool = false
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _rev = source._rev
+      _full = source._full
+      _machines = source._machines
+      _envs = source._envs
+      _sessions = source._sessions
+      _interactions = source._interactions
+      _deleted = source._deleted
+      _personas = source._personas
+      _projects = source._projects
+      _tasks = source._tasks
+      _spaces = source._spaces
+      _cursor = source._cursor
+      _afterCursor = source._afterCursor
+      _replay = source._replay
+      _replaceSpaces = source._replaceSpaces
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
-      case 2: try { try decoder.decodeSingularBoolField(value: &self.full) }()
-      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.machines) }()
-      case 4: try { try decoder.decodeRepeatedMessageField(value: &self.envs) }()
-      case 5: try { try decoder.decodeRepeatedMessageField(value: &self.sessions) }()
-      case 6: try { try decoder.decodeRepeatedMessageField(value: &self.interactions) }()
-      case 7: try { try decoder.decodeRepeatedMessageField(value: &self.deleted) }()
-      case 8: try { try decoder.decodeRepeatedMessageField(value: &self.personas) }()
-      case 9: try { try decoder.decodeRepeatedMessageField(value: &self.projects) }()
-      case 10: try { try decoder.decodeRepeatedMessageField(value: &self.tasks) }()
-      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.spaces) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularUInt64Field(value: &_storage._rev) }()
+        case 2: try { try decoder.decodeSingularBoolField(value: &_storage._full) }()
+        case 3: try { try decoder.decodeRepeatedMessageField(value: &_storage._machines) }()
+        case 4: try { try decoder.decodeRepeatedMessageField(value: &_storage._envs) }()
+        case 5: try { try decoder.decodeRepeatedMessageField(value: &_storage._sessions) }()
+        case 6: try { try decoder.decodeRepeatedMessageField(value: &_storage._interactions) }()
+        case 7: try { try decoder.decodeRepeatedMessageField(value: &_storage._deleted) }()
+        case 8: try { try decoder.decodeRepeatedMessageField(value: &_storage._personas) }()
+        case 9: try { try decoder.decodeRepeatedMessageField(value: &_storage._projects) }()
+        case 10: try { try decoder.decodeRepeatedMessageField(value: &_storage._tasks) }()
+        case 11: try { try decoder.decodeRepeatedMessageField(value: &_storage._spaces) }()
+        case 12: try { try decoder.decodeSingularMessageField(value: &_storage._cursor) }()
+        case 13: try { try decoder.decodeSingularMessageField(value: &_storage._afterCursor) }()
+        case 14: try { try decoder.decodeRepeatedMessageField(value: &_storage._replay) }()
+        case 15: try { try decoder.decodeSingularBoolField(value: &_storage._replaceSpaces) }()
+        default: break
+        }
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if self.rev != 0 {
-      try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 1)
-    }
-    if self.full != false {
-      try visitor.visitSingularBoolField(value: self.full, fieldNumber: 2)
-    }
-    if !self.machines.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.machines, fieldNumber: 3)
-    }
-    if !self.envs.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.envs, fieldNumber: 4)
-    }
-    if !self.sessions.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.sessions, fieldNumber: 5)
-    }
-    if !self.interactions.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.interactions, fieldNumber: 6)
-    }
-    if !self.deleted.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.deleted, fieldNumber: 7)
-    }
-    if !self.personas.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.personas, fieldNumber: 8)
-    }
-    if !self.projects.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.projects, fieldNumber: 9)
-    }
-    if !self.tasks.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.tasks, fieldNumber: 10)
-    }
-    if !self.spaces.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.spaces, fieldNumber: 11)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if _storage._rev != 0 {
+        try visitor.visitSingularUInt64Field(value: _storage._rev, fieldNumber: 1)
+      }
+      if _storage._full != false {
+        try visitor.visitSingularBoolField(value: _storage._full, fieldNumber: 2)
+      }
+      if !_storage._machines.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._machines, fieldNumber: 3)
+      }
+      if !_storage._envs.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._envs, fieldNumber: 4)
+      }
+      if !_storage._sessions.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._sessions, fieldNumber: 5)
+      }
+      if !_storage._interactions.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._interactions, fieldNumber: 6)
+      }
+      if !_storage._deleted.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._deleted, fieldNumber: 7)
+      }
+      if !_storage._personas.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._personas, fieldNumber: 8)
+      }
+      if !_storage._projects.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._projects, fieldNumber: 9)
+      }
+      if !_storage._tasks.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._tasks, fieldNumber: 10)
+      }
+      if !_storage._spaces.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._spaces, fieldNumber: 11)
+      }
+      try { if let v = _storage._cursor {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+      } }()
+      try { if let v = _storage._afterCursor {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
+      } }()
+      if !_storage._replay.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._replay, fieldNumber: 14)
+      }
+      if _storage._replaceSpaces != false {
+        try visitor.visitSingularBoolField(value: _storage._replaceSpaces, fieldNumber: 15)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Bonfire_V1_FleetUpdate, rhs: Bonfire_V1_FleetUpdate) -> Bool {
-    if lhs.rev != rhs.rev {return false}
-    if lhs.full != rhs.full {return false}
-    if lhs.machines != rhs.machines {return false}
-    if lhs.envs != rhs.envs {return false}
-    if lhs.sessions != rhs.sessions {return false}
-    if lhs.interactions != rhs.interactions {return false}
-    if lhs.deleted != rhs.deleted {return false}
-    if lhs.personas != rhs.personas {return false}
-    if lhs.projects != rhs.projects {return false}
-    if lhs.tasks != rhs.tasks {return false}
-    if lhs.spaces != rhs.spaces {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._rev != rhs_storage._rev {return false}
+        if _storage._full != rhs_storage._full {return false}
+        if _storage._machines != rhs_storage._machines {return false}
+        if _storage._envs != rhs_storage._envs {return false}
+        if _storage._sessions != rhs_storage._sessions {return false}
+        if _storage._interactions != rhs_storage._interactions {return false}
+        if _storage._deleted != rhs_storage._deleted {return false}
+        if _storage._personas != rhs_storage._personas {return false}
+        if _storage._projects != rhs_storage._projects {return false}
+        if _storage._tasks != rhs_storage._tasks {return false}
+        if _storage._spaces != rhs_storage._spaces {return false}
+        if _storage._cursor != rhs_storage._cursor {return false}
+        if _storage._afterCursor != rhs_storage._afterCursor {return false}
+        if _storage._replay != rhs_storage._replay {return false}
+        if _storage._replaceSpaces != rhs_storage._replaceSpaces {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

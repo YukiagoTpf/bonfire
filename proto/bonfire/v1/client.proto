@@ -88,14 +88,23 @@ message Ok {}
 message Subscribe {
   // "fleet", "session/<machine_id>/<env_id>/<session_id>", "terminal/...".
   string topic = 1;
-  // fleet: last applied rev. session: last contiguous seq. terminal: last
-  // seq of TerminalSubscribe.epoch.
+  // Legacy fleet: last applied rev. Session: last contiguous seq.
+  // Terminal: last seq of TerminalSubscribe.epoch.
   uint64 since = 2;
   // session: the history id the client's cache belongs to.
   string history = 3;
   bool lazy_images = 4;
   // terminal: resume point and mode.
   TerminalSubscribe terminal = 5;
+  // fleet_resume only. Absent requests a replacement snapshot.
+  FleetCursor fleet_cursor = 6;
+}
+
+// A position in one hub's change history and capability view. The epoch
+// identifies this exact checkpoint, including across backup restores.
+message FleetCursor {
+  uint64 seq = 1;
+  string epoch = 2;
 }
 
 message Unsubscribe {
@@ -103,16 +112,16 @@ message Unsubscribe {
 }
 
 message Deleted {
-  // "machine", "env", "session", "interaction", "persona".
+  // "machine", "env", "session", "interaction", "persona", "project", "task".
   string kind = 1;
   // machine: machine_id; env: "machine_id/env_id";
   // session: "machine_id/env_id/session_id"; interaction: interaction id;
-  // persona: its family.
+  // persona: its family. Project and task use their ids.
   string key = 2;
 }
 
-// Reply to Subscribe{fleet} (full or since `since`), and later pushed as an
-// event for each change, in rev order.
+// First event after Subscribe{fleet} (a full snapshot or catch-up),
+// followed by live events in commit order.
 message FleetUpdate {
   uint64 rev = 1;
   // The client must drop its cache before applying this update.
@@ -127,9 +136,18 @@ message FleetUpdate {
   repeated Project projects = 9;
   repeated Task tasks = 10;
   // Linked spaces this hub relays to (capability "spaces", docs/spaces.md).
-  // A non-empty list replaces the client's copy; omitted on an incremental
-  // update means no change. A full snapshot lists every relay space.
+  // A non-empty list, full or replace_spaces replaces the client's copy.
+  // Otherwise leave relay state unchanged.
   repeated LinkedSpace spaces = 11;
+  // fleet_resume only. Apply the whole frame before saving cursor. A
+  // non-full frame starts at exactly the cached after_cursor.
+  FleetCursor cursor = 12;
+  FleetCursor after_cursor = 13;
+  // Catch-up only, in commit order. Entries contain ordinary rev, upserts
+  // and deletions, never nested replay or cursors.
+  repeated FleetUpdate replay = 14;
+  // Refresh relay state even if the replacement list is empty.
+  bool replace_spaces = 15;
 }
 
 // A space this hub can relay to: no machines, sessions or items.

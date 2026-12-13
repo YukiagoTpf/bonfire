@@ -14,7 +14,7 @@ function relayOffers(target, contexts, paired) {
 }
 
 function updateLinks(wire, update) {
-  if (!update.full && !update.spaces.length) return false;
+  if (!update.full && !update.replaceSpaces && !update.spaces.length) return false;
   const next = new Map();
   if (update.spaces.length <= 1024) {
     for (const link of update.spaces) {

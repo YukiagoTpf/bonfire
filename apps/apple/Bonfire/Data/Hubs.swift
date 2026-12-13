@@ -13,6 +13,7 @@ final class Hub: Identifiable {
     /// Monotonic counter bumped on every `fleet` change so `Hubs.homeModel` can
     /// reuse its derived `HomeModel` across Home, iPad sidebar, and DecisionSheet.
     @ObservationIgnored fileprivate(set) var fleetRevision: UInt64 = 0
+    @ObservationIgnored fileprivate var subscription = FleetSubscription()
     @ObservationIgnored var cachedHomeModels: [Set<String>: CachedHomeModel] = [:]
     /// The fleet's persona images, apart: the faces watch them, not every
     /// change of the fleet.
@@ -538,14 +539,14 @@ final class Hubs {
             // A new connection counts as in the foreground (docs/protocol.md §13.1).
             if !foreground { l.notify(.with { $0.clientState = .with { $0.foreground = false } }) }
             if let r = registerPush { Task { await r(l) } }
-            _ = try await l.call(.with { $0.subscribe = .with { $0.topic = "fleet"; $0.since = hub.fleet.rev } })
+            guard case .online(let welcome) = l.status else { return }
+            try await l.subscribeFleet(hub.subscription.begin(welcome, fleet: hub.fleet))
             if hub.canSwapFireKeeper {
                 _ = try? await l.call(.with { $0.subscribe = .with { $0.topic = "fire_keeper_swap" } })
             } else {
                 hub.fireKeeperSwap = nil
                 hub.fireKeeperSwapPending = nil
             }
-            hub.sendNewerDrafts()
             if self.foreground { await hub.syncPluginApprovals() }
         }
         let statuses = link.statuses()
@@ -600,9 +601,23 @@ final class Hubs {
                     continue
                 }
                 guard case .fleetUpdate(let u) = ev.body else { continue }
-                // First, so a page showing a session sees its new draft.
-                hub.mergeDrafts(u.sessions)
+                let waiting = hub.subscription.waiting
+                switch hub.subscription.receive(u, fleet: hub.fleet) {
+                case .ignore: continue
+                case .resubscribe:
+                    try? await link.subscribeFleet(hub.subscription.request(hub.fleet))
+                    continue
+                case .apply: break
+                }
+                // Reconcile drafts only against final values. A replay can
+                // delete and recreate the same session several times.
                 hub.apply(u)
+                if waiting || !u.replay.isEmpty {
+                    hub.mergeDrafts(Array(hub.fleet.sessions.values), send: false)
+                    hub.sendNewerDrafts()
+                } else {
+                    hub.mergeDrafts(u.sessions)
+                }
                 self?.onFleet?(hub)
                 save?.cancel()
                 save = Task {

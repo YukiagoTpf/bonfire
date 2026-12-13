@@ -160,7 +160,7 @@ import {
 import { HubPluginApprovalsSchema, HubPluginDecideSchema } from "@/protocol/bonfire/v1/hub_plugins_pb";
 import { AttachmentSchema, Delivery as PDelivery, HostProblemKind, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
-import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
+import { applyFleet, EMPTY_FLEET, followsFleet, refParts, sessionKey, type Fleet } from "./fleet";
 import type { Body } from "./envelope";
 import { HubTerminal } from "./HubTerminal";
 import {
@@ -223,6 +223,7 @@ export const CAPABILITIES = [
   "user_leaders",
   "user_workers",
   "task_groups",
+  "fleet_resume",
 ];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
@@ -503,6 +504,8 @@ export class HubTransport implements Transport {
   private mediaAbort = new AbortController();
   private stopped = false;
   private fleet: Fleet = EMPTY_FLEET;
+  private fleetResume = false;
+  private repairingFleet = false;
   private readonly data = new Map<string, SessionData>();
   private readonly follows = new Map<string, Follow>();
   private readonly loadingEarlier = new Map<string, Promise<void>>();
@@ -611,6 +614,8 @@ export class HubTransport implements Transport {
         this.setFirelinkUpdate(welcome.update);
         this.draftsUnsupported = false;
         this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
+        this.fleetResume = welcome.capabilities.includes("fleet_resume");
+        this.repairingFleet = false;
         void this.subscribeFleet((opts.platform === "desktop" || opts.platform === "android") && welcome.capabilities.includes("spaces"));
         if (this.role === "owner" && this.caps.fireKeeperSwap) {
           void this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "fire_keeper_swap" }) }).catch(() => undefined);
@@ -2276,17 +2281,33 @@ export class HubTransport implements Transport {
   }
 
   private async subscribeFleet(refreshSpaces: boolean) {
+    const status = this.link.getStatus();
+    if (status.kind !== "online") return;
+    // Only legacy connections need a full snapshot to refresh relay state.
+    const since = this.fleetResume || refreshSpaces ? 0n : this.fleet.rev;
+    const fleetCursor = this.fleetResume ? this.fleet.cursor : undefined;
     try {
-      // Link attention is live only; a delta after reconnect cannot replay it.
-      const since = refreshSpaces ? 0n : this.fleet.rev;
-      const reply = await this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "fleet", since }) });
-      if (reply.body.case === "fleetUpdate") this.applyFleet(reply.body.value);
+      const reply = await this.link.callOnline({ case: "subscribe", value: create(SubscribeSchema, { topic: "fleet", since, fleetCursor }) });
+      if (this.link.getStatus() === status && reply.body.case === "fleetUpdate") this.applyFleet(reply.body.value);
     } catch {
-      // The next connection subscribes again.
+      if (this.fleetResume && this.link.getStatus() === status) {
+        setTimeout(() => {
+          if (this.link.getStatus() === status) void this.subscribeFleet(refreshSpaces);
+        }, 1_000);
+      }
     }
   }
 
   private applyFleet(u: Parameters<typeof applyFleet>[1]) {
+    if (this.fleetResume && !followsFleet(this.fleet, u)) {
+      if (!this.repairingFleet) {
+        this.repairingFleet = true;
+        this.drafts.pause();
+        void this.subscribeFleet(false);
+      }
+      return;
+    }
+    this.repairingFleet = false;
     const previous = this.fleet;
     const prevPersonas = this.fleet.personas;
     this.fleet = applyFleet(this.fleet, u);
@@ -2296,19 +2317,21 @@ export class HubTransport implements Transport {
     }, this.link.getStatus().kind === "online" && this.role !== "readonly" && !this.draftsUnsupported);
     this.reconcileSessionEdits(previous);
     const touchedPersonas = new Set<string>();
+    const deletedSessions = new Set<string>();
     if (u.full) {
       for (const fam of prevPersonas.keys()) touchedPersonas.add(fam);
+      for (const key of previous.sessions.keys()) if (!this.fleet.sessions.has(key)) deletedSessions.add(key);
+      for (const key of previous.projects.keys()) if (!this.fleet.projects.has(key)) this.ledgerFollows.delete(key);
     }
-    for (const p of u.personas) touchedPersonas.add(p.family);
-    const deletedSessions = new Set<string>();
-    for (const d of u.deleted) {
-      if (d.kind === "session") {
-        this.data.delete(d.key);
-        deletedSessions.add(d.key);
+    for (const batch of [...u.replay, u]) {
+      for (const p of batch.personas) touchedPersonas.add(p.family);
+      for (const d of batch.deleted) {
+        if (d.kind === "session" && !this.fleet.sessions.has(d.key)) deletedSessions.add(d.key);
+        if (d.kind === "project" && !this.fleet.projects.has(d.key)) this.ledgerFollows.delete(d.key);
+        if (d.kind === "persona") touchedPersonas.add(d.key);
       }
-      if (d.kind === "project") this.ledgerFollows.delete(d.key);
-      if (d.kind === "persona") touchedPersonas.add(d.key);
     }
+    for (const key of deletedSessions) this.data.delete(key);
     if (touchedPersonas.size > 0) this.prunePersonaMediaCache(touchedPersonas);
     if (deletedSessions.size > 0) this.pruneSessionMediaCache(deletedSessions);
     this.changed();

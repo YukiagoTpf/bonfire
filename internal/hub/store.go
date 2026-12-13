@@ -363,11 +363,17 @@ type Object struct {
 
 // Since returns objects changed after rev (all live objects if rev is 0).
 func (s *Store) Since(rev uint64) ([]Object, error) {
+	return fleetObjects(s.db, rev)
+}
+
+func fleetObjects(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, rev uint64) ([]Object, error) {
 	q := `SELECT kind, key, rev, data, deleted FROM objects WHERE rev > ? ORDER BY rev`
 	if rev == 0 {
 		q = `SELECT kind, key, rev, data, deleted FROM objects WHERE rev > ? AND deleted = 0 ORDER BY rev`
 	}
-	rows, err := s.db.Query(q, rev)
+	rows, err := db.Query(q, rev)
 	if err != nil {
 		return nil, err
 	}

@@ -349,6 +349,7 @@ function bindWire(context, wire, socket, route) {
       publishState();
     }
     if (info?.case === 'fleetUpdate' && wire.welcomed) {
+      for (const batch of info.value.replay) updater?.observeFleet(context.record, batch.machines);
       updater?.observeFleet(context.record, info.value.machines);
       if (wire.supportsSpaces && updateLinks(wire, info.value)) routeChanged();
     }

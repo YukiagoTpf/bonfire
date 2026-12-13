@@ -127,6 +127,11 @@ export function SessionView({
   safeTop = false,
   safeBottom = false,
   intro,
+  afterTimeline,
+  composerPlaceholder,
+  renderOriginPrompt,
+  renderLaunchedWorkers,
+  hideInternalWakes = false,
   chat = false,
 }: {
   sessionId: string;
@@ -197,6 +202,16 @@ export function SessionView({
   safeBottom?: boolean;
   /** Above the conversation, scrolling with it: layout H's Fire Keeper says who it is there. */
   intro?: ReactNode;
+  /** Rendered directly below the transcript inside the scroll area (e.g. 「在等 Worker」). */
+  afterTimeline?: ReactNode;
+  /** Custom idle composer placeholder (e.g. 「跟 Leader 说…」「跟 Worker 说…」). */
+  composerPlaceholder?: string;
+  /** Optional origin prompt bubble renderer passed to Timeline. */
+  renderOriginPrompt?: (turn: TurnView, index: number) => ReactNode;
+  /** Optional inline Worker cards renderer passed to Timeline. */
+  renderLaunchedWorkers?: (workerIds: readonly string[], turn: TurnView) => ReactNode;
+  /** Suppress pure internal wake prompts with no visible output. */
+  hideInternalWakes?: boolean;
   /**
    * Draw the conversation as a chat (ChatTimeline: bubbles, a tool line,
    * handoff cards) and leave the model and effort pills off the input:
@@ -386,10 +401,14 @@ export function SessionView({
                 onOpenSession={openWorkerOrSession}
                 onOpenTerminal={terminal.open}
                 onRetryOutgoing={handleRetryOutgoing}
+                renderOriginPrompt={renderOriginPrompt}
+                renderLaunchedWorkers={renderLaunchedWorkers}
+                hideInternalWakes={hideInternalWakes}
                 // A failure is said under the card that failed (ui-guidelines 5.11).
                 onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
               />
             )}
+            {afterTimeline}
             <CompactionStatus status={compaction.status} onRetry={compaction.retry} retryDisabled={compaction.retryDisabled} />
             <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
             <QueuedList
@@ -435,6 +454,7 @@ export function SessionView({
                 draft={draft}
                 onDraft={setDraft}
                 onDraftComposition={setDraftComposing}
+                placeholderOverride={composerPlaceholder}
                 suggestions={detail.suggestions ?? []}
                 session={session}
                 notice={notice}
@@ -790,6 +810,7 @@ function SessionComposer({
   draft,
   onDraft,
   onDraftComposition,
+  placeholderOverride,
   notice,
   onNotice,
   onOpenTerminal,
@@ -811,6 +832,7 @@ function SessionComposer({
   draft: string;
   onDraft: (next: string | ((current: string) => string)) => void;
   onDraftComposition: (active: boolean) => void;
+  placeholderOverride?: string;
   /** A chat's input: no pills; quick replies and 「@项目」 over it instead (ChatExtras). */
   chat: boolean;
   suggestions: readonly string[];
@@ -1150,13 +1172,15 @@ function SessionComposer({
       placeholder={
         working
           ? label
-          : chat
-            ? `跟 ${names.superAgent} 说…`
-            : session.role === "keeper"
-              ? `跟 ${names.keeper(session.project)} 说`
-              : session.role === "super"
-                ? "随手记一句…"
-                : "发消息"
+          : placeholderOverride
+            ? placeholderOverride
+            : chat
+              ? `跟 ${names.superAgent} 说…`
+              : session.role === "keeper"
+                ? `跟 ${names.keeper(session.project)} 说`
+                : session.role === "super"
+                  ? "随手记一句…"
+                  : "发消息"
       }
       sendLabel={label}
       sendHint={files.queueOnly ? ATTACHMENT_QUEUE_HINT : undefined}

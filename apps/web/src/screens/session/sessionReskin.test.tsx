@@ -837,7 +837,7 @@ describe("S7 session reskin: card zone, ApprovalCard integration, phone chrome, 
     expect(host.querySelector('[data-worker-subbar="taken-over"]')?.textContent).toContain("已接管");
     expect(host.querySelector("[data-worker-subbar]")?.textContent).not.toContain("只读");
 
-    // 2) Fold (FoldH): opening the taken_over Worker shows full SessionView with composer & cards in the right pane.
+    // 2) Fold (FoldH): opening the Worker inside TaskScreen's contained WorkerSheet shows full SessionView with composer & cards in the right pane (no 只读).
     await act(async () => {
       root.render(
         <TooltipProvider>
@@ -852,16 +852,17 @@ describe("S7 session reskin: card zone, ApprovalCard integration, phone chrome, 
       );
     });
     await act(async () => {
-      host.querySelector<HTMLButtonElement>("[data-workers-subbar] button")!.click();
+      host.querySelector<HTMLButtonElement>("[data-worker-count-pill]")!.click();
       await Promise.resolve();
     });
     await act(async () => {
-      document.body.querySelector<HTMLButtonElement>('[data-workers-sheet] [data-tree-node="worker"] button')!.click();
+      host.querySelector<HTMLButtonElement>(`[data-worker-sheet-list] [data-worker-card="${workerId}"]`)!.click();
       await Promise.resolve();
     });
-    expect(host.querySelector('[data-worker-subbar="taken-over"]')?.textContent).toContain("已接管");
-    expect(host.querySelector('[data-nav-layer="top"] textarea')).toBeTruthy();
-    expect(host.querySelector('[data-nav-layer="top"] [data-pinned-ask]')).toBeTruthy();
+    expect(host.querySelector("[data-worker-sheet-contained]")).toBeTruthy();
+    expect(host.querySelector("[data-worker-sheet-contained]")?.textContent).not.toContain("只读");
+    expect(host.querySelector(`[data-worker-sheet-conversation="${workerId}"] textarea`)).toBeTruthy();
+    expect(host.querySelector(`[data-worker-sheet-conversation="${workerId}"] [data-pinned-ask]`)).toBeTruthy();
 
     // 3) Desktop (SessionPane split pane): opening the taken_over Worker renders full SessionView with composer & cards beside Leader.
     const leader = transport.getSnapshot().sessions.find((s) => s.id === leaderId)!;

@@ -29,16 +29,18 @@ import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
 import { RoutePage } from "./Pages";
-import { buildPhoneHomeModel } from "./phoneModel";
+import { buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
 import { PhoneSearchSheet } from "./PhoneSearchSheet";
 import { ProjectScreen } from "./ProjectScreen";
 import { RootList } from "./RootList";
+import { TaskScreen } from "./TaskScreen";
 import { useAsks } from "./useAsks";
 import type { NeedYouItem } from "./useAsks";
 import { usePhoneFinish } from "./usePhoneFinish";
 
 type PhoneFrame =
   | { kind: "start"; seed?: StartPageSeed; backLabel: string }
+  | { kind: "task"; taskId: string; initialLeaderId?: string; initialWorkerId?: string; openSeq?: number; backLabel: string }
   | { kind: "project"; repoKey: string }
   | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "remove" }
   | { kind: "board"; id: string; backLabel: string }
@@ -55,6 +57,8 @@ function frameKey(frame: PhoneFrame): string {
   switch (frame.kind) {
     case "start":
       return "start";
+    case "task":
+      return `task:${frame.taskId}`;
     case "project":
       return `project:${frame.repoKey}`;
     case "project-page":
@@ -100,8 +104,19 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const [selectedMachineId, setSelectedMachineId] = useState<string>("all");
   const [searchOpen, setSearchOpen] = useState(false);
   const taskByIdRef = useRef<Map<string, TaskEntry>>(new Map());
+  const stackRef = useRef<PhoneFrame[]>([]);
+  const openSeqRef = useRef(0);
   const finish = usePhoneFinish(hub, transport, {
     findTask: (taskId) => taskByIdRef.current.get(taskId),
+    onOptimisticHide: (target) => {
+      if (target.kind !== "task") return;
+      const cur = stackRef.current;
+      const idx = cur.findIndex((f) => f.kind === "task" && f.taskId === target.taskId);
+      if (idx < 0) return;
+      const snapshot = cur;
+      setStack(cur.slice(0, idx));
+      return () => setStack(snapshot);
+    },
   });
   const phoneModel = useMemo(
     () =>
@@ -179,6 +194,17 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         start.push({ kind: "fire-keeper", backLabel: rootTitle });
         return start;
       }
+      const matched = findTaskForSession(phoneModel, initial.session);
+      if (matched) {
+        start.push({
+          kind: "task",
+          taskId: matched.task.id,
+          initialLeaderId: matched.leaderId,
+          initialWorkerId: matched.workerId,
+          backLabel: rootTitle,
+        });
+        return start;
+      }
       const pKey = target ? sessionProjectKey(hub, target) : undefined;
       const pName = pKey ? projectById(hub, pKey)?.name : target?.project;
       const parent = target?.role === "worker" && target.parentId ? sessionById(hub, target.parentId) : undefined;
@@ -190,6 +216,9 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     }
     return start;
   });
+  useEffect(() => {
+    stackRef.current = stack;
+  }, [stack]);
 
   const [dispatching, setDispatching] = useState(false);
   const [dispatchMode, setDispatchMode] = useState<DispatchMode>("keeper");
@@ -207,6 +236,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     switch (top.kind) {
       case "start":
         return { page: "agents", start: top.seed ?? true };
+      case "task": {
+        const task = phoneModel.tasks.find((t) => t.id === top.taskId) ?? phoneModel.doneTasks.find((t) => t.id === top.taskId);
+        const sessionId = top.initialLeaderId ?? task?.leaderIds[0] ?? task?.allLeaderIds[0];
+        return sessionId ? { page: "agents", session: sessionId } : { page: "agents" };
+      }
       case "fire-keeper":
         return { page: "fire-keeper", openFireKeeper: true };
       case "session":
@@ -229,7 +263,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       default:
         return { page: "agents" };
     }
-  }, [top, repos]);
+  }, [top, repos, phoneModel.tasks, phoneModel.doneTasks]);
 
   useReportPlace(reportedPlace, initial, onPlace);
 
@@ -245,6 +279,10 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const currentScreenBackLabel = (frame: PhoneFrame | undefined): string => {
     if (!frame) return rootTitle;
     switch (frame.kind) {
+      case "task": {
+        const task = phoneModel.tasks.find((t) => t.id === frame.taskId) ?? phoneModel.doneTasks.find((t) => t.id === frame.taskId);
+        return task?.title ?? rootTitle;
+      }
       case "project":
         return repos.find((r) => r.key === frame.repoKey)?.project ?? rootTitle;
       case "project-page":
@@ -274,7 +312,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     setStack((cur) => {
       const curTop = cur[cur.length - 1];
       if (curTop && frameKey(curTop) === frameKey(frame)) {
-        if (frame.kind === "session" && frame.jumpSeq) {
+        if ((frame.kind === "session" && frame.jumpSeq) || frame.kind === "task") {
           return [...cur.slice(0, -1), { ...curTop, ...frame }];
         }
         return cur;
@@ -308,6 +346,19 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       push({ kind: "fire-keeper", backLabel: back });
       return;
     }
+    const matched = findTaskForSession(phoneModel, id);
+    if (matched) {
+      openSeqRef.current += 1;
+      push({
+        kind: "task",
+        taskId: matched.task.id,
+        initialLeaderId: matched.leaderId,
+        initialWorkerId: matched.workerId,
+        openSeq: openSeqRef.current,
+        backLabel: back,
+      });
+      return;
+    }
     if (target?.role === "worker") {
       push({ kind: "worker", id, backLabel: back });
       return;
@@ -328,9 +379,16 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     setDispatching(true);
   };
 
-  const openTask = (task: TaskEntry) => {
-    const primary = task.leaderIds[0] ?? task.allLeaderIds[0];
-    if (primary) openSession(primary, { backLabel: rootTitle });
+  const openTask = (task: TaskEntry, opts?: { leaderId?: string; workerId?: string }) => {
+    openSeqRef.current += 1;
+    push({
+      kind: "task",
+      taskId: task.id,
+      initialLeaderId: opts?.leaderId ?? task.leaderIds[0] ?? task.allLeaderIds[0],
+      initialWorkerId: opts?.workerId,
+      openSeq: openSeqRef.current,
+      backLabel: currentScreenBackLabel(top),
+    });
   };
 
   const openDecision = (key?: string) => {
@@ -451,6 +509,61 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
               />
             ),
           };
+        case "task": {
+          const task =
+            phoneModel.tasks.find((t) => t.id === frame.taskId) ??
+            phoneModel.doneTasks.find((t) => t.id === frame.taskId);
+          return {
+            key,
+            node: (
+              <TaskScreen
+                task={task}
+                initialLeaderId={frame.initialLeaderId}
+                initialWorkerId={frame.initialWorkerId}
+                openSeq={frame.openSeq}
+                backLabel={frame.backLabel}
+                safeTop
+                safeBottom
+                canFinish={finish.canFinish}
+                onBack={popToHere}
+                onOpenSession={(id) => openSession(id, { backLabel: task?.title ?? frame.backLabel })}
+                onReplaceSession={(id) => openSession(id, { backLabel: frame.backLabel })}
+                onOpenProject={openProjectDetail}
+                onAddLeader={
+                  canLaunch
+                    ? (targetTask) =>
+                        openStart({
+                          projectId: targetTask.projectId,
+                          machineId: targetTask.machineId,
+                          role: "leader",
+                        })
+                    : undefined
+                }
+                onAddWorker={
+                  canLaunch
+                    ? (targetTask) =>
+                        openStart({
+                          projectId: targetTask.projectId,
+                          machineId: targetTask.machineId,
+                          role: "leader",
+                        })
+                    : undefined
+                }
+                onFinishTask={(targetTask) =>
+                  finish.requestFinish({
+                    kind: "task",
+                    taskId: targetTask.id,
+                    title: targetTask.title,
+                    fallbackSessionId: targetTask.leaderIds[0] ?? targetTask.allLeaderIds[0],
+                  })
+                }
+                onFinishSession={(sessionId, title) =>
+                  finish.requestFinish({ kind: "session", sessionId, title })
+                }
+              />
+            ),
+          };
+        }
         case "project": {
           const repo = repos.find((r) => r.key === frame.repoKey);
           const pid = repo?.projectId ?? repo?.project ?? frame.repoKey;

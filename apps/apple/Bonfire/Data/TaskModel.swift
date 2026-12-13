@@ -113,6 +113,7 @@ struct TaskModelOptions {
     var owner: Bool = true
     var userLeaders: Bool = true
     var trouble: Bool = true
+    var fireKeeperId: String? = nil
 }
 
 struct TaskModel: Encodable, Equatable {
@@ -258,11 +259,13 @@ func buildTaskModel(
     let isFinished: (SessionSummary) -> Bool = { s in
         finishingSessionIds.contains(s.ref.key)
             || s.finishedAtMs > 0
+            || (s.role == .leader && s.doneAtMs > 0)
             || mappedAttention(s) == .archived
             || s.archivedAtMs > 0
     }
     let isBusy: (SessionSummary) -> Bool = { s in
-        if mappedEnded(s) || s.finishedAtMs > 0 || mappedAttention(s) == .archived || s.archivedAtMs > 0 {
+        if mappedEnded(s) || s.finishedAtMs > 0 || (s.role == .leader && s.doneAtMs > 0)
+            || mappedAttention(s) == .archived || s.archivedAtMs > 0 {
             return false
         }
         return mappedAttention(s) == .working || s.state == .working
@@ -388,9 +391,24 @@ func buildTaskModel(
         rawGroups.append(RawGroup(id: gid, task: nil, leaders: [leader] + sameTask))
     }
 
+    enum NeedPrioritySource {
+        case error, destructive, approval, plan, question, escalation, trouble, worktree
+    }
+    func needPriority(_ source: NeedPrioritySource) -> Int {
+        switch source {
+        case .error, .destructive: 0
+        case .approval, .plan, .question: 1
+        case .escalation, .trouble, .worktree: 2
+        }
+    }
+    struct RankedNeed {
+        let priority: Int
+        let entry: TaskNeedEntry
+    }
+
     var activeTasks: [TaskEntry] = []
     var doneTasks: [TaskEntry] = []
-    var needs: [TaskNeedEntry] = []
+    var needs: [RankedNeed] = []
     var coveredSessionIds: Set<String> = []
 
     func collectNeeds(
@@ -398,22 +416,33 @@ func buildTaskModel(
         taskId: String? = nil,
         taskTitle: String? = nil,
         projectId: String? = nil,
-        leaderId: String? = nil
+        leaderId: String? = nil,
+        taskDone: Bool = false
     ) {
-        guard session.hostStatus != .paneUnverified, !isFinished(session) else { return }
+        guard session.hostStatus != .paneUnverified, !finishingSessionIds.contains(session.ref.key) else { return }
+        let finished = taskDone || isFinished(session)
+        // A completed Leader can still have a worktree decision (layout 12.11), but no pending turn cards.
+        let archived = mappedAttention(session) == .archived || session.archivedAtMs > 0
+        let worktreeAsk = !archived && hasWorktreeAskOf(session)
+        if finished && (session.role != .leader || !worktreeAsk) { return }
+
         let isWorker = session.role == .worker
         let baseTitle = isWorker
             ? taskSessionDisplayTitle(session, fleet: fleet, ledger: ledger)
             : (taskTitle?.nonEmpty ?? taskSessionDisplayTitle(session, fleet: fleet, ledger: ledger))
         let updatedAt = mappedUpdatedAt(session, now: now)
 
-        let cards = pendingBySession[session.ref.key, default: []]
-        if !cards.isEmpty {
-            for card in cards {
-                let (kind, label) = sharedInteractionLabel(card)
-                let since = card.createdAtMs > 0 ? card.createdAtMs : (session.hasEscalation && session.escalation.atMs > 0 ? session.escalation.atMs : updatedAt)
-                needs.append(TaskNeedEntry(
-                    key: "\(session.ref.key):\(card.id)",
+        func add(
+            key: String,
+            kind: TaskNeedKind,
+            label: String,
+            since: Int64,
+            source: NeedPrioritySource
+        ) {
+            needs.append(RankedNeed(
+                priority: needPriority(source),
+                entry: TaskNeedEntry(
+                    key: key,
                     kind: kind,
                     label: label,
                     title: baseTitle,
@@ -424,41 +453,56 @@ func buildTaskModel(
                     leaderId: leaderId,
                     isWorker: isWorker,
                     since: since
-                ))
+                )
+            ))
+        }
+
+        let cards = finished ? [] : pendingBySession[session.ref.key, default: []]
+        if !cards.isEmpty {
+            for card in cards {
+                let (kind, label) = sharedInteractionLabel(card)
+                let since = card.createdAtMs > 0 ? card.createdAtMs : (session.hasEscalation && session.escalation.atMs > 0 ? session.escalation.atMs : updatedAt)
+                let source: NeedPrioritySource
+                if case .permission(let p) = card.content, isDestructive(p) {
+                    source = .destructive
+                } else {
+                    switch kind {
+                    case .approval: source = .approval
+                    case .plan: source = .plan
+                    case .question: source = .question
+                    case .trouble: source = .trouble
+                    case .worktree: source = .worktree
+                    }
+                }
+                add(
+                    key: "\(session.ref.key):\(card.id)",
+                    kind: kind,
+                    label: label,
+                    since: since,
+                    source: source
+                )
             }
             return
         }
-        if hasUserTroubleOf(session) {
+        if !finished && hasUserTroubleOf(session) {
             let since = (session.hasTrouble && session.trouble.sinceMs > 0) ? session.trouble.sinceMs : updatedAt
-            needs.append(TaskNeedEntry(
+            add(
                 key: "\(session.ref.key):trouble",
                 kind: .trouble,
                 label: "待回答",
-                title: baseTitle,
-                taskId: taskId,
-                taskTitle: taskTitle,
-                projectId: projectId,
-                sessionId: session.ref.key,
-                leaderId: leaderId,
-                isWorker: isWorker,
-                since: since
-            ))
+                since: since,
+                source: .trouble
+            )
             return
         }
-        if hasWorktreeAskOf(session) {
-            needs.append(TaskNeedEntry(
+        if worktreeAsk {
+            add(
                 key: "\(session.ref.key):worktree",
                 kind: .worktree,
                 label: "待回答",
-                title: baseTitle,
-                taskId: taskId,
-                taskTitle: taskTitle,
-                projectId: projectId,
-                sessionId: session.ref.key,
-                leaderId: leaderId,
-                isWorker: isWorker,
-                since: updatedAt
-            ))
+                since: updatedAt,
+                source: .worktree
+            )
             return
         }
         if !mappedEnded(session) && (mappedAttention(session) == .waiting || session.pendingInteractions > 0) {
@@ -469,19 +513,16 @@ func buildTaskModel(
                 return
             }
             let since = (session.hasEscalation && session.escalation.atMs > 0) ? session.escalation.atMs : updatedAt
-            needs.append(TaskNeedEntry(
+            let kind: TaskNeedKind = isWorker ? .approval : .question
+            let hasEsc = session.hasEscalation && (!session.escalation.text.trimmed.isEmpty || !session.escalation.interactionID.isEmpty)
+            let source: NeedPrioritySource = hasEsc ? .escalation : (isWorker ? .approval : .question)
+            add(
                 key: "\(session.ref.key):waiting",
-                kind: isWorker ? .approval : .question,
+                kind: kind,
                 label: isWorker ? "待批准" : "待回答",
-                title: baseTitle,
-                taskId: taskId,
-                taskTitle: taskTitle,
-                projectId: projectId,
-                sessionId: session.ref.key,
-                leaderId: leaderId,
-                isWorker: isWorker,
-                since: since
-            ))
+                since: since,
+                source: source
+            )
         }
     }
 
@@ -539,9 +580,7 @@ func buildTaskModel(
             done: cDone
         )
 
-        let done = optimisticallyDone
-            || group.task?.state == .done
-            || (activeLeaders.isEmpty && !group.leaders.contains { hasUserTroubleOf($0) || hasWorktreeAskOf($0) })
+        let done = group.task?.state == .done || activeLeaders.isEmpty
 
         let openWorkerIds = Set(workers.filter { !$0.closed }.map(\.id))
         let activeWorkerSessions = groupWorkers.filter { openWorkerIds.contains($0.ref.key) }
@@ -655,28 +694,32 @@ func buildTaskModel(
                     )
                 }
             }
-            for leader in activeLeaders {
+        }
+        if !optimisticallyDone {
+            for leader in group.leaders {
                 collectNeeds(
                     session: leader,
                     taskId: entry.id,
                     taskTitle: entry.title,
-                    projectId: entry.projectId
+                    projectId: entry.projectId,
+                    taskDone: done
                 )
             }
         }
     }
 
-    for session in visibleSessions where !coveredSessionIds.contains(session.ref.key) && !session.isFireKeeper {
+    for session in visibleSessions where !coveredSessionIds.contains(session.ref.key) {
         if session.role == .keeper {
             collectNeeds(session: session, projectId: mappedProjectKey(session, fleet: fleet, ledger: ledger))
-        } else if session.role == .unspecified || session.role == .worker {
+        } else if session.role == .unspecified || session.role == .worker || session.ref.key == options.fireKeeperId {
             collectNeeds(session: session)
         }
     }
 
     needs.sort { a, b in
-        if a.since != b.since { return a.since < b.since }
-        return taskOrder(a.key, b.key)
+        if a.priority != b.priority { return a.priority < b.priority }
+        if a.entry.since != b.entry.since { return a.entry.since < b.entry.since }
+        return taskOrder(a.entry.key, b.entry.key)
     }
     doneTasks.sort { a, b in
         if a.lastActivityAt != b.lastActivityAt { return a.lastActivityAt > b.lastActivityAt }
@@ -688,7 +731,7 @@ func buildTaskModel(
         return taskOrder(a.id, b.id)
     }
 
-    return TaskModel(tasks: activeTasks, doneTasks: doneTasks, needs: needs)
+    return TaskModel(tasks: activeTasks, doneTasks: doneTasks, needs: needs.map(\.entry))
 }
 
 // MARK: - Shared Phone Home View Model Contract (apps/web/src/screens/main/layoutH/phoneModel.ts, testdata/task-model/phone-vectors.json)
@@ -845,6 +888,44 @@ func buildSharedPhoneHomeModel(
     now: Int64,
     options: SharedPhoneHomeOptions = SharedPhoneHomeOptions()
 ) -> SharedPhoneHomeModel {
+    let finishingSessionIds = options.finishingSessionIds
+    let ledger = options.ledger
+
+    let isFinished: (SessionSummary) -> Bool = { s in
+        finishingSessionIds.contains(s.ref.key)
+            || s.finishedAtMs > 0
+            || (s.role == .leader && s.doneAtMs > 0)
+            || mappedAttention(s) == .archived
+            || s.archivedAtMs > 0
+    }
+    let isBusy: (SessionSummary) -> Bool = { s in
+        if mappedEnded(s) || s.finishedAtMs > 0 || (s.role == .leader && s.doneAtMs > 0)
+            || mappedAttention(s) == .archived || s.archivedAtMs > 0 {
+            return false
+        }
+        return mappedAttention(s) == .working || s.state == .working
+    }
+    let activeTroubleOf: (SessionSummary) -> Bonfire_V1_SessionTrouble? = { s in
+        guard options.trouble, s.hasTrouble,
+              s.trouble.kind == .stalled || s.trouble.kind == .interrupted,
+              mappedAttention(s) != .archived,
+              s.hostStatus != .paneUnverified
+        else { return nil }
+        return s.trouble
+    }
+    let hasUserTroubleOf: (SessionSummary) -> Bool = { s in
+        guard let t = activeTroubleOf(s), !t.parentTold else { return false }
+        if t.kind == .stalled { return !mappedEnded(s) && mappedAttention(s) == .waiting }
+        return true
+    }
+    let isLiveOrUserTroubled: (SessionSummary) -> Bool = { s in
+        !mappedEnded(s) || hasUserTroubleOf(s)
+    }
+
+    let orderedAllSessions = fleet.sessions.values.sorted { taskOrder($0.ref.key, $1.ref.key) }
+    let liveFk = orderedAllSessions.first {
+        $0.isFireKeeper && $0.hostStatus != .paneUnverified && isLiveOrUserTroubled($0)
+    }
     let taskModel = buildTaskModel(
         fleet,
         now: now,
@@ -854,11 +935,10 @@ func buildSharedPhoneHomeModel(
             ledger: options.ledger,
             owner: options.owner,
             userLeaders: options.userLeaders,
-            trouble: options.trouble
+            trouble: options.trouble,
+            fireKeeperId: liveFk?.ref.key
         )
     )
-    let finishingSessionIds = options.finishingSessionIds
-    let ledger = options.ledger
 
     let isBoardSession: (SessionSummary) -> Bool = {
         fleet.envs[$0.ref.machineID + "/" + $0.ref.envID]?.board.columns.isEmpty == false
@@ -885,35 +965,6 @@ func buildSharedPhoneHomeModel(
             if a.createdAtMs != b.createdAtMs { return a.createdAtMs < b.createdAtMs }
             return taskOrder(a.id, b.id)
         }
-    }
-
-    let isFinished: (SessionSummary) -> Bool = { s in
-        finishingSessionIds.contains(s.ref.key)
-            || s.finishedAtMs > 0
-            || mappedAttention(s) == .archived
-            || s.archivedAtMs > 0
-    }
-    let isBusy: (SessionSummary) -> Bool = { s in
-        if mappedEnded(s) || s.finishedAtMs > 0 || mappedAttention(s) == .archived || s.archivedAtMs > 0 {
-            return false
-        }
-        return mappedAttention(s) == .working || s.state == .working
-    }
-    let activeTroubleOf: (SessionSummary) -> Bonfire_V1_SessionTrouble? = { s in
-        guard options.trouble, s.hasTrouble,
-              s.trouble.kind == .stalled || s.trouble.kind == .interrupted,
-              mappedAttention(s) != .archived,
-              s.hostStatus != .paneUnverified
-        else { return nil }
-        return s.trouble
-    }
-    let hasUserTroubleOf: (SessionSummary) -> Bool = { s in
-        guard let t = activeTroubleOf(s), !t.parentTold else { return false }
-        if t.kind == .stalled { return !mappedEnded(s) && mappedAttention(s) == .waiting }
-        return true
-    }
-    let isLiveOrUserTroubled: (SessionSummary) -> Bool = { s in
-        !mappedEnded(s) || hasUserTroubleOf(s)
     }
     let machineNameOf: (String) -> String = { mid in
         fleet.machines[mid]?.name.trimmed.nonEmpty ?? mid
@@ -1098,7 +1149,7 @@ func buildSharedPhoneHomeModel(
         return pendingBySession[sessionId, default: []].first { $0.id == suffix }
     }
 
-    var phoneNeeds: [SharedPhoneNeedEntry] = taskModel.needs.map { need in
+    let phoneNeeds: [SharedPhoneNeedEntry] = taskModel.needs.map { need in
         let session = fleet.sessions[need.sessionId]
         let mId = session?.ref.machineID.nonEmpty
         let mName = mId.map(machineNameOf) ?? ""
@@ -1109,7 +1160,8 @@ func buildSharedPhoneHomeModel(
             machineName: mName,
             isWorker: need.isWorker,
             taskTitle: need.taskTitle,
-            projectName: pName
+            projectName: pName,
+            isFireKeeper: session?.isFireKeeper == true
         )
         if let mId { ensureMachine(mId).needsCount += 1 }
         return SharedPhoneNeedEntry(
@@ -1133,76 +1185,15 @@ func buildSharedPhoneHomeModel(
         )
     }
 
-    let orderedAllSessions = fleet.sessions.values.sorted { taskOrder($0.ref.key, $1.ref.key) }
-    let liveFk = orderedAllSessions.first {
-        $0.isFireKeeper && $0.hostStatus != .paneUnverified && isLiveOrUserTroubled($0)
-    }
     let hiddenFk = liveFk == nil ? orderedAllSessions.first {
         $0.isFireKeeper && $0.hostStatus == .paneUnverified && !mappedEnded($0) && mappedAttention($0) != .archived
     } : nil
 
     var fkState = "idle"
     if let liveFk, !isFinished(liveFk) {
-        let fkCards = pendingBySession[liveFk.ref.key, default: []]
-        let fkHasTrouble = hasUserTroubleOf(liveFk)
-        let fkNeeds = !fkCards.isEmpty || fkHasTrouble || (!mappedEnded(liveFk) && mappedAttention(liveFk) == .waiting)
         let fkBusy = liveFk.state == .working || liveFk.pendingInteractions > 0 || !liveFk.queued.isEmpty || liveFk.compacting
-        if fkNeeds {
+        if phoneNeeds.contains(where: { $0.sessionId == liveFk.ref.key }) {
             fkState = "needs"
-            let mId = liveFk.ref.machineID.nonEmpty
-            let mName = mId.map(machineNameOf) ?? ""
-            if !fkCards.isEmpty {
-                for card in fkCards {
-                    let (kind, label) = sharedInteractionLabel(card)
-                    let since = card.createdAtMs > 0 ? card.createdAtMs : mappedUpdatedAt(liveFk, now: now)
-                    if let mId { ensureMachine(mId).needsCount += 1 }
-                    phoneNeeds.append(SharedPhoneNeedEntry(
-                        key: "\(liveFk.ref.key):\(card.id)",
-                        kind: kind,
-                        label: label,
-                        title: "Fire Keeper",
-                        machineId: mId,
-                        machineName: mName,
-                        context: sharedNeedContext(machineName: mName, isWorker: false, taskTitle: nil, projectName: nil, isFireKeeper: true),
-                        taskId: nil,
-                        taskTitle: nil,
-                        projectId: nil,
-                        projectName: nil,
-                        sessionId: liveFk.ref.key,
-                        leaderId: nil,
-                        isWorker: false,
-                        since: since,
-                        interactionId: card.id,
-                        canAllowOnce: sharedCanAllowCardOnce(card: card, connected: options.connected)
-                    ))
-                }
-            } else {
-                if let mId { ensureMachine(mId).needsCount += 1 }
-                let since = (liveFk.hasTrouble && liveFk.trouble.sinceMs > 0) ? liveFk.trouble.sinceMs : mappedUpdatedAt(liveFk, now: now)
-                phoneNeeds.append(SharedPhoneNeedEntry(
-                    key: "\(liveFk.ref.key):\(fkHasTrouble ? "trouble" : "waiting")",
-                    kind: fkHasTrouble ? .trouble : .question,
-                    label: "待回答",
-                    title: "Fire Keeper",
-                    machineId: mId,
-                    machineName: mName,
-                    context: sharedNeedContext(machineName: mName, isWorker: false, taskTitle: nil, projectName: nil, isFireKeeper: true),
-                    taskId: nil,
-                    taskTitle: nil,
-                    projectId: nil,
-                    projectName: nil,
-                    sessionId: liveFk.ref.key,
-                    leaderId: nil,
-                    isWorker: false,
-                    since: since,
-                    interactionId: nil,
-                    canAllowOnce: false
-                ))
-            }
-            phoneNeeds.sort { a, b in
-                if a.since != b.since { return a.since < b.since }
-                return taskOrder(a.key, b.key)
-            }
         } else if isBusy(liveFk) || fkBusy {
             fkState = "working"
         } else if mappedAttention(liveFk) == .new {

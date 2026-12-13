@@ -359,13 +359,15 @@
     {
       "id": "taskRow",
       "meaning": "任务行",
-      "react": [],
+      "react": [
+        "apps/web/src/screens/main/layoutH/SwipeableTaskRow.tsx"
+      ],
       "swift": [],
       "testdata": null,
       "gallery": [],
       "preview": [],
       "status": "pending",
-      "notes": "两端首页仍按项目和会话列出，缺任务行。"
+      "notes": "React 手机端已实现任务行与共用测试向量 testdata/task-model/phone-vectors.json，待 iOS SwiftUI 对齐后补录 swift/testdata。"
     },
     {
       "id": "taskCard",

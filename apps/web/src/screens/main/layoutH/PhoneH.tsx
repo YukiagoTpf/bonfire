@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { canAddProject } from "@/model/addProject";
 import { homeModelOf } from "@/model/homeSnapshot";
@@ -6,6 +6,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canOpenNewSession, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
+import type { TaskEntry } from "@/model/tasks";
 import type { ProjectView } from "@/model/types";
 import { useActiveSpace, useSpaces } from "@/spaces";
 
@@ -22,14 +23,19 @@ import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DecisionSheet } from "./DecisionSheet";
 import { DispatchSheet, type AddedProjectRequest, type DispatchMode } from "./DispatchSheet";
+import { DoneTasksPage } from "./DoneTasksPage";
+import { FinishConfirmSheet, FinishUndoBar } from "./FinishConfirmSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
 import { RoutePage } from "./Pages";
+import { buildPhoneHomeModel } from "./phoneModel";
+import { PhoneSearchSheet } from "./PhoneSearchSheet";
 import { ProjectScreen } from "./ProjectScreen";
 import { RootList } from "./RootList";
 import { useAsks } from "./useAsks";
 import type { NeedYouItem } from "./useAsks";
+import { usePhoneFinish } from "./usePhoneFinish";
 
 type PhoneFrame =
   | { kind: "start"; seed?: StartPageSeed; backLabel: string }
@@ -40,7 +46,8 @@ type PhoneFrame =
   | { kind: "worker"; id: string; backLabel: string }
   | { kind: "fire-keeper"; backLabel: string }
   | { kind: "no-smith"; repoKey: string; backLabel: string }
-  | { kind: "solo"; backLabel: string }
+  | { kind: "done-tasks"; machineId: string; projectId: string; backLabel: string }
+  | { kind: "solo"; machineId?: string; backLabel: string }
   | { kind: "manage"; backLabel: string; plugins?: PluginsInitial | true; addSpaceSheet?: boolean }
   | { kind: "machine"; name: string; backLabel: string };
 
@@ -62,8 +69,10 @@ function frameKey(frame: PhoneFrame): string {
       return "fire-keeper";
     case "no-smith":
       return `no-smith:${frame.repoKey}`;
+    case "done-tasks":
+      return `done-tasks:${frame.machineId}:${frame.projectId}`;
     case "solo":
-      return "solo";
+      return frame.machineId ? `solo:${frame.machineId}` : "solo";
     case "manage":
       return "manage";
     case "machine":
@@ -87,6 +96,28 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const spaces = useSpaces();
   const multiSpace = Boolean(spaces && spaces.visible.length > 1);
   const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
+
+  const [selectedMachineId, setSelectedMachineId] = useState<string>("all");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const taskByIdRef = useRef<Map<string, TaskEntry>>(new Map());
+  const finish = usePhoneFinish(hub, transport, {
+    findTask: (taskId) => taskByIdRef.current.get(taskId),
+  });
+  const phoneModel = useMemo(
+    () =>
+      buildPhoneHomeModel(hub, {
+        selectedMachineId,
+        finishingTaskIds: finish.finishingTaskIds,
+        finishingSessionIds: finish.finishingSessionIds,
+      }),
+    [finish.finishingSessionIds, finish.finishingTaskIds, hub, selectedMachineId],
+  );
+  useEffect(() => {
+    taskByIdRef.current = new Map([
+      ...phoneModel.tasks.map((t) => [t.id, t] as const),
+      ...phoneModel.doneTasks.map((t) => [t.id, t] as const),
+    ]);
+  }, [phoneModel.doneTasks, phoneModel.tasks]);
 
   const repos = treeReposOf(hub, localMachine);
   const homeModel = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
@@ -227,7 +258,9 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       case "fire-keeper":
         return NAMES.superAgent;
       case "manage":
-        return "管理";
+        return "设置";
+      case "done-tasks":
+        return "已完成";
       case "solo":
         return "其他会话";
       case "machine":
@@ -291,8 +324,13 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const openDispatch = (projectId?: string) => {
     setDispatchMode("keeper");
     setDispatchProject(projectId);
-    setDispatchSeed(undefined);
+    setDispatchSeed(selectedMachineId !== "all" ? { machineId: selectedMachineId, projectId } : undefined);
     setDispatching(true);
+  };
+
+  const openTask = (task: TaskEntry) => {
+    const primary = task.leaderIds[0] ?? task.allLeaderIds[0];
+    if (primary) openSession(primary, { backLabel: rootTitle });
   };
 
   const openDecision = (key?: string) => {
@@ -351,6 +389,10 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         <RootList
           asks={asks}
           model={homeModel}
+          phoneModel={phoneModel}
+          selectedMachineId={phoneModel.selectedMachineId}
+          onSelectMachine={setSelectedMachineId}
+          canFinish={finish.canFinish}
           focus={initial?.rootFocus}
           variant="phone"
           onOpenFireKeeper={() => push({ kind: "fire-keeper", backLabel: rootTitle })}
@@ -358,10 +400,23 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onOpenDecision={openDecision}
           onOpenProject={openProjectScreen}
           onProjectRemoved={handleProjectRemoved}
+          onOpenTask={openTask}
+          onOpenDoneTasks={(machineId, projectId) =>
+            push({ kind: "done-tasks", machineId, projectId, backLabel: rootTitle })
+          }
+          onFinishTask={(task) =>
+            finish.requestFinish({
+              kind: "task",
+              taskId: task.id,
+              title: task.title,
+              fallbackSessionId: task.leaderIds[0] ?? task.allLeaderIds[0],
+            })
+          }
           onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
-          onOpenSolo={() => push({ kind: "solo", backLabel: rootTitle })}
+          onOpenSolo={(machineId) => push({ kind: "solo", machineId, backLabel: rootTitle })}
           onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
           onOpenMachine={(name) => push({ kind: "machine", name, backLabel: rootTitle })}
+          onOpenSearch={() => setSearchOpen(true)}
           onDispatch={() => openDispatch()}
           onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
           onAddProject={canAdd ? () => setAddingProject(true) : undefined}
@@ -560,12 +615,33 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
             ),
           };
         }
+        case "done-tasks": {
+          const machine = phoneModel.machines.find((m) => m.id === frame.machineId);
+          const proj = machine?.projects.find((p) => p.id === frame.projectId);
+          const doneList = (proj?.doneTaskIds ?? [])
+            .map((id) => phoneModel.doneTasks.find((t) => t.id === id))
+            .filter((t): t is TaskEntry => Boolean(t));
+          return {
+            key,
+            node: (
+              <DoneTasksPage
+                hub={hub}
+                machineName={machine?.name ?? frame.machineId}
+                projectName={proj?.name ?? frame.projectId}
+                tasks={doneList}
+                backLabel={frame.backLabel}
+                onBack={popToHere}
+                onOpenTask={openTask}
+              />
+            ),
+          };
+        }
         case "solo":
           return {
             key,
             node: (
               <RoutePage
-                route={{ kind: "solo" }}
+                route={{ kind: "solo", machineId: frame.machineId }}
                 asks={asks}
                 onOpen={(id) => openSession(id, { backLabel: "其他会话" })}
                 onBack={popToHere}
@@ -634,6 +710,22 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         onOpenSession={(id) => openSession(id, { backLabel: rootTitle, jump: true })}
         onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
       />
+      <PhoneSearchSheet
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        hub={hub}
+        model={phoneModel}
+        onOpenTask={openTask}
+        onOpenProject={(_machineId, projectId) => openProjectDetail(projectId)}
+        onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
+        onOpenFireKeeper={() => push({ kind: "fire-keeper", backLabel: rootTitle })}
+      />
+      <FinishConfirmSheet
+        state={finish.confirmState}
+        onConfirm={finish.confirmFinish}
+        onCancel={finish.cancelConfirm}
+      />
+      <FinishUndoBar undo={finish.activeUndo} />
       {canAdd ? (
         <AddProjectSheet
           open={addingProject}

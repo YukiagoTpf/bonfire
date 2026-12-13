@@ -16,26 +16,37 @@ import { SoloRow, type AskControls } from "./rows";
 export type Route =
   | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "remove" }
   | { kind: "machine"; name: string }
-  | { kind: "solo" }
+  | { kind: "solo"; machineId?: string }
   | { kind: "manage"; plugins?: PluginsInitial | true; addSpaceSheet?: boolean };
 
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 
 export function SoloPage({
   asks,
+  machineId,
   onOpen,
   onBack,
   backLabel,
   short,
 }: {
   asks: AskControls;
+  machineId?: string;
   onOpen: OpenSession;
   onBack: () => void;
   backLabel?: string;
   short: boolean;
 }) {
   const hub = useHub();
-  const solo = [...soloSessionsOf(hub)].sort(byStart);
+  const targetMachineName = machineId ? hub.machines.find((m) => m.id === machineId)?.name : undefined;
+  const solo = [...soloSessionsOf(hub)]
+    .filter(
+      (s) =>
+        !machineId ||
+        s.machineId === machineId ||
+        s.machine === machineId ||
+        Boolean(targetMachineName && s.machine === targetMachineName),
+    )
+    .sort(byStart);
   const groups = (["waiting", "new", "working", "quiet"] as const)
     .map((attention) => ({ attention, list: solo.filter((s) => s.attention === attention) }))
     .filter((g) => g.list.length);
@@ -114,7 +125,7 @@ export function RoutePage({
       body = <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onOpenBoard={onOpenBoard} onStartMachine={onStartMachine} onBack={onBack} backLabel={backLabel} short={short} />;
       break;
     case "solo":
-      body = <SoloPage asks={asks} onOpen={onOpen} onBack={onBack} backLabel={backLabel} short={short} />;
+      body = <SoloPage asks={asks} machineId={route.machineId} onOpen={onOpen} onBack={onBack} backLabel={backLabel} short={short} />;
       break;
     case "manage":
       body = (

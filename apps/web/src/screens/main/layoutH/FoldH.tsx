@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { canAddProject } from "@/model/addProject";
 import { homeModelOf } from "@/model/homeSnapshot";
@@ -6,6 +6,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canOpenNewSession, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
+import type { TaskEntry } from "@/model/tasks";
 import type { ProjectView } from "@/model/types";
 import { useActiveSpace, useSpaces } from "@/spaces";
 import { useBackHandler } from "@/ui/back";
@@ -23,15 +24,23 @@ import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DecisionSheet } from "./DecisionSheet";
 import { DispatchSheet, type AddedProjectRequest } from "./DispatchSheet";
+import { DoneTasksPage } from "./DoneTasksPage";
+import { FinishConfirmSheet, FinishUndoBar } from "./FinishConfirmSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
 import { RoutePage, SoloPage } from "./Pages";
+import { buildPhoneHomeModel } from "./phoneModel";
+import { PhoneSearchSheet } from "./PhoneSearchSheet";
 import { ProjectScreen } from "./ProjectScreen";
 import { RootList } from "./RootList";
 import { useAsks, type NeedYouItem } from "./useAsks";
+import { usePhoneFinish } from "./usePhoneFinish";
 
-type LeftFrame = { kind: "project"; repoKey: string } | { kind: "solo" };
+type LeftFrame =
+  | { kind: "project"; repoKey: string }
+  | { kind: "done-tasks"; machineId: string; projectId: string }
+  | { kind: "solo"; machineId?: string };
 
 type FoldDetail =
   | { kind: "fire-keeper" }
@@ -62,6 +71,28 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const spaces = useSpaces();
   const multiSpace = Boolean(spaces && spaces.visible.length > 1);
   const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
+
+  const [selectedMachineId, setSelectedMachineId] = useState<string>("all");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const taskByIdRef = useRef<Map<string, TaskEntry>>(new Map());
+  const finish = usePhoneFinish(hub, transport, {
+    findTask: (taskId) => taskByIdRef.current.get(taskId),
+  });
+  const phoneModel = useMemo(
+    () =>
+      buildPhoneHomeModel(hub, {
+        selectedMachineId,
+        finishingTaskIds: finish.finishingTaskIds,
+        finishingSessionIds: finish.finishingSessionIds,
+      }),
+    [finish.finishingSessionIds, finish.finishingTaskIds, hub, selectedMachineId],
+  );
+  useEffect(() => {
+    taskByIdRef.current = new Map([
+      ...phoneModel.tasks.map((t) => [t.id, t] as const),
+      ...phoneModel.doneTasks.map((t) => [t.id, t] as const),
+    ]);
+  }, [phoneModel.doneTasks, phoneModel.tasks]);
 
   const repos = treeReposOf(hub, localMachine);
   const homeModel = useMemo(() => homeModelOf(hub, { localMachineId: localMachine }), [hub, localMachine]);
@@ -193,6 +224,11 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const replaceWithSmith = (id: string) =>
     setDetail((current) => current === detail ? { kind: "session", id } : current);
 
+  const openTask = (task: TaskEntry) => {
+    const primary = task.leaderIds[0] ?? task.allLeaderIds[0];
+    if (primary) openSession(primary);
+  };
+
   const openProjectFromRoot = (repo: Repo) => {
     setLeftStack([{ kind: "project", repoKey: repo.key }]);
     const liveSmith = repo.smith ?? repo.smiths?.[0];
@@ -276,6 +312,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
         <RootList
           asks={asks}
           model={homeModel}
+          phoneModel={phoneModel}
+          selectedMachineId={phoneModel.selectedMachineId}
+          onSelectMachine={setSelectedMachineId}
+          canFinish={finish.canFinish}
           focus={initial?.rootFocus}
           variant="fold"
           selectedFireKeeper={detail.kind === "fire-keeper" && !rightOverlay}
@@ -290,13 +330,24 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           onOpenDecision={openDecision}
           onOpenProject={openProjectFromRoot}
           onProjectRemoved={handleProjectRemoved}
+          onOpenTask={openTask}
+          onOpenDoneTasks={(machineId, projectId) => setLeftStack([{ kind: "done-tasks", machineId, projectId }])}
+          onFinishTask={(task) =>
+            finish.requestFinish({
+              kind: "task",
+              taskId: task.id,
+              title: task.title,
+              fallbackSessionId: task.leaderIds[0] ?? task.allLeaderIds[0],
+            })
+          }
           onOpenSession={(id) => openSession(id)}
-          onOpenSolo={() => setLeftStack([{ kind: "solo" }])}
+          onOpenSolo={(machineId) => setLeftStack([{ kind: "solo", machineId }])}
           onOpenBoard={(id) => {
             setRightOverlay(null);
             setDetail({ kind: "board", id });
           }}
           onOpenMachine={(name) => setRightOverlay({ kind: "machine", name })}
+          onOpenSearch={() => setSearchOpen(true)}
           onDispatch={() => openDispatch()}
           onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
           onAddProject={canAdd ? () => setAddingProject(true) : undefined}
@@ -313,12 +364,34 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     },
     ...leftStack.map((frame, index): NavFrame => {
       const popToHere = () => setLeftStack((cur) => cur.slice(0, index));
+      if (frame.kind === "done-tasks") {
+        const machine = phoneModel.machines.find((m) => m.id === frame.machineId);
+        const proj = machine?.projects.find((p) => p.id === frame.projectId);
+        const doneList = (proj?.doneTaskIds ?? [])
+          .map((id) => phoneModel.doneTasks.find((t) => t.id === id))
+          .filter((t): t is TaskEntry => Boolean(t));
+        return {
+          key: `fold-done:${frame.machineId}:${frame.projectId}`,
+          node: (
+            <DoneTasksPage
+              hub={hub}
+              machineName={machine?.name ?? frame.machineId}
+              projectName={proj?.name ?? frame.projectId}
+              tasks={doneList}
+              backLabel={rootTitle}
+              onBack={popToHere}
+              onOpenTask={openTask}
+            />
+          ),
+        };
+      }
       if (frame.kind === "solo") {
         return {
-          key: "fold-solo",
+          key: frame.machineId ? `fold-solo:${frame.machineId}` : "fold-solo",
           node: (
             <SoloPage
               asks={asks}
+              machineId={frame.machineId}
               onOpen={(id) => openSession(id)}
               onBack={popToHere}
               backLabel={rootTitle}
@@ -588,6 +661,25 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           setDetail({ kind: "board", id });
         }}
       />
+      <PhoneSearchSheet
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        hub={hub}
+        model={phoneModel}
+        onOpenTask={openTask}
+        onOpenProject={(_machineId, projectId) => openProjectPage(projectId)}
+        onOpenSession={(id) => openSession(id)}
+        onOpenFireKeeper={() => {
+          setRightOverlay(null);
+          setDetail({ kind: "fire-keeper" });
+        }}
+      />
+      <FinishConfirmSheet
+        state={finish.confirmState}
+        onConfirm={finish.confirmFinish}
+        onCancel={finish.cancelConfirm}
+      />
+      <FinishUndoBar undo={finish.activeUndo} />
       {canAdd ? (
         <AddProjectSheet
           open={addingProject}

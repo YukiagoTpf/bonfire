@@ -1,0 +1,755 @@
+[
+  {
+    "name": "Empty fleet",
+    "now": 1797172200000,
+    "fleet": {
+      "full": true
+    },
+    "expected": {
+      "machines": [],
+      "selectedMachineId": "all",
+      "visibleMachineIds": [],
+      "needs": {
+        "visible": [],
+        "overflow": [],
+        "total": 0
+      },
+      "fireKeeper": {
+        "hidden": false,
+        "state": "idle"
+      },
+      "tasks": [],
+      "doneTasks": []
+    }
+  },
+  {
+    "name": "Multi-computer grouping with strip order, counts, cross-computer needs, unread project, other sessions, and offline computer",
+    "now": 1797172200000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        { "machineId": "m-off", "name": "dev-box", "online": false, "lastSeenMs": 1797161400000 },
+        { "machineId": "m2", "name": "work-pc", "online": true },
+        { "machineId": "m1", "name": "my-mac", "online": true }
+      ],
+      "envs": [
+        { "machineId": "m1", "envId": "native", "hostKind": "runtime", "status": "ENV_STATUS_ONLINE" },
+        { "machineId": "m2", "envId": "native", "hostKind": "runtime", "status": "ENV_STATUS_ONLINE" }
+      ],
+      "projects": [
+        {
+          "id": "proj-acme",
+          "name": "acme-api",
+          "locations": [{ "machineId": "m1", "envId": "native", "dir": "/home/me/acme-api" }],
+          "createdAtMs": 1797160000000
+        },
+        {
+          "id": "proj-web",
+          "name": "web-shop",
+          "locations": [{ "machineId": "m1", "envId": "native", "dir": "/home/me/web-shop" }],
+          "createdAtMs": 1797150000000
+        },
+        {
+          "id": "proj-game",
+          "name": "game-client",
+          "locations": [{ "machineId": "m2", "envId": "native", "dir": "/home/me/game-client" }],
+          "createdAtMs": 1797155000000
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t-auth",
+          "projectId": "proj-acme",
+          "goal": "重构 auth 会话层",
+          "state": "TASK_STATE_WORKING",
+          "leaderSessionId": "m1/native/claude:l1",
+          "leaderSessionIds": ["m1/native/claude:l1", "m1/native/codex:l2"],
+          "createdAtMs": 1797171000000,
+          "updatedAtMs": 1797172180000
+        },
+        {
+          "id": "t-audit",
+          "projectId": "proj-acme",
+          "goal": "补审计日志",
+          "state": "TASK_STATE_WORKING",
+          "leaderSessionId": "m1/native/codex:l-audit",
+          "leaderSessionIds": ["m1/native/codex:l-audit"],
+          "createdAtMs": 1797171100000,
+          "updatedAtMs": 1797171840000
+        },
+        {
+          "id": "t-old",
+          "projectId": "proj-acme",
+          "goal": "修分页参数",
+          "state": "TASK_STATE_DONE",
+          "leaderSessionId": "m1/native/claude:l-old",
+          "leaderSessionIds": ["m1/native/claude:l-old"],
+          "createdAtMs": 1797165000000,
+          "updatedAtMs": 1797168000000
+        },
+        {
+          "id": "t-anim",
+          "projectId": "proj-game",
+          "goal": "角色动画状态机",
+          "state": "TASK_STATE_WORKING",
+          "leaderSessionId": "m2/native/claude:l-anim",
+          "leaderSessionIds": ["m2/native/claude:l-anim"],
+          "createdAtMs": 1797171200000,
+          "updatedAtMs": 1797171480000
+        }
+      ],
+      "sessions": [
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:fk" },
+          "title": "Fire Keeper",
+          "role": "SESSION_ROLE_FIRE_KEEPER",
+          "hostStatus": "HOST_STATUS_WORKING",
+          "state": "SESSION_STATE_WORKING",
+          "attention": "ATTENTION_RUNNING",
+          "updatedAtMs": 1797172170000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:k-acme" },
+          "title": "acme-api Keeper",
+          "projectId": "proj-acme",
+          "role": "SESSION_ROLE_KEEPER",
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_IDLE",
+          "attention": "ATTENTION_QUIET",
+          "updatedAtMs": 1797170000000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:k-web" },
+          "title": "web-shop Keeper",
+          "projectId": "proj-web",
+          "role": "SESSION_ROLE_KEEPER",
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_UNREAD",
+          "attention": "ATTENTION_NEW",
+          "updatedAtMs": 1797171600000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l1" },
+          "title": "方案和实现",
+          "projectId": "proj-acme",
+          "role": "SESSION_ROLE_LEADER",
+          "taskId": "t-auth",
+          "userDriven": true,
+          "waitingForWorkers": true,
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_IDLE",
+          "attention": "ATTENTION_QUIET",
+          "updatedAtMs": 1797172180000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "codex:l2" },
+          "title": "审每个 diff",
+          "projectId": "proj-acme",
+          "role": "SESSION_ROLE_LEADER",
+          "taskId": "t-auth",
+          "userDriven": true,
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_IDLE",
+          "attention": "ATTENTION_QUIET",
+          "updatedAtMs": 1797172150000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "codex:w-drop" },
+          "title": "写迁移脚本",
+          "projectId": "proj-acme",
+          "role": "SESSION_ROLE_WORKER",
+          "parent": { "machineId": "m1", "envId": "native", "sessionId": "claude:l1" },
+          "taskId": "t-auth",
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_NEEDS_YOU",
+          "attention": "ATTENTION_WAITING_ON_YOU",
+          "turnStartedAtMs": 1797172100000,
+          "updatedAtMs": 1797172175000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:w-test" },
+          "title": "跑 auth 测试",
+          "projectId": "proj-acme",
+          "role": "SESSION_ROLE_WORKER",
+          "parent": { "machineId": "m1", "envId": "native", "sessionId": "claude:l1" },
+          "taskId": "t-auth",
+          "hostStatus": "HOST_STATUS_WORKING",
+          "state": "SESSION_STATE_WORKING",
+          "attention": "ATTENTION_RUNNING",
+          "activity": "运行 go test ./internal/auth/...",
+          "turnStartedAtMs": 1797172159000,
+          "updatedAtMs": 1797172190000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "codex:l-audit" },
+          "title": "补审计日志",
+          "projectId": "proj-acme",
+          "role": "SESSION_ROLE_LEADER",
+          "parent": { "machineId": "m1", "envId": "native", "sessionId": "claude:k-acme" },
+          "taskId": "t-audit",
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_NEEDS_YOU",
+          "attention": "ATTENTION_WAITING_ON_YOU",
+          "updatedAtMs": 1797171840000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l-old" },
+          "title": "修分页参数",
+          "projectId": "proj-acme",
+          "role": "SESSION_ROLE_LEADER",
+          "taskId": "t-old",
+          "userDriven": true,
+          "hostStatus": "HOST_STATUS_NOT_RUNNING",
+          "state": "SESSION_STATE_IDLE",
+          "attention": "ATTENTION_ARCHIVED",
+          "finishedAtMs": 1797168000000,
+          "updatedAtMs": 1797168000000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:solo-1" },
+          "title": "临时查日志",
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_IDLE",
+          "attention": "ATTENTION_QUIET",
+          "updatedAtMs": 1797171200000
+        },
+        {
+          "ref": { "machineId": "m2", "envId": "native", "sessionId": "claude:l-anim" },
+          "title": "角色动画状态机",
+          "projectId": "proj-game",
+          "role": "SESSION_ROLE_LEADER",
+          "taskId": "t-anim",
+          "userDriven": true,
+          "hostStatus": "HOST_STATUS_WORKING",
+          "state": "SESSION_STATE_WORKING",
+          "attention": "ATTENTION_RUNNING",
+          "activity": "运行 dotnet test",
+          "turnStartedAtMs": 1797171420000,
+          "updatedAtMs": 1797171480000
+        }
+      ],
+      "interactions": [
+        {
+          "id": "perm-drop",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "codex:w-drop" },
+          "createdAtMs": 1797172130000,
+          "state": "INTERACTION_STATE_PENDING",
+          "permission": {
+            "toolName": "Bash",
+            "summary": "psql \"$DB\" -c \"DROP TABLE sessions_legacy\"",
+            "input": "{\"command\":\"psql \\\"$DB\\\" -c \\\"DROP TABLE sessions_legacy\\\"\"}",
+            "destructive": true,
+            "destructiveReason": "会删除表 sessions_legacy",
+            "scopes": ["PERMISSION_SCOPE_ONCE"]
+          }
+        },
+        {
+          "id": "plan-audit",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "codex:l-audit" },
+          "createdAtMs": 1797171840000,
+          "state": "INTERACTION_STATE_PENDING",
+          "plan": { "planMarkdown": "1. 新增 audit_events 表" }
+        }
+      ]
+    },
+    "expected": {
+      "machines": [
+        {
+          "id": "m1",
+          "name": "my-mac",
+          "online": true,
+          "counts": { "error": 0, "needs": 2, "working": 1 },
+          "projects": [
+            {
+              "id": "proj-acme",
+              "name": "acme-api",
+              "machineId": "m1",
+              "pinned": false,
+              "hasUnread": false,
+              "keeperSessionId": "m1/native/claude:k-acme",
+              "activeTaskIds": ["t-auth", "t-audit"],
+              "doneTaskIds": ["t-old"]
+            },
+            {
+              "id": "proj-web",
+              "name": "web-shop",
+              "machineId": "m1",
+              "pinned": false,
+              "hasUnread": true,
+              "keeperSessionId": "m1/native/claude:k-web",
+              "activeTaskIds": [],
+              "doneTaskIds": []
+            }
+          ],
+          "otherSessionIds": ["m1/native/claude:solo-1"],
+          "lastActivityAt": 1797172190000
+        },
+        {
+          "id": "m2",
+          "name": "work-pc",
+          "online": true,
+          "counts": { "error": 0, "needs": 0, "working": 1 },
+          "projects": [
+            {
+              "id": "proj-game",
+              "name": "game-client",
+              "machineId": "m2",
+              "pinned": false,
+              "hasUnread": false,
+              "activeTaskIds": ["t-anim"],
+              "doneTaskIds": []
+            }
+          ],
+          "otherSessionIds": [],
+          "lastActivityAt": 1797171480000
+        },
+        {
+          "id": "m-off",
+          "name": "dev-box",
+          "online": false,
+          "lastSeenAt": 1797161400000,
+          "counts": { "error": 0, "needs": 0, "working": 0 },
+          "projects": [],
+          "otherSessionIds": [],
+          "lastActivityAt": 0
+        }
+      ],
+      "selectedMachineId": "all",
+      "visibleMachineIds": ["m1", "m2", "m-off"],
+      "needs": {
+        "visible": [
+          {
+            "key": "m1/native/codex:l-audit:plan-audit",
+            "kind": "plan",
+            "label": "计划待批",
+            "title": "补审计日志",
+            "machineId": "m1",
+            "machineName": "my-mac",
+            "context": "my-mac · acme-api",
+            "taskId": "t-audit",
+            "taskTitle": "补审计日志",
+            "projectId": "proj-acme",
+            "projectName": "acme-api",
+            "sessionId": "m1/native/codex:l-audit",
+            "isWorker": false,
+            "since": 1797171840000,
+            "interactionId": "plan-audit",
+            "canAllowOnce": false
+          },
+          {
+            "key": "m1/native/codex:w-drop:perm-drop",
+            "kind": "approval",
+            "label": "待批准",
+            "title": "写迁移脚本",
+            "machineId": "m1",
+            "machineName": "my-mac",
+            "context": "my-mac · 重构 auth 会话层",
+            "taskId": "t-auth",
+            "taskTitle": "重构 auth 会话层",
+            "projectId": "proj-acme",
+            "projectName": "acme-api",
+            "sessionId": "m1/native/codex:w-drop",
+            "leaderId": "m1/native/claude:l1",
+            "isWorker": true,
+            "since": 1797172130000,
+            "interactionId": "perm-drop",
+            "canAllowOnce": false
+          }
+        ],
+        "overflow": [],
+        "total": 2
+      },
+      "fireKeeper": {
+        "sessionId": "m1/native/claude:fk",
+        "hidden": false,
+        "state": "working"
+      },
+      "tasks": [
+        {
+          "id": "t-auth",
+          "projectId": "proj-acme",
+          "projectName": "acme-api",
+          "machineId": "m1",
+          "title": "重构 auth 会话层",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/claude:l1", "m1/native/codex:l2"],
+          "allLeaderIds": ["m1/native/claude:l1", "m1/native/codex:l2"],
+          "workers": [
+            {
+              "id": "m1/native/codex:w-drop",
+              "parentLeaderId": "m1/native/claude:l1",
+              "taskId": "t-auth",
+              "title": "写迁移脚本",
+              "state": "needs",
+              "closed": false,
+              "live": true,
+              "elapsedSec": 75,
+              "latestLine": "psql \"$DB\" -c \"DROP TABLE sessions_legacy\""
+            },
+            {
+              "id": "m1/native/claude:w-test",
+              "parentLeaderId": "m1/native/claude:l1",
+              "taskId": "t-auth",
+              "title": "跑 auth 测试",
+              "state": "working",
+              "closed": false,
+              "live": true,
+              "elapsedSec": 41,
+              "latestLine": "运行 go test ./internal/auth/..."
+            }
+          ],
+          "counts": { "total": 2, "live": 2, "error": 0, "needs": 1, "working": 1, "stopped": 0, "done": 0 },
+          "state": "needs",
+          "waitingForWorkers": true,
+          "previewLine": "写迁移脚本 · 待批准",
+          "lastActivityAt": 1797172190000,
+          "done": false
+        },
+        {
+          "id": "t-audit",
+          "projectId": "proj-acme",
+          "projectName": "acme-api",
+          "machineId": "m1",
+          "title": "补审计日志",
+          "byKeeper": true,
+          "leaderIds": ["m1/native/codex:l-audit"],
+          "allLeaderIds": ["m1/native/codex:l-audit"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "needs",
+          "waitingForWorkers": false,
+          "previewLine": "计划待批",
+          "lastActivityAt": 1797171840000,
+          "done": false
+        },
+        {
+          "id": "t-anim",
+          "projectId": "proj-game",
+          "projectName": "game-client",
+          "machineId": "m2",
+          "title": "角色动画状态机",
+          "byKeeper": false,
+          "leaderIds": ["m2/native/claude:l-anim"],
+          "allLeaderIds": ["m2/native/claude:l-anim"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "working",
+          "waitingForWorkers": false,
+          "previewLine": "运行 dotnet test",
+          "lastActivityAt": 1797171480000,
+          "done": false
+        }
+      ],
+      "doneTasks": [
+        {
+          "id": "t-old",
+          "projectId": "proj-acme",
+          "projectName": "acme-api",
+          "machineId": "m1",
+          "title": "修分页参数",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/claude:l-old"],
+          "allLeaderIds": ["m1/native/claude:l-old"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "done",
+          "waitingForWorkers": false,
+          "previewLine": "",
+          "lastActivityAt": 1797168000000,
+          "done": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "Computer strip filter isolates visible machines while keeping cross-computer 待处理 and safe canAllowOnce",
+    "now": 1797172200000,
+    "selectedMachineId": "m2",
+    "fleet": {
+      "full": true,
+      "machines": [
+        { "machineId": "m1", "name": "my-mac", "online": true },
+        { "machineId": "m2", "name": "work-pc", "online": true }
+      ],
+      "envs": [
+        { "machineId": "m1", "envId": "native", "hostKind": "runtime", "status": "ENV_STATUS_ONLINE" },
+        { "machineId": "m2", "envId": "native", "hostKind": "runtime", "status": "ENV_STATUS_ONLINE" }
+      ],
+      "projects": [
+        { "id": "proj-acme", "name": "acme-api", "locations": [{ "machineId": "m1", "envId": "native", "dir": "/home/me/acme-api" }], "createdAtMs": 1797160000000 },
+        { "id": "proj-game", "name": "game-client", "locations": [{ "machineId": "m2", "envId": "native", "dir": "/home/me/game-client" }], "createdAtMs": 1797160000000 }
+      ],
+      "tasks": [
+        { "id": "t1", "projectId": "proj-acme", "goal": "跑测试", "state": "TASK_STATE_WORKING", "leaderSessionId": "m1/native/claude:l1", "leaderSessionIds": ["m1/native/claude:l1"], "updatedAtMs": 1797172100000 },
+        { "id": "t2", "projectId": "proj-game", "goal": "修帧率", "state": "TASK_STATE_WORKING", "leaderSessionId": "m2/native/claude:l2", "leaderSessionIds": ["m2/native/claude:l2"], "updatedAtMs": 1797172000000 }
+      ],
+      "sessions": [
+        { "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l1" }, "title": "跑测试", "projectId": "proj-acme", "role": "SESSION_ROLE_LEADER", "taskId": "t1", "userDriven": true, "hostStatus": "HOST_STATUS_IDLE", "state": "SESSION_STATE_NEEDS_YOU", "attention": "ATTENTION_WAITING_ON_YOU", "updatedAtMs": 1797172100000 },
+        { "ref": { "machineId": "m2", "envId": "native", "sessionId": "claude:l2" }, "title": "修帧率", "projectId": "proj-game", "role": "SESSION_ROLE_LEADER", "taskId": "t2", "userDriven": true, "hostStatus": "HOST_STATUS_WORKING", "state": "SESSION_STATE_WORKING", "attention": "ATTENTION_RUNNING", "activity": "分析 profiler 输出", "updatedAtMs": 1797172000000 }
+      ],
+      "interactions": [
+        {
+          "id": "perm-safe",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "claude:l1" },
+          "createdAtMs": 1797172090000,
+          "state": "INTERACTION_STATE_PENDING",
+          "permission": {
+            "toolName": "Bash",
+            "summary": "go test ./...",
+            "input": "{\"command\":\"go test ./...\"}",
+            "scopes": ["PERMISSION_SCOPE_ONCE"]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "machines": [
+        {
+          "id": "m1",
+          "name": "my-mac",
+          "online": true,
+          "counts": { "error": 0, "needs": 1, "working": 0 },
+          "projects": [
+            { "id": "proj-acme", "name": "acme-api", "machineId": "m1", "pinned": false, "hasUnread": false, "activeTaskIds": ["t1"], "doneTaskIds": [] }
+          ],
+          "otherSessionIds": [],
+          "lastActivityAt": 1797172100000
+        },
+        {
+          "id": "m2",
+          "name": "work-pc",
+          "online": true,
+          "counts": { "error": 0, "needs": 0, "working": 1 },
+          "projects": [
+            { "id": "proj-game", "name": "game-client", "machineId": "m2", "pinned": false, "hasUnread": false, "activeTaskIds": ["t2"], "doneTaskIds": [] }
+          ],
+          "otherSessionIds": [],
+          "lastActivityAt": 1797172000000
+        }
+      ],
+      "selectedMachineId": "m2",
+      "visibleMachineIds": ["m2"],
+      "needs": {
+        "visible": [
+          {
+            "key": "m1/native/claude:l1:perm-safe",
+            "kind": "approval",
+            "label": "待批准",
+            "title": "跑测试",
+            "machineId": "m1",
+            "machineName": "my-mac",
+            "context": "my-mac · acme-api",
+            "taskId": "t1",
+            "taskTitle": "跑测试",
+            "projectId": "proj-acme",
+            "projectName": "acme-api",
+            "sessionId": "m1/native/claude:l1",
+            "isWorker": false,
+            "since": 1797172090000,
+            "interactionId": "perm-safe",
+            "canAllowOnce": true
+          }
+        ],
+        "overflow": [],
+        "total": 1
+      },
+      "fireKeeper": { "hidden": false, "state": "idle" },
+      "tasks": [
+        {
+          "id": "t1",
+          "projectId": "proj-acme",
+          "projectName": "acme-api",
+          "machineId": "m1",
+          "title": "跑测试",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/claude:l1"],
+          "allLeaderIds": ["m1/native/claude:l1"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "needs",
+          "waitingForWorkers": false,
+          "previewLine": "待批准",
+          "lastActivityAt": 1797172100000,
+          "done": false
+        },
+        {
+          "id": "t2",
+          "projectId": "proj-game",
+          "projectName": "game-client",
+          "machineId": "m2",
+          "title": "修帧率",
+          "byKeeper": false,
+          "leaderIds": ["m2/native/claude:l2"],
+          "allLeaderIds": ["m2/native/claude:l2"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "working",
+          "waitingForWorkers": false,
+          "previewLine": "分析 profiler 输出",
+          "lastActivityAt": 1797172000000,
+          "done": false
+        }
+      ],
+      "doneTasks": []
+    }
+  },
+  {
+    "name": "Pending overflow caps at 3 and optimistic finish moves task to doneTasks and clears machine needs",
+    "now": 1797172200000,
+    "selectedMachineId": "missing-machine",
+    "finishingTaskIds": ["t1"],
+    "fleet": {
+      "full": true,
+      "machines": [{ "machineId": "m1", "name": "my-mac", "online": true }],
+      "envs": [{ "machineId": "m1", "envId": "native", "hostKind": "runtime", "status": "ENV_STATUS_ONLINE" }],
+      "projects": [
+        { "id": "proj-acme", "name": "acme-api", "locations": [{ "machineId": "m1", "envId": "native", "dir": "/home/me/acme-api" }], "createdAtMs": 1797160000000 }
+      ],
+      "tasks": [
+        { "id": "t1", "projectId": "proj-acme", "goal": "将被完成", "state": "TASK_STATE_WORKING", "leaderSessionId": "m1/native/claude:l1", "leaderSessionIds": ["m1/native/claude:l1"], "updatedAtMs": 1797172100000 },
+        { "id": "t2", "projectId": "proj-acme", "goal": "任务二", "state": "TASK_STATE_WORKING", "leaderSessionId": "m1/native/claude:l2", "leaderSessionIds": ["m1/native/claude:l2"], "updatedAtMs": 1797172110000 },
+        { "id": "t3", "projectId": "proj-acme", "goal": "任务三", "state": "TASK_STATE_WORKING", "leaderSessionId": "m1/native/claude:l3", "leaderSessionIds": ["m1/native/claude:l3"], "updatedAtMs": 1797172120000 },
+        { "id": "t4", "projectId": "proj-acme", "goal": "任务四", "state": "TASK_STATE_WORKING", "leaderSessionId": "m1/native/claude:l4", "leaderSessionIds": ["m1/native/claude:l4"], "updatedAtMs": 1797172130000 },
+        { "id": "t5", "projectId": "proj-acme", "goal": "任务五", "state": "TASK_STATE_WORKING", "leaderSessionId": "m1/native/claude:l5", "leaderSessionIds": ["m1/native/claude:l5"], "updatedAtMs": 1797172140000 }
+      ],
+      "sessions": [
+        { "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l1" }, "title": "将被完成", "projectId": "proj-acme", "role": "SESSION_ROLE_LEADER", "taskId": "t1", "userDriven": true, "hostStatus": "HOST_STATUS_IDLE", "state": "SESSION_STATE_NEEDS_YOU", "attention": "ATTENTION_WAITING_ON_YOU", "updatedAtMs": 1797172100000 },
+        { "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l2" }, "title": "任务二", "projectId": "proj-acme", "role": "SESSION_ROLE_LEADER", "taskId": "t2", "userDriven": true, "hostStatus": "HOST_STATUS_IDLE", "state": "SESSION_STATE_NEEDS_YOU", "attention": "ATTENTION_WAITING_ON_YOU", "updatedAtMs": 1797172110000 },
+        { "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l3" }, "title": "任务三", "projectId": "proj-acme", "role": "SESSION_ROLE_LEADER", "taskId": "t3", "userDriven": true, "hostStatus": "HOST_STATUS_IDLE", "state": "SESSION_STATE_NEEDS_YOU", "attention": "ATTENTION_WAITING_ON_YOU", "updatedAtMs": 1797172120000 },
+        { "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l4" }, "title": "任务四", "projectId": "proj-acme", "role": "SESSION_ROLE_LEADER", "taskId": "t4", "userDriven": true, "hostStatus": "HOST_STATUS_IDLE", "state": "SESSION_STATE_NEEDS_YOU", "attention": "ATTENTION_WAITING_ON_YOU", "updatedAtMs": 1797172130000 },
+        { "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:l5" }, "title": "任务五", "projectId": "proj-acme", "role": "SESSION_ROLE_LEADER", "taskId": "t5", "userDriven": true, "hostStatus": "HOST_STATUS_IDLE", "state": "SESSION_STATE_NEEDS_YOU", "attention": "ATTENTION_WAITING_ON_YOU", "updatedAtMs": 1797172140000 }
+      ],
+      "interactions": [
+        { "id": "q1", "session": { "machineId": "m1", "envId": "native", "sessionId": "claude:l1" }, "createdAtMs": 1797172010000, "state": "INTERACTION_STATE_PENDING", "question": { "questions": [{ "question": "Q1" }] } },
+        { "id": "q2", "session": { "machineId": "m1", "envId": "native", "sessionId": "claude:l2" }, "createdAtMs": 1797172020000, "state": "INTERACTION_STATE_PENDING", "question": { "questions": [{ "question": "Q2" }] } },
+        { "id": "q3", "session": { "machineId": "m1", "envId": "native", "sessionId": "claude:l3" }, "createdAtMs": 1797172030000, "state": "INTERACTION_STATE_PENDING", "question": { "questions": [{ "question": "Q3" }] } },
+        { "id": "q4", "session": { "machineId": "m1", "envId": "native", "sessionId": "claude:l4" }, "createdAtMs": 1797172040000, "state": "INTERACTION_STATE_PENDING", "question": { "questions": [{ "question": "Q4" }] } },
+        { "id": "q5", "session": { "machineId": "m1", "envId": "native", "sessionId": "claude:l5" }, "createdAtMs": 1797172050000, "state": "INTERACTION_STATE_PENDING", "question": { "questions": [{ "question": "Q5" }] } }
+      ]
+    },
+    "expected": {
+      "machines": [
+        {
+          "id": "m1",
+          "name": "my-mac",
+          "online": true,
+          "counts": { "error": 0, "needs": 4, "working": 0 },
+          "projects": [
+            {
+              "id": "proj-acme",
+              "name": "acme-api",
+              "machineId": "m1",
+              "pinned": false,
+              "hasUnread": false,
+              "activeTaskIds": ["t5", "t4", "t3", "t2"],
+              "doneTaskIds": ["t1"]
+            }
+          ],
+          "otherSessionIds": [],
+          "lastActivityAt": 1797172140000
+        }
+      ],
+      "selectedMachineId": "all",
+      "visibleMachineIds": ["m1"],
+      "needs": {
+        "visible": [
+          { "key": "m1/native/claude:l2:q2", "kind": "question", "label": "待回答", "title": "任务二", "machineId": "m1", "machineName": "my-mac", "context": "my-mac · acme-api", "taskId": "t2", "taskTitle": "任务二", "projectId": "proj-acme", "projectName": "acme-api", "sessionId": "m1/native/claude:l2", "isWorker": false, "since": 1797172020000, "interactionId": "q2", "canAllowOnce": false },
+          { "key": "m1/native/claude:l3:q3", "kind": "question", "label": "待回答", "title": "任务三", "machineId": "m1", "machineName": "my-mac", "context": "my-mac · acme-api", "taskId": "t3", "taskTitle": "任务三", "projectId": "proj-acme", "projectName": "acme-api", "sessionId": "m1/native/claude:l3", "isWorker": false, "since": 1797172030000, "interactionId": "q3", "canAllowOnce": false },
+          { "key": "m1/native/claude:l4:q4", "kind": "question", "label": "待回答", "title": "任务四", "machineId": "m1", "machineName": "my-mac", "context": "my-mac · acme-api", "taskId": "t4", "taskTitle": "任务四", "projectId": "proj-acme", "projectName": "acme-api", "sessionId": "m1/native/claude:l4", "isWorker": false, "since": 1797172040000, "interactionId": "q4", "canAllowOnce": false }
+        ],
+        "overflow": [
+          { "key": "m1/native/claude:l5:q5", "kind": "question", "label": "待回答", "title": "任务五", "machineId": "m1", "machineName": "my-mac", "context": "my-mac · acme-api", "taskId": "t5", "taskTitle": "任务五", "projectId": "proj-acme", "projectName": "acme-api", "sessionId": "m1/native/claude:l5", "isWorker": false, "since": 1797172050000, "interactionId": "q5", "canAllowOnce": false }
+        ],
+        "total": 4
+      },
+      "fireKeeper": { "hidden": false, "state": "idle" },
+      "tasks": [
+        { "id": "t5", "projectId": "proj-acme", "projectName": "acme-api", "machineId": "m1", "title": "任务五", "byKeeper": false, "leaderIds": ["m1/native/claude:l5"], "allLeaderIds": ["m1/native/claude:l5"], "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 }, "state": "needs", "waitingForWorkers": false, "previewLine": "待回答", "lastActivityAt": 1797172140000, "done": false },
+        { "id": "t4", "projectId": "proj-acme", "projectName": "acme-api", "machineId": "m1", "title": "任务四", "byKeeper": false, "leaderIds": ["m1/native/claude:l4"], "allLeaderIds": ["m1/native/claude:l4"], "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 }, "state": "needs", "waitingForWorkers": false, "previewLine": "待回答", "lastActivityAt": 1797172130000, "done": false },
+        { "id": "t3", "projectId": "proj-acme", "projectName": "acme-api", "machineId": "m1", "title": "任务三", "byKeeper": false, "leaderIds": ["m1/native/claude:l3"], "allLeaderIds": ["m1/native/claude:l3"], "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 }, "state": "needs", "waitingForWorkers": false, "previewLine": "待回答", "lastActivityAt": 1797172120000, "done": false },
+        { "id": "t2", "projectId": "proj-acme", "projectName": "acme-api", "machineId": "m1", "title": "任务二", "byKeeper": false, "leaderIds": ["m1/native/claude:l2"], "allLeaderIds": ["m1/native/claude:l2"], "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 }, "state": "needs", "waitingForWorkers": false, "previewLine": "待回答", "lastActivityAt": 1797172110000, "done": false }
+      ],
+      "doneTasks": [
+        { "id": "t1", "projectId": "proj-acme", "projectName": "acme-api", "machineId": "m1", "title": "将被完成", "byKeeper": false, "leaderIds": ["m1/native/claude:l1"], "allLeaderIds": ["m1/native/claude:l1"], "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 }, "state": "done", "waitingForWorkers": false, "previewLine": "", "lastActivityAt": 1797172100000, "done": true }
+      ]
+    }
+  },
+  {
+    "name": "Legacy hub without Task records falls back to synthetic tasks grouped by computer and project name",
+    "now": 1797172200000,
+    "legacy": true,
+    "fleet": {
+      "full": true,
+      "machines": [{ "machineId": "m1", "name": "my-mac", "online": true }],
+      "envs": [{ "machineId": "m1", "envId": "native", "hostKind": "herdr", "status": "ENV_STATUS_ONLINE" }],
+      "sessions": [
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "claude:legacy-lead" },
+          "title": "旧版 Leader",
+          "workspaceName": "legacy-app",
+          "role": "SESSION_ROLE_LEADER",
+          "hostStatus": "HOST_STATUS_WORKING",
+          "state": "SESSION_STATE_WORKING",
+          "attention": "ATTENTION_RUNNING",
+          "activity": "运行 npm test",
+          "updatedAtMs": 1797172180000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "codex:legacy-solo" },
+          "title": "终端临时会话",
+          "hostStatus": "HOST_STATUS_IDLE",
+          "state": "SESSION_STATE_IDLE",
+          "attention": "ATTENTION_QUIET",
+          "updatedAtMs": 1797172100000
+        }
+      ]
+    },
+    "expected": {
+      "machines": [
+        {
+          "id": "m1",
+          "name": "my-mac",
+          "online": true,
+          "counts": { "error": 0, "needs": 0, "working": 1 },
+          "projects": [
+            {
+              "id": "legacy-app",
+              "name": "legacy-app",
+              "machineId": "m1",
+              "pinned": false,
+              "hasUnread": false,
+              "activeTaskIds": ["session:m1/native/claude:legacy-lead"],
+              "doneTaskIds": []
+            }
+          ],
+          "otherSessionIds": ["m1/native/codex:legacy-solo"],
+          "lastActivityAt": 1797172180000
+        }
+      ],
+      "selectedMachineId": "all",
+      "visibleMachineIds": ["m1"],
+      "needs": { "visible": [], "overflow": [], "total": 0 },
+      "fireKeeper": { "hidden": false, "state": "idle" },
+      "tasks": [
+        {
+          "id": "session:m1/native/claude:legacy-lead",
+          "projectId": "legacy-app",
+          "projectName": "legacy-app",
+          "machineId": "m1",
+          "title": "旧版 Leader",
+          "byKeeper": false,
+          "leaderIds": ["m1/native/claude:legacy-lead"],
+          "allLeaderIds": ["m1/native/claude:legacy-lead"],
+          "workers": [],
+          "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "working",
+          "waitingForWorkers": false,
+          "previewLine": "运行 npm test",
+          "lastActivityAt": 1797172180000,
+          "done": false
+        }
+      ],
+      "doneTasks": []
+    }
+  }
+]

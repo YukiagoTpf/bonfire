@@ -4,6 +4,7 @@
 
 - 这份管「每个设备拿来干什么、页面怎么排、长什么样、怎么动」，以及让这些规矩不被破坏的自动检查。
 - 逐条的细则（按钮、文案、读屏、危险操作……）在 `ui-guidelines.md`，条目号不变；两份冲突时以这份为准，并在同一个提交里把 `ui-guidelines.md` 改掉。
+- 各端必须一样的东西（用词、图标、组件、流程）和怎么检查，在 `multiplatform.md`。
 - 页面细节在 `layout.md`；React 端的写法在 `web-ui.md`；首页和注意力的计算在 `apps/web/src/model/home.ts` 和 `apps/apple/Bonfire/Data/HomeModel.swift`（共用测试数据 `testdata/home-model/`）。
 - 改界面之前读第 1–6 节；提交说明里写依据的节号，比如 `(design-system 5.2)`。
 

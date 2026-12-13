@@ -64,6 +64,7 @@ agent 一直是 herdr 窗格里那个普通的交互式进程：手机上看到�
 | [deploy.md](docs/deploy.md) | 部署：hub、每台电脑、两个 App、内网 hub、hub 串联 |
 | [onboarding.md](docs/onboarding.md) | 新电脑上手：拉代码、接上 hub、手机和桌面端、在外面看公司空间；敏感信息从哪拿 |
 | [features.md](docs/features.md) | herdr 和各 agent 的操作逐项对照：手机上做哪些、怎么做、先后顺序 |
+| [multiplatform.md](docs/multiplatform.md) | 多端准则：各端必须一样的用词、图标、agent 运行时组件和流程，单一来源和检查门，例外表 |
 | [ui-guidelines.md](docs/ui-guidelines.md) | 界面规范：按钮、点按区域、文字、颜色、状态、文案，提交前的检查清单 |
 | [ui-polish.md](docs/ui-polish.md) | 界面优化专项，和用户反馈的问题 |
 | [ui-research.md](docs/ui-research.md) | 同类产品的界面调研，和由此来的建议 |

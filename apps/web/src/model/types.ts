@@ -189,6 +189,8 @@ export interface SessionView {
   taskId?: string;
   waitingForWorkers?: boolean;
   finishedAt?: number;
+  /** SessionSummary.done_at_ms. A stopped host alone does not imply this. */
+  doneAt?: number;
   /** Leader of a worker, keeper of a leader. */
   parentId?: string;
   /** What it is doing right now, while working: 「正在跑 npm test」. */

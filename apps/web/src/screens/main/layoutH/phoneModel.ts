@@ -17,7 +17,7 @@ import {
   type TaskNeedKind,
   type TaskNeedLabel,
 } from "@/model/tasks";
-import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
+import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, SessionView } from "@/model/types";
 import { InteractionVia, PermissionScope, type PermissionRequest } from "@/protocol/bonfire/v1/types_pb";
 
@@ -166,12 +166,6 @@ function lastTurnFailed(hub: HubSnapshot, sessionId: string): boolean {
   return Boolean(turn?.blocks.some((b) => b.kind === "notice" && b.tone === "error"));
 }
 
-function interactionLabelForCard(card: InteractionView): { kind: TaskNeedKind; label: TaskNeedLabel } {
-  if (card.kind === "permission") return { kind: "approval", label: "待批准" };
-  if (card.kind === "plan") return { kind: "plan", label: "计划待批" };
-  return { kind: "question", label: "待回答" };
-}
-
 function needContext(
   machineName: string,
   opts: { isWorker: boolean; taskTitle?: string; projectName?: string; isFireKeeper?: boolean },
@@ -207,7 +201,8 @@ function findCardForNeed(
  */
 export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions = {}): PhoneHomeModel {
   const finishingSessionIds = options.finishingSessionIds ?? EMPTY_SET;
-  const taskModel: TaskModel = buildTaskModel(hub, options);
+  const liveFk = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
+  const taskModel: TaskModel = buildTaskModel(hub, { ...options, fireKeeperId: liveFk?.id });
   const sessionById = new Map(hub.sessions.map((s) => [s.id, s]));
 
   interface MachineAcc {
@@ -312,7 +307,7 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
       if (!task.done) {
         for (const lid of task.leaderIds) {
           const ls = sessionById.get(lid);
-          if (!ls || isSessionFinished(ls, finishingSessionIds) || !isLiveOrUserTroubled(hub, ls)) continue;
+          if (!ls || isSessionFinished(ls, finishingSessionIds, hub) || !isLiveOrUserTroubled(hub, ls)) continue;
           addOtherSession(mId, ls);
           if (isSessionBusy(ls)) machine.workingCount++;
           if (lastTurnFailed(hub, ls.id)) machine.errorCount++;
@@ -394,6 +389,7 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
       isWorker: need.isWorker,
       taskTitle: need.taskTitle,
       projectName: pName,
+      isFireKeeper: session?.role === "super",
     });
     if (mId) ensureMachine(mId, mName).needsCount++;
     return {
@@ -417,57 +413,14 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
     };
   });
 
-  // Fire Keeper state (and surface Fire Keeper pending asks if any).
-  const liveFk = hub.sessions.find((s) => s.role === "super" && !s.paneUnverified && isLiveOrUserTroubled(hub, s));
+  // Fire Keeper asks already participate in the shared priority order.
   const hiddenFk = liveFk
     ? undefined
     : hub.sessions.find((s) => s.role === "super" && s.paneUnverified && !s.ended && s.attention !== "archived");
   let fkState: PhoneFireKeeper["state"] = "idle";
   if (liveFk && !isSessionFinished(liveFk, finishingSessionIds)) {
-    const fkCards = pendingInteractionsOf(hub, liveFk.id);
-    const fkNeeds = fkCards.length > 0 || hasUserTrouble(hub, liveFk) || (!liveFk.ended && liveFk.attention === "waiting");
-    if (fkNeeds) {
+    if (phoneNeeds.some((need) => need.sessionId === liveFk.id)) {
       fkState = "needs";
-      const mId = machineIdOfSession(hub, liveFk);
-      const mName = machineNameOf(hub, mId, liveFk.machine);
-      if (fkCards.length > 0) {
-        for (const card of fkCards) {
-          const { kind, label } = interactionLabelForCard(card);
-          const wire = hub.homeFleet?.interactions.get(card.id);
-          const since = wire && wire.createdAtMs > 0n ? Number(wire.createdAtMs) : liveFk.updatedAt;
-          if (mId) ensureMachine(mId, mName).needsCount++;
-          phoneNeeds.push({
-            key: `${liveFk.id}:${card.id}`,
-            kind,
-            label,
-            title: "Fire Keeper",
-            ...(mId ? { machineId: mId } : {}),
-            machineName: mName,
-            context: needContext(mName, { isWorker: false, isFireKeeper: true }),
-            sessionId: liveFk.id,
-            isWorker: false,
-            since,
-            interactionId: card.id,
-            canAllowOnce: canAllowCardOnce(hub, card),
-          });
-        }
-      } else {
-        if (mId) ensureMachine(mId, mName).needsCount++;
-        phoneNeeds.push({
-          key: `${liveFk.id}:${hasUserTrouble(hub, liveFk) ? "trouble" : "waiting"}`,
-          kind: hasUserTrouble(hub, liveFk) ? "trouble" : "question",
-          label: "待回答",
-          title: "Fire Keeper",
-          ...(mId ? { machineId: mId } : {}),
-          machineName: mName,
-          context: needContext(mName, { isWorker: false, isFireKeeper: true }),
-          sessionId: liveFk.id,
-          isWorker: false,
-          since: liveFk.trouble?.sinceMs ?? liveFk.updatedAt,
-          canAllowOnce: false,
-        });
-      }
-      phoneNeeds.sort((a, b) => a.since - b.since || compare(a.key, b.key));
     } else if (isSessionBusy(liveFk) || liveFk.fireKeeperBusy) {
       fkState = "working";
     } else if (liveFk.attention === "new") {

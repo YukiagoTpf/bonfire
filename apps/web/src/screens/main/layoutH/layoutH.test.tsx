@@ -83,11 +83,9 @@ describe("layoutH components", () => {
     expect(rootHtml).not.toContain("派活");
     expect(rootHtml).toContain("新建任务");
 
-    // When a safe once-scoped command permission sits in the top 3, quick allow renders as a light button.
-    const quickAllowSnap = SCENARIOS.default.snapshot();
-    quickAllowSnap.sessions = quickAllowSnap.sessions.map((s) =>
-      s.id === "codex:w-login-1" ? { ...s, updatedAt: quickAllowSnap.now - 30 * 60_000 } : s,
-    );
+    // Without wire timestamps, the card's turn sets its age. Make the safe request oldest in its tier.
+    const quickAllowSnap = structuredClone(SCENARIOS.default.snapshot());
+    quickAllowSnap.details["codex:w-login-1"]!.turns[0]!.startedAt = quickAllowSnap.now - 31 * 60_000;
     const quickAllowHtml = renderToStaticMarkup(
       <Demo scenario={{ title: "quick-allow", snapshot: () => quickAllowSnap }}>
         <LiveRegionProvider>
@@ -107,7 +105,11 @@ describe("layoutH components", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(quickAllowHtml).toContain("允许这一次");
+    const rows = quickAllowHtml.match(/data-need-you="[^"]+"[\s\S]*?<\/li>/gu);
+    expect(rows?.[0]).toContain('data-need-you="codex:w-index"');
+    expect(rows?.[0]).not.toContain("允许这一次");
+    expect(rows?.[1]).toContain('data-need-you="codex:w-login-1"');
+    expect(rows?.[1]).toContain("允许这一次");
   });
 
   it("renders ProjectScreen with Keeper first, live Leaders, folded completed Leaders, and ledger/task links", () => {

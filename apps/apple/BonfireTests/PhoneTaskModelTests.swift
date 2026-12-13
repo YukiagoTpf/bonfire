@@ -118,6 +118,8 @@ struct PhoneTaskModelTests {
                 let group = try #require(native.machines.first { $0.id == machine.id })
                 #expect(group.projects.map(\.id) == machine.projects.map(\.id), "\(name) active")
                 #expect(group.quietProjects.map(\.id) == machine.quietProjects.map(\.id), "\(name) quiet")
+                #expect((group.soloSessionIds ?? []) == machine.otherSessionIds, "\(name) other session order")
+                #expect(group.otherSessionSummary == machine.otherSessionSummary, "\(name) other session summary")
                 for project in group.quietProjects {
                     let shared = try #require(machine.quietProjects.first { $0.id == project.id })
                     #expect((project.finishedTaskCount ?? 0) == shared.doneTaskIds.count)

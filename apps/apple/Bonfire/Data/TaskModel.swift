@@ -742,6 +742,45 @@ struct SharedPhoneCounts: Encodable, Equatable {
     let working: Int
 }
 
+struct OtherSessionSummary: Encodable, Equatable {
+    let counts: SharedPhoneCounts
+    let expandedByDefault: Bool
+    let previewIds: [String]
+}
+
+/// The shared contract and the native home both keep the full list for navigation.
+private func groupOtherSessions(
+    _ sessions: [SessionSummary], now: Int64, needs: Set<String>
+) -> (ids: [String], summary: OtherSessionSummary) {
+    var errors = 0, waiting = 0, working = 0
+    let rows = sessions.map { s -> (id: String, rank: Int, activity: Int64) in
+        let state: TaskViewState
+        if s.role == .leader && s.team.failed > 0 {
+            state = .error
+            errors += 1
+        } else if needs.contains(s.ref.key) || (!mappedEnded(s) && (mappedAttention(s) == .waiting || s.pendingInteractions > 0)) {
+            state = .needs
+            waiting += 1
+        } else if !mappedEnded(s) && (mappedAttention(s) == .working || s.state == .working) {
+            state = .working
+            working += 1
+        } else {
+            state = .idle
+        }
+        return (s.ref.key, state.rank, mappedUpdatedAt(s, now: now))
+    }
+    let ids = rows.sorted { a, b in
+        if a.rank != b.rank { return a.rank < b.rank }
+        if a.activity != b.activity { return a.activity > b.activity }
+        return taskOrder(a.id, b.id)
+    }.map(\.id)
+    return (ids, OtherSessionSummary(
+        counts: SharedPhoneCounts(error: errors, needs: waiting, working: working),
+        expandedByDefault: errors + waiting + working > 0,
+        previewIds: Array(ids.prefix(5))
+    ))
+}
+
 struct SharedPhoneNeedEntry: Encodable, Equatable, Identifiable {
     let key: String
     let kind: TaskNeedKind
@@ -813,6 +852,7 @@ struct SharedPhoneMachineGroup: Encodable, Equatable, Identifiable {
     let projects: [SharedPhoneProjectGroup]
     let quietProjects: [SharedPhoneProjectGroup]
     let otherSessionIds: [String]
+    let otherSessionSummary: OtherSessionSummary
     let lastActivityAt: Int64
 }
 
@@ -1030,7 +1070,7 @@ func buildSharedPhoneHomeModel(
         var needsCount = 0
         var workingCount = 0
         var projects: [String: ProjectAcc] = [:]
-        var otherSessionIds: [String] = []
+        var otherSessions: [String: SessionSummary] = [:]
 
         init(id: String, name: String, online: Bool, lastSeenAt: Int64?) {
             self.id = id
@@ -1087,14 +1127,6 @@ func buildSharedPhoneHomeModel(
         }
     }
 
-    var otherSessionsByMachine: [String: [SessionSummary]] = [:]
-    func addOtherSession(_ mId: String, _ session: SessionSummary) {
-        var list = otherSessionsByMachine[mId] ?? []
-        if list.contains(where: { $0.ref.key == session.ref.key }) { return }
-        list.append(session)
-        otherSessionsByMachine[mId] = list
-    }
-
     let allTasks = taskModel.tasks + taskModel.doneTasks
     for task in allTasks {
         let firstLeader = (task.leaderIds.first ?? task.allLeaderIds.first).flatMap { fleet.sessions[$0] }
@@ -1107,7 +1139,7 @@ func buildSharedPhoneHomeModel(
             if !task.done {
                 for lid in task.leaderIds {
                     guard let ls = fleet.sessions[lid], !isFinished(ls), isLiveOrUserTroubled(ls) else { continue }
-                    addOtherSession(mId, ls)
+                    machine.otherSessions[ls.ref.key] = ls
                     if isBusy(ls) { machine.workingCount += 1 }
                 }
             }
@@ -1162,18 +1194,9 @@ func buildSharedPhoneHomeModel(
         }
 
         if isLiveOrUserTroubled(session) {
-            addOtherSession(mId, session)
+            machine.otherSessions[session.ref.key] = session
             if isBusy(session) { machine.workingCount += 1 }
         }
-    }
-
-    for (mId, list) in otherSessionsByMachine {
-        let sorted = list.sorted { a, b in
-            let ua = mappedUpdatedAt(a, now: now), ub = mappedUpdatedAt(b, now: now)
-            if ua != ub { return ua > ub }
-            return taskOrder(a.ref.key, b.ref.key)
-        }
-        ensureMachine(mId).otherSessionIds = sorted.map(\.ref.key)
     }
 
     func findCardForNeed(sessionId: String, needKey: String) -> Interaction? {
@@ -1244,6 +1267,7 @@ func buildSharedPhoneHomeModel(
         }
     }
 
+    let sessionNeeds = Set(taskModel.needs.map(\.sessionId))
     let machines: [SharedPhoneMachineGroup] = machineMap.values
         .sorted { a, b in
             if a.online != b.online { return a.online }
@@ -1270,15 +1294,17 @@ func buildSharedPhoneHomeModel(
                     hasUnread: p.hasUnread, keeperWorking: p.keeperWorking
                 )
             })
+            let other = groupOtherSessions(Array(m.otherSessions.values), now: now, needs: sessionNeeds)
             return SharedPhoneMachineGroup(
                 id: m.id,
                 name: m.name,
                 online: m.online,
                 lastSeenAt: m.lastSeenAt,
-                counts: SharedPhoneCounts(error: m.errorCount, needs: m.needsCount, working: m.workingCount),
+                counts: SharedPhoneCounts(error: m.errorCount + other.summary.counts.error, needs: m.needsCount, working: m.workingCount),
                 projects: groups.projects,
                 quietProjects: groups.quietProjects,
-                otherSessionIds: m.otherSessionIds,
+                otherSessionIds: other.ids,
+                otherSessionSummary: other.summary,
                 lastActivityAt: m.lastActivityAt
             )
         }
@@ -1355,6 +1381,7 @@ struct PhoneMachineGroup: Encodable, Equatable, Identifiable {
     let quietProjects: [PhoneProjectGroup]
     let soloCount: Int
     let soloSessionIds: [String]?
+    let otherSessionSummary: OtherSessionSummary
 }
 
 struct PhoneNeedItem: Encodable, Equatable, Identifiable {
@@ -1865,6 +1892,7 @@ func buildPhoneHomeModel(
     }
 
     // Build computer groups matching `base.machines` order (online recent first, offline last).
+    let sessionNeeds = Set(rawNeeds.filter { $0.kind != .board }.map(\.targetSessionId))
     let machineGroups: [PhoneMachineGroup] = base.machines.compactMap { m in
         if let selectedMachineId, !selectedMachineId.isEmpty, m.id != selectedMachineId {
             return nil
@@ -1898,7 +1926,10 @@ func buildPhoneHomeModel(
             )
         }
         let groups = splitPhoneProjects(entries)
-        let soloIds = (m.soloSessionIds ?? []).filter { !hiddenSessionKeys.contains($0) }
+        let solo = (m.soloSessionIds ?? []).compactMap { key in
+            hiddenSessionKeys.contains(key) ? nil : fleet.sessions[key]
+        }
+        let other = groupOtherSessions(solo, now: now, needs: sessionNeeds)
         let lastSeen = fleet.machines[m.id]?.lastSeenMs ?? 0
         return PhoneMachineGroup(
             id: m.id,
@@ -1910,8 +1941,9 @@ func buildPhoneHomeModel(
             working: m.working,
             projects: groups.projects,
             quietProjects: groups.quietProjects,
-            soloCount: soloIds.count,
-            soloSessionIds: soloIds.isEmpty ? nil : soloIds
+            soloCount: other.ids.count,
+            soloSessionIds: other.ids.isEmpty ? nil : other.ids,
+            otherSessionSummary: other.summary
         )
     }
 

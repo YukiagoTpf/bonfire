@@ -459,6 +459,8 @@ message SessionSummary {
   // Started by the user. A user-started Worker still reports to its
   // Leader. Only user-started Leaders bypass their Keeper.
   bool user_driven = 85;
+  // The Leader has yielded to its Workers. Other state fields remain compatible.
+  bool waiting_for_workers = 86;
   uint64 rev = 31;
 }
 
@@ -1089,6 +1091,24 @@ message Turn {
   // >= seq_to still includes the turn when state_seq > since
   // (docs/protocol.md §6.2). Unset on turns that only moved with items.
   uint64 state_seq = 27;
+  repeated SessionRef launched_workers = 28;
+  repeated WorkerNotice worker_notices = 29;
+}
+
+enum WorkerOutcome {
+  WORKER_OUTCOME_UNSPECIFIED = 0;
+  WORKER_OUTCOME_DONE = 1;
+  WORKER_OUTCOME_FAILED = 2;
+  WORKER_OUTCOME_NEEDS_YOU = 3;
+  WORKER_OUTCOME_STOPPED = 4;
+}
+
+message WorkerNotice {
+  SessionRef worker = 1;
+  WorkerOutcome outcome = 2;
+  int64 at_ms = 3;
+  // Empty if the launch had no associated Leader turn.
+  string launch_turn_id = 4;
 }
 
 // ---------------------------------------------------------------------------

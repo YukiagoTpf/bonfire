@@ -47,10 +47,18 @@ func (s *Store) prepareCommands() error {
 		return s.backupProjectStore("before-commands")
 	}
 	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='commands') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='team_relations')`).Scan(&upgrading)
-	if err != nil || !upgrading {
+	if err != nil {
 		return err
 	}
+	if !upgrading {
+		err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='team_relations') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='worker_tasks')").Scan(&upgrading)
+		if err != nil || !upgrading {
+			return err
+		}
+		return s.backupProjectStore("before-worker-tasks")
+	}
 	return s.backupProjectStore("before-team-relations")
+
 }
 
 type command struct {
@@ -106,6 +114,9 @@ func (c command) save(tx *sql.Tx, status string, result *pb.Envelope) error {
 // effectPlan captures the routing decision. Recovery must not resolve a
 // title again or turn a Keeper start into a different send.
 type effectPlan struct {
+	Wake       string    `json:",omitempty"`
+	Launch     string    `json:",omitempty"`
+	Stop       *stopPlan `json:",omitempty"`
 	Wire       []byte
 	Parent     string `json:",omitempty"`
 	Project    string `json:",omitempty"`
@@ -164,7 +175,7 @@ func (s *Store) readEffect(id string) (*effect, error) {
 	if err := proto.Unmarshal(e.plan.Wire, e.req); err != nil {
 		return nil, err
 	}
-	if e.req.GetStartSession() == nil && e.req.GetSendMessage() == nil {
+	if e.req.GetStartSession() == nil && e.req.GetSendMessage() == nil && e.req.GetEndSession() == nil && e.req.GetInterrupt() == nil {
 		return nil, fmt.Errorf("invalid %s effect", e.kind)
 	}
 	if err := s.readRelation(e); err != nil {

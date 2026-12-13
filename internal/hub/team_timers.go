@@ -165,6 +165,13 @@ func (h *Hub) storeCardTimersLocked(tx *sql.Tx, ix *pb.Interaction, after time.D
 		return err
 	}
 	hd := h.liveLocked(ix.HandledBy)
+	if s := h.sessions[sessionKey(ix.Session)]; s != nil && s.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && sessionKey(s.sum.Parent) == handler {
+		if _, err := tx.Exec("UPDATE outbox SET attempts=1 WHERE id=?", timerID("handoff", ix.Id)); err != nil {
+			return err
+		}
+		text := fmt.Sprintf("Worker %s 问：%s（bonfire team answer %s …）", memberName(s.sum), clipTo(plain(cardText(ix)), 200), ix.Id)
+		return h.recordWorker(tx, s.sum, "card/"+ix.Id, workerNeeds, ix.CreatedAtMs, text, ix.Id)
+	}
 	if hd == nil || !idle(hd.sum) {
 		return nil
 	}

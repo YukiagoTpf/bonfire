@@ -294,6 +294,11 @@ func (h *Hub) teamPublishLocked(objs []proto.Message) []proto.Message {
 			objs = append(objs, s.sum)
 		}
 	}
+	for _, obj := range objs {
+		if sum, ok := obj.(*pb.SessionSummary); ok {
+			sum.WaitingForWorkers = sum.Role == pb.SessionRole_SESSION_ROLE_LEADER && idle(sum) && sum.DoneAtMs == 0 && sum.PendingInteractions == 0 && sum.Team.GetWorking() > 0
+		}
+	}
 	return objs
 }
 

@@ -171,6 +171,9 @@ func (h *Hub) finishStartLocked(t *transition, e *effect, rep *pb.Envelope) {
 	switch {
 	case t.Kind == "spawn" || p.UserWorker:
 		h.finishSpawnLocked(t, e, s)
+		if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+			h.registerWorker(t, p, s.sum)
+		}
 	case t.Kind == "keeper":
 		t.keeper(s, true)
 	default:

@@ -165,6 +165,8 @@ func TestOrchTeamReplay(t *testing.T) {
 	before = len(r.d.sends)
 	call("claude:s1", &pb.TeamRequest{RequestId: "send", Op: &pb.TeamRequest_Send{Send: &pb.TeamSend{Session: "claude:s2", Text: "hello"}}})
 	call("claude:s2", &pb.TeamRequest{RequestId: "ask", Op: &pb.TeamRequest_Escalate{Escalate: &pb.TeamEscalate{Text: "which branch?"}}})
+	// Escalation now acknowledges durable admission before the wake RPC.
+	waitFor(t, "queued escalation", func() bool { return len(r.d.sends) >= before+2 })
 	if n := len(r.d.sends) - before; n != 2 {
 		t.Errorf("send and escalate typed %d times", n)
 	}

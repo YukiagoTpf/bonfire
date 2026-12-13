@@ -16,6 +16,7 @@ import (
 // its receipt. The daemon never runs under the lock or inside the transaction.
 type transition struct {
 	command
+	write    func(*sql.Tx) error
 	childKey string
 	objects  []proto.Message
 	task     *pb.Task
@@ -55,6 +56,11 @@ func (t *transition) finishLocked(h *Hub, prev *effect, raw *pb.Envelope) error 
 		committedID = "result/" + prev.id
 	}
 	write := func(tx *sql.Tx) error {
+		if t.write != nil {
+			if err := t.write(tx); err != nil {
+				return err
+			}
+		}
 		if prev != nil {
 			if prev.kind == "start" {
 				if t.childKey == "" {

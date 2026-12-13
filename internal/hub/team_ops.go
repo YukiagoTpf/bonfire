@@ -54,6 +54,8 @@ func (h *Hub) teamRequest(ctx context.Context, d *daemonConn, r *pb.TeamRequest)
 		return h.commandTeamSend(caller, r.RequestId, op.Send)
 	case *pb.TeamRequest_Status:
 		return h.teamStatus(caller, op.Status)
+	case *pb.TeamRequest_Result:
+		return h.workerResult(caller, op.Result)
 	case *pb.TeamRequest_Wait:
 		return h.teamWait(ctx, caller, op.Wait)
 	case *pb.TeamRequest_Answer:

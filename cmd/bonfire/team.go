@@ -18,6 +18,7 @@ const teamUsage = `agent teams (run by a keeper or leader agent, docs/architectu
   bonfire team spawn [-role leader|worker] [-agent launcher] [-machine m] [-dir d] [-title t] "<task>"
   bonfire team send <session> "<text>"
   bonfire team status [session...]
+  bonfire team result <session> [result-id]
   bonfire team wait [session...] [-until done|needs|any] [-timeout seconds]
   bonfire team answer <card> <answer...>          answers as for bonfire answer
   bonfire team brief [-goal g] [-now n] [-ask a] [-outcome o]
@@ -70,9 +71,19 @@ func teamCmd(args []string) error {
 type teamBuilder func(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error)
 
 var teamOps = map[string]teamBuilder{
-	"spawn":    teamSpawn,
-	"send":     teamSend,
-	"status":   teamStatus,
+	"spawn":  teamSpawn,
+	"send":   teamSend,
+	"status": teamStatus,
+	"result": func(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
+		pos, err := parseArgs(fs, args)
+		if err != nil {
+			return nil, err
+		}
+		if len(pos) < 1 || len(pos) > 2 {
+			return nil, errors.New("usage: bonfire team result <session> [result-id]")
+		}
+		return &pb.TeamRequest{Op: &pb.TeamRequest_Result{Result: strings.Join(pos, " ")}}, nil
+	},
 	"wait":     teamWait,
 	"answer":   teamAnswer,
 	"brief":    teamBrief,

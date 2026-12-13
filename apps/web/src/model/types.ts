@@ -187,6 +187,7 @@ export interface SessionView {
   /** Cards waiting on the user for it, as the Firelink counts them: also ones not here yet, or that its Leader handles. */
   pendingCards?: number;
   taskId?: string;
+  waitingForWorkers?: boolean;
   /** Leader of a worker, keeper of a leader. */
   parentId?: string;
   /** What it is doing right now, while working: 「正在跑 npm test」. */
@@ -419,7 +420,16 @@ export interface CompactionView {
   error?: string;
 }
 
+export interface WorkerNoticeView {
+  workerId: string;
+  outcome: "done" | "failed" | "needs_you" | "stopped" | "unknown";
+  at: number;
+  launchTurnId?: string;
+}
+
 export interface TurnView {
+  launchedWorkers?: string[];
+  workerNotices?: WorkerNoticeView[];
   id: string;
   seqTo?: number;
   cause: TurnCause;

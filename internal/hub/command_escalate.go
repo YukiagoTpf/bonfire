@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -70,6 +71,19 @@ func (h *Hub) commandEscalate(caller, id string, op *pb.TeamEscalate) (*pb.TeamR
 				with = fmt.Sprintf("附件：%s，转给用户时会自动带上。", fileNames(files))
 			}
 			msg := fmt.Sprintf("%s %s 求助：%s%s（回答用 bonfire team send %s …）", titleWord(roleName(c.sum.Role)), name, text, with, c.sum.Ref.SessionId)
+			if c.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+				t.write = func(tx *sql.Tx) error {
+					return h.recordWorker(tx, c.sum, "ask/"+t.ID, workerNeeds, now.UnixMilli(), msg, "")
+				}
+				t.teamReply(&pb.TeamReply{Message: "asked " + memberName(up.sum)})
+				t.after = func() {
+					if len(files) > 0 {
+						h.relayLocked(sessionKey(ref), c.sum.Ref, files)
+					}
+					h.dispatchLocked()
+				}
+				return nil
+			}
 			if err := h.queueMessageLocked(t, &pb.SendMessage{Session: ref, Text: msg}, effectPlan{Team: true, Message: "asked " + memberName(up.sum)}); err != nil {
 				return err
 			}

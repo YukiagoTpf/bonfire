@@ -883,7 +883,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		turns = append(gone, turns...)
 	}
 	st.History, st.Cursor = r.History, r.Cursor
-	if err := h.store.AppendItems(skey, r.Rewritten, items, turns, st); err != nil {
+	if err := h.store.appendItems(skey, r.Rewritten, items, turns, st, func(tx *sql.Tx) error { return h.workerTurns(tx, s.sum, st, from, items, turns, r.Rewritten) }); err != nil {
 		h.log.Error("storing items failed", "session", skey, "err", err)
 		return nil // the next report will not follow, and the daemon resyncs
 	}

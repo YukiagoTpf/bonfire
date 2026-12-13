@@ -30,6 +30,7 @@ import {
   TodoStatus,
   ToolKind as PToolKind,
   TurnState,
+  WorkerOutcome,
   WorktreeState as PWorktreeState,
   type AgentCaps as PAgentCaps,
   type ApiError,
@@ -539,6 +540,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     escalation: escalationOf(s, fleet),
     pendingCards: s.pendingInteractions || undefined,
     parentId: parent,
+    ...(s.waitingForWorkers ? { waitingForWorkers: true } : {}),
     activity,
     cwd: s.cwd || undefined,
     startedAt: ms(s.turnStartedAtMs) || updatedAt,
@@ -1198,6 +1200,18 @@ export function turnView(t: Turn, data: SessionData, seenAt: number, session = "
   const digest = t.digest.replace(/^你：/u, "").trim();
   return {
     id: t.turnId,
+    ...(t.launchedWorkers.length ? { launchedWorkers: t.launchedWorkers.map(sessionKey) } : {}),
+    ...(t.workerNotices.length ? {
+      workerNotices: t.workerNotices.map((notice) => ({
+        workerId: sessionKey(notice.worker),
+        outcome: notice.outcome === WorkerOutcome.DONE ? "done"
+          : notice.outcome === WorkerOutcome.FAILED ? "failed"
+          : notice.outcome === WorkerOutcome.NEEDS_YOU ? "needs_you"
+          : notice.outcome === WorkerOutcome.STOPPED ? "stopped" : "unknown",
+        at: ms(notice.atMs),
+        launchTurnId: notice.launchTurnId || undefined,
+      })),
+    } : {}),
     seqTo: Number(t.seqTo),
     cause,
     ...(clientMsgId ? { clientMsgId } : {}),

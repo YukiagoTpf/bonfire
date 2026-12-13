@@ -82,8 +82,11 @@ func (h *Hub) dispatchLocked() {
 	if len(h.outbox.active) >= effectParallelism || h.outbox.ctx.Err() != nil {
 		return
 	}
-	rows, err := h.store.db.Query(`SELECT id,session_key FROM outbox o WHERE o.kind IN ('start','send') AND available_at<=?
- AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.session_key=o.session_key AND p.ordinal<o.ordinal)
+	if err := h.flushWakesLocked(); err != nil {
+		h.log.Error("preparing wakes", "err", err)
+	}
+	rows, err := h.store.db.Query(`SELECT id,session_key FROM outbox o WHERE o.kind IN ('start','send','stop') AND available_at<=?
+ AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.session_key=o.session_key AND p.kind IN ('start','send','stop') AND p.ordinal<o.ordinal)
  ORDER BY ordinal LIMIT ?`, time.Now().UnixMilli(), effectParallelism)
 	if err != nil {
 		h.log.Error("reading outbox", "err", err)
@@ -130,6 +133,9 @@ func (e *effect) target() (string, string, time.Duration) {
 		return m.MachineId, m.EnvId, startSessionTimeout(m)
 	}
 	ref := e.req.GetSendMessage().GetSession()
+	if e.plan.Stop != nil {
+		ref = splitKey(e.Key)
+	}
 	return ref.GetMachineId(), ref.GetEnvId(), callTimeout
 }
 
@@ -161,6 +167,28 @@ func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
 			return h.resolveEffect(e, &pb.Envelope{}, nil)
 		}
 	}
+	if e.plan.Wake != "" {
+		send, err := h.wakeReadyLocked(e)
+		if err != nil {
+			h.mu.Unlock()
+			return err
+		}
+		if !send {
+			h.mu.Unlock()
+			return h.resolveEffect(e, nil, nil)
+		}
+		if h.sessions[e.Key].sum.PendingInteractions > 0 {
+			h.mu.Unlock()
+			return h.delayEffect(e, "waiting for decision")
+		}
+	}
+	if e.plan.Stop != nil {
+		s := h.sessions[e.Key]
+		if s == nil || !running(s.sum) {
+			h.mu.Unlock()
+			return h.resolveEffect(e, &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil)
+		}
+	}
 	d := h.daemons[mid]
 	online := d != nil && h.canForwardLocked(mid, env, e.req)
 	// An admitted start can wait in the FIFO through a restart. Recheck
@@ -177,6 +205,21 @@ func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
 	}
 	capable := d != nil && d.link == nil && protocol.HasCap(d.caps, protocol.CapEffectIDs)
 	h.mu.Unlock()
+	if e.plan.Stop != nil {
+		if !online {
+			return h.delayEffect(e, "environment offline")
+		}
+		call, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		rep, err := d.callCtx(call, e.req)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if protocol.CodeOf(err) == protocol.CodeDisconnected || errors.Is(err, context.DeadlineExceeded) {
+			return h.delayEffect(e, "waiting for stop acknowledgement")
+		}
+		return h.resolveEffect(e, rep, err)
+	}
 	if e.attempts > 0 && (!e.replayable || time.Since(time.UnixMilli(e.created)) >= protocol.EffectReplayWindow) {
 		return h.resolveEffect(e, nil, unknownEffect())
 	}
@@ -230,10 +273,15 @@ func (h *Hub) resolveEffect(e *effect, rep *pb.Envelope, err error) error {
 	}
 	t := &transition{command: e.command, failure: err}
 	raw := wireResult(rep, err)
-	if e.kind == "start" {
+	if e.plan.Stop != nil {
+		h.advanceStopLocked(t, e)
+	} else if e.kind == "start" {
 		h.finishStartLocked(t, e, rep)
 	} else {
 		h.finishSendLocked(t, e, rep)
+	}
+	if e.plan.Wake != "" {
+		h.finishWake(t, e, rep)
 	}
 	return t.finishLocked(h, e, raw)
 }

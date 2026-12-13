@@ -307,6 +307,9 @@ func (h *Hub) load() error {
 		}
 	}
 	h.publishLocked(changed, nil)
+	if err := h.restoreWakesLocked(); err != nil {
+		return err
+	}
 	if err := h.restoreOutboxLocked(); err != nil {
 		return err
 	}
@@ -923,6 +926,7 @@ func (h *Hub) streamLocked(skey string, s *session) error {
 					f.cur.Rev, f.cur.StateSeq = t.Rev, t.StateSeq
 					f.cur.Digest, f.cur.Abandoned = t.Digest, t.Abandoned
 					f.cur.FromTeam, f.cur.TeamInterjections = t.FromTeam, t.TeamInterjections
+					f.cur.LaunchedWorkers, f.cur.WorkerNotices = t.LaunchedWorkers, t.WorkerNotices
 					// Link the persisted recent lines to their calls if
 					// they still match the suffix reconstructed here.
 					recent := session{sum: &pb.SessionSummary{Cwd: s.sum.Cwd}}

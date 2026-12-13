@@ -2,6 +2,8 @@
 
 A Leader is a Bonfire session for a project task. A Worker belongs to its Leader whether the user started it under that Leader or the Leader used `bonfire team spawn --role worker <task>`.
 
+The hub messages you when a Worker finishes a turn, opens a card, asks for help or fails. `bonfire team result <session> [result-id]` reads the full result.
+
 ## Team commands
 
 Team commands accept `--json` for the hub's reply. A session can be identified by its ID, ID prefix or title.

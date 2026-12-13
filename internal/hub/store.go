@@ -182,7 +182,7 @@ func (s *Store) initialize(server bool) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(schema + ledgerSchema + pluginAuditSchema + commandSchema + teamSchema); err != nil {
+	if _, err := tx.Exec(schema + ledgerSchema + pluginAuditSchema + commandSchema + teamSchema + workerSchema); err != nil {
 		return fmt.Errorf("schema: %w", err)
 	}
 	for _, c := range columns {
@@ -493,6 +493,10 @@ func likePrefix(p string) string {
 // stream position in one transaction. If reset, the session's previous
 // items and turns are dropped first.
 func (s *Store) AppendItems(skey string, reset bool, items []*pb.Item, turns []*pb.Turn, st Stream) error {
+	return s.appendItems(skey, reset, items, turns, st, nil)
+}
+
+func (s *Store) appendItems(skey string, reset bool, items []*pb.Item, turns []*pb.Turn, st Stream, write func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -511,6 +515,11 @@ func (s *Store) AppendItems(skey string, reset bool, items []*pb.Item, turns []*
 			return err
 		}
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO items (skey, seq, data) VALUES (?, ?, ?)`, skey, it.Seq, data); err != nil {
+			return err
+		}
+	}
+	if write != nil {
+		if err := write(tx); err != nil {
 			return err
 		}
 	}

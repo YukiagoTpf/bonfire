@@ -48,6 +48,14 @@ func (h *Hub) queueChildLocked(t *transition, m *pb.StartSession, parent *pb.Ses
 	}
 	p := effectPlan{Parent: sessionKey(parent.Ref), Prompt: m.Prompt, UserWorker: user}
 	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+		if s := h.sessions[p.Parent]; s != nil {
+			if err := h.streamLocked(p.Parent, s); err != nil {
+				return err
+			}
+			if s.fold.cur != nil && !s.fold.cur.Abandoned && (!user || s.hasOpenTurn()) {
+				p.Launch = s.fold.cur.TurnId
+			}
+		}
 		env := h.envs[m.MachineId+"/"+m.EnvId]
 		if user {
 			if err := workerRuntime(env); err != nil {

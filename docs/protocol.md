@@ -732,6 +732,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `archived_at_ms`、`muted` | 归档（不是结束）、静音（只有等你时才出来） |
 | `role`、`parent`、`team` | 队伍：角色、上级、Keeper 和 Leader 上的下级数目。归属待确认的下级不计数 |
 | `done_at_ms` | Leader 熄火的时间 |
+| `waiting_for_workers`（86） | Leader 已空闲，仍有在工作的 Worker。旧客户端仍按原来的 `state` 显示 |
 | `escalation` | 求助：问题、谁先问的、转上来的卡片、带的文件（`attachments`，在 `files_from` 那个会话的电脑上，用 `GET /v1/blobs/{id}?session=<files_from>` 取，第 3.4 节） |
 | `taken_over` | 用户接管了这个 Worker |
 
@@ -2279,7 +2280,8 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
 - `send` 和 `stop` 若匹配到已结束的会话，会沿 `continued_by` 找同一环境中还在运行的承接会话。每个承接会话都须是调用者有权控制的后代。`status` 和 `wait` 仍可按旧 id 查询原会话。
 - `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, workspace, …}`，记下 `parent`。没给的取调用者的：电脑和环境、目录、启动配置、工作区（项目）；环境换算成与它共用文件系统的运行时环境，没有运行时环境回 `unsupported` 和一句中文说明（`ledger.md` 第 2.9 节）。`task_title` 是 `title`，没给时取任务第一行，都截到 12 个字。Worker 的 `parent_pane_id` 是 Leader 的窗格。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
-- `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后从头算）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
+- `result`（20，字符串）：`bonfire team result <会话> [结果 id]`。限直属上级。完整结果放在 `TeamReply.message`，读取时记为已读。未指定 id 时取该 Worker 最近一次未作废的事件。
+- `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后沿用调用者的持久游标）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
 - `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者；`stop` 带 `force`（见下面「结束队伍成员」）。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。改不回来的权限（第 7.1 节）`answer` 只能拒绝，允许回 `forbidden`，卡片留给用户。`stop` 连它的后代一起结束。
 - `brief`：写进调用者自己的 `brief`，`source = agent`；只盖掉给了的字段。
 - `escalate`：交给上一级。调用者的上级还在运行（Leader 的 Keeper）：带卡片时卡片的 `handled_by` 改成上级，不带时 hub 往上级的输入框送一句「Leader <名字> 求助：…（回答用 bonfire team send <id> …）」。没有上级（Keeper、没有 Keeper 的 Leader）：写调用者的 `escalation`，卡片的 `handled_by` 清掉，出现在首页「等你」。
@@ -2293,7 +2295,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 - hub 受理启动时就记下角色和上级，收到会话 id 后绑定 Worker，再用 `SendMessage` 发送首条任务。已开且尚未交给用户的普通卡片随绑定一起交给上级。
 - Worker（没被接管）开卡片时，它的 Leader 还在运行，`handled_by` 设成 Leader；这种卡片没有 App 在线也不交回终端。
-- Leader 空闲（idle、done）时 hub 往它的输入框送一句「Worker <名字> 问：…（bonfire team answer <卡片> …）」，一张卡片只送一次；忙着的 Leader 在 `wait` 里看到，或者等它空下来再送（hub 每 30 秒看一次）。
+- 交给直属上级的卡片随 Worker 唤醒送达。交给 Keeper 的提醒仍等它空闲。
 - 交给一级以后超过 `escalate_after_minutes`（默认 10 分钟）没人答，或者那一级结束了，往上一级转：Leader → Keeper → 用户，规则同 `escalate`。
 - 每次转交把新处理者和截止时间一并提交到 outbox。同一处理者的重复报告保留原时间和提醒记录。提醒也走发送待办。卡片关闭或接管时撤销转交。
 - 从旧 hub 首次升级时，已交给上级的卡片只有创建时间可用。用它估算转交截止时间，避免重复发出提醒。已标记 `done` 且仍在运行的 Leader 按原完成时间补建结束待办。
@@ -2324,6 +2326,15 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 **队伍自己的话**（2026-11-06，用户：「你们内部通信就行了，不要给我看到」）：
 
 - hub 往成员输入框送的话都算：上面的「Worker … 问」「… 求助」「用户接管了…」、`send`、`spawn` 给 Leader、Worker 的任务（第一条消息）。用户经 App、`AskKeeper` 发的不算。
+**Worker 唤醒（第 3 步）**
+
+- `Turn.launched_workers`（28）列出在这一轮启动的 Worker 的 `SessionRef`。唤醒轮的 `Turn.worker_notices`（29）每条有 `worker`、`outcome`（`DONE`、`FAILED`、`NEEDS_YOU`、`STOPPED`）、`at_ms`、`launch_turn_id`。没有对应启动轮时最后一项留空。客户端按引用和轮次关联，未知类别保留为未知。
+- hub 在记录结果、卡片或求助的事务里写事件和 `wake` 待办，启动时重扫待送事件。一次合并同一上级至多 128 条，消息保留每条前 800 字，截断时附全文读取命令。待办固定消息 id，按第 2.5 节的规则重投。运行时用 `after_turn`，空闲立即开始，忙则排队。有待答卡片时先等。终端等到空闲。
+- 投递从 `pending` 到 `sent`。hub 用提问条目的 `client_msg_id` 关联唤醒，缺失时按上级和完整文字摘要匹配。短结果出现在上级对话时进入 `read`，长结果等工具读取。撤销、上级结束或停止使待送结果进入 `void`。重写历史不再次唤醒。
+- `StopTeam`、`team stop` 和熄火时结束下属都按由深到浅的顺序保存剩余目标。直接 `Interrupt` 或 `EndSession` 一个 Leader，先转发原请求，成功后级联打断或结束 Worker。
+
+**队伍的普通消息**
+
 - hub 送的时候在这个会话名下记下这句话（只在内存里，10 分钟后丢掉）。折轮次时（`internal/hub/fold.go`），提问和记下的某句对上（去掉首尾空白后相等，或以它开头、结尾。消息可能带工具手册前缀或附件路径。排队消息截到 500 字，截过的也算），这一轮 `Turn.from_team = true`，那句就不再记着。插话对上的下标进 `Turn.team_interjections`，还在排队的进 `SessionSummary.team_queued`。`spawn` 开的会话，第一轮总算。
 - 标记跟着轮次存，hub 重启不丢；重启前送进去、还没折成轮的，算成用户的。对话记录被改写（`ItemsReport.rewritten`）、重新折轮时，hub 先把旧轮次里队伍的话重新记上，新轮次照样标出来。
 - `from_team` 的轮：做完不推送，不算新进展（`attention` 不因它变成 `NEW`，`seen` 照旧：之前看过，`seen_at_ms` 跟到这一轮结束；之前有没看的，仍是 `NEW`）。`last_turn_ended_at_ms` 照常往前走，`TeamWait` 靠它。例外：Leader 调了 `done` 的那一轮照常推、算新进展，那是这件事的结果。

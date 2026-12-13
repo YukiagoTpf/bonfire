@@ -388,6 +388,8 @@ message TeamRequest {
     TeamDone done = 17;
     TeamStop stop = 18;
     AgentLedgerRequest ledger = 19;
+    // Read a direct Worker's latest full result by session ID.
+    string result = 20;
   }
 }
 

@@ -176,6 +176,21 @@
   --ctl-md: 2rem;
   --ctl-lg: 2.25rem;
   --ctl-row: 2.125rem;
+
+  /* Worker right panel width (layout.md 13.6): 380 at <=1280, 400 at 1440, 460 at 1920. */
+  --worker-panel-w: 23.75rem;
+}
+
+@media (min-width: 1400px) {
+  :root {
+    --worker-panel-w: 25rem;
+  }
+}
+
+@media (min-width: 1800px) {
+  :root {
+    --worker-panel-w: 28.75rem;
+  }
 }
 
 /* 0.5 px hairlines on high-DPI / 2x screens (design-system 4.1). */
@@ -438,6 +453,8 @@
   --spacing-ctl-row: var(--ctl-row);
   /* Card zone above the composer never exceeds half the viewport (design-system 7.2). */
   --spacing-dock: 50dvh;
+  /* Worker right panel responsive pushing width (layout.md 13.6). */
+  --spacing-worker-panel: var(--worker-panel-w);
 
   /* Reading column and panel widths (design-system 7.4, web-ui 3.1). */
   --container-chat: 46rem;

@@ -382,6 +382,7 @@ function PermissionCard({
       allowUnselectedScope={!defaultScope}
       onScopeChange={(next) => setSelectedScope(next as PermissionScope | undefined)}
       headerAction={header?.action}
+      leftAction={header?.leftAction}
       headerTrailing={header?.trailing}
       denySlot={denySlot}
       footerOverride={footerOverride}

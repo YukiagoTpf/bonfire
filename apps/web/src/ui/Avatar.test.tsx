@@ -7,7 +7,7 @@ import { TransportProvider } from "@/model/hub";
 import type { Transport } from "@/model/transport";
 
 import { FireKeeperAvatar } from "./FireKeeperAvatar";
-import { ProjectAvatar, SessionAvatar, SuperAgentAvatar } from "./Avatar";
+import { AgentMark, ProjectAvatar, SessionAvatar, SuperAgentAvatar } from "./Avatar";
 
 const BLOB_A = `/v1/blobs/${"a".repeat(32)}?session=m1%2Fnative%2Fclaude%3Aa`;
 const PERSONA_CLAUDE = "/v1/personas/claude?v=11111111111111111111111111111111";
@@ -138,5 +138,19 @@ describe("Avatar radii", () => {
 
     const fkHtml = renderToStaticMarkup(<FireKeeperAvatar size="capsule" avatar={null} />);
     expect(fkHtml).toContain("rounded-full");
+  });
+});
+
+describe("AgentMark", () => {
+  it("renders monochrome SVG vector marks for all 5 agents instead of letter fallbacks", () => {
+    for (const agent of ["claude", "codex", "pi", "agy", "grok"] as const) {
+      const html = renderToStaticMarkup(<AgentMark agent={agent} />);
+      expect(html).toContain("<svg");
+      expect(html).toContain(`data-agent-mark="${agent}"`);
+      expect(html).toContain("size-3.5");
+    }
+    const badgeHtml = renderToStaticMarkup(<AgentMark agent="codex" size="xs" />);
+    expect(badgeHtml).toContain("size-2.5");
+    expect(badgeHtml).not.toContain("&gt;_");
   });
 });

@@ -492,11 +492,6 @@
   {
     "file": "apps/web/src/screens/main/layoutI/Inspector.tsx",
     "rule": "empty-filler",
-    "text": "还没有团队动态"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutI/Inspector.tsx",
-    "rule": "empty-filler",
     "text": "还没有改动"
   },
   {

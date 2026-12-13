@@ -3,15 +3,12 @@ import { useMemo, useState } from "react";
 import { normalizePathKey } from "@/model/addProject";
 import { useHub } from "@/model/hub";
 import { relativeToCwd } from "@/model/process";
-import { projectById, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
+import { projectById, sessionById, taskOfSession } from "@/model/selectors";
 import type { HubSnapshot, SessionView as Session, ToolCall } from "@/model/types";
 import { TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
 import {
-  Activity,
   Changes as AgentChanges,
-  sessionsToTeamTree,
   TaskList,
-  TeamTree,
   todosToTaskItems,
   type ChangeFileItem,
   type TaskListItem,
@@ -33,23 +30,21 @@ import { nameOf } from "../layoutH/names";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { type OpenSession } from "../parts";
 import { MOD } from "./keys";
-import { teamActivityForSession } from "./localOverview";
 import { type Repo } from "./model";
 
-type InspectorTab = "tasks" | "team" | "changes";
+type InspectorTab = "tasks" | "changes";
 
 /**
  * Layout I's inspector, 340 px, opened with ⌘I (design-system 7.4):
  * - In a Keeper chat (project context): the project's ledger / tasks / changes (LazyProjectPage).
- * - In a Leader, Worker, or solo session: 「任务」「团队」「改动」 tabs built with
- *   TaskList, TeamTree + Activity, and Changes from `@/ui/agent`.
+ * - In a Leader, Worker, or solo session: 「任务」「改动」 tabs built with
+ *   TaskList and Changes from `@/ui/agent` (Workers live in the dedicated WorkerPanel, 13.6).
  */
 export function IInspector({
   open = true,
   project,
   session,
   onOpen,
-  onOpenWorker,
   onOpenProject,
   onProjectRemoved,
   onOpenBoard,
@@ -145,8 +140,6 @@ export function IInspector({
     <SessionInspectorBody
       key={session.id}
       session={session}
-      onOpen={onOpen}
-      onOpenWorker={onOpenWorker}
       onClose={onClose}
     />
   );
@@ -154,13 +147,9 @@ export function IInspector({
 
 function SessionInspectorBody({
   session,
-  onOpen,
-  onOpenWorker,
   onClose,
 }: {
   session: Session;
-  onOpen: OpenSession;
-  onOpenWorker?: (workerId: string) => void;
   onClose: () => void;
 }) {
   const hub = useHub();
@@ -191,7 +180,6 @@ function SessionInspectorBody({
             onChange={(next) => setTab(next as InspectorTab)}
             items={[
               { value: "tasks", label: "任务" },
-              { value: "team", label: "团队" },
               { value: "changes", label: "改动", ...(fileCount ? { count: fileCount } : {}) },
             ]}
           />
@@ -214,8 +202,6 @@ function SessionInspectorBody({
           <div key={`${session.id}:${tab}`} className="motion-fade flex flex-col gap-4 px-3 pb-4">
             {tab === "tasks" ? (
               <LeaderChecklist session={session} />
-            ) : tab === "team" ? (
-              <SessionTeamPanel session={session} onOpen={onOpen} onOpenWorker={onOpenWorker} />
             ) : (
               <Changes session={session} edits={edits} files={changeFiles} />
             )}
@@ -412,64 +398,6 @@ export function LeaderChecklist({ session }: { session: Session }) {
           {session.brief.now ? <p className="px-3 text-sm text-secondary">{session.brief.now}</p> : null}
         </section>
       ) : null}
-    </div>
-  );
-}
-
-function SessionTeamPanel({
-  session,
-  onOpen,
-  onOpenWorker,
-}: {
-  session: Session;
-  onOpen: OpenSession;
-  onOpenWorker?: (workerId: string) => void;
-}) {
-  const hub = useHub();
-  const leader = session.role === "worker" ? sessionById(hub, session.parentId) ?? session : session;
-  const projectKey = sessionProjectKey(hub, leader);
-  const teamSessions = new Map<string, Session>();
-  if (projectKey) {
-    for (const s of hub.sessions) {
-      if (s.role === "super" || s.attention === "archived") continue;
-      if (sessionProjectKey(hub, s) === projectKey) teamSessions.set(s.id, s);
-    }
-  }
-  teamSessions.set(leader.id, leader);
-  for (const w of workersOf(hub, leader.id)) teamSessions.set(w.id, w);
-
-  const nodes = sessionsToTeamTree([...teamSessions.values()], hub.now);
-  const activities = teamActivityForSession(hub, session);
-
-  const handleSelect = (id: string) => {
-    const picked = sessionById(hub, id);
-    if (picked?.role === "worker" && onOpenWorker) {
-      onOpenWorker(id);
-      return;
-    }
-    onOpen(id);
-  };
-
-  return (
-    <div className="flex flex-col gap-4">
-      <section aria-label="团队结构" className="flex flex-col gap-2">
-        <h3 className="px-1 text-xs font-medium text-secondary">团队结构</h3>
-        {nodes.length > 0 ? (
-          <TeamTree
-            variant="full"
-            bare
-            nodes={nodes}
-            selectedId={session.id}
-            onSelect={handleSelect}
-          />
-        ) : (
-          <EmptyState title="独立会话" detail="这个会话目前没有团队成员。" />
-        )}
-      </section>
-      <section aria-label="团队动态" className="flex flex-col gap-2">
-        <h3 className="px-1 text-xs font-medium text-secondary">团队动态</h3>
-        <Activity bare items={activities} emptyText="还没有团队动态" />
-      </section>
     </div>
   );
 }

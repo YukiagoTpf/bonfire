@@ -46,6 +46,7 @@ import { buildDesktopModel, type DesktopNeedItem } from "./taskModel";
 import { TaskWorkspace } from "./TaskWorkspace";
 import { TitlebarNeeds } from "./TitlebarNeeds";
 import { WelcomePage } from "./WelcomePage";
+import { WorkerPanel, type WorkerPanelMode } from "./WorkerPanel";
 
 /**
  * Layout I on desktop (layout.md 13, design-system 7.4):
@@ -121,11 +122,12 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (given.role === "worker" && given.parentId) return { [initialTaskForGiven.id]: given.parentId };
     return {};
   });
-  const [taskWorkerPanel, setTaskWorkerPanel] = useState<Record<string, string | undefined>>(() => {
+  const [taskWorkerPanel, setTaskWorkerPanel] = useState<Record<string, WorkerPanelMode | undefined>>(() => {
     if (!initialTaskForGiven || !given || initial?.page !== "agents") return {};
-    if (given.role === "worker") return { [initialTaskForGiven.id]: given.id };
+    if (given.role === "worker") return { [initialTaskForGiven.id]: { kind: "worker", workerId: given.id } };
     return {};
   });
+  const [workerPanelFocusSignal, setWorkerPanelFocusSignal] = useState(0);
 
   const [inspector, setInspector] = useState(() =>
     Boolean(
@@ -216,7 +218,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       setFocusedLeaderByTask((prev) => ({ ...prev, [taskId]: opts.leaderId }));
     }
     if (opts?.workerId) {
-      setTaskWorkerPanel((prev) => ({ ...prev, [taskId]: opts.workerId }));
+      setTaskWorkerPanel((prev) => ({ ...prev, [taskId]: { kind: "worker", workerId: opts.workerId! } }));
       setWorkerFocused(true);
       setInspector(false);
     } else {
@@ -324,6 +326,23 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       });
   };
 
+  const handleFinishSession = (sessionId: string, label: string) => {
+    if (!desktopModel.caps.canFinish || !transport.finish) return;
+    const requestId = `finish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    void transport
+      .finish({ sessionId, requestId })
+      .then((running) => {
+        if (running.length > 0) {
+          toast.error(`${running.length} 个还没做完，请先确认中断`);
+          return;
+        }
+        toast.done(`已完成「${label}」`);
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : "完成失败，请重试");
+      });
+  };
+
   const pending = sessionById(hub, pendingOpen);
   if (pending && !(hub.hub.caps.ledger && pending.role === "keeper" && !pending.projectId)) openSession(pending.id);
 
@@ -376,7 +395,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const focusedSession: Session | undefined = (() => {
     if (view.kind === "project") return activeSmith;
     if (view.kind === "task" && activeTask) {
-      const workerId = workerFocused ? taskWorkerPanel[activeTask.id] : undefined;
+      const panel = taskWorkerPanel[activeTask.id];
+      const workerId = workerFocused && panel?.kind === "worker" ? panel.workerId : undefined;
       if (workerId) {
         const ws = sessionById(hub, workerId);
         if (ws) return ws;
@@ -453,7 +473,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         setSidebar((v) => !v);
         return;
       case "inspector":
-        setInspector((v) => !v);
+        setInspector((v) => {
+          const next = !v;
+          if (next && view.kind === "task" && activeTask) {
+            setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: undefined }));
+            setWorkerFocused(false);
+          }
+          return next;
+        });
         return;
       case "repo-step": {
         if (repos.length === 0) return;
@@ -649,15 +676,63 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       </div>
     );
   } else if (view.kind === "task" && activeTask) {
-    const openWorkerId = taskWorkerPanel[activeTask.id];
+    const panelMode = taskWorkerPanel[activeTask.id];
+    const openWorkerId = panelMode?.kind === "worker" ? panelMode.workerId : undefined;
+    const taskProjectSeed = activeTask.projectId || activeTask.projectKey;
+    const openAddLeader = desktopModel.caps.canAddLeader
+      ? () => openStart({ projectId: taskProjectSeed, role: "leader" })
+      : undefined;
+    const openAddWorker = desktopModel.caps.canAddWorker
+      ? () => openStart({ projectId: taskProjectSeed, role: "leader" })
+      : undefined;
+    const finishLeader = desktopModel.caps.canFinish
+      ? (leaderId: string) => {
+          const l = activeTask.allLeaders.find((item) => item.id === leaderId);
+          handleFinishSession(leaderId, l?.title || activeTask.title);
+        }
+      : undefined;
+    const finishWorker = desktopModel.caps.canFinish
+      ? (workerId: string) => {
+          const w = activeTask.workers.find((item) => item.id === workerId);
+          handleFinishSession(workerId, w?.title || "Worker");
+        }
+      : undefined;
+
     main = (
       <TaskWorkspace
         task={activeTask}
         caps={desktopModel.caps}
         focusedLeaderId={focusedLeaderByTask[activeTask.id]}
         openWorkerId={openWorkerId}
-        workerPanelOpen={Boolean(openWorkerId)}
+        workerPanelOpen={Boolean(panelMode)}
         inspector={inspector}
+        rightPanel={
+          panelMode ? (
+            <WorkerPanel
+              task={activeTask}
+              mode={panelMode}
+              caps={desktopModel.caps}
+              focused={workerFocused}
+              focusSignal={workerPanelFocusSignal}
+              onModeChange={(next) => {
+                setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: next }));
+                setWorkerFocused(next.kind === "worker");
+                setInspector(false);
+              }}
+              onFocus={() => setWorkerFocused(true)}
+              onClose={() => {
+                setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: undefined }));
+                setWorkerFocused(false);
+              }}
+              onAddWorker={openAddWorker}
+              onFinishWorker={finishWorker}
+              onOpenSession={openSession}
+              onReplaceSession={openSession}
+              defaultContextOpen={initial?.contextOpen}
+              composerStopping={initial?.composerStopping}
+            />
+          ) : undefined
+        }
         onFocusLeader={(leaderId) => {
           setFocusedLeaderByTask((prev) => ({ ...prev, [activeTask.id]: leaderId }));
           setWorkerFocused(false);
@@ -665,25 +740,34 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onToggleWorkerPanel={() => {
           setTaskWorkerPanel((prev) => {
             const cur = prev[activeTask.id];
-            if (cur) return { ...prev, [activeTask.id]: undefined };
-            const first = activeTask.workers[0]?.id;
-            return { ...prev, [activeTask.id]: first };
+            if (cur?.kind === "list") return { ...prev, [activeTask.id]: undefined };
+            return { ...prev, [activeTask.id]: { kind: "list" } };
           });
+          setWorkerFocused(false);
           setInspector(false);
         }}
         onOpenWorker={(workerId) => {
-          setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: workerId }));
+          setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: { kind: "worker", workerId } }));
           setWorkerFocused(true);
           setInspector(false);
         }}
-        onFocusWorker={() => setWorkerFocused(true)}
+        onFocusWorker={() => {
+          setWorkerFocused(true);
+          setWorkerPanelFocusSignal((n) => n + 1);
+        }}
         onOpenSession={openSession}
         onReplaceSession={openSession}
+        onAddLeader={openAddLeader}
+        onAddWorker={openAddWorker}
         onFinishTask={desktopModel.caps.canFinish ? () => handleSidebarFinishTask(activeTask.id) : undefined}
+        onFinishLeader={finishLeader}
         onInspector={() => {
           setInspector((v) => {
             const next = !v;
-            if (next) setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: undefined }));
+            if (next) {
+              setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: undefined }));
+              setWorkerFocused(false);
+            }
             return next;
           });
         }}

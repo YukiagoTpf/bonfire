@@ -60,7 +60,7 @@ export function TitlebarNeeds({
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
-                  <span className="shrink-0 text-xs text-needs">{item.label}</span>
+                  <span className="shrink-0 text-xs text-secondary">{item.label}</span>
                 </span>
                 {item.taskTitle && item.taskTitle !== item.title ? (
                   <span className="block truncate text-xs text-secondary">{item.taskTitle}</span>

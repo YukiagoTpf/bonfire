@@ -468,7 +468,7 @@ export function PinnedAsk({
 
   const openChatBtn =
     item.kind === "worker" ? (
-      <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
+      <Button size="sm" variant="outline" onClick={() => onOpenWorker(item.worker.id)}>
         看对话
       </Button>
     ) : undefined;

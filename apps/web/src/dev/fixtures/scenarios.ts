@@ -1008,16 +1008,32 @@ export function herdrHostSnapshot(hostState: Exclude<EnvHostState, "ready">): Hu
 export const SCENARIOS = {
   default: {
     title: "平常的一天",
-    snapshot: () => {
+    snapshot: (): HubSnapshot => {
       const snap = baseSnapshot();
       return {
         ...snap,
-        hub: { ...snap.hub, caps: { ...snap.hub.caps, userLeaders: true } },
+        hub: {
+          ...snap.hub,
+          caps: { ...snap.hub.caps, userLeaders: true, userWorkers: true, taskGroups: true },
+        },
         envs: snap.envs.map((env) =>
           env.hostKind === "runtime" && !env.caps.includes("worktrees")
             ? { ...env, caps: [...env.caps, "worktrees"] }
             : env,
         ),
+      };
+    },
+  },
+  "legacy-tasks": {
+    title: "旧 Firelink（无任务组/直开 Worker 能力）",
+    snapshot: (): HubSnapshot => {
+      const snap = baseSnapshot();
+      return {
+        ...snap,
+        hub: {
+          ...snap.hub,
+          caps: { ...snap.hub.caps, userLeaders: true, userWorkers: false, taskGroups: false },
+        },
       };
     },
   },

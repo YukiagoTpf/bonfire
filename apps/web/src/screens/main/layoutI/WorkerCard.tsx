@@ -128,7 +128,7 @@ export function WorkerCard({
     );
   } else if (state === "needs") {
     stateNode = (
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-waiting-text">
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-text">
         <StatusMark state="needs" slot={false} />
         <span>待批准</span>
       </span>

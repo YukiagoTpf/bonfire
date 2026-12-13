@@ -68,6 +68,7 @@
       "meaning": "Worker 卡",
       "react": [
         "apps/web/src/screens/main/layoutI/WorkerCard.tsx",
+        "apps/web/src/screens/main/layoutI/WorkerPanel.tsx",
         "apps/web/src/screens/session/WorkerDisclosure.tsx",
         "apps/web/src/screens/session/WorkerPane.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
@@ -91,6 +92,7 @@
       "meaning": "已完成 Worker 折叠行",
       "react": [
         "apps/web/src/screens/main/layoutI/WorkerCard.tsx",
+        "apps/web/src/screens/main/layoutI/WorkerPanel.tsx",
         "apps/web/src/ui/agent/TeamTree.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
@@ -152,6 +154,7 @@
       "react": [
         "apps/web/src/screens/session/Timeline.tsx",
         "apps/web/src/screens/main/layoutI/TaskWorkspace.tsx",
+        "apps/web/src/screens/main/layoutI/WorkerPanel.tsx",
         "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [

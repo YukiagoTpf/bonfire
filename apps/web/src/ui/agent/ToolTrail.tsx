@@ -722,7 +722,7 @@ export function ToolTrail({
             ) : (
               <span className="min-w-0 truncate tabular-nums">{summary}</span>
             )}
-            {rhythm && rhythm.length > 0 ? <Rhythm size="sm" hideCaption bars={rhythm} /> : null}
+            {rhythm && rhythm.length > 0 ? <Rhythm size="sm" hideCaption plain bars={rhythm} /> : null}
             {failedCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger tabular-nums">
                 <AlertIcon aria-hidden className="size-3.5 text-danger" />

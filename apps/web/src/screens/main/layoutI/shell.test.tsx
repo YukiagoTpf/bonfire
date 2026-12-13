@@ -116,7 +116,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).not.toContain('role="tablist"');
   });
 
-  it("renders IInspector on a 340 px card panel: session gets 任务、团队、改动 tabs; Keeper gets project tabs", () => {
+  it("renders IInspector on a 340 px card panel: session gets 任务 and 改动 tabs (no 团队 tab); Keeper gets project tabs", () => {
     const transport = makeTransport();
     const snap = SCENARIOS.default.snapshot();
     const leader = snap.sessions.find((s) => s.role === "leader");
@@ -134,7 +134,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).toContain("motion-fade");
     expect(leaderHtml).toContain("border-transparent");
     expect(leaderHtml).toContain("任务");
-    expect(leaderHtml).toContain("团队");
+    expect(leaderHtml).not.toContain(">团队<");
     expect(leaderHtml).toContain("改动");
     expect(leaderHtml).toContain("data-task-list=");
     expect(leaderHtml).not.toContain("队伍与任务");
@@ -333,7 +333,7 @@ describe("Layout I shell & desktop title bar", () => {
     // Legacy hub without taskGroups hides the hover finish action.
     const legacyHtml = renderToStaticMarkup(
       <LocalMachine value={{ spaceId: "test", machineId: "m-1" }}>
-        <TransportProvider transport={makeTransport()}>
+        <TransportProvider transport={new FakeTransport(SCENARIOS["legacy-tasks"])}>
           <RepoSidebar
             view={{ kind: "local" }}
             onView={() => {}}

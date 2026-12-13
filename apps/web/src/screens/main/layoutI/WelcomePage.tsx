@@ -369,7 +369,7 @@ export function WelcomePage({
                   >
                     <StatusMark state="needs" leading />
                     <span className="min-w-0 truncate text-base font-medium text-text">{item.title}</span>
-                    <span className="shrink-0 text-xs text-needs">{item.label}</span>
+                    <span className="shrink-0 text-xs text-secondary">{item.label}</span>
                     <span className="flex-1" />
                     {item.taskTitle && item.taskTitle !== item.title ? (
                       <span className="min-w-0 truncate text-sm text-secondary">{item.taskTitle}</span>

@@ -187,11 +187,25 @@ describe("TaskWorkspace (layout 13.5)", () => {
     // Inline launched Workers: open Worker card + collapsed CompletedWorkersRow (1 done).
     const workerCard = host.querySelector<HTMLButtonElement>(`[data-worker-card="${worker1.id}"]`);
     expect(workerCard).not.toBeNull();
+    // State word 待批准 must NOT be red (design-system 4.2).
+    expect(workerCard!.innerHTML).not.toContain("text-waiting-text");
+    expect(workerCard!.innerHTML).not.toContain("text-needs");
     expect(host.querySelector('[data-completed-workers="1"]')).not.toBeNull();
     act(() => {
       workerCard!.click();
     });
     expect(openedWorkers).toEqual([worker1.id]);
+
+    // Leader-side Worker approval card shows a visible outline 「看对话」 light button when Worker is not open.
+    const openChatBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-pinned-ask] button")).find(
+      (btn) => btn.textContent?.trim() === "看对话",
+    );
+    expect(openChatBtn).toBeDefined();
+    expect(openChatBtn!.className).toContain("bg-surface");
+    act(() => {
+      openChatBtn!.click();
+    });
+    expect(openedWorkers).toEqual([worker1.id, worker1.id]);
 
     // Waiting-for-workers line shown at bottom of timeline.
     expect(host.querySelector("[data-waiting-for-workers]")?.textContent).toContain("在等 Worker");

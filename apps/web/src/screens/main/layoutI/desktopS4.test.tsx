@@ -329,11 +329,13 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
         </TooltipProvider>,
       );
     });
-    const teamTab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) => b.textContent === "团队")!;
+    const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs.map((t) => t.textContent)).not.toContain("团队");
+    const leaderChangesTab = tabs.find((b) => b.textContent?.startsWith("改动"))!;
     act(() => {
-      teamTab.click();
+      leaderChangesTab.click();
     });
-    expect(teamTab.getAttribute("aria-selected")).toBe("true");
+    expect(leaderChangesTab.getAttribute("aria-selected")).toBe("true");
 
     act(() => {
       root.render(

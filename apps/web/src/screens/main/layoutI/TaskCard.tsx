@@ -111,7 +111,7 @@ export function TaskCard({
         ) : null}
 
         <span className="flex-1" />
-        {task.beats.length > 0 ? <Rhythm size="sm" hideCaption bars={task.beats} /> : null}
+        {task.beats.length > 0 ? <Rhythm size="sm" hideCaption plain bars={task.beats} /> : null}
       </span>
 
       {task.previewLine ? (

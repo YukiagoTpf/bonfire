@@ -19,7 +19,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 批准卡和危险操作两步确认 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | agent/decisions、session/codex、session/destructive | — | ok | — | approval |
 | 计划卡 | screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/plan | — | ok | — | plan |
 | 提问卡 | screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/questions | — | ok | — | question |
-| 出错卡 | ui/agent/ApprovalCard.tsx、screens/session/TroubleNotice.tsx | UI/Controls.swift、UI/ProcessStepsView.swift | — | agent/decisions | — | pending | React 有演示，iOS 有会话错误提示，两端卡片区还缺命令出错卡。 | error |
+| 出错卡 | ui/agent/ApprovalCard.tsx、model/errorCard.ts、screens/main/layoutI/PinnedAsk.tsx、screens/session/TroubleNotice.tsx | UI/Controls.swift、UI/ProcessStepsView.swift | — | agent/decisions、session/command-error、session/worker-command-error | — | pending | Web 端已在卡片区实现命令出错卡并补充共用测试数据 testdata/agent-ui/error-card.json；iOS 卡片区待按同一规则接入。 | error |
 | 回执行 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx、screens/cards/AnsweredLine.tsx、model/answered.ts | UI/SessionCardDockView.swift、UI/LayoutH/DecisionSheet.swift、Data/SessionCardDock.swift | — | agent/decisions | — | ok | — | receipt |
 | 输入框 | ui/Composer.tsx、screens/main/layoutI/SendBox.tsx、screens/session/SessionView.tsx | UI/SessionView.swift | — | primitives/composer | — | ok | — | composer |
 | 模型、强度和权限三栏 | screens/session/ModelPill.tsx、screens/main/layoutI/DesktopStartControls.tsx、screens/main/layoutI/SendBox.tsx、screens/session/SessionView.tsx | UI/ComposerOptionsSheet.swift、UI/Controls.swift | — | session/claude | — | pending | 桌面/Web 端已全部接入连续配置三栏与底行忙态提示；iOS 仍用列表和模型子页。 | model |

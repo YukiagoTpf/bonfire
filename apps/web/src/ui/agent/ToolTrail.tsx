@@ -498,7 +498,7 @@ function TrailRowView({ row }: { row: ToolTrailRow }) {
 
   if (!hasDetail) {
     return (
-      <div data-trail-row={status} className="min-w-0">
+      <div data-trail-row={status} data-tool-call-id={row.id} className="min-w-0">
         <div className="flex min-h-ctl-md w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left">
           {inner}
         </div>
@@ -519,7 +519,7 @@ function TrailRowView({ row }: { row: ToolTrailRow }) {
   const outputLabel = `${row.fullChip ?? row.chip} 的输出`;
 
   return (
-    <div data-trail-row={status} className="min-w-0">
+    <div data-trail-row={status} data-tool-call-id={row.id} className="min-w-0">
       <FoldSection
         open={open}
         onOpenChange={setChosen}

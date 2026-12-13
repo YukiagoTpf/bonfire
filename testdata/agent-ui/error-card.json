@@ -1,0 +1,917 @@
+{
+  "version": 1,
+  "previewLines": 4,
+  "cases": [
+    {
+      "name": "Leader latest completed turn ends with a failed run command",
+      "input": {
+        "sessionId": "claude:l-auth",
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  { "id": "c1", "kind": "read", "summary": "internal/auth/token.go" },
+                  {
+                    "id": "c2",
+                    "kind": "run",
+                    "summary": "go test -race ./internal/auth",
+                    "failed": true,
+                    "output": "=== RUN   TestRefreshConcurrent\nWARNING: DATA RACE\n--- FAIL: TestRefreshConcurrent (0.18s)\n    token_test.go:58: expected 200, got 401\nFAIL\tacme-api/internal/auth\t0.51s"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "claude:l-auth:t1:c2",
+          "sourceSessionId": "claude:l-auth",
+          "turnId": "t1",
+          "callId": "c2",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "go test -race ./internal/auth",
+          "outputPreview": "=== RUN   TestRefreshConcurrent\nWARNING: DATA RACE\n--- FAIL: TestRefreshConcurrent (0.18s)\n    token_test.go:58: expected 200, got 401",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：go test -race ./internal/auth",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Solo session command failure uses retry-command wording targeting itself",
+      "input": {
+        "sessionId": "claude:s-1",
+        "sessions": [
+          {
+            "id": "claude:s-1",
+            "title": "修构建脚本",
+            "role": "solo",
+            "attention": "new",
+            "updatedAt": 2000,
+            "turns": [
+              {
+                "id": "t2",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "c1",
+                    "kind": "run",
+                    "summary": "npm run build",
+                    "failed": true,
+                    "output": "TS2307: Cannot find module './missing'"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "claude:s-1:t2:c1",
+          "sourceSessionId": "claude:s-1",
+          "turnId": "t2",
+          "callId": "c1",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "npm run build",
+          "outputPreview": "TS2307: Cannot find module './missing'",
+          "inspectLabel": "看报错",
+          "retryLabel": "重试命令",
+          "retryTargetSessionId": "claude:s-1",
+          "retryReceipt": "已重试命令：npm run build",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Keeper session command failure uses retry-command wording",
+      "input": {
+        "sessionId": "claude:k-acme",
+        "sessions": [
+          {
+            "id": "claude:k-acme",
+            "title": "acme-api Keeper",
+            "role": "keeper",
+            "attention": "quiet",
+            "updatedAt": 2000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "c1",
+                    "kind": "run",
+                    "summary": "git fetch origin",
+                    "failed": true,
+                    "output": "fatal: could not read from remote repository"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "claude:k-acme:t1:c1",
+          "sourceSessionId": "claude:k-acme",
+          "turnId": "t1",
+          "callId": "c1",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "git fetch origin",
+          "outputPreview": "fatal: could not read from remote repository",
+          "inspectLabel": "看报错",
+          "retryLabel": "重试命令",
+          "retryTargetSessionId": "claude:k-acme",
+          "retryReceipt": "已重试命令：git fetch origin",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Worker viewed directly with a live parent Leader routes retry to Leader",
+      "input": {
+        "sessionId": "codex:w-bench",
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "working",
+            "updatedAt": 3000,
+            "turns": []
+          },
+          {
+            "id": "codex:w-bench",
+            "title": "压测节点",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 2900,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "c-run",
+                    "kind": "run",
+                    "summary": "k6 run bench/login.js",
+                    "failed": true,
+                    "output": "ERRO[0005] threshold p(95)<800 failed"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "codex:w-bench:t1:c-run",
+          "sourceSessionId": "codex:w-bench",
+          "turnId": "t1",
+          "callId": "c-run",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "k6 run bench/login.js",
+          "outputPreview": "ERRO[0005] threshold p(95)<800 failed",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：k6 run bench/login.js",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Detached Worker whose parent Leader ended falls back to retrying on itself",
+      "input": {
+        "sessionId": "codex:w-bench",
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "quiet",
+            "ended": true,
+            "updatedAt": 1000,
+            "turns": []
+          },
+          {
+            "id": "codex:w-bench",
+            "title": "压测节点",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 2900,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "c-run",
+                    "kind": "run",
+                    "summary": "k6 run bench/login.js",
+                    "failed": true,
+                    "output": "ERRO[0005] connection refused"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "codex:w-bench:t1:c-run",
+          "sourceSessionId": "codex:w-bench",
+          "turnId": "t1",
+          "callId": "c-run",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "k6 run bench/login.js",
+          "outputPreview": "ERRO[0005] connection refused",
+          "inspectLabel": "看报错",
+          "retryLabel": "重试命令",
+          "retryTargetSessionId": "codex:w-bench",
+          "retryReceipt": "已重试命令：k6 run bench/login.js",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Leader surfaces failed child Worker command card even while Leader is working",
+      "input": {
+        "sessionId": "claude:l-auth",
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "working",
+            "working": true,
+            "updatedAt": 4000,
+            "turns": [
+              {
+                "id": "tl1",
+                "state": "running",
+                "calls": []
+              }
+            ]
+          },
+          {
+            "id": "codex:w-test",
+            "title": "回归测试",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 3900,
+            "turns": [
+              {
+                "id": "tw1",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "cw1",
+                    "kind": "run",
+                    "summary": "go test -race ./internal/auth",
+                    "failed": true,
+                    "output": "WARNING: DATA RACE\n--- FAIL: TestRefreshConcurrent (0.18s)"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "codex:w-test:tw1:cw1",
+          "sourceSessionId": "codex:w-test",
+          "turnId": "tw1",
+          "callId": "cw1",
+          "fromWorker": true,
+          "workerTitle": "回归测试",
+          "title": "「回归测试」运行出错",
+          "command": "go test -race ./internal/auth",
+          "outputPreview": "WARNING: DATA RACE\n--- FAIL: TestRefreshConcurrent (0.18s)",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：go test -race ./internal/auth",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Leader collapses Worker error card to 1-line pointer when that Worker is open in the right panel",
+      "input": {
+        "sessionId": "claude:l-auth",
+        "openWorkerId": "codex:w-test",
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 4000,
+            "turns": []
+          },
+          {
+            "id": "codex:w-test",
+            "title": "回归测试",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 3900,
+            "turns": [
+              {
+                "id": "tw1",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "cw1",
+                    "kind": "run",
+                    "summary": "npm test",
+                    "failed": true,
+                    "output": "1 failed"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "codex:w-test:tw1:cw1",
+          "sourceSessionId": "codex:w-test",
+          "turnId": "tw1",
+          "callId": "cw1",
+          "fromWorker": true,
+          "workerTitle": "回归测试",
+          "title": "「回归测试」运行出错",
+          "command": "npm test",
+          "outputPreview": "1 failed",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：npm test",
+          "collapsedToPointer": true
+        }
+      ]
+    },
+    {
+      "name": "Leader orders own failure first, then child Workers by updatedAt descending and id ascending",
+      "input": {
+        "sessionId": "claude:l-auth",
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "tl",
+                "state": "done",
+                "calls": [{ "id": "cl", "kind": "run", "summary": "npm run lint", "failed": true, "output": "lint failed" }]
+              }
+            ]
+          },
+          {
+            "id": "codex:w-b",
+            "title": "Worker B",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 2000,
+            "turns": [
+              {
+                "id": "tb",
+                "state": "done",
+                "calls": [{ "id": "cb", "kind": "run", "summary": "cmd-b", "failed": true, "output": "err b" }]
+              }
+            ]
+          },
+          {
+            "id": "codex:w-a",
+            "title": "Worker A",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 2000,
+            "turns": [
+              {
+                "id": "ta",
+                "state": "done",
+                "calls": [{ "id": "ca", "kind": "run", "summary": "cmd-a", "failed": true, "output": "err a" }]
+              }
+            ]
+          },
+          {
+            "id": "codex:w-new",
+            "title": "Worker New",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 5000,
+            "turns": [
+              {
+                "id": "tn",
+                "state": "done",
+                "calls": [{ "id": "cn", "kind": "run", "summary": "cmd-new", "failed": true, "output": "err new" }]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "claude:l-auth:tl:cl",
+          "sourceSessionId": "claude:l-auth",
+          "turnId": "tl",
+          "callId": "cl",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "npm run lint",
+          "outputPreview": "lint failed",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：npm run lint",
+          "collapsedToPointer": false
+        },
+        {
+          "key": "codex:w-new:tn:cn",
+          "sourceSessionId": "codex:w-new",
+          "turnId": "tn",
+          "callId": "cn",
+          "fromWorker": true,
+          "workerTitle": "Worker New",
+          "title": "「Worker New」运行出错",
+          "command": "cmd-new",
+          "outputPreview": "err new",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：cmd-new",
+          "collapsedToPointer": false
+        },
+        {
+          "key": "codex:w-a:ta:ca",
+          "sourceSessionId": "codex:w-a",
+          "turnId": "ta",
+          "callId": "ca",
+          "fromWorker": true,
+          "workerTitle": "Worker A",
+          "title": "「Worker A」运行出错",
+          "command": "cmd-a",
+          "outputPreview": "err a",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：cmd-a",
+          "collapsedToPointer": false
+        },
+        {
+          "key": "codex:w-b:tb:cb",
+          "sourceSessionId": "codex:w-b",
+          "turnId": "tb",
+          "callId": "cb",
+          "fromWorker": true,
+          "workerTitle": "Worker B",
+          "title": "「Worker B」运行出错",
+          "command": "cmd-b",
+          "outputPreview": "err b",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：cmd-b",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Subsequent passing run command in the same turn clears earlier failure",
+      "input": {
+        "sessionId": "grok:l-ci",
+        "sessions": [
+          {
+            "id": "grok:l-ci",
+            "title": "CI 提速",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  { "id": "c1", "kind": "run", "summary": "npm test -- --shard=3/4", "failed": true, "output": "FAIL" },
+                  { "id": "c2", "kind": "edit", "summary": "test/cart.test.ts" },
+                  { "id": "c3", "kind": "run", "summary": "npm test -- --shard=3/4", "failed": false, "output": "PASS" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "Non-run tool failures (read, edit, web) do not produce a command error card",
+      "input": {
+        "sessionId": "claude:s-1",
+        "sessions": [
+          {
+            "id": "claude:s-1",
+            "title": "查资料",
+            "role": "solo",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  { "id": "c1", "kind": "web", "summary": "https://example.com", "failed": true, "output": "403 Forbidden" },
+                  { "id": "c2", "kind": "edit", "summary": "src/a.ts", "failed": true, "output": "patch mismatch" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "Running turn does not show a command error card yet",
+      "input": {
+        "sessionId": "claude:l-1",
+        "sessions": [
+          {
+            "id": "claude:l-1",
+            "title": "跑回归",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "running",
+                "calls": [
+                  { "id": "c1", "kind": "run", "summary": "npm test", "failed": true, "output": "FAIL" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "Interrupted turn is never treated as a command error (ui-guidelines 5.5, 9.7)",
+      "input": {
+        "sessionId": "grok:s-research",
+        "sessions": [
+          {
+            "id": "grok:s-research",
+            "title": "查调度",
+            "role": "solo",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "interrupted",
+                "calls": [
+                  { "id": "c1", "kind": "run", "summary": "cargo test", "failed": true, "output": "SIGINT" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "Earlier turn failure is superseded once a newer turn finishes cleanly",
+      "input": {
+        "sessionId": "claude:s-1",
+        "sessions": [
+          {
+            "id": "claude:s-1",
+            "title": "修单测",
+            "role": "solo",
+            "attention": "quiet",
+            "updatedAt": 2000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  { "id": "c1", "kind": "run", "summary": "npm test", "failed": true, "output": "FAIL" }
+                ]
+              },
+              {
+                "id": "t2",
+                "state": "done",
+                "calls": [
+                  { "id": "c2", "kind": "read", "summary": "README.md" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "Session with pending interaction suppresses its own command error card",
+      "input": {
+        "sessionId": "claude:s-1",
+        "sessions": [
+          {
+            "id": "claude:s-1",
+            "title": "修单测",
+            "role": "solo",
+            "attention": "waiting",
+            "hasPendingInteraction": true,
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  { "id": "c1", "kind": "run", "summary": "npm test", "failed": true, "output": "FAIL" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "Ended, finished, archived, paneUnverified, or user-troubled session suppresses error cards",
+      "input": {
+        "sessionId": "claude:l-trouble",
+        "sessions": [
+          {
+            "id": "claude:l-trouble",
+            "title": "卡住的任务",
+            "role": "leader",
+            "attention": "waiting",
+            "hasUserTrouble": true,
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  { "id": "c1", "kind": "run", "summary": "npm test", "failed": true, "output": "FAIL" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "Read-only or disconnected client keeps inspect action and omits retry action",
+      "input": {
+        "sessionId": "claude:l-auth",
+        "canSend": false,
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  { "id": "c1", "kind": "run", "summary": "go test ./...", "failed": true, "output": "FAIL" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "claude:l-auth:t1:c1",
+          "sourceSessionId": "claude:l-auth",
+          "turnId": "t1",
+          "callId": "c1",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "go test ./...",
+          "outputPreview": "FAIL",
+          "inspectLabel": "看报错",
+          "retryLabel": null,
+          "retryTargetSessionId": null,
+          "retryReceipt": null,
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Output preview normalizes CRLF, trims surrounding blank lines, and handles empty output",
+      "input": {
+        "sessionId": "claude:l-norm",
+        "sessions": [
+          {
+            "id": "claude:l-norm",
+            "title": "规范化输出",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "c1",
+                    "kind": "run",
+                    "summary": "  pytest -q  ",
+                    "failed": true,
+                    "output": "\r\n   \r\nline 1   \r\nline 2\r\n\r\nline 4\r\nline 5\r\n"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "codex:w-empty",
+            "title": "无输出节点",
+            "role": "worker",
+            "parentId": "claude:l-norm",
+            "attention": "quiet",
+            "updatedAt": 900,
+            "turns": [
+              {
+                "id": "t2",
+                "state": "done",
+                "calls": [
+                  {
+                    "id": "c2",
+                    "kind": "run",
+                    "summary": "false",
+                    "failed": true,
+                    "output": "   \n\t\r\n"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "claude:l-norm:t1:c1",
+          "sourceSessionId": "claude:l-norm",
+          "turnId": "t1",
+          "callId": "c1",
+          "fromWorker": false,
+          "workerTitle": null,
+          "title": "运行出错",
+          "command": "pytest -q",
+          "outputPreview": "line 1\nline 2\n\nline 4",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-norm",
+          "retryReceipt": "已让 Leader 重试：pytest -q",
+          "collapsedToPointer": false
+        },
+        {
+          "key": "codex:w-empty:t2:c2",
+          "sourceSessionId": "codex:w-empty",
+          "turnId": "t2",
+          "callId": "c2",
+          "fromWorker": true,
+          "workerTitle": "无输出节点",
+          "title": "「无输出节点」运行出错",
+          "command": "false",
+          "outputPreview": null,
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-norm",
+          "retryReceipt": "已让 Leader 重试：false",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Dismissed key hides that specific failure while leaving other failures visible",
+      "input": {
+        "sessionId": "claude:l-auth",
+        "dismissedKeys": ["claude:l-auth:t1:c1"],
+        "sessions": [
+          {
+            "id": "claude:l-auth",
+            "title": "修登录超时",
+            "role": "leader",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [{ "id": "c1", "kind": "run", "summary": "npm test", "failed": true, "output": "FAIL" }]
+              }
+            ]
+          },
+          {
+            "id": "codex:w-1",
+            "title": "回归测试",
+            "role": "worker",
+            "parentId": "claude:l-auth",
+            "attention": "quiet",
+            "updatedAt": 900,
+            "turns": [
+              {
+                "id": "t2",
+                "state": "done",
+                "calls": [{ "id": "c2", "kind": "run", "summary": "go test ./...", "failed": true, "output": "FAIL auth" }]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "key": "codex:w-1:t2:c2",
+          "sourceSessionId": "codex:w-1",
+          "turnId": "t2",
+          "callId": "c2",
+          "fromWorker": true,
+          "workerTitle": "回归测试",
+          "title": "「回归测试」运行出错",
+          "command": "go test ./...",
+          "outputPreview": "FAIL auth",
+          "inspectLabel": "看报错",
+          "retryLabel": "让 Leader 重试",
+          "retryTargetSessionId": "claude:l-auth",
+          "retryReceipt": "已让 Leader 重试：go test ./...",
+          "collapsedToPointer": false
+        }
+      ]
+    },
+    {
+      "name": "Blank command summary never emits an error card",
+      "input": {
+        "sessionId": "claude:s-1",
+        "sessions": [
+          {
+            "id": "claude:s-1",
+            "title": "空命令",
+            "role": "solo",
+            "attention": "quiet",
+            "updatedAt": 1000,
+            "turns": [
+              {
+                "id": "t1",
+                "state": "done",
+                "calls": [{ "id": "c1", "kind": "run", "summary": "   ", "failed": true, "output": "err" }]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": []
+    }
+  ]
+}

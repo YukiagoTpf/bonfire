@@ -881,6 +881,26 @@ describe("ApprovalCard", () => {
     expect(staticReceipt?.className).not.toContain("border-hairline");
     expect(staticReceipt?.className).not.toContain("motion-appear");
     expect(staticReceipt?.innerHTML).not.toContain("motion-pop");
+
+    const customRetry = vi.fn();
+    const soloErr = renderUi(
+      <ApprovalCard
+        variant="error"
+        title="运行出错"
+        command="npm run build"
+        retryLabel="重试命令"
+        onInspect={() => undefined}
+        onRetry={customRetry}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(soloErr.getByRole("button", { name: "重试命令" }));
+    });
+    expect(customRetry).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS);
+    });
+    expect(soloErr.getByText("已重试命令：npm run build")).toBeTruthy();
   });
 
   it("still plays the receipt entrance once when hub resolved arrives during the 900 ms hold, without animating on remount (rev2 #6)", async () => {

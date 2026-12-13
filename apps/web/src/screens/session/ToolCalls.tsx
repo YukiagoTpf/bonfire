@@ -240,7 +240,7 @@ export function CallRow({ call }: { call: ToolCall }) {
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
   const cwd = useSessionCwd();
   const expandable = Boolean(call.diff || call.output);
-  const open = expandable && (chosen ?? Boolean(call.running && call.output));
+  const open = expandable && (chosen ?? Boolean((call.running || call.failed) && call.output));
 
   const IconGlyph = KIND_ICON[call.kind];
   const verb = STEP_VERB[call.kind];
@@ -292,8 +292,10 @@ export function CallRow({ call }: { call: ToolCall }) {
     <div className={rowClass}>{body}</div>
   );
 
+  const rowStatus = call.failed ? "error" : call.running ? "running" : "done";
+
   return (
-    <li className="flex flex-col gap-1">
+    <li data-tool-call-id={call.id} data-trail-row={rowStatus} className="flex flex-col gap-1">
       {expandable && subject ? <Tooltip label={subject}>{trigger}</Tooltip> : trigger}
       {open ? (
         <div className="pl-6">

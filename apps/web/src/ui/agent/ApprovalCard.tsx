@@ -415,11 +415,14 @@ export function ApprovalCard(props: ApprovalCardProps) {
   };
 
   if (props.variant === "error") {
+    const retryLabel = props.retryLabel ?? "让 Leader 重试";
+    const retryReceipt = `已${retryLabel}：${props.command ?? props.title}`;
     return wrap(
       <>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <StatusMark state="error" />
+            <span className="sr-only">出错</span>
             <div className="min-w-0">
               <h3 tabIndex={-1} data-card-heading="" className="truncate text-base font-medium text-text outline-none">{props.title}</h3>
               {props.subtitle ? (
@@ -441,23 +444,18 @@ export function ApprovalCard(props: ApprovalCardProps) {
               {props.inspectLabel ?? "看报错"}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            busy={busyFor("retry")}
-            done={doneFor("retry")}
-            disabled={locked && activeAction !== "retry"}
-            onClick={() =>
-              void run(
-                "retry",
-                "已重试",
-                `已让 Leader 重试：${props.command ?? props.title}`,
-                props.onRetry,
-              )
-            }
-          >
-            {props.retryLabel ?? "让 Leader 重试"}
-          </Button>
+          {props.onRetry ? (
+            <Button
+              size="sm"
+              variant="outline"
+              busy={busyFor("retry")}
+              done={doneFor("retry")}
+              disabled={locked && activeAction !== "retry"}
+              onClick={() => void run("retry", "已重试", retryReceipt, props.onRetry)}
+            >
+              {retryLabel}
+            </Button>
+          ) : null}
         </div>
       </>,
     );

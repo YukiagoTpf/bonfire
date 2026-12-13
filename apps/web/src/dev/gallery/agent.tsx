@@ -577,6 +577,7 @@ export function AgentDecisionsShowcase() {
             command="go test -race ./internal/auth"
             outputPreview={"WARNING: DATA RACE\n--- FAIL: TestRefreshConcurrent (0.18s)"}
             onInspect={() => undefined}
+            onRetry={() => undefined}
           />
         </DemoBox>
       </Shelf>

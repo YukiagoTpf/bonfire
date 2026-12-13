@@ -436,7 +436,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 ### 5.8 Agent 队伍
 
-2026-11-05 定。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
+2026-11-05 定。2026-12-13 定了新方向（未实施）：用户开的是 Leader、Leader 开的是 Worker，用户也能手动开 Worker；控制面改成「命令、待办和唤醒」，Worker 做完或要人时叫醒 Leader，见 [编排](orchestration.md)。下文是现在的做法。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
 
 **三种角色**（`SessionSummary.role`）：
 

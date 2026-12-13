@@ -41,6 +41,14 @@ enum FinishTarget: Equatable, Hashable {
     func makeRequest(confirm: Bool, requestId: String = UUID().uuidString) -> Bonfire_V1_Finish {
         switch self {
         case .task(_, let taskId, _, _):
+            if taskId.hasPrefix("session:") {
+                let sessionKey = String(taskId.dropFirst("session:".count))
+                return .with {
+                    $0.session = SessionRef(key: sessionKey)
+                    $0.confirm = confirm
+                    $0.requestID = requestId
+                }
+            }
             return .with {
                 $0.taskID = taskId
                 $0.confirm = confirm

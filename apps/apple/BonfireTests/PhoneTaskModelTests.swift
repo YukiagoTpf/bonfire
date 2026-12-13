@@ -508,5 +508,15 @@ struct PhoneTaskModelTests {
         let receiptA = DecisionQueueState.Receipt(cardId: "c1", text: "已批准计划", at: Date(timeIntervalSince1970: 100))
         let receiptB = DecisionQueueState.Receipt(cardId: "c1", text: "已批准计划", at: Date(timeIntervalSince1970: 200))
         #expect(receiptA == receiptB)
+
+        // Legacy synthetic task IDs use "session:<key>" and finish via session ref (layout 13.1).
+        let legacyFinish = FinishTarget.task(
+            hubId: "h1",
+            taskId: "session:my-mac/native/l1",
+            title: "修结账流程",
+            memberKeys: ["my-mac/native/l1"]
+        ).makeRequest(confirm: false, requestId: "req-1")
+        #expect(legacyFinish.taskID.isEmpty)
+        #expect(legacyFinish.session.key == "my-mac/native/l1")
     }
 }

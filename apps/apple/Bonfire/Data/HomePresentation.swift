@@ -542,7 +542,7 @@ enum HomeLayoutRules {
         }
     }
 
-    /// Machine ID owning a `NeedRow`, used when filtering 待处理 by a selected computer strip pill.
+    /// Machine ID owning a `NeedRow`.
     static func machineId(for row: HomeModel.NeedRow, in fleet: Fleet) -> String? {
         if row.kind == .board {
             return fleet.envs[row.targetSessionId]?.machineID
@@ -551,14 +551,8 @@ enum HomeLayoutRules {
             ?? fleet.sessions[row.targetSessionId]?.ref.machineID
     }
 
-    /// Filters a `NeedYou` queue to a single machine when selected in the computer strip (layout 14.1).
-    static func filterNeedYou(_ needYou: HomeModel.NeedYou, machineId: String?, fleet: Fleet) -> HomeModel.NeedYou {
-        guard let machineId, !machineId.isEmpty else { return needYou }
-        let all = (needYou.visible + needYou.overflow).filter { Self.machineId(for: $0, in: fleet) == machineId }
-        return HomeModel.NeedYou(visible: Array(all.prefix(3)), overflow: Array(all.dropFirst(3)))
-    }
-
     /// Resolves the Task ID (if any) associated with a session key in `fleet`.
+    /// Legacy single-Leader tasks without a `HubTask` use the canonical `session:<key>` ID (layout 13.1).
     static func taskId(forSessionKey key: String, in fleet: Fleet) -> String? {
         guard let s = fleet.sessions[key] else { return nil }
         if !s.taskID.isEmpty { return s.taskID }
@@ -567,12 +561,12 @@ enum HomeLayoutRules {
             if let found = fleet.tasks.values.first(where: { $0.leaderKeys.contains(parent.ref.key) }) {
                 return found.id
             }
-            if parent.role == .leader { return parent.ref.key }
+            if parent.role == .leader { return "session:\(parent.ref.key)" }
         }
         if let found = fleet.tasks.values.first(where: { $0.leaderKeys.contains(key) }) {
             return found.id
         }
-        return s.role == .leader ? key : nil
+        return s.role == .leader ? "session:\(key)" : nil
     }
 
     /// Display fields for a Phone v7 `待处理` row and Decision card context line (layout 14.1, 14.4):
@@ -614,7 +608,8 @@ enum HomeLayoutRules {
             let refKey = targetSession?.ref.key ?? row.targetSessionId
             guard let tid = taskId(forSessionKey: refKey, in: fleet) else { return nil }
             if let t = fleet.tasks[tid], let g = t.goal.trimmed.nonEmpty { return g }
-            if let s = fleet.sessions[tid] {
+            let syntheticKey = tid.hasPrefix("session:") ? String(tid.dropFirst("session:".count)) : tid
+            if let s = fleet.sessions[syntheticKey] {
                 return s.brief.goal.trimmed.nonEmpty ?? s.title.trimmed.nonEmpty
             }
             return nil
@@ -722,7 +717,7 @@ enum HomeLayoutRules {
         }
         var grouped: [String: [SessionSummary]] = [:]
         for s in allLeaders where !claimed.contains(s.ref.key) && s.ref.machineID == machineId && matchesProject(s) {
-            let gid = s.taskID.isEmpty ? s.ref.key : s.taskID
+            let gid = s.taskID.isEmpty ? "session:\(s.ref.key)" : s.taskID
             grouped[gid, default: []].append(s)
         }
         for (gid, members) in grouped {

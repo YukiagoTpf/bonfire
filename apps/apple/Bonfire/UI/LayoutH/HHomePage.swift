@@ -5,8 +5,8 @@ import SwiftUI
 /// 1. Top bar: space switcher (unhealthy word only when abnormal) + search + settings.
 /// 2. Horizontal computer strip (`全部`, online computers with dot + counts, offline dimmed last).
 /// 3. At most one banner (offline/cache > pending login request > plugin approval).
-/// 4. 待处理 across computers (filtered when a computer is selected), single red badge,
-///    up to 3 rows + `还有 N 项`.
+/// 4. 待处理 always across ALL computers (never filtered by the computer strip; layout 14.1),
+///    single red badge, up to 3 rows + `还有 N 项`.
 /// 5. Compact Fire Keeper card row with top `HearthFilament`.
 /// 6. Computer groups: online header (name + counts), card containing project subheaders,
 ///    two-line task rows with trailing swipe `完成` (confirm + 5 s undo), expandable `已完成 N`,
@@ -40,6 +40,7 @@ struct HHomePage: View {
     @State private var expandedSolo: Set<String> = []
     @State private var isSearching = false
     @State private var searchQuery = ""
+    @FocusState private var searchFocused: Bool
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
     @State private var removingProject: Project?
@@ -113,11 +114,8 @@ struct HHomePage: View {
 
         let rawNeedRows = baseModel.needYou.visible + baseModel.needYou.overflow
         let rawNeedKeys = rawNeedRows.map(\.answeredKey)
-        let filteredBaseNeeds = HomeLayoutRules.filterNeedYou(
-            HomeLayoutRules.filterNeedYou(baseModel.needYou, answered: answeredStore.keys),
-            machineId: effectiveSelectedMachine,
-            fleet: fleet
-        )
+        // 待处理 always spans all computers regardless of computer-strip selection (layout 14.1).
+        let filteredBaseNeeds = HomeLayoutRules.filterNeedYou(baseModel.needYou, answered: answeredStore.keys)
         let allFilteredRows = (filteredBaseNeeds.visible + filteredBaseNeeds.overflow).filter { row in
             if finishUndo.isSessionHidden(row.targetSessionId) { return false }
             if let ixKey = row.interactionSessionId, finishUndo.isSessionHidden(ixKey) { return false }
@@ -256,16 +254,25 @@ struct HHomePage: View {
         .motion(Motion.bouncy, value: allFilteredRows.count)
         .holdsFleets(hold, hubs)
         .refreshable { await hubs.refresh() }
-        .searchable(text: $searchQuery, isPresented: $isSearching, prompt: "搜索任务、项目、电脑")
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 spaceSwitcher(hub: hub)
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("搜索", systemImage: BonfireIcon.search.systemName) {
-                    isSearching = true
+                    Motion.animate(Motion.snappy) {
+                        isSearching.toggle()
+                        if isSearching {
+                            searchFocused = true
+                        } else {
+                            searchQuery = ""
+                            searchFocused = false
+                        }
+                    }
                 }
                 .accessibilityIdentifier("home.search")
                 Button("设置", systemImage: BonfireIcon.settings.systemName) {
@@ -275,7 +282,9 @@ struct HHomePage: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !isSearching && !stripMachines.isEmpty {
+            if isSearching {
+                inlineSearchBar
+            } else if !stripMachines.isEmpty {
                 ComputerStrip(machines: stripMachines, selectedMachineId: $selectedMachineId)
             }
         }
@@ -327,7 +336,56 @@ struct HHomePage: View {
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }
 
-    // MARK: - Top Bar Space Switcher
+    // MARK: - Top Bar Space Switcher & Inline Search Bar
+
+    private var inlineSearchBar: some View {
+        HStack(spacing: Space.sm) {
+            HStack(spacing: Space.sm) {
+                Image(systemName: BonfireIcon.search.systemName)
+                    .font(.dsSm)
+                    .foregroundStyle(Color.textTertiary)
+                    .accessibilityHidden(true)
+                TextField("搜索任务、项目、电脑", text: $searchQuery)
+                    .font(.dsBase)
+                    .foregroundStyle(Color.textPrimary)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($searchFocused)
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: BonfireIcon.close.systemName)
+                            .font(.dsXsMedium)
+                            .foregroundStyle(Color.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(.horizontal, Space.md)
+            .frame(minHeight: 36)
+            .background(Color.surface, in: .capsule)
+            .overlay {
+                Capsule().strokeBorder(Color.line, lineWidth: 0.5)
+            }
+
+            Button("取消") {
+                Motion.animate(Motion.snappy) {
+                    searchQuery = ""
+                    searchFocused = false
+                    isSearching = false
+                }
+            }
+            .font(.dsBase)
+            .foregroundStyle(Color.textSecondary)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, Space.xl)
+        .padding(.top, Space.xxs)
+        .padding(.bottom, Space.md)
+        .background(Color.tray)
+    }
 
     @ViewBuilder
     private func spaceSwitcher(hub: Hub?) -> some View {

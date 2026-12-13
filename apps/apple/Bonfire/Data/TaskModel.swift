@@ -1688,7 +1688,7 @@ func buildPhoneHomeModel(
 
     var syntheticGroups: [String: [SessionSummary]] = [:]
     for s in allLeaders where !claimedLeaders.contains(s.ref.key) {
-        let gid = s.taskID.isEmpty ? s.ref.key : s.taskID
+        let gid = s.taskID.isEmpty ? "session:\(s.ref.key)" : s.taskID
         syntheticGroups[gid, default: []].append(s)
     }
     for gid in syntheticGroups.keys.sorted(by: taskOrder) {
@@ -1728,12 +1728,11 @@ func buildPhoneHomeModel(
         let fromKeeper = bucket.activeLeaders.contains { l in
             !l.userDriven && fleet.sessions[l.parent.key]?.role == .keeper
         }
-        var errCount = activeMembers.count(where: isOwnError)
-        if errCount == 0 {
-            errCount = bucket.activeLeaders.filter(\.taskRunning).reduce(0) { $0 + Int($1.team.failed) }
-        }
-        let waitCount = activeMembers.count(where: hasDirectWait)
-        let workCount = activeMembers.count { $0.taskRunning && $0.taskBaseMark == .working }
+        // Task row counts count Workers only (docs/layout.md 13.1); the task's own state is its leading mark.
+        let errCount = activeWorkers.count(where: isOwnError)
+        let waitCount = activeWorkers.count(where: hasDirectWait)
+        let workCount = activeWorkers.count { $0.taskRunning && $0.taskBaseMark == .working }
+        let workingMemberCount = activeMembers.count { $0.taskRunning && $0.taskBaseMark == .working }
         let anyLeaderWorking = bucket.activeLeaders.contains { $0.taskRunning && $0.taskBaseMark == .working }
         let anyWorkerWorking = activeWorkers.contains { $0.taskRunning && $0.taskBaseMark == .working }
         let waitingForWorkers = !anyLeaderWorking && (
@@ -1752,7 +1751,7 @@ func buildPhoneHomeModel(
             owner: owner,
             worktrees: worktrees,
             troubleEnabled: trouble,
-            workingCount: workCount,
+            workingCount: workingMemberCount,
             waitingForWorkers: waitingForWorkers
         )
         let item = PhoneTaskItem(
@@ -1776,16 +1775,14 @@ func buildPhoneHomeModel(
         tasksByMachineProject["\(machineId)|\(pid)", default: []].append(item)
     }
 
-    // Build PhoneNeedItems across computers (or filtered to selectedMachineId), excluding answered/hidden items.
+    // Build PhoneNeedItems across ALL computers (never filtered by selectedMachineId; layout 14.1),
+    // excluding answered/hidden items.
     let rawNeeds = (base.needYou.visible + base.needYou.overflow).filter { row in
         guard !answeredNeedKeys.contains(row.answeredKey) else { return false }
         if hiddenSessionKeys.contains(row.targetSessionId) { return false }
         if let ixKey = row.interactionSessionId, hiddenSessionKeys.contains(ixKey) { return false }
         if let tid = HomeLayoutRules.taskId(forSessionKey: row.targetSessionId, in: fleet), hiddenTaskIds.contains(tid) {
             return false
-        }
-        if let selectedMachineId, !selectedMachineId.isEmpty {
-            return HomeLayoutRules.machineId(for: row, in: fleet) == selectedMachineId
         }
         return true
     }
@@ -1823,7 +1820,8 @@ func buildPhoneHomeModel(
                 return taskOrder(a.id, b.id)
             }
             let fin = finishedCounts[mpKey] ?? 0
-            let hasUnread = p.keeperState == .unread || (tasks.isEmpty && p.mark == .unread)
+            // Project shows unread ink dot whenever its Keeper or any active task is unread (layout 13.1).
+            let hasUnread = p.keeperState == .unread || tasks.contains(where: { $0.mark == .unread })
             return PhoneProjectGroup(
                 id: p.id,
                 name: p.name,

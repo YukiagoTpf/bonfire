@@ -1,5 +1,6 @@
 import type { HubSnapshot } from "@/model/types";
 
+import { withQuietProjects } from "./quietProjects";
 import { SCENARIOS, type Scenario } from "./scenarios";
 
 /**
@@ -191,7 +192,7 @@ export function deskMultiLeaderSnapshot(leaderCount: 2 | 3 = 2): HubSnapshot {
 
 export const DESK_TWO_LEADER_SCENARIO: Scenario = {
   title: "桌面双 Leader 任务",
-  snapshot: () => deskMultiLeaderSnapshot(2),
+  snapshot: () => withQuietProjects(deskMultiLeaderSnapshot(2)),
   fake: { instantLaunchers: true },
 };
 

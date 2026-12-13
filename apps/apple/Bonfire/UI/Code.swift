@@ -27,6 +27,14 @@ enum CodeBlockLayout {
     static func toggleLabel(totalLines: Int, expanded: Bool) -> String {
         expanded ? "收起" : "显示全部 \(totalLines) 行"
     }
+
+    static func wrapLabel(wrapped: Bool) -> String {
+        wrapped ? "不换行" : "自动换行"
+    }
+
+    static func showsWrapToggle(language: String) -> Bool {
+        !SyntaxHighlight.isDiffLanguage(language)
+    }
 }
 
 /// A fenced block from an answer.
@@ -35,16 +43,41 @@ struct CodeBlock: View {
     let language: String
     var streaming = false
     @State private var expanded = false
+    @State private var wrapped: Bool
     @State private var copied = 0
+
+    init(code: String, language: String, streaming: Bool = false, defaultWrap: Bool = false) {
+        self.code = code
+        self.language = language
+        self.streaming = streaming
+        self._wrapped = State(initialValue: defaultWrap)
+    }
 
     var body: some View {
         let headerTitle = CodeBlockLayout.title(for: language)
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 0) {
                 Text(headerTitle).font(.caption.monospaced())
                 Spacer()
+                if CodeBlockLayout.showsWrapToggle(language: language) {
+                    Button {
+                        Motion.animate(Motion.easeOut(Motion.fast)) { wrapped.toggle() }
+                    } label: {
+                        Image(systemName: BonfireIcon.wrap.systemName)
+                            .font(.caption)
+                            .foregroundStyle(wrapped ? Color.textPrimary : Color.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(wrapped ? Color.surfaceHover : Color.clear, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(CodeBlockLayout.wrapLabel(wrapped: wrapped))
+                    .accessibilityAddTraits(wrapped ? .isSelected : [])
+                    .accessibilityIdentifier("codeBlock.wrap")
+                }
                 // A small icon, a 44-point tap (docs/ui-guidelines.md 2.2).
-                Button("复制代码", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
+                Button("复制代码", systemImage: copied > 0 ? BonfireIcon.done.systemName : BonfireIcon.copy.systemName) {
                     UIPasteboard.general.string = code
                     copied += 1
                     Task {
@@ -70,17 +103,24 @@ struct CodeBlock: View {
                 let folded = CodeBlockLayout.isFolded(totalLines: total, expanded: expanded, streaming: streaming)
                 let count = CodeBlockLayout.visibleLineCount(totalLines: total, expanded: expanded, streaming: streaming)
                 let hasToggle = !streaming && total > CodeBlockLayout.previewLines
+                let codeLines = VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(highlighted.prefix(count).enumerated()), id: \.offset) { _, runs in
+                        lineView(runs, wrapped: wrapped)
+                    }
+                }
+                .font(.mono)
+                .textSelection(.enabled)
+                .padding(.horizontal, 12)
+                .padding(.bottom, hasToggle ? 8 : 10)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(highlighted.prefix(count).enumerated()), id: \.offset) { _, runs in
-                            lineView(runs)
+                Group {
+                    if wrapped {
+                        codeLines.frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            codeLines
                         }
                     }
-                    .font(.mono)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, hasToggle ? 8 : 10)
                 }
                 .mask {
                     if folded {
@@ -115,12 +155,18 @@ struct CodeBlock: View {
         .motion(Motion.snappy, value: copied)
     }
 
-    @ViewBuilder private func lineView(_ runs: [HighlightRun]) -> some View {
-        if runs.isEmpty || (runs.count == 1 && runs[0].role == .plain) {
-            let text = runs.first?.text ?? ""
-            Text(text.isEmpty ? " " : text).fixedSize(horizontal: true, vertical: false)
+    @ViewBuilder private func lineView(_ runs: [HighlightRun], wrapped: Bool) -> some View {
+        let line: Text = if runs.isEmpty || (runs.count == 1 && runs[0].role == .plain) {
+            Text((runs.first?.text).flatMap { $0.isEmpty ? nil : $0 } ?? " ")
         } else {
-            Text(SyntaxHighlight.attributedLine(runs)).fixedSize(horizontal: true, vertical: false)
+            Text(SyntaxHighlight.attributedLine(runs))
+        }
+        if wrapped {
+            line
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            line.fixedSize(horizontal: true, vertical: false)
         }
     }
 }

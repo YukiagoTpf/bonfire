@@ -681,9 +681,9 @@
       "sf": "arrow.turn.down.left",
       "lucide": "WrapText",
       "react": "WrapIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 代码块还没有自动换行开关。"
+      "notes": ""
     },
     {
       "id": "branch",

@@ -73,7 +73,7 @@ iOS 用 `BonfireIcon.worker.systemName`，React 从 `src/ui/icons.tsx` 导入。
 | 个人空间 | house | Home | SpaceHomeIcon | 否 | ok | — | spaceHome |
 | 公司空间 | building.2 | Building2 | SpaceWorkIcon | 否 | ok | — | spaceWork |
 | 空间中转 | point.topleft.down.to.point.bottomright.curvepath | Route | SpaceRelayIcon | 否 | ok | — | spaceRelay |
-| 代码块自动换行 | arrow.turn.down.left | WrapText | WrapIcon | 否 | pending | iOS 代码块还没有自动换行开关。 | wrap |
+| 代码块自动换行 | arrow.turn.down.left | WrapText | WrapIcon | 否 | ok | — | wrap |
 | git 检出与分支 | arrow.triangle.branch | GitBranch | BranchIcon | 否 | ok | — | branch |
 | Worker | hammer | Hammer | WorkerIcon | 否 | ok | — | worker |
 | 项目 Keeper | shield | Shield | ProjectKeeperIcon | 否 | ok | — | projectKeeper |

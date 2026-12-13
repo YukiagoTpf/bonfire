@@ -368,4 +368,160 @@ struct AgentParityTests {
         #expect(runCard?.elapsedMs == 41_000)
         #expect(runCard?.isWorking == true)
     }
+
+    @Test func sharedErrorCardVectors() throws {
+        let data = try loadAgentUIFixture(resource: "error-card", repoRelativePath: "testdata/agent-ui/error-card.json")
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let previewLines = (root["previewLines"] as? NSNumber)?.intValue ?? 0
+        #expect(previewLines == CommandErrorRules.previewLines)
+
+        let cases = try #require(root["cases"] as? [[String: Any]])
+        #expect(cases.count >= 17)
+
+        for testCase in cases {
+            let name = try #require(testCase["name"] as? String)
+            let rawInput = try #require(testCase["input"] as? [String: Any])
+            let expected = try #require(testCase["expected"] as? NSArray)
+
+            let rawSessions = try #require(rawInput["sessions"] as? [[String: Any]])
+            let sessions: [CommandErrorSessionInput] = rawSessions.map { s in
+                let rawTurns = (s["turns"] as? [[String: Any]]) ?? []
+                let turns: [CommandErrorTurnInput] = rawTurns.map { t in
+                    let rawCalls = (t["calls"] as? [[String: Any]]) ?? []
+                    let calls: [CommandErrorToolCallInput] = rawCalls.map { c in
+                        CommandErrorToolCallInput(
+                            id: (c["id"] as? String) ?? "",
+                            kind: (c["kind"] as? String) ?? "other",
+                            summary: (c["summary"] as? String) ?? "",
+                            output: c["output"] as? String,
+                            failed: (c["failed"] as? Bool) ?? false,
+                            running: (c["running"] as? Bool) ?? false
+                        )
+                    }
+                    return CommandErrorTurnInput(
+                        id: (t["id"] as? String) ?? "",
+                        state: (t["state"] as? String) ?? "done",
+                        calls: calls
+                    )
+                }
+                return CommandErrorSessionInput(
+                    id: (s["id"] as? String) ?? "",
+                    title: (s["title"] as? String) ?? "",
+                    role: (s["role"] as? String) ?? "solo",
+                    parentId: s["parentId"] as? String,
+                    attention: (s["attention"] as? String) ?? "quiet",
+                    updatedAt: (s["updatedAt"] as? NSNumber)?.int64Value ?? 0,
+                    working: (s["working"] as? Bool) ?? false,
+                    ended: (s["ended"] as? Bool) ?? false,
+                    finished: (s["finished"] as? Bool) ?? false,
+                    paneUnverified: (s["paneUnverified"] as? Bool) ?? false,
+                    archived: (s["archived"] as? Bool) ?? false,
+                    hasUserTrouble: (s["hasUserTrouble"] as? Bool) ?? false,
+                    hasPendingInteraction: (s["hasPendingInteraction"] as? Bool) ?? false,
+                    turns: turns
+                )
+            }
+
+            let input = CommandErrorInput(
+                sessionId: (rawInput["sessionId"] as? String) ?? "",
+                sessions: sessions,
+                openWorkerId: rawInput["openWorkerId"] as? String,
+                canSend: (rawInput["canSend"] as? Bool) ?? true,
+                dismissedKeys: (rawInput["dismissedKeys"] as? [String]) ?? []
+            )
+
+            let cards = CommandErrorRules.derive(input)
+            let actual: NSArray = cards.map { card -> NSDictionary in
+                [
+                    "key": card.key,
+                    "sourceSessionId": card.sourceSessionId,
+                    "turnId": card.turnId,
+                    "callId": card.callId,
+                    "fromWorker": card.fromWorker,
+                    "workerTitle": card.workerTitle ?? NSNull(),
+                    "title": card.title,
+                    "command": card.command,
+                    "outputPreview": card.outputPreview ?? NSNull(),
+                    "inspectLabel": card.inspectLabel,
+                    "retryLabel": card.retryLabel ?? NSNull(),
+                    "retryTargetSessionId": card.retryTargetSessionId ?? NSNull(),
+                    "retryReceipt": card.retryReceipt ?? NSNull(),
+                    "collapsedToPointer": card.collapsedToPointer,
+                ]
+            } as NSArray
+
+            #expect(actual == expected, "\(name): \(actual)")
+        }
+
+        // Verify retry prompt wording matches errorCard.ts.
+        let workerCard = CommandErrorCardModel(
+            key: "w:t1:c1",
+            sourceSessionId: "w",
+            turnId: "t1",
+            callId: "c1",
+            fromWorker: true,
+            workerTitle: "回归测试",
+            title: "「回归测试」运行出错",
+            command: "go test ./...",
+            outputPreview: "FAIL",
+            inspectLabel: "看报错",
+            retryLabel: "让 Leader 重试",
+            retryTargetSessionId: "l",
+            retryReceipt: "已让 Leader 重试：go test ./...",
+            collapsedToPointer: false
+        )
+        #expect(CommandErrorRules.retryCommandPrompt(for: workerCard) == "「回归测试」运行 `go test ./...` 出错了，看下报错并重试。")
+
+        let selfCard = CommandErrorCardModel(
+            key: "s:t1:c1",
+            sourceSessionId: "s",
+            turnId: "t1",
+            callId: "c1",
+            fromWorker: false,
+            workerTitle: nil,
+            title: "运行出错",
+            command: "npm test",
+            outputPreview: "FAIL",
+            inspectLabel: "看报错",
+            retryLabel: "重试命令",
+            retryTargetSessionId: "s",
+            retryReceipt: "已重试命令：npm test",
+            collapsedToPointer: false
+        )
+        #expect(CommandErrorRules.retryCommandPrompt(for: selfCard) == "重新运行 `npm test` 并看下报错。")
+    }
+
+    @Test func commandErrorDerivesFromDemoFailedSessionAndDockPlacesErrorAheadOfAsks() throws {
+        let fleet = DemoFleet.h()
+        let key = try #require(fleet.sessions.keys.first { $0.hasSuffix("claude:seen2") })
+        let session = try #require(fleet.sessions[key])
+        let turns = DemoFleet.sessionTurns(key) ?? DemoFleet.turns(key)
+        let items = DemoFleet.items(key)
+        let cards = CommandErrorRules.deriveFromFleet(
+            session: session,
+            fleet: fleet,
+            turnsBySession: [key: turns],
+            itemsBySession: [key: items],
+            openWorkerKey: nil,
+            canSend: true,
+            dismissedKeys: []
+        )
+        #expect(cards.count == 1)
+        let firstCard = try #require(cards.first)
+        #expect(firstCard.title == "运行出错")
+        #expect(!firstCard.command.isEmpty)
+        #expect(firstCard.outputPreview != nil)
+
+        let dockItems = SessionCardDockBuilder.items(
+            session: session,
+            fleet: fleet,
+            hasUserLeaders: true,
+            commandErrors: cards
+        )
+        if case .commandError(let first) = dockItems.first {
+            #expect(first.key == firstCard.key)
+        } else {
+            Issue.record("Expected command error card first in dock")
+        }
+    }
 }

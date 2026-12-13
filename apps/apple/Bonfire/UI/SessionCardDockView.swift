@@ -21,6 +21,7 @@ struct SessionCardDockView: View {
     var openWorkerKey: String? = nil
     var taskMode: Bool = false
     let onOpenWorker: (String) -> Void
+    var onInspectCommandError: ((CommandErrorCardModel) -> Void)? = nil
     let onOpenTerminal: () -> Void
     let onKeepWorktree: () -> Void
     let onDeleteWorktree: () -> Void
@@ -28,6 +29,8 @@ struct SessionCardDockView: View {
 
     @State private var escalationBusy = false
     @State private var escalationError: String?
+    @State private var errorRetryBusy: String?
+    @State private var errorRetryFailure: [String: String] = [:]
     @State private var contentHeights: [String: CGFloat] = [:]
     @State private var scrolledToBottom = false
     @Environment(\.blobSource) private var pageBlobSource
@@ -67,7 +70,7 @@ struct SessionCardDockView: View {
                                     index: activeIdx,
                                     total: displayItems.count,
                                     items: displayItems,
-                                    locked: dockState.isSendingAny || escalationBusy
+                                    locked: dockState.isSendingAny || escalationBusy || errorRetryBusy != nil
                                 )
                             }
                             // Always keep a single ScrollView identity around the card (N1):
@@ -218,6 +221,24 @@ struct SessionCardDockView: View {
     @ViewBuilder
     private func cardContent(for item: SessionDockItem) -> some View {
         switch item {
+        case .commandError(let card):
+            CommandErrorCardView(
+                card: card,
+                busy: errorRetryBusy == card.key,
+                error: errorRetryFailure[card.key],
+                onDismissError: { errorRetryFailure.removeValue(forKey: card.key) },
+                onInspect: {
+                    if card.fromWorker {
+                        onOpenWorker(card.sourceSessionId)
+                    } else {
+                        onInspectCommandError?(card)
+                    }
+                },
+                onRetry: card.retryTargetSessionId != nil && card.retryLabel != nil ? {
+                    retryCommandError(item: item, card: card)
+                } : nil
+            )
+
         case .own(let ix):
             interactionCardView(item: item, ix: ix, agent: session?.agent ?? "", workerHeader: nil)
 
@@ -377,6 +398,36 @@ struct SessionCardDockView: View {
                 }
                 .answerStyle(primary: false)
                 .disabled(escalationBusy || draftBinding.wrappedValue.trimmed.isEmpty)
+            }
+        }
+    }
+
+    private func retryCommandError(item: SessionDockItem, card: CommandErrorCardModel) {
+        guard let targetSessionId = card.retryTargetSessionId, errorRetryBusy == nil else { return }
+        let prompt = CommandErrorRules.retryCommandPrompt(for: card)
+        let receipt = card.retryReceipt ?? "已重试：\(card.command)"
+        errorRetryBusy = card.key
+        errorRetryFailure.removeValue(forKey: card.key)
+        controller.setSending(item.answerTrackingId, true)
+
+        #if DEBUG
+        if hub.demo {
+            errorRetryBusy = nil
+            controller.setSending(item.answerTrackingId, false)
+            controller.startReceiptHold(for: item, receiptText: receipt)
+            return
+        }
+        #endif
+
+        let msgId = UUID().uuidString
+        Task {
+            let err = await hubs.sendMessage(hub.id, key: targetSessionId, text: prompt, msgID: msgId)
+            errorRetryBusy = nil
+            controller.setSending(item.answerTrackingId, false)
+            if let err {
+                errorRetryFailure[card.key] = "没重试成：\(err)"
+            } else {
+                controller.startReceiptHold(for: item, receiptText: receipt)
             }
         }
     }

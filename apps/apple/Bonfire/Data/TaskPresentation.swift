@@ -329,12 +329,13 @@ struct TaskTurnWorkerPlacement: Equatable {
     }
 }
 
-/// One-line dedup link shown in a Leader's dock when the waiting Worker is open in `WorkerSheet`
-/// (docs/layout.md 13.5: 「写迁移脚本 · 待批准 →」).
+/// One-line dedup link shown in a Leader's dock when the waiting/errored Worker is open in `WorkerSheet`
+/// (docs/layout.md 13.5: 「写迁移脚本 · 待批准 →」 or 「回归测试 · 出错 →」).
 struct OpenWorkerCardLink: Equatable {
     let workerKey: String
     let workerTitle: String
     let stateWord: String
+    var isError: Bool = false
 }
 
 enum WorkerDockPartition {
@@ -348,6 +349,17 @@ enum WorkerDockPartition {
         var link: OpenWorkerCardLink?
         var remaining: [SessionDockItem] = []
         for item in items {
+            if case .commandError(let card) = item, card.collapsedToPointer || (card.fromWorker && card.sourceSessionId == openWorkerKey) {
+                if link == nil {
+                    link = OpenWorkerCardLink(
+                        workerKey: card.sourceSessionId,
+                        workerTitle: card.workerTitle ?? card.sourceSessionId,
+                        stateWord: "出错",
+                        isError: true
+                    )
+                }
+                continue
+            }
             if case .worker(let w, let ix) = item, w.ref.key == openWorkerKey {
                 if link == nil {
                     let title = w.brief.goal.trimmed.nonEmpty ?? w.title.trimmed.nonEmpty ?? w.ref.sessionID

@@ -255,18 +255,22 @@
         "apps/web/src/screens/session/TroubleNotice.tsx"
       ],
       "swift": [
+        "apps/apple/Bonfire/Data/CommandErrorCard.swift",
+        "apps/apple/Bonfire/UI/Agent/CommandErrorCardView.swift",
+        "apps/apple/Bonfire/Data/SessionCardDock.swift",
+        "apps/apple/Bonfire/UI/SessionCardDockView.swift",
         "apps/apple/Bonfire/UI/Controls.swift",
         "apps/apple/Bonfire/UI/ProcessStepsView.swift"
       ],
-      "testdata": null,
+      "testdata": "testdata/agent-ui/error-card.json",
       "gallery": [
         "agent/decisions",
         "session/command-error",
         "session/worker-command-error"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "Web 端已在卡片区实现命令出错卡并补充共用测试数据 testdata/agent-ui/error-card.json；iOS 卡片区待按同一规则接入。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "receipt",

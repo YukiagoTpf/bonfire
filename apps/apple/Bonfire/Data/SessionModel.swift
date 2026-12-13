@@ -122,6 +122,7 @@ final class SessionModel {
         SessionToolCountStore.shared.record(key: ref.key, turns: turns)
         self.suggestion = suggestion
         self.items = items ?? DemoFleet.items(ref.key)
+        SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: self.items)
         self.liveTail = live ?? DemoFleet.liveTail(ref.key)
         demo = true
         loaded = true
@@ -410,6 +411,7 @@ final class SessionModel {
             }
             turns = merge(s.rewritten || !loaded ? [] : turns, s.turns)
             SessionToolCountStore.shared.record(key: ref.key, turns: turns)
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             liveTail = "" // the hub sends what is being written after the snapshot
             suggestion = ""
             loaded = true
@@ -421,10 +423,12 @@ final class SessionModel {
             appLog.info("snapshot of \(self.ref.sessionID, privacy: .public): \(s.turns.count, privacy: .public) turns")
         case .sessionItems(let s) where mine(s.session):
             for i in s.items { items[i.seq] = i }
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             reconcileTranscript()
         case .turnUpdate(let u) where mine(u.session):
             turns = merge(turns, u.turns)
             SessionToolCountStore.shared.record(key: ref.key, turns: turns)
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             prunePending()
             reconcileTranscript()
             rescheduleConfirmedExpiry()
@@ -579,6 +583,7 @@ final class SessionModel {
         else { return }
         turns = merge(turns, page.turns)
         SessionToolCountStore.shared.record(key: ref.key, turns: turns)
+        SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
         hasEarlier = page.hasMore_p
     }
 
@@ -594,6 +599,7 @@ final class SessionModel {
                 $0.itemsRequest = .with { $0.session = ref; $0.seqFrom = from; $0.seqTo = seqTo; $0.lazyImages = true }
             }), case .itemsPage(let page) = r.body, let last = page.items.last else { return }
             for i in page.items { items[i.seq] = i }
+            SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: items)
             from = last.seq + 1
             if !page.moreAfter { return }
         }

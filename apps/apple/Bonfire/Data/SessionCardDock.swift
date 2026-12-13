@@ -63,6 +63,7 @@ struct PermissionDisplayModel: Equatable {
 
 /// One item displayed inside the session card zone dock above the composer.
 enum SessionDockItem: Equatable, Identifiable {
+    case commandError(CommandErrorCardModel)
     case own(Interaction)
     case worker(worker: SessionSummary, interaction: Interaction)
     case escalationMessage(
@@ -78,6 +79,7 @@ enum SessionDockItem: Equatable, Identifiable {
 
     var key: String {
         switch self {
+        case .commandError(let card): "err:\(card.key)"
         case .own(let ix): "own:\(ix.id)"
         case .worker(let w, let ix): "worker:\(w.ref.key):\(ix.id)"
         case .escalationMessage(let k, _, _, _, _): "message:\(k)"
@@ -88,6 +90,7 @@ enum SessionDockItem: Equatable, Identifiable {
     /// Stable identifier used to keep an answered card hidden until the hub drops it.
     var answerTrackingId: String {
         switch self {
+        case .commandError(let card): "err:\(card.key)"
         case .own(let ix): ix.id
         case .worker(_, let ix): ix.id
         case .escalationMessage(let k, _, _, _, _): "message:\(k)"
@@ -103,17 +106,18 @@ enum SessionDockItem: Equatable, Identifiable {
     }
 }
 
-/// Collects every card waiting for the user on a session page (own interactions,
-/// escalated/waiting Worker interactions, unloaded escalation text fallback, and
-/// post-session worktree ask).
+/// Collects every card waiting for the user on a session page (command errors ahead of asks,
+/// own interactions, escalated/waiting Worker interactions, unloaded escalation text fallback,
+/// and post-session worktree ask; docs/design-system.md 4.3, 6).
 enum SessionCardDockBuilder {
     static func items(
         session: SessionSummary?,
         fleet: Fleet,
-        hasUserLeaders: Bool
+        hasUserLeaders: Bool,
+        commandErrors: [CommandErrorCardModel] = []
     ) -> [SessionDockItem] {
         guard let session else { return [] }
-        var out: [SessionDockItem] = []
+        var out: [SessionDockItem] = commandErrors.map { .commandError($0) }
         var seenInteractionIds: Set<String> = []
 
         if session.hostStatus != .notRunning {
@@ -225,6 +229,7 @@ struct SessionCardDockState: Equatable {
     var activeKey: String?
     var pageDirection: PageDirection = .none
     var answeredIds: [String: Date] = [:]
+    var dismissedErrorKeys: Set<String> = []
     var slowConfirmIds: Set<String> = []
     var receipt: Receipt?
 
@@ -249,10 +254,15 @@ struct SessionCardDockState: Equatable {
         dialogDrafts[trackingId] = text
     }
 
-    /// Live items remaining after hiding locally answered items (until hub drops them or 30 s expires).
+    /// Live items remaining after hiding locally answered items or retried command errors.
     func liveItems(from raw: [SessionDockItem]) -> [SessionDockItem] {
-        guard !answeredIds.isEmpty else { return raw }
-        return raw.filter { answeredIds[$0.answerTrackingId] == nil }
+        guard !answeredIds.isEmpty || !dismissedErrorKeys.isEmpty else { return raw }
+        return raw.filter { item in
+            if case .commandError(let card) = item, dismissedErrorKeys.contains(card.key) {
+                return false
+            }
+            return answeredIds[item.answerTrackingId] == nil
+        }
     }
 
     /// Items displayed right now: during a receipt hold, only brand-new arrivals appear below the receipt.
@@ -282,9 +292,16 @@ struct SessionCardDockState: Equatable {
     mutating func reconcile(rawItems: [SessionDockItem], now: Date = .now) -> String? {
         let liveTrackingIds = Set(rawItems.map(\.answerTrackingId))
 
-        // 1. Prune answered, slow-confirm, failure & sending ids once hub drops them.
+        // 1. Prune answered, dismissed error, slow-confirm, failure & sending ids once hub drops them.
         if !answeredIds.isEmpty {
             answeredIds = answeredIds.filter { liveTrackingIds.contains($0.key) }
+        }
+        if !dismissedErrorKeys.isEmpty {
+            let liveErrorKeys = Set(rawItems.compactMap { item -> String? in
+                if case .commandError(let card) = item { return card.key }
+                return nil
+            })
+            dismissedErrorKeys = dismissedErrorKeys.intersection(liveErrorKeys)
         }
         if !slowConfirmIds.isEmpty {
             slowConfirmIds = slowConfirmIds.intersection(liveTrackingIds)
@@ -402,7 +419,11 @@ struct SessionCardDockState: Equatable {
         let oldIdx = priorLive.firstIndex(where: { $0.key == item.key })
         let knownKeys = Set(priorLive.map(\.key))
 
-        answeredIds[item.answerTrackingId] = now
+        if case .commandError(let card) = item {
+            dismissedErrorKeys.insert(card.key)
+        } else {
+            answeredIds[item.answerTrackingId] = now
+        }
         slowConfirmIds.remove(item.answerTrackingId)
         cardFailures.removeValue(forKey: item.answerTrackingId)
         sendingIds.remove(item.answerTrackingId)

@@ -470,7 +470,7 @@ struct OpenWorkerCardLinkRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: Space.md) {
-                HStateMark(kind: .asks, size: 9, slot: true)
+                HStateMark(kind: link.isError ? .error : .asks, size: 9, slot: true)
                     .accessibilityHidden(true)
                 Text("\(link.workerTitle) · \(link.stateWord)")
                     .font(.dsSmMedium)

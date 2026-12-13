@@ -1025,7 +1025,7 @@ private struct PermissionForm: View {
 
         VStack(alignment: .leading, spacing: Space.lg) {
             VStack(alignment: .leading, spacing: Space.sm) {
-                if !p.toolName.isEmpty {
+                if !p.toolName.isEmpty && display.subject.trimmed.isEmpty {
                     Text(p.toolName)
                         .font(.dsXsMedium)
                         .foregroundStyle(Color.textSecondary)
@@ -1124,11 +1124,17 @@ private struct PermissionForm: View {
             }
 
             if destructive {
-                NoticeLine(
-                    kind: .warning,
-                    text: destructiveLine(p) + (once ? " · 需二次确认" : " · 这里只能拒绝")
-                )
-                .font(.dsSm)
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Image(systemName: BonfireIcon.alert.systemName)
+                        .font(.dsXs)
+                        .foregroundStyle(Color.warning)
+                        .accessibilityHidden(true)
+                    Text(once ? destructiveLine(p) : "\(destructiveLine(p)) · 这里只能拒绝")
+                        .font(.dsSm)
+                        .foregroundStyle(Color.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
             }
 
             if hasScopeMenu && !draftBinding.wrappedValue.explaining {

@@ -24,16 +24,35 @@ struct PermissionDisplayModel: Equatable {
     let isExtraInputLong: Bool
 
     static func build(from request: Bonfire_V1_PermissionRequest) -> PermissionDisplayModel {
+        let extractedCommand = permissionCommand(request)
         let subject = permissionSubject(request)
         let rawInput = request.input.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        let extra: String? = (!rawInput.isEmpty && rawInput != trimmedSubject) ? rawInput : nil
+        let isRedundantJSON = Self.isRedundantCommandJSON(rawInput, extractedCommand: extractedCommand)
+        let extra: String? = (!rawInput.isEmpty && rawInput != trimmedSubject && !isRedundantJSON) ? rawInput : nil
         return PermissionDisplayModel(
             subject: subject,
             isSubjectLong: Self.exceedsCap(subject),
             extraInput: extra,
             isExtraInputLong: extra.map(Self.exceedsCap) ?? false
         )
+    }
+
+    /// True when `rawInput` is a JSON object whose only non-empty field is the command
+    /// already extracted into `subject` (avoids duplicating raw `{"command":...}` below the command block).
+    private static func isRedundantCommandJSON(_ rawInput: String, extractedCommand: String?) -> Bool {
+        guard extractedCommand != nil,
+              let data = rawInput.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return false }
+        let commandKeys: Set<String> = ["command", "cmd", "commandline", "command_line", "script", "argv", "args"]
+        let nonEmptyOtherKeys = obj.filter { key, value in
+            if commandKeys.contains(key.lowercased()) { return false }
+            if let s = value as? String { return !s.trimmed.isEmpty }
+            if value is NSNull { return false }
+            return true
+        }
+        return nonEmptyOtherKeys.isEmpty
     }
 
     static func exceedsCap(_ text: String) -> Bool {

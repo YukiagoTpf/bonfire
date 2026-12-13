@@ -609,6 +609,7 @@ extension DemoFleet {
             $0.id = "i-auth-drop"
             $0.session = w1
             $0.state = .pending
+            $0.via = .runtime
             $0.createdAtMs = now - 35_000
             $0.permission = .with {
                 $0.toolName = "Bash"
@@ -617,12 +618,14 @@ extension DemoFleet {
                 $0.destructive = true
                 $0.destructiveReason = "会删除表 sessions_legacy"
                 $0.scopes = [.once]
+                $0.options = [.with { $0.kind = "allow_once"; $0.destructive = true }]
             }
         }
         f.interactions["i-auth-plan"] = .with {
             $0.id = "i-auth-plan"
             $0.session = lAudit
             $0.state = .pending
+            $0.via = .runtime
             $0.createdAtMs = now - 6 * min
             $0.plan = .with {
                 $0.planMarkdown = "1. 新增 `audit_events` 表和索引\n2. 在登录、刷新与撤销接口写入审计事件\n3. 补充回归测试覆盖失败路径"

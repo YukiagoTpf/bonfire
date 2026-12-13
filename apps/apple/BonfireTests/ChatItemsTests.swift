@@ -174,7 +174,7 @@ struct ChatItemsTests {
             $0.destructive = true; $0.destructiveReason = "会递归或强制删除文件"
         }
         #expect(isDestructive(p))
-        #expect(destructiveLine(p) == "这一步改不回来：会递归或强制删除文件")
+        #expect(destructiveLine(p) == "改不回来：会递归或强制删除文件")
         #expect(destructiveConfirm(p) == "会递归或强制删除文件，做了就改不回来")
         #expect(destructiveConfirm(.with { $0.summary = "rm x" }) == "「rm x」做了就改不回来")
         let ix = Interaction.with { $0.id = "i"; $0.permission = p }

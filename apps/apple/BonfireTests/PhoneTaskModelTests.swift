@@ -518,5 +518,18 @@ struct PhoneTaskModelTests {
         ).makeRequest(confirm: false, requestId: "req-1")
         #expect(legacyFinish.taskID.isEmpty)
         #expect(legacyFinish.session.key == "my-mac/native/l1")
+
+        // Destructive approval card drops redundant {"command":...} JSON when command is already shown.
+        let dropReq = Bonfire_V1_PermissionRequest.with {
+            $0.toolName = "Bash"
+            $0.summary = "psql \"$DB\" -c \"DROP TABLE sessions_legacy\""
+            $0.input = "{\"command\":\"psql \\\"$DB\\\" -c \\\"DROP TABLE sessions_legacy\\\"\"}"
+            $0.destructive = true
+            $0.destructiveReason = "会删除表 sessions_legacy"
+        }
+        let dropDisplay = PermissionDisplayModel.build(from: dropReq)
+        #expect(dropDisplay.subject == "psql \"$DB\" -c \"DROP TABLE sessions_legacy\"")
+        #expect(dropDisplay.extraInput == nil)
+        #expect(destructiveLine(dropReq) == "改不回来：会删除表 sessions_legacy")
     }
 }

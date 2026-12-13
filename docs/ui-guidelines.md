@@ -35,79 +35,9 @@
   - Web 布局 H 的空列表用实心「派活」。Fire Keeper 对话的转交卡用浅色「发给 <项目> Keeper」。
 - 1.7 按钮的字不换行。放不下就缩短、换成图标，或者收进菜单。
 - 1.8 正在执行的按钮：显示转圈，宽度不变，不能再点（防连点）；读屏名字不变。
-- 1.9 一个意思一个图标，两端意思对上；同一屏上一个图标不表示两个意思。图标的唯一来源改成 `design/icons.json`（`multiplatform.md` 第 3 节，2026-12-14）；下表搬过去以前仍作参考，任务界面新定的见那里第 3.5 节。定下的（2026-11-03）：
-
-| 意思 | iOS（SF Symbols） | 旧 Android（历史） | 共享 React（`src/ui/icons.tsx`，括号里是 lucide 的名字） |
-| --- | --- | --- | --- |
-| 更多 | `ellipsis.circle` | `MoreHoriz` | `MoreIcon`（`Ellipsis`） |
-| 添加、新建（含新建会话） | `plus` | `Add` | `AddIcon`（`Plus`） |
-| 删除、移除 | `trash` | `DeleteOutline` | `DeleteIcon`（`Trash2`） |
-| 图片 | `photo` | `Image` | `ImageIcon`（`Image`） |
-| 复制（含复制恢复命令） | `doc.on.doc` | `ContentCopy` | `CopyIcon`（`Copy`） |
-| 分享 | `square.and.arrow.up` | `Share` | `ShareIcon`（`Share`） |
-| 发送 | `arrow.up` | `ArrowUpward` | `SendIcon`（`ArrowUp`） |
-| 中断这一轮、停止后台任务 | `stop.fill` | `Stop` | `StopIcon`（实心 `Square`） |
-| 重试、刷新、重新连接 | `arrow.clockwise` | `Refresh` | `RetryIcon`（`RotateCw`） |
-| 关闭、收起 | `xmark` | `Close` | `CloseIcon`（`X`） |
-| 完成、标为看过 | `checkmark` | `Check` | `DoneIcon`（`Check`） |
-| 电脑 | `desktopcomputer` | `Computer` | `ComputerIcon`（`Monitor`） |
-| 项目（入口和默认头像） | `folder`；头像里 `folder.fill` | `Folder` | `ProjectIcon`（`Folder`） |
-| 终端、跑命令 | `terminal` | `Terminal` | `TerminalIcon`（`SquareTerminal`） |
-| 出错、警告 | `exclamationmark.triangle.fill` | `Warning` | `AlertIcon`（`TriangleAlert`） |
-| 说明 | `info.circle` | `Info` | `InfoIcon`（`Info`） |
-| 建议回复、技能 | `sparkles` | `AutoAwesome` | `SuggestionIcon`（`Sparkles`） |
-| auto、approve for me 模式 | `wand.and.stars` | `AutoFixHigh` | `AutoModeIcon`（`WandSparkles`） |
-| 头像、换头像 | `face.smiling` | `Face` | `FaceIcon`（`Smile`） |
-| 改名字 | `character.cursor.ibeam`（`pencil` 已经是草稿） | `DriveFileRenameOutline` | `RenameIcon`（`TextCursorInput`） |
-| 结束会话 | `stop.circle` | `StopCircle` | `EndSessionIcon`（`CircleStop`） |
-| 接管终端、交还终端 | `keyboard`、`keyboard.chevron.compact.down` | `Keyboard`、`KeyboardHide` | —（Web 还没用到） |
-| Ctrl 锁定 | `lock.fill` | `Lock` | —（Web 还没用到） |
-| 后台任务 | `timer` | `Timelapse` | `BackgroundTaskIcon`（`Timer`） |
-| 定时唤醒（2026-11-06） | `alarm` | `Alarm` | `WakeIcon`（`AlarmClock`） |
-| agent 自己接着做（会话页里自动轮的起因行） | `arrow.turn.down.right` | `SubdirectoryArrowRight` | `ContinuesIcon`（`CornerDownRight`） |
-| 子 agent | `person.2` | `SmartToy` | `SubagentIcon`（`Bot`） |
-| 队伍内部的话（Keeper、Leader、Worker 之间送的，2026-11-06） | `person.3` | `Groups` | `TeamIcon`（`Users`） |
-| 监视任务 | `dot.radiowaves.left.and.right` | `Sensors` | `MonitorTaskIcon`（`Radio`） |
-| 只读模式 | `eye` | `Visibility` | `ReadOnlyIcon`（`Eye`） |
-| 置顶项目、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） | `PinIcon`、`UnpinIcon`（`Pin`、`PinOff`） |
-| 看改动 | `plus.forwardslash.minus` | `Difference` | `ChangesIcon`（`Diff`） |
-| 检视（会话上下文面板） | `sidebar.right` | — | — |
-| App 更新、Firelink 有新版（2026-11-06） | `arrow.down.circle` | `SystemUpdate` | `UpdateIcon`（`CircleArrowDown`） |
-| 排列方式（已删：墙 2026-11-05 晚去掉了，`layout.md` 第 11 节；图标不再用） | `rectangle.grid.2x2` | `GridView` | —（已删） |
-| 上下文占比（已删：瓦片去掉了；图标不再用） | `gauge.with.needle` | `Speed` | —（已删） |
-| 静音、取消静音（2026-11-05 晚） | `bell.slash`、`bell` | `NotificationsOff`、`Notifications` | `MuteIcon`、`UnmuteIcon`（`BellOff`、`Bell`） |
-| 归档、取消归档 | `archivebox`、`tray.and.arrow.up` | `Archive`、`Unarchive` | `ArchiveIcon`、`UnarchiveIcon`（`Archive`、`ArchiveRestore`） |
-| 解散队伍 | `person.2.slash` | `GroupOff` | `DisbandIcon`（`UserX`） |
-| 跟 Keeper 说（Web 的布局 H、I 是「派活」） | `bubble.left` | 长按菜单里 `ChatBubbleOutline`（2026-11-06）；按钮是写字的，没有图标；「现在」的「+」直接打开它，用的是 `Add` | `AskKeeperIcon`（`MessageCircle`） |
-| 首页规则（Web 叫 Agents 规则，11.10） | `line.3.horizontal.decrease` | `Rule` | `HomeRulesIcon`（`ListFilter`） |
-| 看板（2026-11-06） | `rectangle.split.3x1` | `ViewKanban` | `BoardIcon`（`Columns3`） |
-| 独行（每台电脑组里那一行的头像，2026-12-08；不用文件夹，文件夹是项目） | `circle.dashed` | — | `SoloIcon`（`CircleDashed`） |
-| 切到无头（将终端会话切到无头运行时，2026-12-08） | — | — | `MoveToHeadlessIcon`（`ArrowRightFromLine`） |
-| 把卡片移到别的列 | `arrow.right.square` | `AutoMirrored.DriveFileMove` | —（Web 还没用到） |
-| 添加电脑 | `desktopcomputer.and.arrow.down` | `Computer`（「添加第一台电脑」用 `Add`） | `ComputerIcon`（`Monitor`） |
-| 添加设备、配对二维码 | `qrcode` | `Devices` | `AddIcon`（`Plus`） |
-| 扫码配对 | `qrcode.viewfinder` | `QrCodeScanner` | —（Web 还没用到） |
-| 粘贴配对链接 | `doc.on.clipboard` | `ContentPaste` | —（Web 还没用到） |
-| 就绪情况：就绪、没装、没就绪 | `checkmark.circle.fill`、`minus.circle`、`xmark.circle.fill` | `Check`、`Remove`、`Close`（`danger` 色） | —（Web 还没用到） |
-| 账本、沉淀（2026-11-29） | `book.closed` | —（过渡期不做） | `LedgerIcon`（`BookOpen`） |
-| 流水（账本记录） | `list.bullet.rectangle` | —（过渡期不做） | `LogIcon`（`ScrollText`） |
-| 任务（验收清单） | `checklist` | —（过渡期不做） | `TaskIcon`（`ListChecks`） |
-| 提交（git 流水来源） | `point.3.connected.trianglepath.dotted` | —（过渡期不做） | `CommitIcon`（`GitCommitHorizontal`） |
-| 合并项目 | `arrow.triangle.merge` | —（过渡期不做） | `MergeIcon`（`GitMerge`） |
-| 插件（2026-11-29） | `puzzlepiece.extension` | —（过渡期不做） | `PluginIcon`（`Puzzle`） |
-| 密钥（插件只写密钥，2026-11-29） | `key` | —（过渡期不做） | `SecretIcon`（`KeyRound`） |
-| 空间：个人、公司（2026-11-29） | `house`、`building.2` | — | `SpaceHomeIcon`（`Home`）、`SpaceWorkIcon`（`Building2`） |
-| 经……中转（2026-11-30） | `arrow.triangle.branch` | `AutoMirrored.AltRoute` | `SpaceRelayIcon`（`Route`） |
-| 代码块自动换行开关（Web，2026-12-01） | — | — | `WrapIcon`（`WrapText`） |
-| git 检出与分支（2026-12-04） | `arrow.triangle.branch` | — | `BranchIcon`（`GitBranch`） |
-
-  iOS 用第一列。Android、桌面和 Web 的 React 界面从 `src/ui/icons.tsx` 取图标；Android 的原生控件用 drawable 资源。
-
-  Web 另有一些两个 App 还没定图标的意思（思考、读文件、改文件、搜索、网页、待办、工具、计划、提问、权限、附件、前进、展开、返回、SuperAgent 等），在 `icons.tsx` 的第二段；App 那边定下来以后补进这张表。
-
-  Web 的面板（Sheet）不能下滑关掉，所以和 8.2 不同：右上角放一个关闭图标（`CloseIcon`，读屏名字「关闭<面板名>」）；Esc、点遮罩也能关（6.3、8.1）。
-
-  新加一个意思时补进这张表；已有的意思不换近义图标。
+- 1.9 一个意思一个图标。各端对照[图标表](icons.md)，新意思先在 [`design/icons.json`](../design/icons.json) 登记。已有的意思不换近义图标。基本字形和平台例外见[多端准则](multiplatform.md)。
+  - iOS 用 `BonfireIcon.worker.systemName` 这样的写法。Android、桌面和 Web 的 React 界面从 `src/ui/icons.tsx` 取图标。Android 原生控件用 drawable 资源。
+  - Web 的面板（Sheet）不能下滑关掉，所以和 8.2 不同：右上角放一个关闭图标（`CloseIcon`，读屏名字「关闭<面板名>」）；Esc、点遮罩也能关（6.3、8.1）。
 - 1.10 不用可能落到 emoji 字体的字符当图标（✳、✔、⚠ 这类）：系统字体没有时会变成彩色 emoji。用系统图标，或者自己画（第 14 节）。
 - 1.11 这个会话根本做不了的操作（插件环境的 `caps` 里没有，`layout.md` 第 6 节）不放按钮，不是灰着；只是现在做不了的（agent 正在工作）才灰着。只显示值的胶囊（当前模型）照样显示，不能点、不带菜单提示（2026-11-04）。
 - 1.12 做成了的按钮（2026-11-25）：按钮里换成对勾加结果（「已允许」「已复制」），宽度不变，不能再点；约 2 秒后按钮或它所在的卡离开（5.10、5.11）。Web 和桌面的复制按钮按 3.7 反馈。
@@ -253,7 +183,7 @@
 
 - 8.1 用系统的导航栏、返回、sheet。不手画把手、遮罩；保留系统返回，边缘右滑（iOS）、预测性返回（Android）要能用。
   - Android 外壳收到系统返回时，先关最上面的面板、菜单或弹窗，再退布局 H 的页面。页面已经回到根时交给系统（`android.md` 第 7 节）。
-- 8.2 能下滑关掉的 sheet 不再放「×」。Web 的面板不能下滑，放关闭图标（1.9 表下的说明）。
+- 8.2 能下滑关掉的 sheet 不再放「×」。Web 的面板不能下滑，放关闭图标（见 1.9）。
 - 8.3 一个 sheet 关完再开下一个，不叠两层遮罩，不靠延时。
 - 8.4 键盘弹起时，输入框和底部按钮不能被挡，要实测。
 - 8.5 键盘弹着时打开的菜单、面板，不能让下面的布局跟着跳（`ui-polish.md` F12）。
@@ -370,6 +300,9 @@
 
 改了界面，提交前按这张单子过一遍；没测到的写进提交说明，不要默认没问题。
 
+- 按[多端准则第 7 节](multiplatform.md#7-检查门和清单)核对另一端。同一次合并补齐，暂缺的标 `pending` 并写原因。平台例外要在第 6 节登记。
+- 新词、新图标、新组件分别登记在 `copy/glossary.json`、`design/icons.json`、`design/components.json`，重新生成文档和代码。运行 `make copy-check` 和 `make parity-check`。
+- 共用测试数据覆盖这次改动。运行 `make web-check` 和 `make ios-test`，附两端同一状态的截图。
 - 浅色、深色。
 - 大字号（iOS 辅助功能大字、Android 字体 200%）。
 - 窄屏（iPhone SE 宽度、折叠屏外屏）和宽屏（iPad、折叠屏展开）。

@@ -118,12 +118,20 @@
 
 ## 7. 检查门和清单
 
-- `make parity-check`（在 `make web-check` 和 `make ios-test` 里都跑）：
-  - 图标：`src/ui/icons.tsx` 的每个导出、Swift 里的每个系统图标名都在 `design/icons.json` 里；登记的每一行两端都有，除非是 `exception`；同一个字形不登记两个意思（基本字形除外）。
-  - 组件：登记的每个组件两端的文件都在；`src/ui/agent/` 和 iOS 对应目录里新加的组件必须登记；登记了共用测试数据的，两端的测试都引用它。
+- 改 [`design/icons.json`](../design/icons.json) 后运行 `node scripts/generate-icons-doc.mjs`。一起提交[图标表](icons.md)和 `apps/apple/Bonfire/UI/BonfireIcon.swift`。没有 SF Symbol 的行不生成枚举项。
+- 改 [`design/components.json`](../design/components.json) 后运行 `node scripts/generate-components-doc.mjs`，一起提交[组件表](components.md)。两个生成命令加 `--check` 只检查，不写文件。
+- `make parity-check` 跑规则测试，再运行 `node scripts/check-parity.mjs`。需要 Node 24 及以上，会按锁文件安装 Web 依赖。`make web-check` 和 `make ios-test` 都先跑它。
+  - 检查登记格式和生成文件。`ok` 要有两端，`pending` 和 `exception` 要写明原因。只有第 6 节的例外能用 `exception`。
+  - React 图标的导出名（含同义别名 `aliases`）和 lucide 字形要和 `apps/web/src/ui/icons.tsx` 双向对上。类型导出不算图标。其他源码不能直接引 `lucide-react`。除基本字形外，SF Symbol 和 lucide 字形都不能重复。
+  - Swift 检查 `systemName:` 和 `systemImage:` 的字面量，包括三元表达式里的字面量。动态返回的名字要人工核对。模拟器测试逐个加载 `BonfireIcon` 的系统图标。
+  - [存量基线](../design/parity-baseline.json)按文件、未登记的 SF Symbol 和出现次数核对，新增和失效都报错。修好后运行 `node scripts/check-parity.mjs --update-baseline`，只能删减，再跑 `make parity-check`。
+  - 组件登记的文件都要存在。React 新组件放在 `apps/web/src/ui/agent/`（测试和入口 `index.ts` 除外）。iOS 已有 `apps/apple/Bonfire/UI/AgentComponents.swift`，新拆的组件放在同级 `Agent/`。两个目录里的源文件都要登记。
+  - `testdata` 填共用 JSON 文件的仓库相对路径。Web 和 Swift 测试都要引用该文件。Swift 用打包资源时，检查 `apps/apple/project.yml` 里的测试资源路径和测试里的 `forResource:` 名字。
   - `pending` 只出警告；发版脚本遇到 `pending` 就停（`make dist` 前检查）。
 - 改界面提交前（加到 `ui-guidelines.md` 第 13 节）：
   - 这次改的东西，另一端有没有？没有就同一次合并补上，或标 `pending` 写原因。
   - 新词进了词表，新图标进了图标表，新组件进了组件表。
   - 共用测试数据加了这次的状态，两端测试都跑过。
   - 附两端同一状态的截图。
+
+`make dist` 在写入产物前运行 `node scripts/check-parity.mjs --dist`，列出待补项和原因。有待补项时，只有显式运行 `ALLOW_PENDING=1 make dist` 才放行，仍打印清单。

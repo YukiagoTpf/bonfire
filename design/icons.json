@@ -1,0 +1,938 @@
+{
+  "$schema": "./icons.schema.json",
+  "icons": [
+    {
+      "id": "more",
+      "meaning": "更多",
+      "sf": "ellipsis.circle",
+      "lucide": "Ellipsis",
+      "react": "MoreIcon",
+      "status": "ok",
+      "basic": true,
+      "notes": ""
+    },
+    {
+      "id": "add",
+      "meaning": "添加、新建会话",
+      "sf": "plus",
+      "lucide": "Plus",
+      "react": "AddIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "newTask",
+      "meaning": "新建任务",
+      "sf": "square.and.pencil",
+      "lucide": "SquarePen",
+      "react": "NewTaskIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "deleteItem",
+      "meaning": "删除、移除",
+      "sf": "trash",
+      "lucide": "Trash2",
+      "react": "DeleteIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "image",
+      "meaning": "图片",
+      "sf": "photo",
+      "lucide": "Image",
+      "react": "ImageIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "copy",
+      "meaning": "复制（含恢复命令）",
+      "sf": "doc.on.doc",
+      "lucide": "Copy",
+      "react": "CopyIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "share",
+      "meaning": "分享",
+      "sf": "square.and.arrow.up",
+      "lucide": "Share",
+      "react": "ShareIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "send",
+      "meaning": "发送",
+      "sf": "arrow.up",
+      "lucide": "ArrowUp",
+      "react": "SendIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "stop",
+      "meaning": "中断这一轮、停止后台任务",
+      "sf": "stop.fill",
+      "lucide": "Square",
+      "react": "StopIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "实心方块。"
+    },
+    {
+      "id": "retry",
+      "meaning": "重试、刷新、重新连接",
+      "sf": "arrow.clockwise",
+      "lucide": "RotateCw",
+      "react": "RetryIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "close",
+      "meaning": "关闭、收起",
+      "sf": "xmark",
+      "lucide": "X",
+      "react": "CloseIcon",
+      "status": "ok",
+      "basic": true,
+      "notes": ""
+    },
+    {
+      "id": "done",
+      "meaning": "标为看过、操作完成反馈",
+      "sf": "checkmark",
+      "lucide": "Check",
+      "react": "DoneIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "complete",
+      "meaning": "完成任务、Leader、Worker",
+      "sf": "checkmark.circle",
+      "lucide": "CircleCheck",
+      "react": "CompleteIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "已完成折叠行也用这个图标。"
+    },
+    {
+      "id": "computer",
+      "meaning": "电脑",
+      "sf": "desktopcomputer",
+      "lucide": "Monitor",
+      "react": "ComputerIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "project",
+      "meaning": "项目",
+      "sf": "folder",
+      "lucide": "Folder",
+      "react": "ProjectIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "头像里也用 folder.fill。"
+    },
+    {
+      "id": "terminal",
+      "meaning": "终端、跑命令",
+      "sf": "terminal",
+      "lucide": "SquareTerminal",
+      "react": "TerminalIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "alert",
+      "meaning": "出错、警告",
+      "sf": "exclamationmark.triangle.fill",
+      "lucide": "TriangleAlert",
+      "react": "AlertIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "info",
+      "meaning": "说明",
+      "sf": "info.circle",
+      "lucide": "Info",
+      "react": "InfoIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "suggestion",
+      "meaning": "建议回复、技能",
+      "sf": "sparkles",
+      "lucide": "Sparkles",
+      "react": "SuggestionIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "autoMode",
+      "meaning": "自动批准模式",
+      "sf": "wand.and.stars",
+      "lucide": "WandSparkles",
+      "react": "AutoModeIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "face",
+      "meaning": "头像、换头像",
+      "sf": "face.smiling",
+      "lucide": "Smile",
+      "react": "FaceIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "rename",
+      "meaning": "改名字",
+      "sf": "character.cursor.ibeam",
+      "lucide": "TextCursorInput",
+      "react": "RenameIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "draft",
+      "meaning": "草稿",
+      "sf": "pencil",
+      "lucide": "Pencil",
+      "react": "DraftIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "endSession",
+      "meaning": "结束运行",
+      "sf": "stop.circle",
+      "lucide": "CircleStop",
+      "react": "EndSessionIcon",
+      "aliases": [
+        "StopTaskIcon"
+      ],
+      "status": "ok",
+      "basic": false,
+      "notes": "会话和后台任务行共用圆圈停止键，后者导出名为 StopTaskIcon。"
+    },
+    {
+      "id": "takeTerminal",
+      "meaning": "接管终端",
+      "sf": "keyboard",
+      "lucide": null,
+      "react": null,
+      "status": "pending",
+      "basic": false,
+      "notes": "React 有接管操作，缺对应图标。"
+    },
+    {
+      "id": "releaseTerminal",
+      "meaning": "交还终端",
+      "sf": "keyboard.chevron.compact.down",
+      "lucide": null,
+      "react": null,
+      "status": "pending",
+      "basic": false,
+      "notes": "React 有交还操作，缺对应图标。"
+    },
+    {
+      "id": "ctrlLock",
+      "meaning": "Ctrl 锁定",
+      "sf": "lock.fill",
+      "lucide": null,
+      "react": null,
+      "status": "exception",
+      "basic": false,
+      "notes": "手机终端按键栏，电脑有实体键盘（第 6 节）。"
+    },
+    {
+      "id": "backgroundTask",
+      "meaning": "后台任务",
+      "sf": "timer",
+      "lucide": "Timer",
+      "react": "BackgroundTaskIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "wake",
+      "meaning": "定时唤醒",
+      "sf": "alarm",
+      "lucide": "AlarmClock",
+      "react": "WakeIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "continues",
+      "meaning": "自动接着做",
+      "sf": "arrow.turn.down.right",
+      "lucide": "CornerDownRight",
+      "react": "ContinuesIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "subagent",
+      "meaning": "子 agent",
+      "sf": "person.2",
+      "lucide": "UsersRound",
+      "react": "SubagentIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "team",
+      "meaning": "队伍内部的话",
+      "sf": "person.3",
+      "lucide": "Users",
+      "react": "TeamIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "monitorTask",
+      "meaning": "监视任务",
+      "sf": "dot.radiowaves.left.and.right",
+      "lucide": "Radio",
+      "react": "MonitorTaskIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "readOnly",
+      "meaning": "只读模式",
+      "sf": "eye",
+      "lucide": "Eye",
+      "react": "ReadOnlyIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "pin",
+      "meaning": "置顶项目",
+      "sf": "pin",
+      "lucide": "Pin",
+      "react": "PinIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "unpin",
+      "meaning": "取消置顶",
+      "sf": "pin.slash",
+      "lucide": "PinOff",
+      "react": "UnpinIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "changes",
+      "meaning": "看改动、改动卡",
+      "sf": "plus.forwardslash.minus",
+      "lucide": "Diff",
+      "react": "ChangesIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "inspector",
+      "meaning": "检视会话上下文",
+      "sf": "sidebar.right",
+      "lucide": "PanelRight",
+      "react": "InspectorIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "update",
+      "meaning": "更新 App 或 Firelink",
+      "sf": "arrow.down.circle",
+      "lucide": "CircleArrowDown",
+      "react": "UpdateIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "mute",
+      "meaning": "静音",
+      "sf": "bell.slash",
+      "lucide": "BellOff",
+      "react": "MuteIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "unmute",
+      "meaning": "取消静音",
+      "sf": "bell",
+      "lucide": "Bell",
+      "react": "UnmuteIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "archive",
+      "meaning": "归档",
+      "sf": "archivebox",
+      "lucide": "Archive",
+      "react": "ArchiveIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "unarchive",
+      "meaning": "取消归档",
+      "sf": "tray.and.arrow.up",
+      "lucide": "ArchiveRestore",
+      "react": "UnarchiveIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "disband",
+      "meaning": "解散队伍",
+      "sf": "person.2.slash",
+      "lucide": "UserX",
+      "react": "DisbandIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "askKeeper",
+      "meaning": "跟 Keeper 说",
+      "sf": "bubble.left",
+      "lucide": "MessageCircle",
+      "react": "AskKeeperIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "布局 H、I 叫「派活」。"
+    },
+    {
+      "id": "homeRules",
+      "meaning": "首页规则",
+      "sf": "line.3.horizontal.decrease",
+      "lucide": "ListFilter",
+      "react": "HomeRulesIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "Web 叫 Agents 规则。"
+    },
+    {
+      "id": "board",
+      "meaning": "看板",
+      "sf": "rectangle.split.3x1",
+      "lucide": "Columns3",
+      "react": "BoardIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "otherSessions",
+      "meaning": "其他会话",
+      "sf": "circle.dashed",
+      "lucide": "CircleDashed",
+      "react": "SoloIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "原「独行」。"
+    },
+    {
+      "id": "moveToHeadless",
+      "meaning": "切到无头",
+      "sf": null,
+      "lucide": "ArrowRightFromLine",
+      "react": "MoveToHeadlessIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 缺对应图标。"
+    },
+    {
+      "id": "moveCard",
+      "meaning": "把卡片移到别的列",
+      "sf": "arrow.right.square",
+      "lucide": null,
+      "react": null,
+      "status": "pending",
+      "basic": false,
+      "notes": "React 缺移列图标。"
+    },
+    {
+      "id": "addComputer",
+      "meaning": "添加电脑",
+      "sf": "desktopcomputer.and.arrow.down",
+      "lucide": "MonitorDown",
+      "react": "AddComputerIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "旧页面沿用电脑图标。"
+    },
+    {
+      "id": "pairDevice",
+      "meaning": "添加设备、配对二维码",
+      "sf": "qrcode",
+      "lucide": "QrCode",
+      "react": "PairDeviceIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": "旧页面沿用添加图标。"
+    },
+    {
+      "id": "scanPairing",
+      "meaning": "扫码配对",
+      "sf": "qrcode.viewfinder",
+      "lucide": null,
+      "react": null,
+      "status": "exception",
+      "basic": false,
+      "notes": "手机用摄像头扫码，电脑显示二维码（第 6 节）。"
+    },
+    {
+      "id": "pastePairing",
+      "meaning": "粘贴配对链接",
+      "sf": "doc.on.clipboard",
+      "lucide": null,
+      "react": null,
+      "status": "pending",
+      "basic": false,
+      "notes": "React 缺粘贴配对链接图标。"
+    },
+    {
+      "id": "ready",
+      "meaning": "就绪",
+      "sf": "checkmark.circle.fill",
+      "lucide": null,
+      "react": null,
+      "status": "pending",
+      "basic": false,
+      "notes": "React 缺就绪图标。"
+    },
+    {
+      "id": "missing",
+      "meaning": "未安装",
+      "sf": "minus.circle",
+      "lucide": null,
+      "react": null,
+      "status": "pending",
+      "basic": false,
+      "notes": "React 缺未安装图标。"
+    },
+    {
+      "id": "notReady",
+      "meaning": "未就绪",
+      "sf": "xmark.circle.fill",
+      "lucide": null,
+      "react": null,
+      "status": "pending",
+      "basic": false,
+      "notes": "React 缺未就绪图标。"
+    },
+    {
+      "id": "ledger",
+      "meaning": "账本、沉淀",
+      "sf": "book.closed",
+      "lucide": "BookOpen",
+      "react": "LedgerIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "log",
+      "meaning": "流水",
+      "sf": "list.bullet.rectangle",
+      "lucide": "ScrollText",
+      "react": "LogIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "task",
+      "meaning": "任务验收清单",
+      "sf": "checklist",
+      "lucide": "ListChecks",
+      "react": "TaskIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "commit",
+      "meaning": "提交",
+      "sf": "point.3.connected.trianglepath.dotted",
+      "lucide": "GitCommitHorizontal",
+      "react": "CommitIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "merge",
+      "meaning": "合并项目",
+      "sf": "arrow.triangle.merge",
+      "lucide": "GitMerge",
+      "react": "MergeIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "plugin",
+      "meaning": "插件",
+      "sf": "puzzlepiece.extension",
+      "lucide": "Puzzle",
+      "react": "PluginIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "secret",
+      "meaning": "插件密钥",
+      "sf": "key",
+      "lucide": "KeyRound",
+      "react": "SecretIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "spaceHome",
+      "meaning": "个人空间",
+      "sf": "house",
+      "lucide": "Home",
+      "react": "SpaceHomeIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "spaceWork",
+      "meaning": "公司空间",
+      "sf": "building.2",
+      "lucide": "Building2",
+      "react": "SpaceWorkIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "spaceRelay",
+      "meaning": "空间中转",
+      "sf": null,
+      "lucide": "Route",
+      "react": "SpaceRelayIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 现有字形与 git 分支重复，待改用独立字形。"
+    },
+    {
+      "id": "wrap",
+      "meaning": "代码块自动换行",
+      "sf": null,
+      "lucide": "WrapText",
+      "react": "WrapIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 缺换行开关图标。"
+    },
+    {
+      "id": "branch",
+      "meaning": "git 检出与分支",
+      "sf": "arrow.triangle.branch",
+      "lucide": "GitBranch",
+      "react": "BranchIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "worker",
+      "meaning": "Worker",
+      "sf": "hammer",
+      "lucide": "Hammer",
+      "react": "WorkerIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "projectKeeper",
+      "meaning": "项目 Keeper",
+      "sf": "shield",
+      "lucide": "Shield",
+      "react": "ProjectKeeperIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "fireKeeper",
+      "meaning": "Fire Keeper",
+      "sf": "flame",
+      "lucide": "Flame",
+      "react": "SuperAgentIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "tool",
+      "meaning": "工具调用次数",
+      "sf": "wrench.adjustable",
+      "lucide": "Wrench",
+      "react": "ToolIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "duration",
+      "meaning": "用时",
+      "sf": "clock",
+      "lucide": "Clock",
+      "react": "DurationIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "readFile",
+      "meaning": "查看文件",
+      "sf": "doc.text",
+      "lucide": "FileText",
+      "react": "ReadFileIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "search",
+      "meaning": "搜索",
+      "sf": "magnifyingglass",
+      "lucide": "Search",
+      "react": "SearchIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "editFile",
+      "meaning": "修改文件",
+      "sf": "pencil.line",
+      "lucide": "PencilLine",
+      "react": "EditFileIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "back",
+      "meaning": "返回",
+      "sf": "chevron.left",
+      "lucide": "ChevronLeft",
+      "react": "BackIcon",
+      "status": "ok",
+      "basic": true,
+      "notes": ""
+    },
+    {
+      "id": "forward",
+      "meaning": "前进",
+      "sf": "chevron.right",
+      "lucide": "ChevronRight",
+      "react": "ForwardIcon",
+      "status": "ok",
+      "basic": true,
+      "notes": ""
+    },
+    {
+      "id": "expand",
+      "meaning": "展开",
+      "sf": "chevron.down",
+      "lucide": "ChevronDown",
+      "react": "ExpandIcon",
+      "status": "ok",
+      "basic": true,
+      "notes": ""
+    },
+    {
+      "id": "collapse",
+      "meaning": "折起",
+      "sf": "chevron.up",
+      "lucide": "ChevronUp",
+      "react": "CollapseIcon",
+      "status": "ok",
+      "basic": true,
+      "notes": ""
+    },
+    {
+      "id": "thinking",
+      "meaning": "思考",
+      "sf": null,
+      "lucide": "Brain",
+      "react": "ThinkingIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 思考行用转圈，图标待定。"
+    },
+    {
+      "id": "web",
+      "meaning": "网页",
+      "sf": "globe",
+      "lucide": "Globe",
+      "react": "WebIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "todo",
+      "meaning": "待办",
+      "sf": null,
+      "lucide": "ListTodo",
+      "react": "TodoIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 现有字形与任务验收清单重复。"
+    },
+    {
+      "id": "plan",
+      "meaning": "计划",
+      "sf": "list.clipboard",
+      "lucide": "ClipboardList",
+      "react": "PlanIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "question",
+      "meaning": "提问",
+      "sf": "questionmark",
+      "lucide": "CircleHelp",
+      "react": "QuestionIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "permission",
+      "meaning": "权限",
+      "sf": null,
+      "lucide": "ShieldQuestion",
+      "react": "PermissionIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 现有盾牌已留给项目 Keeper。"
+    },
+    {
+      "id": "attach",
+      "meaning": "附件",
+      "sf": null,
+      "lucide": "Paperclip",
+      "react": "AttachIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 缺独立的附件图标。"
+    },
+    {
+      "id": "workflow",
+      "meaning": "工作流",
+      "sf": null,
+      "lucide": "Workflow",
+      "react": "WorkflowIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 缺工作流图标。"
+    },
+    {
+      "id": "now",
+      "meaning": "现在",
+      "sf": null,
+      "lucide": "FlameKindling",
+      "react": "NowIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "原火焰已留给 Fire Keeper，iOS 标签图标待定。"
+    },
+    {
+      "id": "interject",
+      "meaning": "插话",
+      "sf": null,
+      "lucide": "MessageSquarePlus",
+      "react": "InterjectIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 缺列表插话图标。"
+    },
+    {
+      "id": "settings",
+      "meaning": "设置",
+      "sf": "gearshape",
+      "lucide": "Settings",
+      "react": "SettingsIcon",
+      "status": "ok",
+      "basic": false,
+      "notes": ""
+    },
+    {
+      "id": "leader",
+      "meaning": "Leader",
+      "sf": null,
+      "lucide": "Compass",
+      "react": "LeaderIcon",
+      "status": "pending",
+      "basic": false,
+      "notes": "iOS 尚未定 Leader 角色图标。"
+    }
+  ]
+}

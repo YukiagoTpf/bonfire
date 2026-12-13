@@ -122,6 +122,20 @@ function releaseSource(source) {
 export function extractSwift(source) {
   source = releaseSource(source);
   const { rows, add } = collector(source);
+  walkSwift(source, (value, start) => {
+    const before = source.slice(Math.max(0, start - 160), start);
+    const call = before.match(/(\w+)\s*[(:]\s*$/)?.[1] ?? "";
+    if (/^(?:print|debugPrint|NSLog|assert|fatalError|precondition|debug|trace)$/.test(call)) return;
+    const visible = /^(?:Text|Label|Button|TextField|SecureField|Toggle|Menu|navigationTitle|accessibilityLabel|alert|help|Section|LabeledContent)$/.test(call);
+    const button = buttonName.test(call) ||
+      /(?:Button\s*(?:\([^{}]*\))?|label:)\s*\{\s*(?:Text|Label)\(\s*$/.test(before);
+    add(value, start, visible || visibleName.test(call), button);
+  });
+  return rows;
+}
+
+// Share the Swift lexer with the parity gate, which also checks debug code.
+export function walkSwift(source, onString, onComment) {
   let i = 0;
 
   function blockComment() {
@@ -146,13 +160,7 @@ export function extractSwift(source) {
     while (i < source.length) {
       if (source.startsWith(close, i)) {
         i += close.length;
-        const before = source.slice(Math.max(0, start - 160), start);
-        const call = before.match(/(\w+)\s*[(:]\s*$/)?.[1] ?? "";
-        if (/^(?:print|debugPrint|NSLog|assert|fatalError|precondition|debug|trace)$/.test(call)) return;
-        const visible = /^(?:Text|Label|Button|TextField|SecureField|Toggle|Menu|navigationTitle|accessibilityLabel|alert|help|Section|LabeledContent)$/.test(call);
-        const button = buttonName.test(call) ||
-          /(?:Button\s*(?:\([^{}]*\))?|label:)\s*\{\s*(?:Text|Label)\(\s*$/.test(before);
-        add(value, start, visible || visibleName.test(call), button);
+        onString(value, start, i);
         return;
       }
       if (!source.startsWith(escape, i)) { value += source[i++]; continue; }
@@ -177,10 +185,14 @@ export function extractSwift(source) {
     let depth = 1;
     while (i < source.length) {
       if (source.startsWith("//", i)) {
+        const start = i;
         const end = source.indexOf("\n", i);
         i = end < 0 ? source.length : end + 1;
+        onComment?.(start, i);
       } else if (source.startsWith("/*", i)) {
+        const start = i;
         blockComment();
+        onComment?.(start, i);
       } else if (source[i] === '"' || source[i] === "#") {
         const start = i;
         while (source[i] === "#") i++;
@@ -195,5 +207,4 @@ export function extractSwift(source) {
   }
 
   code(false);
-  return rows;
 }

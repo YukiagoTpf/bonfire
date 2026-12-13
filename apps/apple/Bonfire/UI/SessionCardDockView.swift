@@ -18,6 +18,8 @@ struct SessionCardDockView: View {
     let worktreeBusy: Bonfire_V1_WorktreeAction?
     let worktreeError: String?
     let controller: SessionCardDockController
+    var openWorkerKey: String? = nil
+    var taskMode: Bool = false
     let onOpenWorker: (String) -> Void
     let onOpenTerminal: () -> Void
     let onKeepWorktree: () -> Void
@@ -33,14 +35,22 @@ struct SessionCardDockView: View {
     private var dockState: SessionCardDockState { controller.state }
 
     var body: some View {
-        let displayItems = dockState.visibleItems(from: rawItems)
+        let partitioned = WorkerDockPartition.partition(items: rawItems, openWorkerKey: openWorkerKey)
+        let effectiveRaw = partitioned.items
+        let displayItems = dockState.visibleItems(from: effectiveRaw)
         let activeIdx = dockState.activeIndex(in: displayItems)
         let activeItem = displayItems.indices.contains(activeIdx) ? displayItems[activeIdx] : nil
-        let showDock = dockState.receipt != nil || activeItem != nil
+        let showDock = dockState.receipt != nil || activeItem != nil || partitioned.link != nil
 
         Group {
             if showDock {
                 VStack(alignment: .leading, spacing: Space.md) {
+                    if let link = partitioned.link {
+                        OpenWorkerCardLinkRow(link: link) {
+                            onOpenWorker(link.workerKey)
+                        }
+                    }
+
                     if let receipt = dockState.receipt {
                         receiptRow(receipt)
                     }
@@ -103,7 +113,7 @@ struct SessionCardDockView: View {
         }
         .motion(Motion.sheet, value: dockState.activeKey)
         .motion(Motion.bouncy, value: dockState.receipt != nil)
-        .onChange(of: rawItems, initial: true) { _, next in
+        .onChange(of: effectiveRaw, initial: true) { _, next in
             controller.updateRawItems(next, agent: session?.agent ?? "")
         }
         .onChange(of: activeItem?.key) { _, _ in
@@ -111,7 +121,7 @@ struct SessionCardDockView: View {
         }
         .onAppear {
             controller.onAnnounce = { AccessibilityNotification.Announcement($0).post() }
-            controller.updateRawItems(rawItems, agent: session?.agent ?? "")
+            controller.updateRawItems(effectiveRaw, agent: session?.agent ?? "")
         }
         .onDisappear {
             controller.cancelTasks()
@@ -155,7 +165,11 @@ struct SessionCardDockView: View {
                 .font(.dsSmMedium)
                 .foregroundStyle(Color.textPrimary)
                 .lineLimit(2)
-            Spacer(minLength: 0)
+            Spacer(minLength: Space.sm)
+            Text(TaskTimeFormat.receiptClock(receipt.at))
+                .font(.rowMeta)
+                .foregroundStyle(Color.textTertiary)
+                .fixedSize()
         }
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.md)
@@ -246,8 +260,16 @@ struct SessionCardDockView: View {
         workerHeader: (title: String, key: String)?
     ) -> some View {
         let trackId = item.answerTrackingId
+        let headlineOverride: String? = taskMode
+            ? TaskWorkerHeadline.title(for: ix, workerTitle: workerHeader?.title)
+            : nil
+        let leadingAction: (label: String, action: () -> Void)? = {
+            guard taskMode, let wh = workerHeader else { return nil }
+            return ("看对话", { onOpenWorker(wh.key) })
+        }()
+
         VStack(alignment: .leading, spacing: Space.md) {
-            if let wh = workerHeader {
+            if !taskMode, let wh = workerHeader {
                 HStack(spacing: Space.sm) {
                     Text("来自 Worker · \(wh.title)")
                         .font(.dsXsMedium)
@@ -274,7 +296,9 @@ struct SessionCardDockView: View {
                 dialogDraft: dialogDraftBinding(for: trackId, interaction: ix),
                 externalFailure: failureBinding(for: trackId),
                 onBusyChange: { controller.setSending(trackId, $0) },
-                embeddedInDock: true
+                embeddedInDock: true,
+                headlineOverride: headlineOverride,
+                leadingAction: leadingAction
             ) { resolution in
                 let failure = await answerCardResult(hubs, hub: hub.id, interaction: ix.id, resolution)
                 if failure == nil {

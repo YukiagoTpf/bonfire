@@ -796,9 +796,7 @@ struct HHomePage: View {
                         )
                         ForEach(entries) { entry in
                             Button {
-                                if let key = entry.leaderSessionKey {
-                                    openSession(hubId: hubId, key: key, openAtAsk: false)
-                                }
+                                nav.open(.task(hub: hubId, taskId: entry.id, initialLeaderKey: entry.leaderSessionKey))
                             } label: {
                                 HStack(spacing: Space.md) {
                                     Text(entry.title)
@@ -1054,8 +1052,8 @@ struct HHomePage: View {
     private func openTask(hubId: String, task: PhoneTaskItem) {
         if let onSelectTask {
             onSelectTask(hubId, task)
-        } else if let leaderKey = task.leaderSessionIds.first {
-            nav.open(.session(hub: hubId, key: leaderKey))
+        } else {
+            nav.open(.task(hub: hubId, taskId: task.id, initialLeaderKey: task.leaderSessionIds.first))
         }
     }
 

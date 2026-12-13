@@ -2,6 +2,23 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Presentation context for `SessionView` (docs/layout.md 13.5, 13.6, 14.2).
+enum SessionDisplayMode {
+    case standalone
+    case taskLeader(
+        activeWorkers: [WorkerCardModel],
+        finishedWorkers: [WorkerCardModel],
+        waitingForWorkers: Bool,
+        isSingleLeader: Bool,
+        originSender: TaskOriginSender?,
+        openWorkerKey: String?,
+        onOpenWorker: (String) -> Void
+    )
+    case taskWorker(
+        originSender: TaskOriginSender?
+    )
+}
+
 /// A session: its turns, the cards waiting in it, and a box to write to the
 /// agent (docs/architecture.md §7.3, §7.4).
 struct SessionView: View {
@@ -24,6 +41,10 @@ struct SessionView: View {
     /// Above the conversation, scrolling with it: a page's own header
     /// (layout H's Fire Keeper).
     let lead: AnyView?
+    /// Controls Task/Worker presentation hooks without disturbing standalone sessions.
+    let displayMode: SessionDisplayMode
+    /// Optional external trigger for opening the session inspector from `TaskPage`'s ⋯ menu.
+    let externalInspectorOpen: Binding<Bool>?
 
     @State private var model: SessionModel
     /// Set when the page first appears; the model follows while it lives.
@@ -93,7 +114,9 @@ struct SessionView: View {
          onOpen: @escaping (String) -> Void = { _ in },
          onReplace: ((String) -> Void)? = nil,
          onDown: ((String) -> Void)? = nil, onUp: ((String) -> Void)? = nil,
-         onNewSession: ((NewSessionSeed) -> Void)? = nil, lead: AnyView? = nil) {
+         onNewSession: ((NewSessionSeed) -> Void)? = nil, lead: AnyView? = nil,
+         displayMode: SessionDisplayMode = .standalone,
+         externalInspectorOpen: Binding<Bool>? = nil) {
         self.hubs = hubs
         self.hub = hub
         self.key = key
@@ -104,6 +127,8 @@ struct SessionView: View {
         self.onUp = onUp ?? onOpen
         self.onNewSession = onNewSession
         self.lead = lead
+        self.displayMode = displayMode
+        self.externalInspectorOpen = externalInspectorOpen
         let handed = SessionModel.handed(key)
         _model = State(initialValue: handed?.model ?? SessionModel(link: hub.link, key: key))
         _following = State(initialValue: handed?.following)
@@ -148,6 +173,43 @@ struct SessionView: View {
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
     private var isReadOnlyWorker: Bool { SessionInspectorRules.isReadOnlyWorker(summary) }
+    private var isTaskMode: Bool {
+        if case .standalone = displayMode { return false }
+        return true
+    }
+    private var isTaskWorkerMode: Bool {
+        if case .taskWorker = displayMode { return true }
+        return false
+    }
+    /// In Task WorkerSheet (`layout.md` 13.6, 14.2), speaking to a Worker does not require TakeOver.
+    private var effectiveIsReadOnlyWorker: Bool {
+        isTaskWorkerMode ? false : isReadOnlyWorker
+    }
+    private var composerPlaceholder: String? {
+        switch displayMode {
+        case .taskLeader: "跟 Leader 说…"
+        case .taskWorker: "跟 Worker 说…"
+        case .standalone: nil
+        }
+    }
+    private var openWorkerKeyInSheet: String? {
+        if case .taskLeader(_, _, _, _, _, let key, _) = displayMode { return key }
+        return nil
+    }
+    private var taskOriginSender: TaskOriginSender? {
+        switch displayMode {
+        case .taskLeader(_, _, _, _, let sender, _, _): sender
+        case .taskWorker(let sender): sender
+        case .standalone: nil
+        }
+    }
+    private func handleOpenWorker(_ workerKey: String) {
+        if case .taskLeader(_, _, _, _, _, _, let fn) = displayMode {
+            fn(workerKey)
+        } else {
+            onDown(workerKey)
+        }
+    }
     private var inspectable: Bool {
         SessionInspectorRules.canInspect(
             session: summary,
@@ -217,6 +279,19 @@ struct SessionView: View {
         // Until the turn ends: the session's state may change before the
         // words reach the transcript, and the hub clears them once they have.
         let live = !model.liveTail.isEmpty && model.turns.last?.state == .running
+        return sessionObservers(
+            sessionModals(
+                sessionScrollView(cards: cards, dockItems: dockItems, waiting: waiting, live: live)
+            )
+        )
+    }
+
+    private func sessionScrollView(
+        cards: [Interaction],
+        dockItems: [SessionDockItem],
+        waiting: Bool,
+        live: Bool
+    ) -> some View {
         ScrollViewReader { proxy in
         ScrollView {
             // 12 between things, a rule between events (docs/ui-guidelines.md 2.4).
@@ -226,7 +301,7 @@ struct SessionView: View {
                     HeadlessMovedFromLine { onDown(movedFrom) }
                 }
                 if let lead { lead }
-                if let it = item, showsBrief(it) {
+                if !isTaskMode, let it = item, showsBrief(it) {
                     BriefHeader(
                         item: it,
                         card: hub.fleet.userCard(it.session),
@@ -260,43 +335,7 @@ struct SessionView: View {
                         onOpen: onOpen
                     )
                 } else {
-                    // Every turn in order, none folded away; a finished turn's
-                    // process is its 已处理 line (docs/layout.md §11.3).
-                    let entries = TurnFold.timeline(shown)
-                    let turns = entries.compactMap(\.turn)
-                    let team = TurnFold.teamWords(turns)
-                    let allListed = hubs.listed(hubId: hub.id)
-                    let smithLeaders = item?.role == .keeper && item != nil
-                        ? allListed.filter { $0.parentID == item!.id && $0.role == .leader }
-                        : []
-                    let dispatches = smithLeaders.isEmpty
-                        ? []
-                        : SessionChildren.placeDispatches(
-                            leaders: smithLeaders,
-                            turns: turns,
-                            tasks: hub.fleet.tasks,
-                            allSessions: allListed,
-                            fleet: hub.fleet
-                        )
-                    let afterTurn = Dictionary(grouping: dispatches.filter { $0.afterTurnID != nil }) { $0.afterTurnID ?? "" }
-
-                    ForEach(dispatches.filter { $0.afterTurnID == nil }) { d in
-                        SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
-                    }
-                    ForEach(entries) { entry in
-                        switch entry {
-                        case .clear(let t):
-                            ClearLine(turn: t)
-                        case .turn(let t, let rule):
-                            // 12 between things, a rule before a turn the user
-                            // started (docs/ui-guidelines.md 2.4).
-                            if rule { Divider() }
-                            turnView(t, live: live, waiting: waiting, teamWords: team[t.turnID] ?? [])
-                            ForEach(afterTurn[t.turnID] ?? []) { d in
-                                SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
-                            }
-                        }
-                    }
+                    agentTimeline(shown: shown, live: live, waiting: waiting)
                 }
                 queue
                 if !chat {
@@ -423,11 +462,27 @@ struct SessionView: View {
                     if h > 100, abs(viewportHeight - h) > 1 { viewportHeight = h }
                 }
         }
+    }
+
+    private func sessionModals<Content: View>(_ content: Content) -> some View {
+        content
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
-        // The title for the back button's history; the bar shows the face.
-        .navigationTitle(pageTitle)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { sessionToolbar }
+        // The title for the back button's history; the bar shows the face (suppressed in Task/Worker host).
+        .modifier(SessionChromeModifier(enabled: !isTaskMode, title: pageTitle) {
+            sessionToolbar
+        })
+        .onChange(of: externalInspectorOpen?.wrappedValue ?? false) { _, openRequested in
+            if openRequested {
+                openInspector(.normal)
+            } else if inspectorOpen {
+                inspectorOpen = false
+            }
+        }
+        .onChange(of: inspectorOpen) { _, isOpen in
+            if !isOpen && externalInspectorOpen?.wrappedValue == true {
+                externalInspectorOpen?.wrappedValue = false
+            }
+        }
         .confirmationDialog("结束会话？", isPresented: $confirmEnd, titleVisibility: .visible) {
             Button("结束会话", role: .destructive) { end(closePane: false) }
             Button("结束并关掉窗格", role: .destructive) { end(closePane: true) }
@@ -512,6 +567,10 @@ struct SessionView: View {
         } message: { info in
             Text(WorktreeRules.lossWarning(result: info.result, base: info.base))
         }
+    }
+
+    private func sessionObservers<Content: View>(_ content: Content) -> some View {
+        content
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
@@ -584,6 +643,122 @@ struct SessionView: View {
                     if state != .working { model.dropPending() }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func agentTimeline(shown: [Turn], live: Bool, waiting: Bool) -> some View {
+        // Every turn in order, none folded away; a finished turn's
+        // process is its 已处理 line (docs/layout.md §11.3).
+        let entries = TurnFold.timeline(shown)
+        let turns = entries.compactMap(\.turn)
+        let team = TurnFold.teamWords(turns)
+        let firstOriginTurnId: String? = taskOriginSender != nil
+            ? turns.first(where: { $0.fromTeam && (!$0.prompt.isEmpty || !$0.promptAttachments.isEmpty) })?.turnID
+            : nil
+        let workerPlacement: TaskTurnWorkerPlacement? = {
+            guard case let .taskLeader(activeW, finishedW, _, isSingle, _, _, _) = displayMode else {
+                return nil
+            }
+            return TaskTurnWorkerPlacement.place(
+                turns: turns,
+                activeWorkers: activeW,
+                finishedWorkers: finishedW,
+                leaderKey: key,
+                isSingleLeader: isSingle,
+                fleet: hub.fleet
+            )
+        }()
+        let isSingleLeaderTask: Bool = {
+            if case let .taskLeader(_, _, _, isSingle, _, _, _) = displayMode { return isSingle }
+            return true
+        }()
+        let allListed = hubs.listed(hubId: hub.id)
+        let smithLeaders = item?.role == .keeper && item != nil
+            ? allListed.filter { $0.parentID == item!.id && $0.role == .leader }
+            : []
+        let dispatches = smithLeaders.isEmpty
+            ? []
+            : SessionChildren.placeDispatches(
+                leaders: smithLeaders,
+                turns: turns,
+                tasks: hub.fleet.tasks,
+                allSessions: allListed,
+                fleet: hub.fleet
+            )
+        let afterTurn = Dictionary(grouping: dispatches.filter { $0.afterTurnID != nil }) { $0.afterTurnID ?? "" }
+
+        ForEach(dispatches.filter { $0.afterTurnID == nil }) { d in
+            SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
+        }
+        ForEach(entries) { entry in
+            switch entry {
+            case .clear(let t):
+                ClearLine(turn: t)
+            case .turn(let t, let rule):
+                if rule { Divider() }
+                turnView(
+                    t,
+                    live: live,
+                    waiting: waiting,
+                    teamWords: team[t.turnID] ?? [],
+                    originSender: t.turnID == firstOriginTurnId ? taskOriginSender : nil,
+                    suppressTeamWords: isTaskMode
+                )
+                if let wp = workerPlacement {
+                    taskWorkerTurnCards(
+                        active: wp.activeAfterTurn[t.turnID] ?? [],
+                        finished: wp.finishedAnchorTurnId == t.turnID ? wp.finishedWorkers : [],
+                        showParentLeader: !isSingleLeaderTask
+                    )
+                }
+                ForEach(afterTurn[t.turnID] ?? []) { d in
+                    SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
+                }
+            }
+        }
+        if let wp = workerPlacement {
+            taskWorkerTurnCards(
+                active: wp.unplacedActive,
+                finished: wp.finishedAnchorTurnId == nil ? wp.finishedWorkers : [],
+                showParentLeader: !isSingleLeaderTask
+            )
+        }
+        if case let .taskLeader(activeW, _, waitingWorkers, _, _, _, _) = displayMode,
+           waitingWorkers && state != .working {
+            WaitingForWorkersLine(
+                errors: activeW.count(where: { $0.mark == .error }),
+                waiting: activeW.count(where: { $0.mark == .needs }),
+                working: activeW.count(where: \.isWorking)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func taskWorkerTurnCards(
+        active: [WorkerCardModel],
+        finished: [WorkerCardModel],
+        showParentLeader: Bool
+    ) -> some View {
+        if !active.isEmpty {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                ForEach(active) { w in
+                    TaskWorkerCardView(
+                        worker: w,
+                        showParentLeader: showParentLeader,
+                        turnStartedAtMs: hub.fleet.sessions[w.id]?.turnStartedAtMs,
+                        onTap: { handleOpenWorker(w.id) }
+                    )
+                }
+            }
+        }
+        if !finished.isEmpty {
+            CompletedWorkersFoldRow(
+                workers: finished,
+                style: .inline,
+                showParentLeader: showParentLeader,
+                onSelect: { handleOpenWorker($0) }
+            )
         }
     }
 
@@ -704,7 +879,7 @@ struct SessionView: View {
     /// Under the title: at most one pinned bar (Worker只读 bar or Smith/Leader summary line), plus offline banner if needed.
     @ViewBuilder private var header: some View {
         VStack(spacing: 0) {
-            teamHeader
+            if !isTaskMode { teamHeader }
             if let currentItem = item, currentItem.session.hasParentToldTrouble {
                 parentToldNotice(currentItem)
             }
@@ -856,14 +1031,16 @@ struct SessionView: View {
                     worktreeBusy: worktreeBusy,
                     worktreeError: worktreeError,
                     controller: dockController,
-                    onOpenWorker: { onDown($0) },
+                    openWorkerKey: openWorkerKeyInSheet,
+                    taskMode: isTaskMode,
+                    onOpenWorker: { handleOpenWorker($0) },
                     onOpenTerminal: { terminal = true },
                     onKeepWorktree: { keepWorktree() },
                     onDeleteWorktree: { deleteWorktree(force: false) },
                     onDismissWorktreeError: { worktreeError = nil }
                 )
             }
-            switch SessionComposerRules.bottomBarKind(session: summary, isReadOnlyWorker: isReadOnlyWorker) {
+            switch SessionComposerRules.bottomBarKind(session: summary, isReadOnlyWorker: effectiveIsReadOnlyWorker) {
             case .paneUnverifiedWarning:
                 NoticeLine(kind: .warning, text: SessionComposerRules.paneUnverifiedWarning)
                     .font(.dsSm)
@@ -894,6 +1071,7 @@ struct SessionView: View {
                     interrupts: false,
                     chat: chat,
                     quick: chat ? chatSuggestions : [],
+                    customPlaceholder: composerPlaceholder,
                     remoteDraftNonce: remoteDraftNonce,
                     onSendStarted: {
                         nearBottom = true
@@ -1162,7 +1340,14 @@ struct SessionView: View {
     }
 
     /// A turn as it went, with its bubbles' menus.
-    private func turnView(_ t: Turn, live: Bool, waiting: Bool = false, teamWords: [String] = []) -> some View {
+    private func turnView(
+        _ t: Turn,
+        live: Bool,
+        waiting: Bool = false,
+        teamWords: [String] = [],
+        originSender: TaskOriginSender? = nil,
+        suppressTeamWords: Bool = false
+    ) -> some View {
         TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
                  loadItems: { await model.loadItems(from: $0, to: $1) },
                  onQuote: { draft = quote($0) + draft },
@@ -1170,6 +1355,8 @@ struct SessionView: View {
                  live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "",
                  onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil,
                  teamWords: teamWords,
+                 originSender: originSender,
+                 suppressTeamWords: suppressTeamWords,
                  waiting: waiting,
                  background: summary?.background ?? []) { text, note, files in
             let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
@@ -1573,6 +1760,7 @@ private struct Composer: View {
     /// the box, and up to two quick replies (docs/layout.md 12.4).
     var chat = false
     var quick: [String] = []
+    var customPlaceholder: String? = nil
     var remoteDraftNonce = 0
     var onSendStarted: () -> Void = {}
     var onOpenTerminal: (() -> Void)? = nil
@@ -1652,6 +1840,7 @@ private struct Composer: View {
     }
     private var placeholderText: String {
         if working { return effectiveBusyMode.placeholder }
+        if let customPlaceholder, !customPlaceholder.isEmpty { return customPlaceholder }
         if chat { return "跟 \(HNames.fireKeeper) 说…" }
         return "发给 agent"
     }
@@ -2196,6 +2385,25 @@ func pageImages(_ turns: [Turn], session: String) -> [Attachment] {
     }
     var seen = Set<String>()
     return out.filter { seen.insert($0.blobID).inserted }
+}
+
+/// Conditionally attaches navigation title and toolbar so `TaskPage` / `WorkerSheet`
+/// can host `SessionView` with their own 56 pt header chrome (docs/layout.md 14.2).
+private struct SessionChromeModifier<T: ToolbarContent>: ViewModifier {
+    let enabled: Bool
+    let title: String
+    @ToolbarContentBuilder let toolbarContent: () -> T
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { toolbarContent() }
+        } else {
+            content
+        }
+    }
 }
 
 /// Where a session runs in herdr: "workspace › tab", the tab only when it

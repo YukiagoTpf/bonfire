@@ -10,17 +10,17 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 状态标记 | ui/agent/StatusMark.tsx、model/home.ts | UI/Components.swift、UI/SessionChildrenViews.swift、Data/HomeModel.swift | testdata/home-model/vectors.json | agent/live | — | ok | — | stateMark |
 | 轮次折行和展开步骤 | ui/agent/ToolTrail.tsx、ui/agent/FoldPanel.tsx、screens/session/Timeline.tsx、screens/session/ToolCalls.tsx | UI/ProcessStepsView.swift、UI/TurnView.swift、Data/Process.swift | — | agent/work、session/claude | — | pending | 两端折行仍用文字汇总，缺图标计数和节奏条。 | turn |
 | 子 agent 行 | screens/session/ToolCalls.tsx | UI/ProcessStepsView.swift、Data/ProcessSubagent.swift | — | session/claude、render/gaps | — | ok | — | subagent |
-| Worker 卡 | screens/session/WorkerDisclosure.tsx、screens/session/WorkerPane.tsx | UI/SessionTeam.swift、UI/SessionChildrenViews.swift | — | session/claude | — | pending | 两端只有旧卡或列表，缺模型、强度和工具次数。 | workerCard |
-| 已完成 Worker 折叠行 | ui/agent/TeamTree.tsx | UI/SessionChildrenViews.swift | — | agent/team | — | pending | 两端团队树能折叠，任务页还缺带 Worker 和完成图标的汇总行。 | completedWorkers |
-| 在等 Worker 行 | — | — | — | — | — | pending | 两端还没有 Leader 等待 Worker 的状态行。 | waitingForWorkers |
+| Worker 卡 | screens/session/WorkerDisclosure.tsx、screens/session/WorkerPane.tsx | UI/SessionTeam.swift、UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift、Data/TaskPresentation.swift | — | session/claude | — | pending | iOS 任务页与 Worker 面板已接入 TaskWorkerCardView（含模型、强度、工具次数与计时），React 端待补。 | workerCard |
+| 已完成 Worker 折叠行 | ui/agent/TeamTree.tsx | UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift | — | agent/team | — | pending | iOS 任务页已接入 CompletedWorkersFoldRow，React 端任务页汇总行待补。 | completedWorkers |
+| 在等 Worker 行 | — | UI/LayoutH/TaskWorkerCardView.swift、Data/TaskPresentation.swift | — | — | — | pending | iOS 任务页已接入 WaitingForWorkersLine，React 端待补。 | waitingForWorkers |
 | 思考行 | ui/agent/ThinkingLine.tsx、screens/session/Timeline.tsx、screens/session/ChatTimeline.tsx | UI/AgentComponents.swift、UI/ProcessStepsView.swift、UI/TurnView.swift | — | agent/live、session/streaming | — | ok | — | thinking |
-| 来源气泡 | screens/session/Timeline.tsx | UI/SessionTeam.swift、UI/TurnView.swift | — | session/claude、session/codex | — | pending | 两端仍把首条派活消息折进队伍内部的话。 | origin |
+| 来源气泡 | screens/session/Timeline.tsx | UI/SessionTeam.swift、UI/TurnView.swift、UI/LayoutH/TaskWorkerCardView.swift | — | session/claude、session/codex | — | pending | iOS 任务页与 Worker 对话已用 OriginMessageBubble 展示首条来源消息，React 端待补。 | origin |
 | 改动卡 | ui/agent/Changes.tsx、screens/session/Timeline.tsx | UI/ProcessStepsView.swift、UI/TurnView.swift | — | agent/work | — | ok | — | changes |
 | 批准卡和危险操作两步确认 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/destructive | — | ok | — | approval |
 | 计划卡 | screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/plan | — | ok | — | plan |
 | 提问卡 | screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/questions | — | ok | — | question |
 | 出错卡 | ui/agent/ApprovalCard.tsx、screens/session/TroubleNotice.tsx | UI/Controls.swift、UI/ProcessStepsView.swift | — | agent/decisions | — | pending | React 有演示，iOS 有会话错误提示，两端卡片区还缺命令出错卡。 | error |
-| 回执行 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx、screens/cards/AnsweredLine.tsx、model/answered.ts | UI/SessionCardDockView.swift、UI/LayoutH/DecisionSheet.swift、Data/SessionCardDock.swift | — | agent/decisions | — | pending | 两端的决定回执还缺时间。 | receipt |
+| 回执行 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx、screens/cards/AnsweredLine.tsx、model/answered.ts | UI/SessionCardDockView.swift、UI/LayoutH/DecisionSheet.swift、Data/SessionCardDock.swift | — | agent/decisions | — | pending | iOS 会话卡片区回执已附时间，React 端待补。 | receipt |
 | 输入框 | ui/Composer.tsx、screens/main/layoutI/SendBox.tsx、screens/session/SessionView.tsx | UI/SessionView.swift | — | primitives/composer | — | ok | — | composer |
 | 模型、强度和权限三栏 | screens/session/ModelPill.tsx、screens/session/SessionView.tsx | UI/ComposerOptionsSheet.swift、UI/Controls.swift | — | session/claude | — | pending | iOS 还用列表和模型子页，桌面部分入口只接了模型。 | model |
 | 权限胶囊 | screens/session/SessionView.tsx | UI/ComposerOptionsSheet.swift | — | session/codex | — | pending | iOS 只有权限菜单，缺非默认权限胶囊。 | permission |
@@ -28,7 +28,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 炉丝 | ui/agent/HearthFilament.tsx、ui/Composer.tsx | UI/LayoutH/HomeComponents.swift、UI/SessionView.swift | — | agent/live | — | ok | — | filament |
 | 任务行 | screens/main/layoutH/SwipeableTaskRow.tsx | UI/LayoutH/PhoneHomeViews.swift、Data/TaskModel.swift | testdata/task-model/vectors.json | — | — | ok | — | taskRow |
 | 任务卡 | — | — | — | — | — | pending | 两端尚未接入多 Leader 的任务卡。 | taskCard |
-| Worker 计数胶囊 | screens/session/WorkerDisclosure.tsx | UI/SessionChildrenViews.swift | — | session/claude | — | pending | 旧入口只有汇总，缺任务级的分状态计数。 | workerCount |
+| Worker 计数胶囊 | screens/session/WorkerDisclosure.tsx | UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift、UI/LayoutH/TaskPage.swift | — | session/claude | — | pending | iOS 任务页已接入 WorkerSummaryPill 分状态计数胶囊，React 端待补。 | workerCount |
 | 节奏条 | ui/agent/Rhythm.tsx | — | — | agent/activity | — | pending | iOS 还没有节奏条。 | rhythm |
 | 任务环 | ui/agent/TaskRing.tsx、screens/main/layoutH/HomeMarks.tsx | UI/LayoutH/HomeComponents.swift | — | agent/team | — | ok | — | taskRing |
 | 清单 | ui/agent/TaskList.tsx、screens/main/layoutI/Inspector.tsx | UI/SessionInspector.swift | — | agent/team | — | pending | iOS 当前步骤仍是静态圆点，缺转圈。 | taskList |

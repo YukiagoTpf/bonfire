@@ -196,6 +196,7 @@ struct SessionCardDockState: Equatable {
         let answeredKey: String
         let resumeKey: String?
         let knownKeys: Set<String>
+        var at: Date = .now
     }
 
     static let receiptHoldSeconds: TimeInterval = 0.9
@@ -402,7 +403,8 @@ struct SessionCardDockState: Equatable {
             text: receiptText,
             answeredKey: item.key,
             resumeKey: resumeKey,
-            knownKeys: knownKeys
+            knownKeys: knownKeys,
+            at: now
         )
     }
 

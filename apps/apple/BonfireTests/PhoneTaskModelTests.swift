@@ -305,4 +305,110 @@ struct PhoneTaskModelTests {
         #expect(!controller.isSessionHidden("my-mac/runtime/codex:review"))
         #expect(controller.pendingConfirm?.busy.map(\.key) == ["my-mac/runtime/claude:tests"])
     }
+
+    // MARK: - Slice 3: TaskPageDetail, Worker placement, Dock dedup & Icons
+
+    @Test func taskPageDetailResolvesMultiLeaderOriginAndWaitingState() throws {
+        let fleet = makeMultiComputerFleet()
+        let detail = try #require(TaskPageDetail.resolve(taskId: "t-auth", in: fleet, now: 10_000))
+        #expect(detail.title == "重构 auth 会话层")
+        #expect(detail.contextSubtitle == "my-mac · acme-api")
+        #expect(detail.leaders.map(\.id) == ["my-mac/runtime/claude:plan", "my-mac/runtime/codex:review"])
+        #expect(detail.workerPill.total == 3)
+        #expect(detail.workerPill.waiting == 1)
+        #expect(detail.workerPill.working == 1)
+        #expect(detail.workerPill.done == 1)
+        #expect(detail.waitingForWorkers(selectedLeaderKey: "my-mac/runtime/claude:plan"))
+        #expect(!detail.waitingForWorkers(selectedLeaderKey: "my-mac/runtime/codex:review"))
+
+        let workerOrigin = detail.originSender(forWorkerKey: "my-mac/runtime/codex:migrate", in: fleet)
+        #expect(workerOrigin == .leader(name: "方案和实现", agent: "claude"))
+        #expect(detail.originSender(forLeaderKey: "my-mac/runtime/claude:plan", in: fleet) == nil)
+    }
+
+    @Test func taskTurnWorkerPlacementMatchesLaunchedWorkersAndAnchorsFinishedFold() {
+        let fleet = makeMultiComputerFleet()
+        let built = buildWorkerCards(
+            for: [
+                "my-mac/runtime/codex:migrate",
+                "my-mac/runtime/claude:tests",
+                "my-mac/runtime/claude:done-w",
+            ],
+            in: fleet,
+            now: 10_000
+        )
+
+        let turn1 = Turn.with {
+            $0.turnID = "turn-1"
+            $0.startedAtMs = 4_000
+            $0.launchedWorkers = [
+                SessionRef(key: "my-mac/runtime/codex:migrate"),
+                SessionRef(key: "my-mac/runtime/claude:done-w"),
+            ]
+        }
+        let turn2 = Turn.with {
+            $0.turnID = "turn-2"
+            $0.startedAtMs = 8_500
+        }
+
+        let placed = TaskTurnWorkerPlacement.place(
+            turns: [turn1, turn2],
+            activeWorkers: built.active,
+            finishedWorkers: built.finished,
+            leaderKey: "my-mac/runtime/claude:plan",
+            isSingleLeader: false,
+            fleet: fleet
+        )
+        #expect(placed.activeAfterTurn["turn-1"]?.map(\.id) == ["my-mac/runtime/codex:migrate"])
+        #expect(placed.activeAfterTurn["turn-2"]?.map(\.id) == ["my-mac/runtime/claude:tests"])
+        #expect(placed.unplacedActive.isEmpty)
+        #expect(placed.finishedWorkers.map(\.id) == ["my-mac/runtime/claude:done-w"])
+        #expect(placed.finishedAnchorTurnId == "turn-2")
+    }
+
+    @Test func workerDockPartitionDeduplicatesOpenWorkerIntoOneLineLink() {
+        let fleet = makeMultiComputerFleet()
+        let leader = fleet.sessions["my-mac/runtime/claude:plan"]
+        let raw = SessionCardDockBuilder.items(session: leader, fleet: fleet, hasUserLeaders: true)
+        #expect(raw.count == 1)
+
+        let partitioned = WorkerDockPartition.partition(items: raw, openWorkerKey: "my-mac/runtime/codex:migrate")
+        #expect(partitioned.items.isEmpty)
+        #expect(partitioned.link?.workerKey == "my-mac/runtime/codex:migrate")
+        #expect(partitioned.link?.workerTitle == "写迁移脚本")
+        #expect(partitioned.link?.stateWord == "待批准")
+
+        let untouched = WorkerDockPartition.partition(items: raw, openWorkerKey: nil)
+        #expect(untouched.link == nil)
+        #expect(untouched.items.count == 1)
+    }
+
+    @Test func taskHeadlinesElapsedFormattingAndCanonicalToolSymbols() {
+        let runIx = Interaction.with {
+            $0.id = "ix-run"
+            $0.permission = .with { $0.toolName = "Bash"; $0.summary = "psql" }
+        }
+        let editIx = Interaction.with {
+            $0.id = "ix-edit"
+            $0.permission = .with { $0.toolName = "Edit"; $0.summary = "token.go" }
+        }
+        let planIx = Interaction.with {
+            $0.id = "ix-plan"
+            $0.plan = .with { $0.planMarkdown = "step 1" }
+        }
+        #expect(TaskWorkerHeadline.title(for: runIx, workerTitle: "写迁移脚本") == "「写迁移脚本」申请运行命令")
+        #expect(TaskWorkerHeadline.title(for: runIx, workerTitle: nil) == "申请运行命令")
+        #expect(TaskWorkerHeadline.title(for: editIx, workerTitle: "改签发") == "「改签发」申请修改文件")
+        #expect(TaskWorkerHeadline.title(for: planIx, workerTitle: nil) == "计划待批")
+
+        #expect(TaskTimeFormat.elapsed(ms: 41_000) == "0:41")
+        #expect(TaskTimeFormat.elapsed(ms: 65_000) == "1:05")
+        #expect(TaskTimeFormat.elapsed(ms: 3_725_000) == "1:02:05")
+
+        #expect(toolSymbol(.read) == BonfireIcon.readFile.systemName)
+        #expect(toolSymbol(.edit) == BonfireIcon.editFile.systemName)
+        #expect(toolSymbol(.search) == BonfireIcon.search.systemName)
+        #expect(toolSymbol(.run) == BonfireIcon.terminal.systemName)
+        #expect(toolSymbol(.agent) == BonfireIcon.subagent.systemName)
+    }
 }

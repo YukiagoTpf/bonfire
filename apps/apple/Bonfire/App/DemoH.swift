@@ -38,8 +38,10 @@ extension DemoFleet {
 
         // The six Leaders at work, with their status lines.
         status("l22", todo: (2, 4), added: 312, removed: 40, recent: ["Edit parser/jp.go"])
+        f.sessions[ref("l22").key]?.effort = "high"
         status("l23", todo: (1, 3), added: 58, removed: 12, activity: "在比对两种去重办法", recent: ["Read bank/dedupe.go"])
         status("lt", todo: (3, 6), added: 420, removed: 95, activity: "跑 go test ./internal/hub/...")
+        f.sessions[ref("lt").key]?.effort = "medium"
         status("lh", todo: (4, 5), added: 130, removed: 22, activity: "写右边两列的 split")
 
         // gateway gets a Smith of its own, on my-pc; its two Leaders under it.

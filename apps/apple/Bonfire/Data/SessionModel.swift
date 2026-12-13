@@ -117,12 +117,12 @@ final class SessionModel {
 
     #if DEBUG
     /// The demo's made-up turns (App/Demo.swift): its hub never sends any.
+    /// Avoid mutating shared `@Observable` caches here because `SessionView.init` calls
+    /// `showDemo` during SwiftUI `body` evaluation.
     func showDemo(_ turns: [Turn], suggestion: String = "", items: [UInt64: Item]? = nil, live: String? = nil) {
         self.turns = turns
-        SessionToolCountStore.shared.record(key: ref.key, turns: turns)
         self.suggestion = suggestion
         self.items = items ?? DemoFleet.items(ref.key)
-        SessionTranscriptCache.shared.record(key: ref.key, turns: turns, items: self.items)
         self.liveTail = live ?? DemoFleet.liveTail(ref.key)
         demo = true
         loaded = true

@@ -34,7 +34,7 @@ struct TaskPage: View {
         #if DEBUG
         if hub.demo {
             for (key, s) in hub.fleet.sessions where s.role == .worker && counts[key] == nil {
-                let c = sessionToolCount(turns: DemoFleet.turns(key))
+                let c = sessionToolCount(turns: DemoFleet.sessionTurns(key) ?? DemoFleet.turns(key))
                 if c > 0 { counts[key] = c }
             }
         }

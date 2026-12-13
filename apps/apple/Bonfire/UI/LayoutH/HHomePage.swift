@@ -150,7 +150,8 @@ struct HHomePage: View {
         let visibleMachines = phoneModel.machines.filter { PhoneHomeDisclosureRules.isMachineVisible($0) }
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        List {
+        ScrollViewReader { scrollProxy in
+            List {
             if !query.isEmpty {
                 searchResultsSection(
                     query: query,
@@ -245,6 +246,9 @@ struct HHomePage: View {
             #if DEBUG
             if hub?.demo == true {
                 let env = ProcessInfo.processInfo.environment
+                if let selectedMachine = env["BONFIRE_DEMO_SELECT_MACHINE"], !selectedMachine.isEmpty {
+                    selectedMachineId = selectedMachine
+                }
                 if env["BONFIRE_DEMO_EXPAND_QUIET"] == "1" {
                     for m in allPhoneModel.machines where !m.quietProjects.isEmpty {
                         expandedQuietProjects.insert(m.id)
@@ -258,6 +262,12 @@ struct HHomePage: View {
                 if env["BONFIRE_DEMO_COLLAPSE_SOLO"] == "1" {
                     for m in allPhoneModel.machines where m.soloCount > 0 {
                         soloOverrides[m.id] = false
+                    }
+                }
+                if let target = env["BONFIRE_DEMO_SCROLL_TO"], !target.isEmpty {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        scrollProxy.scrollTo(target, anchor: .center)
                     }
                 }
             }
@@ -354,6 +364,7 @@ struct HHomePage: View {
         .environment(board)
         .endConfirmation($ending, hubs: hubs, board: board)
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+        }
     }
 
     // MARK: - Top Bar Space Switcher & Inline Search Bar
@@ -811,6 +822,7 @@ struct HHomePage: View {
                         }
                     }
                 }
+                .id("home.quietProjects.\(machine.id)")
 
                 if quietExpanded {
                     ForEach(machine.quietProjects) { proj in
@@ -845,6 +857,7 @@ struct HHomePage: View {
                         soloOverrides[machine.id] = !soloExpanded
                     }
                 }
+                .id("home.solo.\(machine.id)")
                 .contextMenu {
                     Button(
                         PhoneHomeDisclosureRules.allOtherSessionsTitle(count: machine.soloCount),

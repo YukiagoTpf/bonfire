@@ -364,6 +364,7 @@ struct SessionOptionsPickerPanel: View {
     let envCaps: EnvCaps
     var embedded: Bool = false
     var forceVertical: Bool = false
+    var preferHorizontal: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -404,7 +405,11 @@ struct SessionOptionsPickerPanel: View {
     }
 
     private var isHorizontal: Bool {
-        !forceVertical && sizeClass == .regular
+        !forceVertical && (preferHorizontal || sizeClass == .regular)
+    }
+
+    private var visibleColumnCount: Int {
+        1 + (showsEffortColumn ? 1 : 0) + (showsPermissionColumn ? 1 : 0)
     }
 
     var body: some View {
@@ -462,16 +467,27 @@ struct SessionOptionsPickerPanel: View {
         if embedded {
             picker
         } else {
+            let horizontalMinWidth: CGFloat = switch visibleColumnCount {
+            case 3: 480
+            case 2: 340
+            default: 220
+            }
+            let horizontalIdealWidth: CGFloat = switch visibleColumnCount {
+            case 3: 540
+            case 2: 380
+            default: 260
+            }
             ScrollView {
                 picker
                     .padding(Space.lg)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .background(Color.surface)
             .frame(
-                minWidth: isHorizontal ? 480 : 280,
-                idealWidth: isHorizontal ? 540 : 340,
+                minWidth: isHorizontal ? horizontalMinWidth : 280,
+                idealWidth: isHorizontal ? horizontalIdealWidth : 340,
                 maxWidth: 640,
-                minHeight: isHorizontal ? 260 : 340,
+                minHeight: isHorizontal ? 220 : 280,
                 maxHeight: 520
             )
         }
@@ -580,6 +596,7 @@ struct SessionModelPillButton: View {
     var autoOpenOnAppear: Bool = false
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var outerSizeClass
     @State private var open = false
 
     private var agentCaps: SessionAgentOptionsCaps {
@@ -654,7 +671,8 @@ struct SessionModelPillButton: View {
                     session: session,
                     model: model,
                     fleet: fleet,
-                    envCaps: envCaps
+                    envCaps: envCaps,
+                    preferHorizontal: outerSizeClass == .regular
                 )
                 .presentationCompactAdaptation(.sheet)
                 .presentationDetents([.medium, .large])

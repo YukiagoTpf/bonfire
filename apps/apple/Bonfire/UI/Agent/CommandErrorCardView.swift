@@ -105,24 +105,20 @@ struct CommandErrorCardView: View {
     }
 
     private func outputPreviewBlock(_ preview: String, hairline: CGFloat) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            Text(preview)
-                .font(.mono)
-                .foregroundStyle(Color.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-                .padding(.horizontal, Space.lg)
-                .padding(.vertical, Space.md)
-        }
-        .frame(maxHeight: 112)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .background(Color.sunken, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                .strokeBorder(Color.danger.opacity(0.24), lineWidth: hairline)
-        }
+        Text(preview)
+            .font(.mono)
+            .foregroundStyle(Color.textSecondary)
+            .lineLimit(CommandErrorRules.previewLines)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
+            .background(Color.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .background(Color.sunken, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .strokeBorder(Color.danger.opacity(0.24), lineWidth: hairline)
+            }
     }
 }

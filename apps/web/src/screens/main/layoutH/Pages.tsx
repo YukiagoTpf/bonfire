@@ -1,4 +1,5 @@
 import { useHub } from "@/model/hub";
+import { sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ATTENTION_WORD } from "@/model/words";
 import { SectionHeader } from "@/ui/SectionHeader";
@@ -10,6 +11,7 @@ import { soloSessionsOf } from "../layoutI/model";
 import { MachinePage } from "../MachinePage";
 import { ManagePage, SubPage } from "../ManagePage";
 import type { OpenSession } from "../parts";
+import { buildPhoneHomeModel } from "./phoneModel";
 import { SoloRow, type AskControls } from "./rows";
 
 /** Secondary pages pushed onto Phone or shown in Fold right pane. */
@@ -37,16 +39,24 @@ export function SoloPage({
   short: boolean;
 }) {
   const hub = useHub();
-  const targetMachineName = machineId ? hub.machines.find((m) => m.id === machineId)?.name : undefined;
-  const solo = [...soloSessionsOf(hub)]
-    .filter(
-      (s) =>
-        !machineId ||
-        s.machineId === machineId ||
-        s.machine === machineId ||
-        Boolean(targetMachineName && s.machine === targetMachineName),
-    )
-    .sort(byStart);
+  if (machineId) {
+    const machine = buildPhoneHomeModel(hub).machines.find((m) => m.id === machineId);
+    return (
+      <SubPage title="其他会话" onBack={onBack} backLabel={backLabel} scrollKey={`solo:${machineId}`} short={short}>
+        <ul className="flex flex-col gap-0.5 rounded-lg bg-surface-sunken py-1">
+          {machine?.otherSessionIds.map((id) => {
+            const session = sessionById(hub, id);
+            return session ? (
+              <li key={id}>
+                <SoloRow session={session} asks={asks} look="inset" onOpen={onOpen} />
+              </li>
+            ) : null;
+          })}
+        </ul>
+      </SubPage>
+    );
+  }
+  const solo = soloSessionsOf(hub).sort(byStart);
   const groups = (["waiting", "new", "working", "quiet"] as const)
     .map((attention) => ({ attention, list: solo.filter((s) => s.attention === attention) }))
     .filter((g) => g.list.length);

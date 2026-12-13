@@ -8,7 +8,7 @@ import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
-import { taskCapabilities, type TaskEntry } from "@/model/tasks";
+import { otherSessionState, taskCapabilities, type TaskEntry } from "@/model/tasks";
 import { failureText } from "@/model/transport";
 import { batchInterruptedTitle, interruptedBatchKey, isLiveOrUserTroubled, troubleLineText } from "@/model/trouble";
 import type { HubSnapshot, ProjectView } from "@/model/types";
@@ -52,6 +52,8 @@ import { treeReposOf, type Repo } from "../layoutI/model";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { PlatformSettings } from "../platformSettings";
 import type { StartRole } from "../start/startPrefs";
+import { useOtherSessionExpansion } from "../useOtherSessionExpansion";
+import { nameOf } from "./names";
 import {
   buildPhoneHomeModel,
   type PhoneHomeModel,
@@ -250,12 +252,13 @@ function StripCounts({
 }
 
 function GroupRow({
-  kind, id, name, count, expanded, onClick, divider = true,
+  kind, id, name, count, counts, expanded, onClick, divider = true,
 }: {
   kind: "done" | "projects" | "sessions";
   id: string;
   name: string;
   count: number;
+  counts?: PhoneMachineGroup["counts"];
   expanded?: boolean;
   onClick: () => void;
   divider?: boolean;
@@ -280,9 +283,10 @@ function GroupRow({
         <span className="min-w-0 flex-1 truncate text-base font-normal text-secondary tabular-nums">
           {label} {count}
         </span>
+        {counts ? <StripCounts counts={counts} selected={false} /> : null}
         <span
           aria-hidden
-          className={cn("inline-flex shrink-0", kind === "projects" && "transition-transform duration-fast ease-standard", expanded && "rotate-90")}
+          className={cn("inline-flex shrink-0", expanded !== undefined && "transition-transform duration-fast ease-standard", expanded && "rotate-90")}
         >
           <ForwardIcon className="size-4 text-tertiary" />
         </span>
@@ -429,6 +433,7 @@ export function RootList({
   const repos = useMemo(() => treeReposOf(hub, localMachine), [hub, localMachine]);
   const [swipedTaskId, setSwipedTaskId] = useState<string | null>(null);
   const [quietExpanded, setQuietExpanded] = useState<Record<string, boolean>>({});
+  const otherExpansion = useOtherSessionExpansion();
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
   const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
 
@@ -660,6 +665,8 @@ export function RootList({
     }
 
     const otherCount = machine.otherSessionIds.length;
+    const { counts, expandedByDefault, previewIds } = machine.otherSessionSummary;
+    const other = otherExpansion(machine.id, expandedByDefault);
     const hasProjects = machine.projects.length > 0 || machine.quietProjects.length > 0;
     const hasCardContent = hasProjects || otherCount > 0;
     const expanded = Boolean(quietExpanded[machine.id]);
@@ -722,9 +729,41 @@ export function RootList({
                   id={machine.id}
                   name={machine.name}
                   count={otherCount}
+                  counts={counts}
+                  expanded={other.open}
                   divider={hasProjects}
-                  onClick={() => onOpenSolo(machine.id)}
+                  onClick={other.toggle}
                 />
+              ) : null}
+              {other.open ? previewIds.map((id) => {
+                const session = sessionById(hub, id);
+                if (!session) return null;
+                const state = otherSessionState(hub, session);
+                return (
+                  <button
+                    type="button"
+                    key={id}
+                    data-other-session={id}
+                    aria-current={selectedSessionId === id ? "page" : undefined}
+                    onClick={() => onOpenSession(id)}
+                    className="flex min-h-ctl-row w-full cursor-pointer items-center gap-2 border-t-hairline border-border pr-3 pl-6 text-left text-base outline-none hover:bg-hover active:bg-selected aria-current:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                  >
+                    <StatusMark state={state === "idle" && session.attention === "new" ? "unread" : state} leading />
+                    <span className="min-w-0 flex-1 truncate">{nameOf(session)}</span>
+                    {hasSessionDraft(session) ? <DraftMark /> : null}
+                    <span className="shrink-0 text-xs text-tertiary">{ago(session.updatedAt, hub.now)}</span>
+                  </button>
+                );
+              }) : null}
+              {other.open && otherCount > previewIds.length ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenSolo(machine.id)}
+                  className="flex min-h-ctl-row w-full cursor-pointer items-center justify-between border-t-hairline border-border pr-3 pl-6 text-base text-secondary outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                >
+                  全部 {otherCount} 个其他会话
+                  <ForwardIcon aria-hidden className="size-4 text-tertiary" />
+                </button>
               ) : null}
             </div>
           </Card>

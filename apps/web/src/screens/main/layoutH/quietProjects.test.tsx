@@ -57,4 +57,58 @@ test("quiet-only computers disclose projects independently and keep completed ta
   expect(onDone).toHaveBeenCalledWith("m-1", "acme-api");
   fireEvent.click(toggle);
   expect(group.querySelector("[data-project-block]")).toBeNull();
+  const other = within(group).getByRole("button", { name: "my-mac 其他会话 1" });
+  expect(other.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(other);
+  expect(group.querySelector("[data-other-session]")).not.toBeNull();
+  expect(group.textContent).not.toContain("全部 1 个其他会话");
+});
+
+test("other sessions show five by attention, retain explicit collapse and link to the full machine list", () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const snap = SCENARIOS.default.snapshot();
+  const base = snap.sessions.find((s) => s.role === "solo")!;
+  snap.sessions = Array.from({ length: 7 }, (_, i) => ({
+    ...base, machineId: "m-1", id: `other-${i}`, projectId: "acme-api", project: "acme-api",
+    attention: i === 0 ? "working" : "quiet", updatedAt: snap.now - 1000 + i,
+    pendingCards: 0, turnStartedAt: undefined, ended: false,
+  }));
+  snap.tasks = [];
+  snap.details = {};
+  const onOpen = vi.fn();
+  const onAll = vi.fn();
+  const { container } = render(
+    <Demo scenario={{ title: "other sessions", snapshot: () => snap }}>
+      <LiveRegionProvider>
+        <RootList
+          onOpenFireKeeper={noop}
+          onJumpAsk={noop}
+          onOpenProject={noop}
+          onOpenSession={onOpen}
+          onOpenSolo={onAll}
+          onDispatch={noop}
+          onManage={noop}
+          onOpenPlugins={noop}
+        />
+      </LiveRegionProvider>
+    </Demo>,
+  );
+  const group = container.querySelector<HTMLElement>('[data-machine-group="m-1"]')!;
+  const toggle = within(group).getByRole("button", { name: "my-mac 其他会话 7" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(within(toggle).getByLabelText("1 个工作中")).toBeTruthy();
+  const rows = group.querySelectorAll("[data-other-session]");
+  expect(Array.from(rows, (row) => row.getAttribute("data-other-session"))).toEqual(
+    ["other-0", "other-6", "other-5", "other-4", "other-3"],
+  );
+  fireEvent.click(rows[0]!);
+  expect(onOpen).toHaveBeenCalledWith("other-0");
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(within(toggle).getByLabelText("1 个工作中")).toBeTruthy();
+  expect(group.querySelector("[data-other-session]")).toBeNull();
+  fireEvent.click(toggle);
+  fireEvent.click(within(group).getByRole("button", { name: "全部 7 个其他会话" }));
+  expect(onAll).toHaveBeenCalledWith("m-1");
 });

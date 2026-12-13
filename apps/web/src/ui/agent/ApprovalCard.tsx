@@ -72,6 +72,8 @@ interface ApprovalCommonProps {
   externalBusy?: string | null;
   /** Suppress the card's internal error banner when a parent wrapper displays failures itself. */
   suppressError?: boolean;
+  /** Optional non-runtime escape hatch at the bottom of the card: hand this interaction back to the computer (iOS parity). */
+  onHandBack?: () => void | Promise<void>;
 }
 
 export type ApprovalCardProps = ApprovalCommonProps &
@@ -147,11 +149,13 @@ export function permissionInteractionToApprovalProps(
   callbacks: {
     onAllow: (scope: PermissionScope) => void | Promise<void>;
     onDeny: () => void | Promise<void>;
+    onHandBack?: () => void | Promise<void>;
   },
   opts?: { bare?: boolean; holdMs?: number; headerTrailing?: ReactNode },
 ): ApprovalCardProps {
   const words = permissionToolWords(interaction.tool);
   const offered = scopesOffered(interaction);
+  const onHandBack = interaction.canHandBack ? callbacks.onHandBack : undefined;
   if (interaction.destructive) {
     return {
       variant: "destructive",
@@ -164,6 +168,7 @@ export function permissionInteractionToApprovalProps(
       headerTrailing: opts?.headerTrailing,
       onAllow: () => callbacks.onAllow("once"),
       onDeny: callbacks.onDeny,
+      onHandBack,
     };
   }
   return {
@@ -183,6 +188,7 @@ export function permissionInteractionToApprovalProps(
     headerTrailing: opts?.headerTrailing,
     onAllow: (scopeId) => callbacks.onAllow(scopeId as PermissionScope),
     onDeny: callbacks.onDeny,
+    onHandBack,
   };
 }
 
@@ -235,16 +241,31 @@ export function ApprovalCommand({ command }: { command: string }) {
 }
 
 /**
- * Shared destructive warning callout (design-system 4.2, 6):
- * calm neutral sunken surface; danger red only on the triangle icon and warning text.
+ * Shared destructive warning line (design-system 4.2, 6; layout 13.5):
+ * one warning-coloured line「改不回来：<reason>」with no explanation sentence,
+ * matching iOS `PermissionForm` and the desktop mockup.
  */
-export function ApprovalDestructiveWarning({ reason }: { reason?: string }) {
+export function ApprovalDestructiveWarning({ reason, denyOnly = false }: { reason?: string; denyOnly?: boolean }) {
+  const line = destructiveLine(reason);
   return (
-    <div className="flex items-start gap-2 rounded-md border-hairline border-border bg-surface-sunken px-3 py-2 text-xs leading-4.5 text-danger">
-      <AlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-danger" />
-      <span>{destructiveLine(reason)}</span>
+    <div className="flex items-start gap-1.5 text-sm text-warning">
+      <AlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
+      <span>{denyOnly ? `${line} · 这里只能拒绝` : line}</span>
     </div>
   );
+}
+
+function allowedScopeReceipt(scope: ApprovalScopeOption, cmdLabel: string): string {
+  const prefix =
+    scope.id === "once"
+      ? "已允许这一次"
+      : scope.id === "session"
+        ? "已在这个会话里都允许"
+        : scope.id === "always"
+          ? "已设为以后都允许"
+          : `已${scope.allowText}`;
+  const what = scope.id === "always" && scope.detail ? scope.detail : cmdLabel;
+  return what ? `${prefix}：${what}` : prefix;
 }
 
 type ResolvePhase =
@@ -394,11 +415,14 @@ export function ApprovalCard(props: ApprovalCardProps) {
   };
 
   if (props.variant === "error") {
+    const retryLabel = props.retryLabel ?? "让 Leader 重试";
+    const retryReceipt = `已${retryLabel}：${props.command ?? props.title}`;
     return wrap(
       <>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <StatusMark state="error" />
+            <span className="sr-only">出错</span>
             <div className="min-w-0">
               <h3 tabIndex={-1} data-card-heading="" className="truncate text-base font-medium text-text outline-none">{props.title}</h3>
               {props.subtitle ? (
@@ -420,23 +444,18 @@ export function ApprovalCard(props: ApprovalCardProps) {
               {props.inspectLabel ?? "看报错"}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            busy={busyFor("retry")}
-            done={doneFor("retry")}
-            disabled={locked && activeAction !== "retry"}
-            onClick={() =>
-              void run(
-                "retry",
-                "已重试",
-                `已让 Leader 重试：${props.command ?? props.title}`,
-                props.onRetry,
-              )
-            }
-          >
-            {props.retryLabel ?? "让 Leader 重试"}
-          </Button>
+          {props.onRetry ? (
+            <Button
+              size="sm"
+              variant="outline"
+              busy={busyFor("retry")}
+              done={doneFor("retry")}
+              disabled={locked && activeAction !== "retry"}
+              onClick={() => void run("retry", "已重试", retryReceipt, props.onRetry)}
+            >
+              {retryLabel}
+            </Button>
+          ) : null}
         </div>
       </>,
     );
@@ -600,6 +619,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
             </Button>
           </div>
         </div>
+        {props.onHandBack ? (
+          <div className="flex items-center border-t-hairline border-border pt-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              busy={busyFor("handBack")}
+              done={doneFor("handBack")}
+              disabled={locked && !busyFor("handBack")}
+              onClick={() => void run("handBack", "已交回", "已交给电脑处理", props.onHandBack)}
+            >
+              交给电脑处理
+            </Button>
+          </div>
+        ) : null}
       </>,
     );
   }
@@ -627,7 +660,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
         </div>
         {commandBlock}
         {props.subtitle ? <p className="text-sm text-secondary">{props.subtitle}</p> : null}
-        <ApprovalDestructiveWarning reason={props.reason} />
+        <ApprovalDestructiveWarning reason={props.reason} denyOnly={!props.onAllow} />
         {props.footerOverride ? (
           props.footerOverride
         ) : (
@@ -669,10 +702,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
               <>
                 {props.leftAction ? (
                   <div className="flex shrink-0 items-center gap-1.5">{props.leftAction}</div>
-                ) : (
-                  <span className="text-xs text-tertiary">无快捷放行 · 需二次确认</span>
-                )}
-                <div className="flex items-center gap-1.5">
+                ) : null}
+                <div className="ml-auto flex items-center gap-1.5">
                   {props.denySlot ?? (
                     <Button
                       size="sm"
@@ -681,7 +712,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
                       done={doneFor("deny")}
                       disabled={locked && !busyFor("deny")}
                       onClick={() =>
-                        void run("deny", "已拒绝", `已拒绝：${cmdLabel}`, props.onDeny)
+                        void run("deny", "已拒绝", cmdLabel ? `已拒绝：${cmdLabel}` : "已拒绝", props.onDeny)
                       }
                     >
                       拒绝
@@ -702,6 +733,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
             )}
           </div>
         )}
+        {!props.footerOverride && !confirmingDestructive && props.onHandBack ? (
+          <div className="flex items-center border-t-hairline border-border pt-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              busy={busyFor("handBack")}
+              done={doneFor("handBack")}
+              disabled={locked && !busyFor("handBack")}
+              onClick={() => void run("handBack", "已交回", "已交给电脑处理", props.onHandBack)}
+            >
+              交给电脑处理
+            </Button>
+          </div>
+        ) : null}
       </>,
     );
   }
@@ -768,7 +813,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
                 done={doneFor("deny")}
                 disabled={locked && !busyFor("deny")}
                 onClick={() =>
-                  void run("deny", "已拒绝", `已拒绝：${cmdLabel}`, props.onDeny)
+                  void run("deny", "已拒绝", cmdLabel ? `已拒绝：${cmdLabel}` : "已拒绝", props.onDeny)
                 }
               >
                 拒绝
@@ -785,7 +830,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
                   void run(
                     "allow",
                     "已允许",
-                    `已${currentScope.allowText}：${cmdLabel}`,
+                    allowedScopeReceipt(currentScope, cmdLabel),
                     () => props.onAllow?.(currentScope.id),
                   )
                 }
@@ -796,6 +841,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
           </div>
         </div>
       )}
+      {!props.footerOverride && props.onHandBack ? (
+        <div className="flex items-center border-t-hairline border-border pt-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            busy={busyFor("handBack")}
+            done={doneFor("handBack")}
+            disabled={locked && !busyFor("handBack")}
+            onClick={() => void run("handBack", "已交回", "已交给电脑处理", props.onHandBack)}
+          >
+            交给电脑处理
+          </Button>
+        </div>
+      ) : null}
     </>,
   );
 }

@@ -202,11 +202,13 @@
       ],
       "testdata": null,
       "gallery": [
+        "agent/decisions",
+        "session/codex",
         "session/destructive"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 非 runtime 批准卡底部保留「交给电脑处理」（handBack），Web 端无此入口；危险操作警告行 Web 端仍写「这一步改不回来」，待两端统一。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "plan",
@@ -247,6 +249,8 @@
       "meaning": "出错卡",
       "react": [
         "apps/web/src/ui/agent/ApprovalCard.tsx",
+        "apps/web/src/model/errorCard.ts",
+        "apps/web/src/screens/main/layoutI/PinnedAsk.tsx",
         "apps/web/src/screens/session/TroubleNotice.tsx"
       ],
       "swift": [
@@ -255,11 +259,13 @@
       ],
       "testdata": null,
       "gallery": [
-        "agent/decisions"
+        "agent/decisions",
+        "session/command-error",
+        "session/worker-command-error"
       ],
       "preview": [],
       "status": "pending",
-      "notes": "React 有演示，iOS 有会话错误提示，两端卡片区还缺命令出错卡。"
+      "notes": "Web 端已在卡片区实现命令出错卡并补充共用测试数据 testdata/agent-ui/error-card.json；iOS 卡片区待按同一规则接入。"
     },
     {
       "id": "receipt",

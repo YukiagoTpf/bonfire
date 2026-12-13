@@ -189,8 +189,10 @@ function PendingCard({
           interaction={interaction}
           header={header}
           busy={busy !== null}
+          busyKey={busy}
           topError={topError}
           onAnswer={(text, answers) => act("answer", { kind: "answer", text, answers })()}
+          onHandBack={interaction.canHandBack ? act("handBack", { kind: "handBack" }) : undefined}
         />
       );
     case "plan":
@@ -207,11 +209,37 @@ function PendingCard({
               </Button>
             ))}
           </div>
+          {interaction.canHandBack ? <HandBackRow busy={busy} onHandBack={act("handBack", { kind: "handBack" })} /> : null}
         </Card>
       );
     case "form":
       return <FormCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} />;
   }
+}
+
+/** Quiet bottom action on non-runtime cards: hand this interaction back to the computer (iOS InteractionPanel parity). */
+export function HandBackRow({
+  busy,
+  onHandBack,
+  spaced = true,
+}: {
+  busy: string | null;
+  onHandBack: () => void | Promise<void>;
+  spaced?: boolean;
+}) {
+  return (
+    <div className={spaced ? "mt-3 flex items-center border-t-hairline border-border pt-2" : "flex items-center border-t-hairline border-border pt-2"}>
+      <Button
+        size="sm"
+        variant="ghost"
+        busy={busy === "handBack"}
+        disabled={busy !== null && busy !== "handBack"}
+        onClick={onHandBack}
+      >
+        交给电脑处理
+      </Button>
+    </div>
+  );
 }
 
 /** Single red ring waiting cue with screen-reader label; neutral card header. */
@@ -356,6 +384,7 @@ function PermissionCard({
             ? () => runRespond("allow", { kind: "permission", allow: true, scope: destructiveScope })
             : undefined
         }
+        onHandBack={interaction.canHandBack ? () => runRespond("handBack", { kind: "handBack" }) : undefined}
       />
     );
   }
@@ -390,6 +419,7 @@ function PermissionCard({
       onAllow={(pickedScope) =>
         runRespond("allow", { kind: "permission", allow: true, scope: pickedScope as PermissionScope })
       }
+      onHandBack={interaction.canHandBack ? () => runRespond("handBack", { kind: "handBack" }) : undefined}
     />
   );
 }
@@ -438,14 +468,18 @@ function QuestionCard({
   interaction,
   header,
   busy,
+  busyKey,
   topError,
   onAnswer,
+  onHandBack,
 }: {
   interaction: Extract<InteractionView, { kind: "question" }>;
   header?: InteractionHeader;
   busy: boolean;
+  busyKey: string | null;
   topError?: ReactNode;
   onAnswer: (text: string, answers: QuestionAnswer[]) => Promise<void>;
+  onHandBack?: () => void | Promise<void>;
 }) {
   const names = useNames();
   const previewDefaults = use(InteractionPreviewContext);
@@ -657,6 +691,7 @@ function QuestionCard({
             </div>
           </>
         )}
+        {onHandBack ? <HandBackRow spaced={false} busy={busyKey} onHandBack={onHandBack} /> : null}
       </div>
     </Card>
   );
@@ -720,6 +755,7 @@ function PlanCard({
           ) : null}
         </div>
       )}
+      {!rejecting && interaction.canHandBack ? <HandBackRow busy={busy} onHandBack={act("handBack", { kind: "handBack" })} /> : null}
     </Card>
   );
 }

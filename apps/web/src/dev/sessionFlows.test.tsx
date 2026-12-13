@@ -247,3 +247,12 @@ it("requires a separate confirmation for a destructive permission", async () => 
   expect(respond).toHaveBeenCalledExactlyOnceWith(sessionId, "ix-index-staging", { kind: "permission", allow: true, scope: "once" });
   await receipt(/^已允许这一次：psql/u);
 });
+
+it("hands a non-runtime permission card back to the computer without continuing the turn", async () => {
+  const { respond, user } = open(BUSY);
+  await user.click(button("交给电脑处理"));
+  expect(respond).toHaveBeenCalledExactlyOnceWith(BUSY, PERMISSION, { kind: "handBack" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: ONCE })).toBeNull());
+  expect(screen.queryByRole("button", { name: "交给电脑处理" })).toBeNull();
+  expect(screen.queryByText("好，接着做。")).toBeNull();
+});

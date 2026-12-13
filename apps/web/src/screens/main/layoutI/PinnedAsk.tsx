@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { resolutionLine } from "@/model/answered";
 import type { QuestionAnswer } from "@/model/choices";
+import { hubCommandErrorCards, retryCommandPrompt, type CommandErrorCardModel } from "@/model/errorCard";
 import { clock } from "@/model/format";
 import type { FormValues } from "@/model/formSchema";
 import { useHub, useTransport } from "@/model/hub";
@@ -11,6 +12,7 @@ import type { PermissionScope, SessionView as Session } from "@/model/types";
 import { permissionToolWords } from "@/model/words";
 import {
   APPROVAL_HOLD_MS,
+  ApprovalCard,
   ApprovalReceipt,
   StatusMark,
 } from "@/ui/agent";
@@ -67,6 +69,26 @@ type Item =
   | { kind: "worker"; key: string; worker: Session; interaction: PendingInteraction }
   | { kind: "message"; key: string };
 
+type DockItem = Item | { kind: "error"; key: string; card: CommandErrorCardModel };
+
+function escapeAttrValue(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
+  return value.replace(/["\\]/gu, "\\$&");
+}
+
+/** Finds the session scroller paired with this PinnedAsk dock without crossing into sibling panes. */
+function findPairedScroller(node: HTMLElement | null): HTMLElement | null {
+  let cur: HTMLElement | null = node?.parentElement ?? null;
+  while (cur) {
+    const prev = cur.previousElementSibling;
+    if (prev instanceof HTMLElement && prev.hasAttribute("data-session-scroller")) return prev;
+    const inside = cur.querySelector<HTMLElement>("[data-session-scroller]");
+    if (inside) return inside;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 /** What a Leader (or a solo session) has to ask, for the card above its input: its own cards, its Workers', a question sent as words. */
 export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): Item[] {
   if (session.ended) return [];
@@ -88,7 +110,7 @@ export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): I
   return [...own, ...workers, ...message];
 }
 
-function itemInteractionId(item: Item): string | undefined {
+function itemInteractionId(item: DockItem): string | undefined {
   return item.kind === "own" || item.kind === "worker" ? item.interaction.id : undefined;
 }
 
@@ -142,9 +164,14 @@ export function PinnedAsk({
   const names = useNames();
   const announce = useAnnounce();
   const rawItems = pinnedItems(hub, session);
+  const rawErrorCards = hubCommandErrorCards(hub, session, {
+    openWorkerId,
+    canSend: hub.hub.connected && hub.hub.role !== "readonly",
+  });
   const [draftStore] = useState(createDockDraftStore);
   const [answeredIds, setAnsweredIds] = useState<ReadonlySet<string>>(() => new Set());
   const [slowConfirmIds, setSlowConfirmIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [dismissedErrorKeys, setDismissedErrorKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [receipt, setReceipt] = useState<{
     text: string;
     time: string;
@@ -195,14 +222,36 @@ export function PinnedAsk({
       setSlowConfirmIds(pruned);
     }
   }
+  if (dismissedErrorKeys.size > 0) {
+    const liveErrorKeys = new Set(rawErrorCards.map((c) => c.key));
+    let staleDismissed = false;
+    for (const key of dismissedErrorKeys) {
+      if (!liveErrorKeys.has(key)) {
+        staleDismissed = true;
+        break;
+      }
+    }
+    if (staleDismissed) {
+      const pruned = new Set<string>();
+      for (const key of dismissedErrorKeys) {
+        if (liveErrorKeys.has(key)) pruned.add(key);
+      }
+      setDismissedErrorKeys(pruned);
+    }
+  }
 
-  const items = useMemo(
-    () =>
-      rawItems.filter((it) => {
+  // Priority in the card zone (design-system 4.3): command errors surface ahead of pending asks.
+  const items = useMemo<DockItem[]>(
+    () => [
+      ...rawErrorCards
+        .filter((card) => !dismissedErrorKeys.has(card.key))
+        .map<DockItem>((card) => ({ kind: "error", key: `err:${card.key}`, card })),
+      ...rawItems.filter((it) => {
         const id = itemInteractionId(it);
         return !id || !answeredIds.has(id);
       }),
-    [rawItems, answeredIds],
+    ],
+    [rawErrorCards, dismissedErrorKeys, rawItems, answeredIds],
   );
 
   // During a receipt hold, surface any brand-new card that arrived after answering; hide cards that were already waiting.
@@ -400,6 +449,49 @@ export function PinnedAsk({
     showReceiptHold(resolutionLine(interaction, resolution), `${interaction.id}:${Date.now()}`, itemKey, resumeKey, knownKeys);
   };
 
+  const handleInspectError = (card: CommandErrorCardModel) => {
+    if (card.fromWorker) {
+      onOpenWorker(card.sourceSessionId);
+      return;
+    }
+    const scroller = findPairedScroller(dockRef.current);
+    if (!scroller) return;
+    const exact = scroller.querySelector<HTMLElement>(`[data-tool-call-id="${escapeAttrValue(card.callId)}"]`);
+    const fallbackList = scroller.querySelectorAll<HTMLElement>('[data-trail-row="error"]');
+    const target = exact ?? fallbackList[fallbackList.length - 1] ?? null;
+    if (!target) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth", block: "center" });
+  };
+
+  const handleRetryError = async (card: CommandErrorCardModel, itemKey: string) => {
+    const targetSessionId = card.retryTargetSessionId;
+    if (!targetSessionId) return;
+    const knownKeys = new Set(items.map((it) => it.key));
+    const answeredIdx = items.findIndex((it) => it.key === itemKey);
+    const remaining = items.filter((it) => it.key !== itemKey);
+    const resumeKey =
+      answeredIdx >= 0 && remaining.length > 0
+        ? (remaining[Math.min(answeredIdx, remaining.length - 1)]?.key ?? null)
+        : (remaining[0]?.key ?? null);
+    try {
+      await transport.send(targetSessionId, retryCommandPrompt(card));
+    } catch (e) {
+      throw new Error(failureText("没重试成", e), { cause: e });
+    }
+    setDismissedErrorKeys((prev) => {
+      const next = new Set(prev);
+      next.add(card.key);
+      return next;
+    });
+    const receiptText = card.retryReceipt ?? `已重试：${card.command}`;
+    announce(receiptText);
+    showReceiptHold(receiptText, `err:${card.key}:${Date.now()}`, itemKey, resumeKey, knownKeys);
+  };
+
   const receiptNode = receipt ? (
     <section data-pinned-ask="receipt" aria-label={`${nameOf(session)}处理结果`} className="px-1 py-1.5">
       <ApprovalReceipt key={receipt.key} text={receipt.text} time={receipt.time} fresh />
@@ -423,36 +515,6 @@ export function PinnedAsk({
           : "待回答"
       : "";
 
-  // When this Worker is already open in the right panel, Leader collapses its card to one pointer line (layout 13.5).
-  if (item.kind === "worker" && openWorkerId && openWorkerId === item.worker.id) {
-    return (
-      <div ref={dockRef} className={className}>
-        {receiptNode}
-        <button
-          type="button"
-          data-pinned-ask={item.key}
-          data-worker-ask-pointer={item.worker.id}
-          onClick={() => (onFocusWorker ? onFocusWorker() : onOpenWorker(item.worker.id))}
-          className="flex min-h-ctl-md w-full cursor-pointer items-center gap-2 rounded-lg border-hairline border-border bg-surface px-3 py-1.5 text-left text-sm text-secondary outline-none transition-colors duration-fast hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/45"
-        >
-          <StatusMark state="needs" slot={false} />
-          <span className="min-w-0 flex-1 truncate">
-            <span className="font-medium text-text">{nameOf(item.worker)}</span>
-            {` · ${workerStatusWord}`}
-          </span>
-          <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-        </button>
-      </div>
-    );
-  }
-
-  const title =
-    item.kind === "worker"
-      ? item.interaction.kind === "permission"
-        ? `「${nameOf(item.worker)}」${item.interaction.tool === "shell" ? "申请运行命令" : permissionToolWords(item.interaction.tool).title}`
-        : `「${nameOf(item.worker)}」${workerStatusWord}`
-      : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "permission" ? "待批准" : item.kind === "own" && item.interaction.kind === "plan" ? "计划待批" : "待回答"}`;
-
   const stepper =
     displayItems.length > 1 ? (
       <span data-card-pager="" className="flex shrink-0 items-center gap-0.5 text-xs text-secondary tabular-nums">
@@ -463,6 +525,66 @@ export function PinnedAsk({
         <IconButton icon={ForwardIcon} size="sm" variant="ghost" label="下一件" disabled={at === displayItems.length - 1} onClick={() => stepTo(at + 1)} />
       </span>
     ) : undefined;
+
+  // When this Worker is already open in the right panel, Leader collapses its card to one pointer line (layout 13.5).
+  if (item.kind === "error" && item.card.collapsedToPointer) {
+    return (
+      <div ref={dockRef} className={className}>
+        {receiptNode}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-pinned-ask={item.key}
+            data-worker-error-pointer={item.card.sourceSessionId}
+            onClick={() => (onFocusWorker ? onFocusWorker() : onOpenWorker(item.card.sourceSessionId))}
+            className="flex min-h-ctl-md min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border-hairline border-border bg-surface px-3 py-1.5 text-left text-sm text-secondary outline-none transition-colors duration-fast hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/45"
+          >
+            <StatusMark state="error" slot={false} />
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-medium text-text">{item.card.workerTitle}</span>
+              {" · 出错"}
+            </span>
+            <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+          </button>
+          {stepper}
+        </div>
+      </div>
+    );
+  }
+
+  if (item.kind === "worker" && openWorkerId && openWorkerId === item.worker.id) {
+    return (
+      <div ref={dockRef} className={className}>
+        {receiptNode}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-pinned-ask={item.key}
+            data-worker-ask-pointer={item.worker.id}
+            onClick={() => (onFocusWorker ? onFocusWorker() : onOpenWorker(item.worker.id))}
+            className="flex min-h-ctl-md min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border-hairline border-border bg-surface px-3 py-1.5 text-left text-sm text-secondary outline-none transition-colors duration-fast hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/45"
+          >
+            <StatusMark state="needs" slot={false} />
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-medium text-text">{nameOf(item.worker)}</span>
+              {` · ${workerStatusWord}`}
+            </span>
+            <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+          </button>
+          {stepper}
+        </div>
+      </div>
+    );
+  }
+
+  const title =
+    item.kind === "error"
+      ? item.card.title
+      : item.kind === "worker"
+        ? item.interaction.kind === "permission"
+          ? `「${nameOf(item.worker)}」${item.interaction.tool === "shell" ? "申请运行命令" : permissionToolWords(item.interaction.tool).title}`
+          : `「${nameOf(item.worker)}」${workerStatusWord}`
+        : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "permission" ? "待批准" : item.kind === "own" && item.interaction.kind === "plan" ? "计划待批" : "待回答"}`;
 
   const usesOwnCard = item.kind === "message";
 
@@ -491,19 +613,40 @@ export function PinnedAsk({
   const currentItemId = itemInteractionId(item);
   const waitingComputerConfirm = Boolean(currentItemId && slowConfirmIds.has(currentItemId));
 
+  const dockLabel = item.kind === "error" ? `${nameOf(session)}，运行出错` : `${nameOf(session)}，待处理`;
+
   return (
     <div ref={dockRef} className={className}>
       {receiptNode}
-      <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}，待处理`} className="-m-1">
+      <section data-pinned-ask={item.key} aria-label={dockLabel} className="-m-1">
         <InteractionDraftProvider store={draftStore}>
-          <ScrollArea aria-label={`${nameOf(session)}，待处理`} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
+          <ScrollArea aria-label={dockLabel} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
             <div key={item.key} className={slideClass ? `${slideClass} flex flex-col gap-1.5 p-1` : "flex flex-col gap-1.5 p-1"}>
               {waitingComputerConfirm ? (
                 <Notice tone="warning" live={false}>
                   还在等电脑确认
                 </Notice>
               ) : null}
-              {usesOwnCard ? (
+              {item.kind === "error" ? (
+                <ApprovalCard
+                  key={item.key}
+                  variant="error"
+                  bare
+                  holdMs={0}
+                  title={item.card.title}
+                  command={item.card.command}
+                  outputPreview={item.card.outputPreview ?? undefined}
+                  inspectLabel={item.card.inspectLabel}
+                  retryLabel={item.card.retryLabel ?? undefined}
+                  headerTrailing={stepper}
+                  onInspect={() => handleInspectError(item.card)}
+                  onRetry={
+                    item.card.retryTargetSessionId && item.card.retryLabel
+                      ? () => handleRetryError(item.card, item.key)
+                      : undefined
+                  }
+                />
+              ) : usesOwnCard ? (
                 <div className="motion-card-needs">
                   <Card padding="sm">
                     <div className="flex flex-col gap-3">

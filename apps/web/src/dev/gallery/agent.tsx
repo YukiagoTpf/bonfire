@@ -507,6 +507,7 @@ export function AgentDecisionsShowcase() {
             title="允许运行命令"
             subtitle="acme-api · 修登录超时"
             command="npm run bench:login"
+            onHandBack={() => undefined}
           />
         </DemoBox>
         <DemoBox
@@ -520,10 +521,13 @@ export function AgentDecisionsShowcase() {
           <ApprovalCard
             key={destKey}
             variant="destructive"
-            title="执行不可逆命令"
+            title="「清理测试数据」申请运行命令"
             subtitle="web-shop · 清理测试数据"
             command="psql -c 'DROP SCHEMA staging CASCADE'"
-            reason="会清空本地测试库，无法撤销"
+            reason="会清空本地测试库"
+            onAllow={() => undefined}
+            onDeny={() => undefined}
+            onHandBack={() => undefined}
           />
         </DemoBox>
         <DemoBox
@@ -573,6 +577,7 @@ export function AgentDecisionsShowcase() {
             command="go test -race ./internal/auth"
             outputPreview={"WARNING: DATA RACE\n--- FAIL: TestRefreshConcurrent (0.18s)"}
             onInspect={() => undefined}
+            onRetry={() => undefined}
           />
         </DemoBox>
       </Shelf>
@@ -580,8 +585,11 @@ export function AgentDecisionsShowcase() {
         <span data-dev-note="" className="text-xs font-medium text-tertiary">
           已处理单行回执（ApprovalReceipt）
         </span>
-        <div className="max-w-xl">
-          <ApprovalReceipt text="已允许这一次：npm run bench:login" />
+        <div className="flex max-w-xl flex-col gap-1.5">
+          <ApprovalReceipt text="已允许这一次：npm run bench:login" time="14:32" />
+          <ApprovalReceipt text="已拒绝：psql -c 'DROP SCHEMA staging CASCADE'" time="14:33" />
+          <ApprovalReceipt text="已批准计划" time="14:34" />
+          <ApprovalReceipt text="已交给电脑处理" time="14:35" />
         </div>
       </section>
     </Page>

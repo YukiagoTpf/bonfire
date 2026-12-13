@@ -167,6 +167,7 @@ const CARD_ZONE_PAGER_SCENARIO: Scenario = {
               summary: "npm run bench:login -- --concurrency=32",
               reason: "用 32 并发验证修复后的登录超时",
               scopes: ["once", "session"],
+              canHandBack: true,
               state: "pending",
             },
           },
@@ -192,6 +193,119 @@ const CARD_ZONE_PAGER_SCENARIO: Scenario = {
           },
         ],
       });
+    }
+    return snap;
+  },
+};
+
+const COMMAND_ERROR_SCENARIO: Scenario = {
+  title: "底部卡片区：命令出错卡（红三角、前几行输出、看报错 + 让 Leader 重试）",
+  snapshot() {
+    const snap = SCENARIOS.default.snapshot();
+    const leader = snap.sessions.find((s) => s.id === "claude:l-coupon");
+    if (leader) {
+      leader.attention = "new";
+      leader.working = false;
+      snap.details[leader.id] = {
+        turns: [
+          ...(snap.details[leader.id]?.turns ?? []),
+          {
+            id: "t-cmd-error",
+            cause: "you",
+            prompt: "跑一下优惠券和认证模块的并发测试",
+            startedAt: snap.now - 120_000,
+            endedAt: snap.now - 20_000,
+            state: "done",
+            blocks: [
+              {
+                kind: "tools",
+                id: "b-cmd-error-tools",
+                calls: [
+                  { id: "c-read-coupon", kind: "read", summary: "internal/auth/token.go" },
+                  {
+                    id: "c-run-race-fail",
+                    kind: "run",
+                    summary: "go test -race ./internal/auth",
+                    failed: true,
+                    startedAt: snap.now - 45_000,
+                    endedAt: snap.now - 22_000,
+                    output: [
+                      "=== RUN   TestRefreshConcurrent",
+                      "WARNING: DATA RACE",
+                      "--- FAIL: TestRefreshConcurrent (0.18s)",
+                      "    token_test.go:58: expected 200, got 401 unauthorized",
+                      "FAIL\tacme-api/internal/auth\t0.51s",
+                    ].join("\n"),
+                  },
+                ],
+              },
+              {
+                kind: "text",
+                id: "b-cmd-error-text",
+                text: "并发刷新测试报了数据竞争，我先停在这里方便核对。",
+              },
+            ],
+          },
+        ],
+        queued: [],
+        background: [],
+      };
+    }
+    return snap;
+  },
+};
+
+const WORKER_COMMAND_ERROR_SCENARIO: Scenario = {
+  title: "底部卡片区：Worker 命令出错卡优先于批准卡（1/2 翻页）",
+  snapshot() {
+    const snap = SCENARIOS.default.snapshot();
+    const worker = snap.sessions.find((s) => s.id === "claude:w-login-2");
+    if (worker) {
+      worker.attention = "quiet";
+      worker.working = false;
+      worker.updatedAt = snap.now - 30_000;
+      snap.details[worker.id] = {
+        turns: [
+          {
+            id: "t-worker-fail",
+            cause: "team",
+            prompt: "补登录超时的回归测试，覆盖 503 路径。",
+            startedAt: snap.now - 180_000,
+            endedAt: snap.now - 30_000,
+            state: "done",
+            blocks: [
+              {
+                kind: "tools",
+                id: "b-worker-fail-tools",
+                calls: [
+                  {
+                    id: "c-worker-fail",
+                    kind: "run",
+                    summary: "npm test -- login-timeout",
+                    failed: true,
+                    startedAt: snap.now - 70_000,
+                    endedAt: snap.now - 32_000,
+                    output: [
+                      "FAIL test/login-timeout.test.ts",
+                      "  ● login gives up after 2 s",
+                      "    Expected status: 503",
+                      "    Received status: 500",
+                      "Tests: 1 failed, 2 passed, 3 total",
+                    ].join("\n"),
+                  },
+                ],
+              },
+              {
+                kind: "text",
+                id: "b-worker-fail-text",
+                text: "回归测试里的超时分支返回了 500 而不是 503。",
+              },
+            ],
+          },
+        ],
+        queued: [],
+        background: [],
+      };
     }
     return snap;
   },
@@ -481,6 +595,16 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "card-zone-pager": sessionFixture(
         "底部卡片区：多张待答卡 1/N 翻页、左拒右许与半屏上限",
         CARD_ZONE_PAGER_SCENARIO,
+        "claude:l-login",
+      ),
+      "command-error": sessionFixture(
+        "底部卡片区：命令出错卡（红三角、前 4 行输出、看报错 + 让 Leader 重试）",
+        COMMAND_ERROR_SCENARIO,
+        "claude:l-coupon",
+      ),
+      "worker-command-error": sessionFixture(
+        "底部卡片区：Worker 命令出错卡（优先于批准卡，1/2 翻页）",
+        WORKER_COMMAND_ERROR_SCENARIO,
         "claude:l-login",
       ),
       "worker-readonly": sessionState("Worker 只读页（<Leader> 的 Worker · 只读 · 接管）", "default", "codex:w-login-1"),

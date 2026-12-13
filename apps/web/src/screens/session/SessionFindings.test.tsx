@@ -65,7 +65,7 @@ describe("runtime session rendering", () => {
     expect(html).not.toContain("批准，accept edits");
   });
 
-  it("leaves denial available on a runtime permission without options", () => {
+  it("leaves denial available on a runtime permission without options and omits handBack", () => {
     const interaction = interactionView(create(InteractionSchema, {
       id: "p1",
       via: InteractionVia.RUNTIME,
@@ -75,6 +75,15 @@ describe("runtime session rendering", () => {
     const html = renderCard(interaction);
     expect(html).toContain("拒绝");
     expect(html).not.toContain("允许这一次");
+    expect(html).not.toContain("交给电脑处理");
+
+    const hookInteraction = interactionView(create(InteractionSchema, {
+      id: "p2",
+      via: InteractionVia.HOOK,
+      state: InteractionState.PENDING,
+      content: { case: "permission", value: { toolName: "Bash", summary: "npm test" } },
+    }))!;
+    expect(renderCard(hookInteraction)).toContain("交给电脑处理");
   });
 
   it("requires a separate scope choice when only a broad permission is available", () => {

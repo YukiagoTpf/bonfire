@@ -704,18 +704,21 @@ describe("ApprovalCard", () => {
     expect(screen.getByText("已允许这一次：npm run bench:login")).toBeTruthy();
   });
 
-  it("requires two-step confirmation for destructive commands and never offers wider scopes", async () => {
+  it("requires two-step confirmation for destructive commands, uses 「改不回来：<reason>」 with no filler, and never offers wider scopes", async () => {
     vi.useFakeTimers();
     const onAllow = vi.fn();
     renderUi(
       <ApprovalCard
         variant="destructive"
-        title="执行破坏性命令"
+        title="「写迁移脚本」申请运行命令"
         command="psql -c 'DROP SCHEMA public'"
         reason="清空本地测试库"
         onAllow={onAllow}
       />,
     );
+    expect(screen.getByText("改不回来：清空本地测试库")).toBeTruthy();
+    expect(screen.queryByText(/这一步/u)).toBeNull();
+    expect(screen.queryByText(/无快捷放行/u)).toBeNull();
     expect(screen.queryByText(/范围/u)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "核对并允许…" }));
     expect(onAllow).not.toHaveBeenCalled();
@@ -729,6 +732,77 @@ describe("ApprovalCard", () => {
       vi.advanceTimersByTime(APPROVAL_HOLD_MS);
     });
     expect(screen.getByText("已允许这一次：psql -c 'DROP SCHEMA public'")).toBeTruthy();
+  });
+
+  it("shows 「改不回来：<reason> · 这里只能拒绝」 when a destructive card cannot be allowed once, and uses canonical scope receipts", async () => {
+    vi.useFakeTimers();
+    const onDeny = vi.fn();
+    const denyOnly = renderUi(
+      <ApprovalCard
+        variant="destructive"
+        title="「清理数据」申请运行命令"
+        command="rm -rf /tmp/staging"
+        reason="会删除临时目录"
+        onDeny={onDeny}
+      />,
+    );
+    expect(denyOnly.getByText("改不回来：会删除临时目录 · 这里只能拒绝")).toBeTruthy();
+    expect(denyOnly.queryByRole("button", { name: "核对并允许…" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(denyOnly.getByRole("button", { name: "拒绝" }));
+    });
+    expect(onDeny).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS);
+    });
+    expect(denyOnly.getByText("已拒绝：rm -rf /tmp/staging")).toBeTruthy();
+    denyOnly.unmount();
+
+    const onAllowSession = vi.fn();
+    renderUi(
+      <ApprovalCard
+        variant="permission"
+        title="申请运行命令"
+        command="npm test"
+        scopes={[{ id: "session", label: "这个会话里", allowText: "这个会话里都允许" }]}
+        onAllow={onAllowSession}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "这个会话里都允许" }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS);
+    });
+    expect(screen.getByText("已在这个会话里都允许：npm test")).toBeTruthy();
+  });
+
+  it("shows 「交给电脑处理」 at the bottom when onHandBack is passed, hides it during destructive step 2, and settles with canonical receipt", async () => {
+    vi.useFakeTimers();
+    const onHandBack = vi.fn();
+    const destructive = renderUi(
+      <ApprovalCard
+        variant="destructive"
+        title="「清理数据」申请运行命令"
+        command="rm -rf /tmp/staging"
+        reason="会删除临时目录"
+        onAllow={() => undefined}
+        onDeny={() => undefined}
+        onHandBack={onHandBack}
+      />,
+    );
+    expect(destructive.getByRole("button", { name: "交给电脑处理" })).toBeTruthy();
+    fireEvent.click(destructive.getByRole("button", { name: "核对并允许…" }));
+    expect(destructive.queryByRole("button", { name: "交给电脑处理" })).toBeNull();
+    fireEvent.click(destructive.getByRole("button", { name: "取消" }));
+    await act(async () => {
+      fireEvent.click(destructive.getByRole("button", { name: "交给电脑处理" }));
+    });
+    expect(onHandBack).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS);
+    });
+    expect(destructive.getByText("已交给电脑处理")).toBeTruthy();
   });
 
   it("steps through multi-question card and resolves with summary receipt", async () => {
@@ -807,6 +881,26 @@ describe("ApprovalCard", () => {
     expect(staticReceipt?.className).not.toContain("border-hairline");
     expect(staticReceipt?.className).not.toContain("motion-appear");
     expect(staticReceipt?.innerHTML).not.toContain("motion-pop");
+
+    const customRetry = vi.fn();
+    const soloErr = renderUi(
+      <ApprovalCard
+        variant="error"
+        title="运行出错"
+        command="npm run build"
+        retryLabel="重试命令"
+        onInspect={() => undefined}
+        onRetry={customRetry}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(soloErr.getByRole("button", { name: "重试命令" }));
+    });
+    expect(customRetry).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(APPROVAL_HOLD_MS);
+    });
+    expect(soloErr.getByText("已重试命令：npm run build")).toBeTruthy();
   });
 
   it("still plays the receipt entrance once when hub resolved arrives during the 900 ms hold, without animating on remount (rev2 #6)", async () => {

@@ -639,6 +639,7 @@ const details: Record<string, SessionDetail> = {
               scopes: ["once", "session", "always"],
               alwaysNote: "以 npm run bench 开头的命令以后都不再问",
               rejectWithMessage: true,
+              canHandBack: true,
               state: "pending",
             },
           },
@@ -912,6 +913,8 @@ const details: Record<string, SessionDetail> = {
               // Changes a database: never allowed for good (ui-guidelines 6.4).
               scopes: ["once", "session", "always"],
               destructive: true,
+              destructiveReason: "会在 staging 数据库里直接建索引",
+              canHandBack: true,
               state: "pending",
             },
           },

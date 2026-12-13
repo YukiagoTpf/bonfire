@@ -31,6 +31,7 @@ import {
   ExpandIcon,
   ForwardIcon,
   NewTaskIcon,
+  ProjectIcon,
   SearchIcon,
   SettingsIcon,
   SoloIcon,
@@ -248,6 +249,48 @@ function StripCounts({
   );
 }
 
+function GroupRow({
+  kind, id, name, count, expanded, onClick, divider = true,
+}: {
+  kind: "done" | "projects" | "sessions";
+  id: string;
+  name: string;
+  count: number;
+  expanded?: boolean;
+  onClick: () => void;
+  divider?: boolean;
+}) {
+  const Icon = kind === "done" ? CompleteIcon : kind === "projects" ? ProjectIcon : SoloIcon;
+  const label = kind === "done" ? "已完成" : kind === "projects" ? "其他项目" : "其他会话";
+  return (
+    <div className={cn(divider && "border-t-hairline border-border")}>
+      <button
+        type="button"
+        data-done-row={kind === "done" ? id : undefined}
+        data-quiet-projects-row={kind === "projects" ? id : undefined}
+        data-other-sessions-row={kind === "sessions" ? id : undefined}
+        onClick={onClick}
+        aria-label={`${name} ${label} ${count}`}
+        aria-expanded={expanded}
+        className="flex min-h-ctl-row w-full cursor-pointer items-center gap-3 px-3 text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+      >
+        <span aria-hidden className="inline-grid size-4 shrink-0 place-items-center text-tertiary">
+          <Icon className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-base font-normal text-secondary tabular-nums">
+          {label} {count}
+        </span>
+        <span
+          aria-hidden
+          className={cn("inline-flex shrink-0", kind === "projects" && "transition-transform duration-fast ease-standard", expanded && "rotate-90")}
+        >
+          <ForwardIcon className="size-4 text-tertiary" />
+        </span>
+      </button>
+    </div>
+  );
+}
+
 /**
  * Phone & Fold home list (docs/layout.md 14.1, docs/design-system.md D7 & 7.1):
  * 1. Top bar: space switcher, search, settings.
@@ -256,7 +299,7 @@ function StripCounts({
  * 4. Cross-computer 「待处理」 with the app's sole red count badge (max 3 rows + 「还有 N 项」).
  * 5. Fire Keeper single-row card with hearth filament.
  * 6. Per-computer groups: header with name & counts; white card with project subheads,
- *    swipeable task rows, 「已完成 N」, and 「其他会话 N」; offline computers collapse to one muted row.
+ *    swipeable task rows, 「已完成 N」, 「其他项目 N」 and 「其他会话 N」. Offline computers collapse to one muted row.
  * 7. Bottom-right sole solid 「新建任务」 FAB.
  */
 export function RootList({
@@ -385,6 +428,7 @@ export function RootList({
 
   const repos = useMemo(() => treeReposOf(hub, localMachine), [hub, localMachine]);
   const [swipedTaskId, setSwipedTaskId] = useState<string | null>(null);
+  const [quietExpanded, setQuietExpanded] = useState<Record<string, boolean>>({});
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
   const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
 
@@ -459,7 +503,7 @@ export function RootList({
         ? "working"
         : "idle";
 
-  const hasAnyProjects = phoneModel.machines.some((m) => m.projects.length > 0);
+  const hasAnyProjects = phoneModel.machines.some((m) => m.projects.length > 0 || m.quietProjects.length > 0);
   const hasAnyTasks = phoneModel.tasks.length > 0 || phoneModel.doneTasks.length > 0;
   const hasAnyOther = phoneModel.machines.some((m) => m.otherSessionIds.length > 0);
   const showEmptyHub = !hasAnyProjects && !hasAnyTasks && !hasAnyOther && totalNeeds === 0 && !runningFk && phoneModel.machines.length === 0;
@@ -574,26 +618,16 @@ export function RootList({
           </ul>
         ) : null}
         {doneCount > 0 ? (
-          <div className="border-t-hairline border-border">
-            <button
-              type="button"
-              data-done-row={proj.id}
-              onClick={() => {
-                if (onOpenDoneTasks) onOpenDoneTasks(machine.id, proj.id);
-                else onOpenProject(repo);
-              }}
-              aria-label={`${proj.name} 已完成 ${doneCount}`}
-              className="flex min-h-ctl-row w-full cursor-pointer items-center gap-3 px-3 text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
-            >
-              <span aria-hidden className="inline-grid size-4 shrink-0 place-items-center text-tertiary">
-                <CompleteIcon className="size-4" />
-              </span>
-              <span className="min-w-0 flex-1 truncate text-base font-normal text-secondary tabular-nums">
-                已完成 {doneCount}
-              </span>
-              <ForwardIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
-            </button>
-          </div>
+          <GroupRow
+            kind="done"
+            id={proj.id}
+            name={proj.name}
+            count={doneCount}
+            onClick={() => {
+              if (onOpenDoneTasks) onOpenDoneTasks(machine.id, proj.id);
+              else onOpenProject(repo);
+            }}
+          />
         ) : null}
       </div>
     );
@@ -626,7 +660,9 @@ export function RootList({
     }
 
     const otherCount = machine.otherSessionIds.length;
-    const hasCardContent = machine.projects.length > 0 || otherCount > 0;
+    const hasProjects = machine.projects.length > 0 || machine.quietProjects.length > 0;
+    const hasCardContent = hasProjects || otherCount > 0;
+    const expanded = Boolean(quietExpanded[machine.id]);
 
     return (
       <section
@@ -668,24 +704,27 @@ export function RootList({
           <Card padding="none">
             <div className="flex flex-col">
               {machine.projects.map((proj, idx) => renderProjectBlock(machine, proj, idx === 0))}
+              {machine.quietProjects.length > 0 ? (
+                <GroupRow
+                  kind="projects"
+                  id={machine.id}
+                  name={machine.name}
+                  count={machine.quietProjects.length}
+                  expanded={expanded}
+                  divider={machine.projects.length > 0}
+                  onClick={() => setQuietExpanded((prev) => ({ ...prev, [machine.id]: !prev[machine.id] }))}
+                />
+              ) : null}
+              {expanded ? machine.quietProjects.map((proj) => renderProjectBlock(machine, proj, false)) : null}
               {otherCount > 0 ? (
-                <div className={cn(machine.projects.length > 0 && "border-t-hairline border-border")}>
-                  <button
-                    type="button"
-                    data-other-sessions-row={machine.id}
-                    onClick={() => onOpenSolo(machine.id)}
-                    aria-label={`${machine.name} 其他会话 ${otherCount}`}
-                    className="flex min-h-ctl-row w-full cursor-pointer items-center gap-3 px-3 text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
-                  >
-                    <span aria-hidden className="inline-grid size-4 shrink-0 place-items-center text-tertiary">
-                      <SoloIcon className="size-4" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-base font-normal text-secondary tabular-nums">
-                      其他会话 {otherCount}
-                    </span>
-                    <ForwardIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
-                  </button>
-                </div>
+                <GroupRow
+                  kind="sessions"
+                  id={machine.id}
+                  name={machine.name}
+                  count={otherCount}
+                  divider={hasProjects}
+                  onClick={() => onOpenSolo(machine.id)}
+                />
               ) : null}
             </div>
           </Card>

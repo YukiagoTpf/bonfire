@@ -11,7 +11,7 @@ import { Input } from "@/ui/Input";
 import { ListRow } from "@/ui/ListRow";
 import { OverlaySheet, OverlaySheetClose, OverlaySheetTitle } from "@/ui/Overlay";
 
-import type { PhoneHomeModel } from "./phoneModel";
+import { allPhoneProjects, type PhoneHomeModel } from "./phoneModel";
 
 interface SearchHit {
   key: string;
@@ -76,7 +76,7 @@ export function PhoneSearchSheet({
     }
 
     for (const machine of model.machines) {
-      for (const proj of machine.projects) {
+      for (const proj of allPhoneProjects(machine)) {
         list.push({
           key: `proj:${machine.id}:${proj.id}`,
           kind: "project",

@@ -30,7 +30,7 @@ import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
 import { NewTaskSheet, type NewTaskSheetMode } from "./NewTaskSheet";
 import { RoutePage } from "./Pages";
-import { buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
+import { allPhoneProjects, buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
 import { PhoneSearchSheet } from "./PhoneSearchSheet";
 import { ProjectScreen } from "./ProjectScreen";
 import { RootList } from "./RootList";
@@ -728,7 +728,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         }
         case "done-tasks": {
           const machine = phoneModel.machines.find((m) => m.id === frame.machineId);
-          const proj = machine?.projects.find((p) => p.id === frame.projectId);
+          const proj = machine && allPhoneProjects(machine).find((p) => p.id === frame.projectId);
           const doneList = (proj?.doneTaskIds ?? [])
             .map((id) => phoneModel.doneTasks.find((t) => t.id === id))
             .filter((t): t is TaskEntry => Boolean(t));

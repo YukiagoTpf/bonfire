@@ -503,6 +503,11 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
   };
 }
 
+/** Search and completed-task navigation include projects hidden behind the home disclosure. */
+export function allPhoneProjects(machine: PhoneMachineGroup): PhoneProjectGroup[] {
+  return [...machine.projects, ...machine.quietProjects];
+}
+
 export interface TaskSessionMatch {
   task: TaskEntry;
   leaderId?: string;

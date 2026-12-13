@@ -1,13 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-// Phone & Fold IA-1 end-to-end navigation flows:
-// - Root: Fire Keeper, 需要你 (tap jumps & scrolls to question), 项目, 独行
-// - ProjectScreen: computers, Keeper first, live Leaders, 账本 / 任务
-// - Conversation: Leader's single Workers bar -> bottom sheet -> pushed read-only Worker
-// - Bottom sheet inspector for Keeper & Leader
+// Phone & Fold Layout H end-to-end navigation flows (docs/layout.md 14.1–14.6):
+// - Root: computer strip, 待处理 (tap opens DecisionSheet -> 看对话), Fire Keeper, per-computer groups, 其他会话, 新建任务 FAB
+// - TaskScreen: 56 px header, Worker count pill -> Worker bottom sheet list -> conversation (跟 Worker 说…), ⋯ Inspector sheet
+// - ProjectScreen -> Keeper -> 账本 -> back to Root
 
-test.describe("phone IA-1 navigation", () => {
-  test("root renders Fire Keeper, 待处理, 项目, 其他会话 and jumping from 待处理 scrolls to the question", async ({
+test.describe("phone layout H navigation", () => {
+  test("root renders computer strip, 待处理, Fire Keeper, computer groups, and navigates DecisionSheet -> TaskScreen -> WorkerSheet", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 402, height: 874 });
@@ -15,46 +14,45 @@ test.describe("phone IA-1 navigation", () => {
 
     const root = page.locator("[data-root-list]");
     await expect(root).toBeVisible();
-    await expect(root.getByRole("heading", { name: "Bonfire" })).toBeVisible();
+    await expect(root.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(root.locator("[data-machine-strip]")).toBeVisible();
     await expect(root.getByRole("region", { name: "Fire Keeper" })).toBeVisible();
     const needYou = root.getByRole("region", { name: "待处理" });
     await expect(needYou).toBeVisible();
-    await expect(root.getByRole("region", { name: "项目" })).toBeVisible();
-    await expect(root.locator("[data-solo-branch]").first()).toBeVisible();
+    await expect(root.locator("[data-other-sessions-row]").first()).toBeVisible();
 
-    // Jump straight from 需要你 to a waiting Leader conversation and check the question card is visible.
-    await needYou.locator('[data-row="grok:l-ci"] button').first().click();
-    const askLayer = page.locator('[data-nav-layer="top"]');
-    await expect(askLayer.locator("header").getByRole("heading", { name: "CI 提速到 5 分钟内" })).toBeVisible();
-    await expect(askLayer.locator("[data-pending-card]").first()).toBeInViewport();
-    await askLayer.getByRole("button", { name: /回到列表（Bonfire）/ }).click();
-
-    // Open overflow Decision sheet -> advance to 「修登录超时」 -> open its conversation.
+    // Open overflow Decision sheet -> advance to 「修登录超时」 Worker approval -> tap 「看对话」.
+    // Opening a Worker approval jumps into the task and lifts the Worker bottom sheet straight to that Worker.
     await needYou.locator("[data-need-you-overflow] button").first().click();
-    const decisionSheet = page.getByRole("dialog", { name: "决定" });
+    const decisionSheet = page.getByRole("dialog", { name: "待处理" });
     await expect(decisionSheet).toBeVisible();
     while ((await decisionSheet.locator('[data-decision-card="claude:l-login"]').count()) === 0) {
       await decisionSheet.getByRole("button", { name: "下一张" }).click();
     }
-    await decisionSheet.getByRole("button", { name: "打开会话" }).click();
+    await decisionSheet.getByRole("button", { name: "看对话" }).click();
+    const workerConv = page.locator("[data-worker-sheet-conversation]");
+    await expect(workerConv).toBeVisible();
+    await expect(workerConv.locator('textarea[placeholder="跟 Worker 说…"]')).toBeVisible();
+
+    // Back from Worker conversation -> Worker list -> close Worker sheet to reveal TaskScreen underneath.
+    await page.getByRole("button", { name: "返回 Worker 列表" }).click();
+    const workerList = page.locator("[data-worker-sheet-list]");
+    await expect(workerList).toBeVisible();
+    await page.getByRole("button", { name: "关闭 Worker 面板" }).click();
+    await expect(workerList).toHaveCount(0);
+
     const topLayer = page.locator('[data-nav-layer="top"]');
     await expect(topLayer.locator("header").getByRole("heading", { name: "修登录超时" })).toBeVisible();
-    await expect(topLayer.locator("[data-pending-card]").first()).toBeInViewport();
 
-    // Leader Workers bar opens bottom sheet (TeamTree + Activity) -> tapping a Worker pushes read-only WorkerScreen -> back pops to Leader.
-    await topLayer.locator("[data-workers-subbar] button").click();
-    const workersSheet = page.getByRole("dialog", { name: "团队与动态" });
-    await expect(workersSheet).toBeVisible();
-    await expect(workersSheet.locator("[data-team-tree]")).toBeVisible();
-    await expect(workersSheet.locator("[data-activity-timeline]")).toBeVisible();
-    await workersSheet.locator('[data-tree-node="worker"] button').first().click();
+    // Re-open Worker bottom sheet via the header Worker count pill.
+    await topLayer.locator("[data-worker-count-pill]").click();
+    await expect(workerList).toBeVisible();
+    await workerList.locator("[data-worker-card]").first().click();
+    await expect(workerConv).toBeVisible();
+    await page.getByRole("button", { name: "关闭 Worker 面板" }).click();
+    await expect(workerConv).toHaveCount(0);
 
-    const workerLayer = page.locator('[data-nav-layer="top"]');
-    await expect(workerLayer.getByRole("region", { name: /^Worker .*，只读$/ })).toBeVisible();
-    await expect(workerLayer.locator("[data-worker-subbar]")).toContainText("修登录超时 的 Worker · 只读");
-    await workerLayer.getByRole("button", { name: /回到列表（修登录超时）/ }).click();
-
-    // Checklist & Diff inspector opens as a bottom sheet from single 「⋯」 menu on Leader.
+    // Checklist & Diff inspector opens as a bottom sheet from 「⋯」 menu on TaskScreen.
     await page.locator('[data-nav-layer="top"]').getByRole("button", { name: "修登录超时的更多操作" }).click();
     await page.getByRole("menuitem", { name: "检视" }).click();
     const inspectorSheet = page.getByRole("dialog", { name: "修登录超时" });
@@ -64,7 +62,7 @@ test.describe("phone IA-1 navigation", () => {
     await page.keyboard.press("Escape");
     await expect(inspectorSheet).toHaveCount(0);
 
-    await page.locator('[data-nav-layer="top"]').getByRole("button", { name: /回到列表（Bonfire）/ }).click();
+    await page.locator('[data-nav-layer="top"]').getByRole("button", { name: /^返回/ }).click();
     await expect(page.locator("[data-root-list]")).toBeVisible();
   });
 
@@ -72,7 +70,7 @@ test.describe("phone IA-1 navigation", () => {
     await page.setViewportSize({ width: 402, height: 874 });
     await page.goto("/dev/frame/main/default");
 
-    await page.locator('[data-root-list] [data-repo="acme-api"]').click();
+    await page.locator('[data-root-list] [data-repo="acme-api"] button').first().click();
     const projectScreen = page.locator('[data-project-screen="acme-api"]');
     await expect(projectScreen).toBeVisible();
     await expect(projectScreen.getByRole("heading", { name: "acme-api" })).toBeVisible();
@@ -96,5 +94,31 @@ test.describe("phone IA-1 navigation", () => {
     await page.locator('[data-nav-layer="top"]').getByRole("button", { name: "返回" }).click();
     await projectScreen.getByRole("button", { name: /回到列表（Bonfire）/ }).click();
     await expect(page.locator("[data-root-list]")).toBeVisible();
+  });
+
+  test("iPad landscape touch-only stays on Layout H split view with right-pane contained Worker sheet", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1180, height: 820 },
+      hasTouch: true,
+      isMobile: true,
+      locale: "zh-CN",
+    });
+    const page = await context.newPage();
+    await page.goto("/dev/frame/main/default");
+
+    // Layout H root list is on the left column, not Layout I desktop sidebar.
+    await expect(page.locator("[data-root-list]")).toBeVisible();
+    await page.locator('[data-task-row] button').first().click();
+
+    // Opening Worker sheet stays contained inside the right task pane while keeping the left list visible.
+    await page.locator("[data-worker-count-pill]").click();
+    await expect(page.locator("[data-worker-sheet-contained]")).toBeVisible();
+    await expect(page.locator("[data-root-list]")).toBeVisible();
+
+    await context.close();
   });
 });

@@ -205,6 +205,8 @@ export function SwipeableTaskRow({
     relativeTime,
   ].filter(Boolean);
 
+  const showSwipeAction = canFinish && Boolean(onFinish) && (swipedOpen || offset < -0.5);
+
   const rowBody: ReactNode = (
     <div
       data-task-row={task.id}
@@ -215,7 +217,7 @@ export function SwipeableTaskRow({
       onPointerCancel={endDrag}
       className="relative overflow-hidden touch-pan-y"
     >
-      {canFinish && onFinish ? (
+      {showSwipeAction && onFinish ? (
         <div
           aria-hidden={!swipedOpen && dragOffset === null}
           className="absolute inset-y-0 right-0 flex w-20 items-stretch bg-ink"
@@ -235,18 +237,23 @@ export function SwipeableTaskRow({
         </div>
       ) : null}
 
-      <button
-        type="button"
-        onClick={handleRowClick}
-        aria-label={spokenParts.join("，")}
+      <div
         style={{ transform: offset !== 0 ? `translate3d(${offset}px, 0, 0)` : undefined }}
         className={cn(
-          "relative flex min-h-14 w-full cursor-pointer items-center gap-3 bg-surface px-3 py-2 text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+          "relative bg-surface",
           dragOffset === null && "transition-transform duration-base ease-out",
-          selected && "bg-selected",
-          muted && "text-tertiary",
         )}
       >
+        <button
+          type="button"
+          onClick={handleRowClick}
+          aria-label={spokenParts.join("，")}
+          className={cn(
+            "flex min-h-14 w-full cursor-pointer items-center gap-3 px-3 py-2 text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            selected && "bg-selected",
+            muted && "text-tertiary",
+          )}
+        >
         <StatusMark state={taskLeadMark(task.state)} leading pop={task.state === "needs"} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
@@ -294,6 +301,7 @@ export function SwipeableTaskRow({
           </span>
         </span>
       </button>
+      </div>
     </div>
   );
 

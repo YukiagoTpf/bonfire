@@ -14,16 +14,19 @@ function useMedia(query: string): boolean {
 }
 
 /**
- * The main screen's three forms, by the window's width (ui-guidelines
- * 8.7, docs/layout.md section 12): a phone under 600 px, a Fold's inner
- * screen from 600 to 1100 (both layout H), a desktop from 1100 (layout I).
+ * The main screen's three forms, by the window's width and input capability
+ * (ui-guidelines 8.7, docs/layout.md sections 12 & 14.6):
+ * - phone: < 600 px (Layout H stack)
+ * - fold: 600–1099 px, OR >= 1100 px touch-only / iPad landscape (`pointer: coarse` and `hover: none`) (Layout H split view)
+ * - pc: >= 1100 px with a fine pointer / hover (Layout I)
  */
 export type Form = "phone" | "fold" | "pc";
 
 export function useForm(): Form {
   const fold = useMedia("(min-width: 600px)");
   const pc = useMedia("(min-width: 1100px)");
-  return pc ? "pc" : fold ? "fold" : "phone";
+  const touchOnly = useMedia("(pointer: coarse) and (hover: none)");
+  return pc && !touchOnly ? "pc" : fold ? "fold" : "phone";
 }
 
 /** A short window (a Fold's cover or inner screen): 680 px high or less. */

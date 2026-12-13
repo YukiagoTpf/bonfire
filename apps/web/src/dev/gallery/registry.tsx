@@ -60,6 +60,7 @@ import { DesktopDemo } from "./DesktopDemo";
 import { SOLO_STATES } from "./solo";
 import { FieldsShowcase } from "./fields";
 import { MotionShowcase } from "./motion";
+import { PHONE_STATES } from "./phone";
 import { SpacesDemo } from "./SpacesDemo";
 import {
   AgentPrimitivesShowcase,
@@ -816,6 +817,10 @@ export const GALLERY: Record<string, GalleryScreen> = {
       settings: showcase("设置 · 推送与常驻通知", () => <AndroidDemo state="settings" />),
       update: showcase("应用更新提示", () => <AndroidDemo state="update" />),
     },
+  },
+  phone: {
+    title: "手机与折叠屏（14.x）",
+    states: PHONE_STATES,
   },
   terminal: {
     title: "终端",

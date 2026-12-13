@@ -48,7 +48,6 @@ import { Notice } from "@/ui/Notice";
 import { OverlaySheet, OverlaySheetClose, OverlaySheetTitle } from "@/ui/Overlay";
 import { Popover } from "@/ui/Popover";
 import { Sheet } from "@/ui/Sheet";
-import { Textarea } from "@/ui/Textarea";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
 import type { OpenSession } from "../parts";
@@ -859,7 +858,7 @@ function NewTaskSheetBody({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-2 rounded-2xl border-hairline border-border bg-surface p-3 shadow-xs">
+      <div className="flex flex-col gap-2 rounded-2xl border-hairline border-border bg-surface p-3 shadow-xs transition-colors duration-fast ease-out focus-within:border-border-strong">
         {activeAttachments.length > 0 ? (
           <AttachmentStrip
             attachments={activeAttachments}
@@ -868,14 +867,12 @@ function NewTaskSheetBody({
           />
         ) : null}
 
-        <Textarea
-          variant="filled"
-          autoGrow
+        <textarea
           rows={4}
-          maxRows={8}
           aria-label={isTaskMode ? "任务描述" : mode.kind === "leader" ? "Leader 任务描述" : "Worker 任务描述"}
           placeholder={isTaskMode ? "描述任务，@ 引用文件" : "描述任务…"}
           value={currentDraft}
+          className="block w-full min-w-0 resize-none bg-transparent px-1 py-0.5 text-md text-text outline-none placeholder:text-placeholder"
           onChange={(event) => {
             const val = event.currentTarget.value;
             composition.markEdit(val);

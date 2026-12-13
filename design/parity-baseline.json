@@ -121,10 +121,6 @@
   },
   {
     "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
-    "sf": "circle"
-  },
-  {
-    "file": "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift",
     "sf": "ellipsis"
   },
   {
@@ -154,18 +150,6 @@
   {
     "file": "apps/apple/Bonfire/UI/PortPage.swift",
     "sf": "globe.badge.chevron.backward"
-  },
-  {
-    "file": "apps/apple/Bonfire/UI/SessionInspector.swift",
-    "sf": "circle"
-  },
-  {
-    "file": "apps/apple/Bonfire/UI/SessionInspector.swift",
-    "sf": "circle"
-  },
-  {
-    "file": "apps/apple/Bonfire/UI/SessionInspector.swift",
-    "sf": "smallcircle.filled.circle"
   },
   {
     "file": "apps/apple/Bonfire/UI/SessionTeam.swift",

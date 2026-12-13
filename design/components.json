@@ -494,15 +494,17 @@
         "apps/web/src/screens/main/layoutI/Inspector.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/SessionInspector.swift"
+        "apps/apple/Bonfire/UI/Agent/TaskListView.swift",
+        "apps/apple/Bonfire/UI/SessionInspector.swift",
+        "apps/apple/Bonfire/UI/LayoutH/ProjectLedgerView.swift"
       ],
       "testdata": null,
       "gallery": [
         "agent/team"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 当前步骤仍是静态圆点，缺转圈。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "teamTree",

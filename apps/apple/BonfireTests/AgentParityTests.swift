@@ -255,4 +255,37 @@ struct AgentParityTests {
         #expect(SessionOptionsRules.showsStandalonePermissionPill(mode: "bypassPermissions", caps: resolved))
         #expect(SessionOptionsRules.isDangerousPermission("bypassPermissions"))
     }
+
+    @Test func taskListItemsAndProgressMatchWebSpec() {
+        let todos: [Bonfire_V1_TodoItem] = [
+            .with { $0.id = "t1"; $0.text = "确认 schema"; $0.status = .done },
+            .with { $0.id = "t2"; $0.text = "跑边界单测"; $0.status = .inProgress },
+            .with { $0.id = ""; $0.text = "更新示例"; $0.status = .pending },
+        ]
+        let items = TaskListItem.fromTodos(todos)
+        #expect(items.count == 3)
+        #expect(items.map(\.step) == [1, 2, 3])
+        #expect(items.map(\.id) == ["t1", "t2", "todo-3"])
+        #expect(items.map(\.status) == [.done, .running, .pending])
+        #expect(items.map(\.meta) == ["已完成", "进行中", nil])
+
+        let progress = TaskListItem.progress(of: items)
+        #expect(progress.done == 1)
+        #expect(progress.total == 3)
+        #expect(progress.active == true)
+
+        #expect(TaskStepStatus.done.accessibilityWord == "已完成")
+        #expect(TaskStepStatus.running.accessibilityWord == "进行中")
+        #expect(TaskStepStatus.pending.accessibilityWord == "待执行")
+        #expect(TaskStepStatus.error.accessibilityWord == "失败")
+
+        let criteria: [Bonfire_V1_TaskCriterion] = [
+            .with { $0.text = "标准 A"; $0.met = true },
+            .with { $0.text = "标准 B"; $0.met = false },
+        ]
+        let criterionItems = TaskListItem.fromCriteria(criteria)
+        #expect(criterionItems.map(\.status) == [.done, .pending])
+        let critProgress = TaskListItem.progress(of: criterionItems)
+        #expect(critProgress.done == 1 && critProgress.total == 2 && !critProgress.active)
+    }
 }

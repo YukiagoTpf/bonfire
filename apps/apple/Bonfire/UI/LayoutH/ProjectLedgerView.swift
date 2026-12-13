@@ -1408,21 +1408,15 @@ struct ProjectLedgerPage: View {
             // 3. Acceptance criteria & tools
             if task.hasAcceptance {
                 if !task.acceptance.criteria.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("验收标准")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        ForEach(Array(task.acceptance.criteria.enumerated()), id: \.offset) { _, c in
-                            HStack(alignment: .top, spacing: 7) {
-                                Image(systemName: c.met ? BonfireIcon.completeFilled.systemName : "circle")
-                                    .font(.subheadline)
-                                    .foregroundStyle(c.met ? Color.secondary : Color(uiColor: .tertiaryLabel))
-                                    .accessibilityLabel(c.met ? "已满足" : "未满足")
-                                Text(c.text)
-                                    .font(.subheadline)
-                                    .foregroundStyle(c.met ? .secondary : .primary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
+                    let criteriaItems = TaskListItem.fromCriteria(task.acceptance.criteria)
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        TaskListSectionHeader(
+                            title: "验收标准",
+                            items: criteriaItems,
+                            active: task.state == .working
+                        )
+                        ForEach(criteriaItems) { item in
+                            TaskListRowView(item: item)
                         }
                     }
                 }

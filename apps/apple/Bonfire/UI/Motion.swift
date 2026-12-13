@@ -54,6 +54,9 @@ nonisolated enum Motion {
     /// Hearth filament breathing loop: 3.2 s full cycle (1.6 s each way, design-system 5.3).
     static let hearthBreath: Animation = .easeInOut(duration: 1.6).repeatForever(autoreverses: true)
 
+    /// Task list active-step spinner: 0.8 s continuous linear rotation (design-system 6, TaskList.tsx).
+    static let spinner: Animation = .linear(duration: 0.8).repeatForever(autoreverses: false)
+
     // MARK: - Reduce Motion Resolution (design-system 5.2)
 
     /// Resolves `animation` to the 120 ms fade when Reduce Motion is enabled.

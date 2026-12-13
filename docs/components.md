@@ -31,7 +31,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | Worker 计数胶囊 | screens/main/layoutI/WorkerCard.tsx、screens/main/layoutI/TaskWorkspace.tsx、screens/session/WorkerDisclosure.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift、UI/LayoutH/TaskPage.swift | — | session/claude | — | ok | — | workerCount |
 | 节奏条 | ui/agent/Rhythm.tsx | UI/Agent/RhythmView.swift | — | agent/activity | — | ok | — | rhythm |
 | 任务环 | ui/agent/TaskRing.tsx、screens/main/layoutH/HomeMarks.tsx | UI/LayoutH/HomeComponents.swift | — | agent/team | — | ok | — | taskRing |
-| 清单 | ui/agent/TaskList.tsx、screens/main/layoutI/Inspector.tsx | UI/SessionInspector.swift | — | agent/team | — | pending | iOS 当前步骤仍是静态圆点，缺转圈。 | taskList |
+| 清单 | ui/agent/TaskList.tsx、screens/main/layoutI/Inspector.tsx | UI/Agent/TaskListView.swift、UI/SessionInspector.swift、UI/LayoutH/ProjectLedgerView.swift | — | agent/team | — | ok | — | taskList |
 | 团队树 | ui/agent/TeamTree.tsx | UI/SessionChildrenViews.swift | — | agent/team | — | ok | — | teamTree |
 | 团队动态 | ui/agent/Activity.tsx | UI/SessionChildrenViews.swift | — | agent/activity | — | ok | — | activity |
 | 电脑胶囊 | ui/agent/MachineChip.tsx | UI/MachineGroupHeader.swift、UI/LayoutH/PhoneHomeViews.swift | testdata/task-model/phone-home.json | agent/live | — | ok | — | machineChip |

@@ -267,7 +267,7 @@ export function failedWords(data: Pick<WaitingCardData, "answer" | "subject" | "
 }
 
 /** Why answer() refuses to allow from a row: a permission that cannot be undone is answered on the session page's whole card (6.4). */
-export const DESTRUCTIVE_FROM_ROW = "这一步改不回来，要在会话里的权限卡上答";
+export const DESTRUCTIVE_FROM_ROW = "改不回来，要在会话里的权限卡上答";
 
 /**
  * Sends what was picked on a waiting card: allows the card once, answers

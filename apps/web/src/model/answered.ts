@@ -20,10 +20,13 @@ const ALLOWED: Record<PermissionScope, string> = {
 export function answeredLine(interaction: InteractionView): string {
   switch (interaction.kind) {
     case "permission": {
-      if (interaction.state === "denied") return `已拒绝：${interaction.summary}${interaction.message ? `（${interaction.message}）` : ""}`;
+      if (interaction.state === "denied") {
+        const base = interaction.summary ? `已拒绝：${interaction.summary}` : "已拒绝";
+        return `${base}${interaction.message ? `（${interaction.message}）` : ""}`;
+      }
       const scope = interaction.scope ?? "once";
       const what = scope === "always" && interaction.alwaysNote ? interaction.alwaysNote : interaction.summary;
-      return `${ALLOWED[scope]}：${what}`;
+      return what ? `${ALLOWED[scope]}：${what}` : ALLOWED[scope];
     }
     case "question":
       return `已回答：${interaction.answer ?? ""}`;

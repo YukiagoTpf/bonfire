@@ -21,6 +21,7 @@ describe("answered lines", () => {
   });
   it("cover questions, plans, dialogs and forms", () => {
     expect(resolutionLine({ kind: "question", id: "q", questions: [], state: "pending" }, { kind: "answer", text: "自建 S3" })).toBe("已回答：自建 S3");
+    expect(resolutionLine({ kind: "plan", id: "p", markdown: "", state: "pending" }, { kind: "plan", approve: true })).toBe("已批准计划");
     expect(resolutionLine({ kind: "plan", id: "p", markdown: "", state: "pending" }, { kind: "plan", approve: false })).toBe("已打回计划");
     expect(resolutionLine({ kind: "dialog", id: "d", title: "", options: [{ key: "merge", label: "合成一篇" }], state: "pending" }, { kind: "dialog", key: "merge" })).toBe("已选：合成一篇");
     const form: InteractionView = {

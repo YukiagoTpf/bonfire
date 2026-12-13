@@ -44,9 +44,10 @@ export function allowNeedsConfirm(permission: Permission): boolean {
   return Boolean(permission.destructive);
 }
 
-/** What a destructive permission's card says, with the daemon's reason when it gives one. */
+/** What a destructive permission's card says, with the daemon's reason when it gives one (design-system 6, layout 13.5). */
 export function destructiveLine(reason?: string): string {
-  return reason ? `这一步改不回来：${reason}` : "这一步改不回来";
+  const trimmed = reason?.trim();
+  return trimmed ? `改不回来：${trimmed}` : "改不回来";
 }
 
 /**

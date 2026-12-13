@@ -35,9 +35,11 @@ describe("review fixes", () => {
 });
 
 describe("destructiveLine", () => {
-  it("says why when the daemon does", () => {
-    expect(destructiveLine("会递归或强制删除文件")).toBe("这一步改不回来：会递归或强制删除文件");
-    expect(destructiveLine()).toBe("这一步改不回来");
+  it("says why when the daemon does, without extra filler", () => {
+    expect(destructiveLine("会递归或强制删除文件")).toBe("改不回来：会递归或强制删除文件");
+    expect(destructiveLine("  会删除表 sessions_legacy  ")).toBe("改不回来：会删除表 sessions_legacy");
+    expect(destructiveLine()).toBe("改不回来");
+    expect(destructiveLine("   ")).toBe("改不回来");
   });
 });
 

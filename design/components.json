@@ -389,13 +389,17 @@
     {
       "id": "taskCard",
       "meaning": "任务卡",
-      "react": [],
+      "react": [
+        "apps/web/src/screens/main/layoutI/TaskCard.tsx",
+        "apps/web/src/screens/main/layoutI/WelcomePage.tsx",
+        "apps/web/src/model/tasks.ts"
+      ],
       "swift": [],
       "testdata": null,
       "gallery": [],
       "preview": [],
       "status": "pending",
-      "notes": "两端尚未接入多 Leader 的任务卡。"
+      "notes": "桌面端已实现两列任务卡并接入 testdata/task-model/vectors.json；iOS 尚未接入。"
     },
     {
       "id": "workerCount",

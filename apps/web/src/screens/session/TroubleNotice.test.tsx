@@ -24,10 +24,10 @@ import { LeaderRow, type AskControls } from "../main/layoutH/rows";
 import { RootList } from "../main/layoutH/RootList";
 import { useAsks } from "../main/layoutH/useAsks";
 import { MachinePage } from "../main/MachinePage";
-import { LocalOverviewPage } from "../main/layoutI/LocalOverviewPage";
 import { SessionPane } from "../main/layoutI/Panes";
 import { RepoSidebar } from "../main/layoutI/Sidebar";
 import { buildDesktopModel } from "../main/layoutI/taskModel";
+import { WelcomePage } from "../main/layoutI/WelcomePage";
 import { ProjectTasksTab } from "../project/ProjectTasksTab";
 import { TerminalOverlay } from "../terminal/TerminalOverlay";
 import { SessionStateLine } from "./SessionParts";
@@ -449,8 +449,13 @@ describe("TroubleNotice & trouble UI integration", () => {
         <div data-hidden-sidebar="">
           <RepoSidebar view={{ kind: "local" }} onView={() => {}} />
         </div>
-        <div data-hidden-local="">
-          <LocalOverviewPage onOpenSession={() => {}} onOpenFireKeeper={() => {}} />
+        <div data-hidden-welcome="">
+          <WelcomePage
+            onStarted={() => {}}
+            onOpenProjectKeeper={() => {}}
+            onOpenTask={() => {}}
+            onSelectNeed={() => {}}
+          />
         </div>
         <div data-hidden-machine="">
           <MachinePage name="my-mac" short={false} onBack={() => {}} />
@@ -458,16 +463,16 @@ describe("TroubleNotice & trouble UI integration", () => {
       </div>,
     );
 
-    // Excluded from home, needs, and sidebar.
-    for (const sel of ["[data-hidden-root]", "[data-hidden-sidebar]"]) {
+    // Excluded from home, needs, welcome page, and sidebar.
+    for (const sel of ["[data-hidden-root]", "[data-hidden-sidebar]", "[data-hidden-welcome]"]) {
       const area = host.querySelector(sel)!;
       expect(area.textContent).not.toContain("整理迁移脚本");
       expect(area.textContent).not.toContain("核对环境变量清单");
       expect(area.querySelector('[data-need-you="m-1/native/codex:unverified-1"]')).toBeNull();
     }
 
-    // Machine pages (LocalOverviewPage and MachinePage) show the quiet disclosure line only.
-    for (const sel of ["[data-hidden-local]", "[data-hidden-machine]"]) {
+    // MachinePage shows the quiet disclosure line only.
+    for (const sel of ["[data-hidden-machine]"]) {
       const area = host.querySelector(sel)!;
       expect(area.querySelector('[data-local-run-card="m-1/native/codex:unverified-1"]')).toBeNull();
       expect(area.querySelector('[data-local-run-card="m-1/native/codex:unverified-2"]')).toBeNull();

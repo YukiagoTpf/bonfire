@@ -27,7 +27,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 上下文环 | ui/ContextRing.tsx | UI/AgentComponents.swift、UI/SessionView.swift | — | session/context-warning、session/context-danger | — | ok | — | contextRing |
 | 炉丝 | ui/agent/HearthFilament.tsx、ui/Composer.tsx | UI/LayoutH/HomeComponents.swift、UI/SessionView.swift | — | agent/live | — | ok | — | filament |
 | 任务行 | screens/main/layoutH/SwipeableTaskRow.tsx、screens/main/layoutI/Sidebar.tsx、model/tasks.ts | UI/LayoutH/PhoneHomeViews.swift、Data/TaskModel.swift | testdata/task-model/vectors.json | — | — | ok | — | taskRow |
-| 任务卡 | — | — | — | — | — | pending | 两端尚未接入多 Leader 的任务卡。 | taskCard |
+| 任务卡 | screens/main/layoutI/TaskCard.tsx、screens/main/layoutI/WelcomePage.tsx、model/tasks.ts | — | — | — | — | pending | 桌面端已实现两列任务卡并接入 testdata/task-model/vectors.json；iOS 尚未接入。 | taskCard |
 | Worker 计数胶囊 | screens/session/WorkerDisclosure.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift、UI/LayoutH/TaskPage.swift | — | session/claude | — | pending | React 手机端和 iOS 都已实现；桌面端待对齐。 | workerCount |
 | 节奏条 | ui/agent/Rhythm.tsx | — | — | agent/activity | — | pending | iOS 还没有节奏条。 | rhythm |
 | 任务环 | ui/agent/TaskRing.tsx、screens/main/layoutH/HomeMarks.tsx | UI/LayoutH/HomeComponents.swift | — | agent/team | — | ok | — | taskRing |

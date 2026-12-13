@@ -505,16 +505,6 @@
     "text": "还没有电脑信息"
   },
   {
-    "file": "apps/web/src/screens/main/layoutI/LocalOverviewPage.tsx",
-    "rule": "empty-filler",
-    "text": "还没有电脑连上来"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutI/LocalOverviewPage.tsx",
-    "rule": "empty-filler",
-    "text": "这台电脑最近还没有团队动态"
-  },
-  {
     "file": "apps/web/src/screens/main/layoutI/PcI.tsx",
     "rule": "implementation-word",
     "text": "看板卡片会话"

@@ -169,9 +169,9 @@ struct ComputerStrip: View {
     }
 }
 
-/// Compact project subheader inside a computer card (docs/layout.md 14.1).
+/// Compact project subheader inside a computer card (docs/layout.md 13.1, 14.1).
 /// Shows the project tile, project name (with optional disambiguator), and a quiet ink dot
-/// only when the project has unread progress not covered by an active task row.
+/// whenever any active task in the project or its Keeper has unread progress.
 struct PhoneProjectSubheader: View {
     let projectGroup: PhoneProjectGroup
     let project: Project?
@@ -226,7 +226,7 @@ struct PhoneTaskRow: View {
 
     var body: some View {
         let workerCount = task.workerSessionIds?.count ?? 0
-        let showCluster = workerCount > 0 || (task.leaderSessionIds.count > 1 && (task.errors + task.waiting + task.working) > 1)
+        let showCluster = workerCount > 0
 
         Button(action: onOpen) {
             HStack(alignment: .center, spacing: Space.md + Space.xxs) {

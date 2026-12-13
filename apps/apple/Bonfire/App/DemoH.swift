@@ -350,7 +350,287 @@ extension DemoFleet {
         applyWorktreeDemo(&f, now: now)
         applyAskPreviewDemo(&f, now: now)
         augmentSessionDemo(&f, now: now)
+        applyPhoneV7Demo(&f, now: now)
         return f
+    }
+
+    /// Adds Phone v7 showcase fixtures (offline `lab-box`, `acme-api` project with multi-Leader
+    /// `task-auth`, 4 Workers, destructive approval, `waitingForWorkers`, and Keeper-started `task-audit`)
+    /// without disturbing existing quiz-plugin / bonfire / gateway test expectations. Placeholder names only.
+    private static func applyPhoneV7Demo(_ f: inout Fleet, now: Int64) {
+        let min: Int64 = 60_000
+        func ref(_ sessionId: String, _ machine: String = "my-mac") -> SessionRef {
+            .with { $0.machineID = machine; $0.envID = "native"; $0.sessionID = sessionId }
+        }
+
+        // Offline computer for computer strip + quiet offline row.
+        f.machines["lab-box"] = .with {
+            $0.machineID = "lab-box"
+            $0.name = "lab-box"
+            $0.online = false
+            $0.os = "linux"
+            $0.lastSeenMs = now - 180 * min
+        }
+
+        f.projects["proj-acme"] = .with {
+            $0.id = "proj-acme"
+            $0.name = "acme-api"
+            $0.locations = [.with { $0.machineID = "my-mac"; $0.envID = "native"; $0.dir = "/home/me/acme-api" }]
+            $0.createdAtMs = now - 2 * 24 * 60 * min
+            $0.rev = 2
+            $0.remote = "github.com/me/acme-api"
+        }
+
+        let kAcme = ref("claude:k-acme")
+        f.sessions[kAcme.key] = .with {
+            $0.ref = kAcme
+            $0.agent = "claude"
+            $0.model = "claude-opus-5-5"
+            $0.title = "acme-api Keeper"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.role = .keeper
+            $0.state = .idle
+            $0.attention = .quiet
+            $0.hostStatus = .idle
+            $0.updatedAtMs = now - 4 * min
+            $0.lastTurnEndedAtMs = now - 4 * min
+        }
+
+        let l1 = ref("claude:auth-l1")
+        let l2 = ref("codex:auth-l2")
+        let w1 = ref("codex:auth-w1")
+        let w2 = ref("claude:auth-w2")
+        let w3 = ref("codex:auth-w3")
+        let w4 = ref("claude:auth-w4")
+        let lAudit = ref("codex:auth-audit")
+        let lDone = ref("claude:auth-done")
+
+        f.tasks["task-auth"] = .with {
+            $0.id = "task-auth"
+            $0.projectID = "proj-acme"
+            $0.goal = "重构 auth 会话层"
+            $0.state = .working
+            $0.leaderSessionID = l1.key
+            $0.leaderSessionIds = [l1.key, l2.key]
+            $0.branch = "feat/auth-tokens"
+            $0.dir = "/home/me/acme-api/.bonfire/worktrees/auth-tokens"
+            $0.createdAtMs = now - 40 * min
+            $0.updatedAtMs = now - 20_000
+            $0.rev = 3
+        }
+        f.tasks["task-audit"] = .with {
+            $0.id = "task-audit"
+            $0.projectID = "proj-acme"
+            $0.goal = "补审计日志"
+            $0.state = .waiting
+            $0.leaderSessionID = lAudit.key
+            $0.leaderSessionIds = [lAudit.key]
+            $0.dir = "/home/me/acme-api"
+            $0.createdAtMs = now - 18 * min
+            $0.updatedAtMs = now - 6 * min
+            $0.rev = 1
+        }
+        f.tasks["task-auth-done"] = .with {
+            $0.id = "task-auth-done"
+            $0.projectID = "proj-acme"
+            $0.goal = "修限流器边界"
+            $0.state = .done
+            $0.leaderSessionID = lDone.key
+            $0.leaderSessionIds = [lDone.key]
+            $0.dir = "/home/me/acme-api"
+            $0.createdAtMs = now - 240 * min
+            $0.updatedAtMs = now - 90 * min
+            $0.rev = 2
+        }
+
+        f.sessions[l1.key] = .with {
+            $0.ref = l1
+            $0.agent = "claude"
+            $0.model = "claude-opus-5-5"
+            $0.effort = "high"
+            $0.title = "方案和实现"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-auth"
+            $0.role = .leader
+            $0.userDriven = true
+            $0.waitingForWorkers = true
+            $0.hostStatus = .idle
+            $0.state = .idle
+            $0.attention = .quiet
+            $0.linesAdded = 240
+            $0.linesRemoved = 68
+            $0.contextTokens = 62_000
+            $0.contextWindow = 200_000
+            $0.updatedAtMs = now - 20_000
+            $0.lastTurnEndedAtMs = now - 20_000
+            $0.brief = .with { $0.goal = "方案和实现"; $0.now = "等待 Worker 完成迁移与测试"; $0.source = .digest }
+        }
+        f.sessions[l2.key] = .with {
+            $0.ref = l2
+            $0.agent = "codex"
+            $0.model = "gpt-5.4"
+            $0.effort = "medium"
+            $0.title = "审每个 diff"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-auth"
+            $0.role = .leader
+            $0.userDriven = true
+            $0.hostStatus = .idle
+            $0.state = .idle
+            $0.attention = .quiet
+            $0.contextTokens = 28_000
+            $0.contextWindow = 200_000
+            $0.updatedAtMs = now - 90_000
+            $0.lastTurnEndedAtMs = now - 90_000
+            $0.brief = .with { $0.goal = "审每个 diff"; $0.now = "已审完 token.go，待看迁移脚本"; $0.source = .digest }
+        }
+        f.sessions[w1.key] = .with {
+            $0.ref = w1
+            $0.agent = "codex"
+            $0.model = "gpt-5.4"
+            $0.effort = "medium"
+            $0.title = "写迁移脚本"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-auth"
+            $0.role = .worker
+            $0.parent = l1
+            $0.hostStatus = .idle
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.pendingInteractions = 1
+            $0.turnStartedAtMs = now - 72_000
+            $0.updatedAtMs = now - 15_000
+            $0.brief = .with { $0.goal = "写迁移脚本"; $0.now = "最后一步需要删除 sessions_legacy"; $0.source = .digest }
+        }
+        f.sessions[w2.key] = .with {
+            $0.ref = w2
+            $0.agent = "claude"
+            $0.model = "claude-sonnet-5-5"
+            $0.effort = "medium"
+            $0.title = "跑 auth 测试"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-auth"
+            $0.role = .worker
+            $0.parent = l1
+            $0.hostStatus = .working
+            $0.state = .working
+            $0.attention = .running
+            $0.activity = "运行 go test ./internal/auth/..."
+            $0.turnStartedAtMs = now - 41_000
+            $0.updatedAtMs = now - 10_000
+        }
+        f.sessions[w3.key] = .with {
+            $0.ref = w3
+            $0.agent = "codex"
+            $0.model = "gpt-5.4"
+            $0.title = "修 lint"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-auth"
+            $0.role = .worker
+            $0.parent = l1
+            $0.hostStatus = .working
+            $0.state = .working
+            $0.attention = .running
+            $0.activity = "运行 golangci-lint run ./..."
+            $0.turnStartedAtMs = now - 65_000
+            $0.updatedAtMs = now - 18_000
+        }
+        f.sessions[w4.key] = .with {
+            $0.ref = w4
+            $0.agent = "claude"
+            $0.model = "claude-sonnet-5-5"
+            $0.title = "建表脚本"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-auth"
+            $0.role = .worker
+            $0.parent = l1
+            $0.hostStatus = .notRunning
+            $0.state = .offline
+            $0.attention = .archived
+            $0.finishedAtMs = now - 5 * min
+            $0.archivedAtMs = now - 5 * min
+            $0.updatedAtMs = now - 5 * min
+            $0.lastText = "refresh_tokens 建表 migration 已落盘并跑通本地检查。"
+        }
+        f.sessions[lAudit.key] = .with {
+            $0.ref = lAudit
+            $0.agent = "codex"
+            $0.model = "gpt-5.4"
+            $0.title = "补审计日志"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-audit"
+            $0.role = .leader
+            $0.parent = kAcme
+            $0.userDriven = false
+            $0.hostStatus = .idle
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.pendingInteractions = 1
+            $0.updatedAtMs = now - 6 * min
+            $0.brief = .with { $0.goal = "补审计日志"; $0.now = "计划待批"; $0.source = .digest }
+        }
+        f.sessions[lDone.key] = .with {
+            $0.ref = lDone
+            $0.agent = "claude"
+            $0.model = "claude-sonnet-5-5"
+            $0.title = "修限流器边界"
+            $0.cwd = "/home/me/acme-api"
+            $0.workspaceName = "acme-api"
+            $0.projectID = "proj-acme"
+            $0.taskID = "task-auth-done"
+            $0.role = .leader
+            $0.userDriven = true
+            $0.hostStatus = .notRunning
+            $0.state = .offline
+            $0.attention = .archived
+            $0.finishedAtMs = now - 90 * min
+            $0.archivedAtMs = now - 90 * min
+            $0.updatedAtMs = now - 90 * min
+            $0.lastText = "已补齐突发流量窗口边界单测并合入。"
+        }
+
+        f.interactions["i-auth-drop"] = .with {
+            $0.id = "i-auth-drop"
+            $0.session = w1
+            $0.state = .pending
+            $0.via = .runtime
+            $0.createdAtMs = now - 35_000
+            $0.permission = .with {
+                $0.toolName = "Bash"
+                $0.summary = "psql \"$DB\" -c \"DROP TABLE sessions_legacy\""
+                $0.input = "{\"command\":\"psql \\\"$DB\\\" -c \\\"DROP TABLE sessions_legacy\\\"\"}"
+                $0.destructive = true
+                $0.destructiveReason = "会删除表 sessions_legacy"
+                $0.scopes = [.once]
+                $0.options = [.with { $0.kind = "allow_once"; $0.destructive = true }]
+            }
+        }
+        f.interactions["i-auth-plan"] = .with {
+            $0.id = "i-auth-plan"
+            $0.session = lAudit
+            $0.state = .pending
+            $0.via = .runtime
+            $0.createdAtMs = now - 6 * min
+            $0.plan = .with {
+                $0.planMarkdown = "1. 新增 `audit_events` 表和索引\n2. 在登录、刷新与撤销接口写入审计事件\n3. 补充回归测试覆盖失败路径"
+            }
+        }
     }
 
     /// The second space (「公司」) for `BONFIRE_DEMO=spaces`: has its own Fire Keeper,

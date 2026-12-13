@@ -321,10 +321,10 @@ func destructiveConfirm(_ p: Bonfire_V1_PermissionRequest) -> String {
 }
 
 /// What a destructive permission's card says, with why when the daemon
-/// says (「这一步改不回来：「rm -rf out」会递归或强制删除文件」).
+/// says (「改不回来：会递归或强制删除文件」; layout 13.5, design-system 6).
 func destructiveLine(_ p: Bonfire_V1_PermissionRequest) -> String {
     let why = p.destructiveReason.trimmingCharacters(in: .whitespaces)
-    return why.isEmpty ? "这一步改不回来" : "这一步改不回来：\(why)"
+    return why.isEmpty ? "改不回来" : "改不回来：\(why)"
 }
 
 /// A Worker of `leader` (not taken over) waiting on the user while the

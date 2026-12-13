@@ -78,6 +78,39 @@ struct PhoneTaskModelTests {
         }
     }
 
+    @Test func sharedPhoneVectorsFromWeb() throws {
+        let data = try loadTaskModelFixture(resource: "phone-vectors", repoRelativePath: "testdata/task-model/phone-vectors.json")
+        let vectors = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let name = try #require(vector["name"] as? String)
+            let now = try #require(vector["now"] as? Int64)
+            let legacy = (vector["legacy"] as? Bool) ?? false
+            let selectedMachineId = vector["selectedMachineId"] as? String
+            let finishingTaskIds = Set((vector["finishingTaskIds"] as? [String]) ?? [])
+            let finishingSessionIds = Set((vector["finishingSessionIds"] as? [String]) ?? [])
+            let fleetObj = try #require(vector["fleet"] as? [String: Any])
+            let update = try Bonfire_V1_FleetUpdate(jsonUTF8Bytes: JSONSerialization.data(withJSONObject: fleetObj))
+            let expected = try #require(vector["expected"] as? NSDictionary)
+            let fleet = Fleet().applying(update)
+            let model = buildSharedPhoneHomeModel(
+                fleet,
+                now: now,
+                options: SharedPhoneHomeOptions(
+                    selectedMachineId: selectedMachineId,
+                    finishingTaskIds: finishingTaskIds,
+                    finishingSessionIds: finishingSessionIds,
+                    ledger: !legacy,
+                    owner: true,
+                    userLeaders: !legacy,
+                    trouble: !legacy
+                )
+            )
+            let actual = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(model)) as? NSDictionary)
+            #expect(actual == expected, "\(name): \(actual)")
+        }
+    }
+
     private func makeMultiComputerFleet(now: Int64 = 10_000) -> Fleet {
         var f = Fleet()
         f.machines["my-mac"] = .with { $0.machineID = "my-mac"; $0.name = "my-mac"; $0.online = true }
@@ -410,5 +443,93 @@ struct PhoneTaskModelTests {
         #expect(toolSymbol(.search) == BonfireIcon.search.systemName)
         #expect(toolSymbol(.run) == BonfireIcon.terminal.systemName)
         #expect(toolSymbol(.agent) == BonfireIcon.subagent.systemName)
+        #expect(toolSymbol(.tasks) == BonfireIcon.todo.systemName)
+        #expect(toolSymbol(.unspecified) == BonfireIcon.thinking.systemName)
+    }
+
+    // MARK: - Slice 4: NewTaskSheetRules, DecisionQueueState & iPad Task Split Routing
+
+    @Test func newTaskSheetRulesOrderMachinesAgentsKeeperAndWorktrees() {
+        let targets: [NewTaskSheetRules.TargetOption] = [
+            .init(
+                hubId: "h1", machineId: "work-pc", machineName: "work-pc", envId: "runtime", fsKey: "native",
+                online: true, available: true, missingRuntime: false, isPlugin: false, herdr: false,
+                projectId: "p-client", projectName: "game-client", cwd: "/home/me/game-client", workspace: "", lastActiveMs: 100
+            ),
+            .init(
+                hubId: "h1", machineId: "my-mac", machineName: "my-mac", envId: "runtime", fsKey: "native",
+                online: true, available: true, missingRuntime: false, isPlugin: false, herdr: false,
+                projectId: "p-api", projectName: "acme-api", cwd: "/home/me/acme-api", workspace: "", lastActiveMs: 200
+            ),
+        ]
+        let groups = NewTaskSheetRules.groupByMachine(
+            targets,
+            offlineMachines: [("h1", "lab-box", "lab-box")]
+        )
+        #expect(groups.map(\.machineName) == ["my-mac", "work-pc", "lab-box"])
+        #expect(groups.map(\.online) == [true, true, false])
+
+        let launchers: [Bonfire_V1_Launcher] = [
+            .with { $0.name = "claude"; $0.agent = "claude"; $0.description_p = "Claude Code" },
+            .with { $0.name = "codex"; $0.agent = "codex"; $0.description_p = "Codex" },
+        ]
+        let taskAgents = NewTaskSheetRules.buildAgentOptions(
+            launchers: launchers,
+            loaded: true,
+            includeProjectKeeper: true,
+            projectName: "acme-api"
+        )
+        #expect(taskAgents.map(\.label) == ["Claude Code", "Codex", "Pi", "Antigravity", "Grok", "acme-api Keeper"])
+        #expect(taskAgents.filter { !$0.isInstalled }.map(\.label) == ["Pi", "Antigravity", "Grok"])
+        #expect(taskAgents.last?.isKeeper == true)
+
+        let workerAgents = NewTaskSheetRules.buildAgentOptions(
+            launchers: launchers,
+            loaded: true,
+            includeProjectKeeper: false,
+            projectName: "acme-api"
+        )
+        let hasWorkerKeeper = workerAgents.contains(where: \.isKeeper)
+        #expect(!hasWorkerKeeper)
+
+        #expect(NewTaskSheetRules.worktreeChoices(for: .newTask()).map(\.label) == ["新 worktree", "项目目录"])
+        #expect(NewTaskSheetRules.defaultWorktree(for: .newTask()) == .newWorktree)
+        #expect(NewTaskSheetRules.worktreeChoices(for: .newLeader(hubId: "h1", taskId: "t1", machineId: "m1", projectId: nil, projectName: "p", cwd: "/tmp")).map(\.label) == ["同一个 worktree", "新 worktree"])
+        #expect(NewTaskSheetRules.worktreeChoices(for: .newWorker(hubId: "h1", taskId: "t1", leaders: [], defaultLeaderKey: "", machineId: "m1", projectId: nil, projectName: "p", cwd: "/tmp")).map(\.label) == ["Leader 的 worktree", "新 worktree"])
+        #expect(NewTaskSheetRules.defaultWorktree(for: .newWorker(hubId: "h1", taskId: "t1", leaders: [], defaultLeaderKey: "", machineId: "m1", projectId: nil, projectName: "p", cwd: "/tmp")) == .leaderWorktree)
+    }
+
+    @Test func padDestinationAndRoutingSupportTaskRoute() {
+        let route = Route.task(hub: "h1", taskId: "task-auth", initialLeaderKey: "l1", openWorkerKey: "w1", openAtAsk: true)
+        let dest = AppRouting.padDestination(for: route)
+        #expect(dest == .task(hubId: "h1", taskId: "task-auth", initialLeaderKey: "l1", openWorkerKey: "w1"))
+        #expect(dest?.remembered == .task(hubId: "h1", taskId: "task-auth", initialLeaderKey: "l1", openWorkerKey: nil))
+
+        let receiptA = DecisionQueueState.Receipt(cardId: "c1", text: "已批准计划", at: Date(timeIntervalSince1970: 100))
+        let receiptB = DecisionQueueState.Receipt(cardId: "c1", text: "已批准计划", at: Date(timeIntervalSince1970: 200))
+        #expect(receiptA == receiptB)
+
+        // Legacy synthetic task IDs use "session:<key>" and finish via session ref (layout 13.1).
+        let legacyFinish = FinishTarget.task(
+            hubId: "h1",
+            taskId: "session:my-mac/native/l1",
+            title: "修结账流程",
+            memberKeys: ["my-mac/native/l1"]
+        ).makeRequest(confirm: false, requestId: "req-1")
+        #expect(legacyFinish.taskID.isEmpty)
+        #expect(legacyFinish.session.key == "my-mac/native/l1")
+
+        // Destructive approval card drops redundant {"command":...} JSON when command is already shown.
+        let dropReq = Bonfire_V1_PermissionRequest.with {
+            $0.toolName = "Bash"
+            $0.summary = "psql \"$DB\" -c \"DROP TABLE sessions_legacy\""
+            $0.input = "{\"command\":\"psql \\\"$DB\\\" -c \\\"DROP TABLE sessions_legacy\\\"\"}"
+            $0.destructive = true
+            $0.destructiveReason = "会删除表 sessions_legacy"
+        }
+        let dropDisplay = PermissionDisplayModel.build(from: dropReq)
+        #expect(dropDisplay.subject == "psql \"$DB\" -c \"DROP TABLE sessions_legacy\"")
+        #expect(dropDisplay.extraInput == nil)
+        #expect(destructiveLine(dropReq) == "改不回来：会删除表 sessions_legacy")
     }
 }

@@ -1025,7 +1025,7 @@ private struct PermissionForm: View {
 
         VStack(alignment: .leading, spacing: Space.lg) {
             VStack(alignment: .leading, spacing: Space.sm) {
-                if !p.toolName.isEmpty {
+                if !p.toolName.isEmpty && display.subject.trimmed.isEmpty {
                     Text(p.toolName)
                         .font(.dsXsMedium)
                         .foregroundStyle(Color.textSecondary)
@@ -1124,11 +1124,17 @@ private struct PermissionForm: View {
             }
 
             if destructive {
-                NoticeLine(
-                    kind: .warning,
-                    text: destructiveLine(p) + (once ? " · 需二次确认" : " · 这里只能拒绝")
-                )
-                .font(.dsSm)
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Image(systemName: BonfireIcon.alert.systemName)
+                        .font(.dsXs)
+                        .foregroundStyle(Color.warning)
+                        .accessibilityHidden(true)
+                    Text(once ? destructiveLine(p) : "\(destructiveLine(p)) · 这里只能拒绝")
+                        .font(.dsSm)
+                        .foregroundStyle(Color.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
             }
 
             if hasScopeMenu && !draftBinding.wrappedValue.explaining {
@@ -1221,9 +1227,13 @@ private struct PermissionForm: View {
                 // Unified action order (design-system 6, 7.2, layout 13.5): [看对话] + 拒绝 left, 允许 right; light buttons only.
                 HStack(spacing: Space.sm) {
                     if let leadingAction {
-                        Button(leadingAction.label, action: leadingAction.action)
-                            .answerStyle(primary: false)
-                            .disabled(busy)
+                        Button(action: leadingAction.action) {
+                            Text(leadingAction.label)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .answerStyle(primary: false)
+                        .disabled(busy)
                         Spacer(minLength: 0)
                     }
                     Menu {
@@ -1251,8 +1261,12 @@ private struct PermissionForm: View {
 
                     if destructive {
                         if once {
-                            Button("核对并允许…") {
+                            Button {
                                 Motion.animate(Motion.snappy) { draftBinding.wrappedValue.confirmingDestructive = true }
+                            } label: {
+                                Text("核对并允许…")
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
                             .answerStyle(primary: false)
                             .disabled(busy)

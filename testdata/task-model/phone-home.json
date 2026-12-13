@@ -91,7 +91,7 @@
               "name": "acme-api",
               "pinned": false,
               "mark": "needs",
-              "hasUnread": false,
+              "hasUnread": true,
               "keeperSessionId": "my-mac/runtime/k-api",
               "finishedTaskCount": 1,
               "tasks": [
@@ -124,7 +124,7 @@
                   "waitingForWorkers": false,
                   "leaderSessionIds": ["my-mac/runtime/l-audit"],
                   "errors": 0,
-                  "waiting": 1,
+                  "waiting": 0,
                   "working": 0,
                   "activityAtMs": 9600,
                   "preview": "计划待批"
@@ -177,7 +177,7 @@
                   "leaderSessionIds": ["work-pc/runtime/l-anim"],
                   "errors": 0,
                   "waiting": 0,
-                  "working": 1,
+                  "working": 0,
                   "activityAtMs": 9500,
                   "preview": "运行 dotnet test"
                 }
@@ -201,7 +201,7 @@
     }
   },
   {
-    "name": "Selecting a single computer filters both needs and machine groups",
+    "name": "Selecting a single computer filters machine groups while keeping needs cross-computer",
     "now": 10000,
     "selectedMachineId": "work-pc",
     "fleet": {
@@ -224,8 +224,23 @@
     },
     "expected": {
       "needs": {
-        "total": 0,
-        "visible": [],
+        "total": 1,
+        "visible": [
+          {
+            "id": "my-mac/runtime/l-mac|ix-mac|",
+            "targetSessionId": "my-mac/runtime/l-mac",
+            "machineId": "my-mac",
+            "taskId": "session:my-mac/runtime/l-mac",
+            "title": "修接口",
+            "stateWord": "待回答",
+            "contextLine": "my-mac · acme-api",
+            "kind": "question",
+            "since": 9800,
+            "canAllowOnce": false,
+            "interactionId": "ix-mac",
+            "interactionSessionId": "my-mac/runtime/l-mac"
+          }
+        ],
         "overflow": []
       },
       "fireKeeper": {
@@ -249,7 +264,7 @@
               "hasUnread": false,
               "tasks": [
                 {
-                  "id": "work-pc/runtime/l-pc",
+                  "id": "session:work-pc/runtime/l-pc",
                   "title": "修贴图",
                   "machineId": "work-pc",
                   "projectId": "p-client",
@@ -260,7 +275,7 @@
                   "leaderSessionIds": ["work-pc/runtime/l-pc"],
                   "errors": 0,
                   "waiting": 0,
-                  "working": 1,
+                  "working": 0,
                   "activityAtMs": 9500,
                   "preview": "运行 unity-test"
                 }
@@ -317,7 +332,7 @@
               "finishedTaskCount": 1,
               "tasks": [
                 {
-                  "id": "my-mac/native/l1",
+                  "id": "session:my-mac/native/l1",
                   "title": "修结账流程",
                   "machineId": "my-mac",
                   "projectId": "p-web",

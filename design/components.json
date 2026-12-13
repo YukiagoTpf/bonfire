@@ -197,8 +197,8 @@
         "session/destructive"
       ],
       "preview": [],
-      "status": "ok",
-      "notes": ""
+      "status": "pending",
+      "notes": "iOS 非 runtime 批准卡底部保留「交给电脑处理」（handBack），Web 端无此入口；危险操作警告行 Web 端仍写「这一步改不回来」，待两端统一。"
     },
     {
       "id": "plan",

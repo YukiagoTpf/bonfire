@@ -297,7 +297,7 @@ private struct LeaderInspectorBody: View {
             Section {
                 ForEach(Array(task.acceptance.criteria.enumerated()), id: \.offset) { _, c in
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: c.met ? "checkmark.circle.fill" : "circle")
+                        Image(systemName: c.met ? BonfireIcon.completeFilled.systemName : "circle")
                             .font(.body)
                             .foregroundStyle(c.met ? StateTone.unread.text : Color(uiColor: .tertiaryLabel))
                             .accessibilityLabel(c.met ? "已满足" : "未满足")
@@ -348,7 +348,7 @@ private struct LeaderInspectorBody: View {
     private func todoSymbol(_ status: Bonfire_V1_TodoStatus) -> some View {
         switch status {
         case .done:
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: BonfireIcon.completeFilled.systemName)
                 .font(.body)
                 .foregroundStyle(StateTone.unread.text)
                 .accessibilityLabel("已完成")

@@ -106,7 +106,7 @@ struct TaskWorkerCardView: View {
                 HStateMark(kind: .asks, size: 8)
                     .accessibilityHidden(true)
                 Text(worker.stateWord)
-                    .font(.dsXsMedium)
+                    .font(.dsXs)
                     .foregroundStyle(Color.textPrimary)
                     .fixedSize()
             }

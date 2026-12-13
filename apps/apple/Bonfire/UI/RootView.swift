@@ -84,6 +84,7 @@ struct RootView: View {
         case emoji(hubId: String, key: String)
         case rename(hubId: String, key: String)
         case keeper(KeeperAsk)
+        case newTask(NewTaskSheetMode)
         case decision(spaceId: String?, initialId: String?)
         case addProject(hubId: String?)
         var id: String {
@@ -98,6 +99,7 @@ struct RootView: View {
             case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
             case .rename(let hubId, let key): "rename|\(hubId)|\(key)"
             case .keeper(let a): "keeper|\(a.project ?? "")|\(a.at?.hubId ?? "")|\(a.at?.machineId ?? "")"
+            case .newTask(let mode): "newTask|\(mode.id)"
             case .decision(let spaceId, let initialId): "decision|\(spaceId ?? "")|\(initialId ?? "")"
             case .addProject(let hubId): "addProject|\(hubId ?? "")"
             }
@@ -221,11 +223,16 @@ struct RootView: View {
             case .rename(let hubId, let key):
                 if let hub = hubs.hub(hubId) { RenameSheet(hub: hub, key: key) }
             case .keeper(let ask):
-                DispatchSheet(
+                NewTaskSheet(
                     hubs: hubs,
-                    ask: ask,
-                    onSentKeeper: { hubId, key in
-                        // Under the sheet, which goes down over it (ui-guidelines 9.5).
+                    mode: .newTask(
+                        hubId: ask.at?.hubId,
+                        machineId: ask.at?.machineId,
+                        projectId: ask.projectId,
+                        cwd: ask.at?.cwd,
+                        preferKeeper: ask.project != nil
+                    ),
+                    onOpenSession: { hubId, key in
                         var still = Transaction()
                         still.disablesAnimations = true
                         withTransaction(still) { activeNavigator(for: hubId).open(.session(hub: hubId, key: key)) }
@@ -234,6 +241,45 @@ struct RootView: View {
                     onStartSession: { st in
                         begin(st)
                         sheet = nil
+                    },
+                    onAddProject: { hubId in
+                        sheet = .addProject(hubId: hubId)
+                    }
+                )
+            case .newTask(let mode):
+                NewTaskSheet(
+                    hubs: hubs,
+                    mode: mode,
+                    onOpenSession: { hubId, key in
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { activeNavigator(for: hubId).open(.session(hub: hubId, key: key)) }
+                        sheet = nil
+                    },
+                    onStartSession: { st in
+                        begin(st)
+                        sheet = nil
+                    },
+                    onCreatedLeader: { hubId, taskId, leaderKey in
+                        sheet = nil
+                        AppRouting.apply(
+                            .task(hubId: hubId, taskId: taskId, initialLeaderKey: leaderKey, openWorkerKey: nil, openAtAsk: false),
+                            hubs: hubs,
+                            memory: spaceMemory,
+                            wide: sizeClass == .regular
+                        )
+                    },
+                    onCreatedWorker: { hubId, taskId, workerKey in
+                        sheet = nil
+                        AppRouting.apply(
+                            .task(hubId: hubId, taskId: taskId, initialLeaderKey: nil, openWorkerKey: workerKey, openAtAsk: false),
+                            hubs: hubs,
+                            memory: spaceMemory,
+                            wide: sizeClass == .regular
+                        )
+                    },
+                    onAddProject: { hubId in
+                        sheet = .addProject(hubId: hubId)
                     }
                 )
             case .decision(let spaceId, let initialId):
@@ -266,6 +312,15 @@ struct RootView: View {
                                 nav.open(route)
                             }
                         }
+                    },
+                    onOpenTask: { hubId, taskId, leaderKey, workerKey in
+                        sheet = nil
+                        AppRouting.apply(
+                            .task(hubId: hubId, taskId: taskId, initialLeaderKey: leaderKey, openWorkerKey: workerKey, openAtAsk: true),
+                            hubs: hubs,
+                            memory: spaceMemory,
+                            wide: sizeClass == .regular
+                        )
                     }
                 )
                 .environment(pins)
@@ -279,7 +334,9 @@ struct RootView: View {
         #if DEBUG
         .onAppear {
             let env = ProcessInfo.processInfo.environment
-            if env["BONFIRE_DEMO_DISPATCH"] == "1", sheet == nil {
+            if env["BONFIRE_DEMO_NEW_TASK"] == "1", sheet == nil {
+                sheet = .newTask(.newTask())
+            } else if env["BONFIRE_DEMO_DISPATCH"] == "1", sheet == nil {
                 sheet = .keeper(KeeperAsk())
             } else if env["BONFIRE_DEMO_DECISION"] == "1", sheet == nil {
                 let initialId = env["BONFIRE_DEMO_DECISION_ID"]?.nonEmpty
@@ -302,7 +359,17 @@ struct RootView: View {
                     projectName: "bonfire"
                 ))
             }
-            if let openKey = env["BONFIRE_DEMO_OPEN_SESSION"],
+            if let openTask = env["BONFIRE_DEMO_OPEN_TASK"],
+               !openTask.isEmpty,
+               let h = hubs.activeHub {
+                let targetHub = h.id
+                AppRouting.apply(
+                    .task(hubId: targetHub, taskId: openTask, initialLeaderKey: nil, openWorkerKey: nil, openAtAsk: false),
+                    hubs: hubs,
+                    memory: spaceMemory,
+                    wide: sizeClass == .regular
+                )
+            } else if let openKey = env["BONFIRE_DEMO_OPEN_SESSION"],
                !openKey.isEmpty,
                let h = hubs.activeHub {
                 let targetHub = h.id
@@ -375,6 +442,7 @@ struct RootView: View {
             changeAvatar: { sheet = .emoji(hubId: $0, key: $1) },
             rename: { sheet = .rename(hubId: $0, key: $1) },
             askKeeper: { sheet = .keeper($0) },
+            openNewTask: { sheet = .newTask($0) },
             addProject: { sheet = .addProject(hubId: $0) },
             scanApprove: { sheet = .scanApprove },
             openPairApproval: { sheet = .pairApproval($0) },

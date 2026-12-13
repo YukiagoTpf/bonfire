@@ -177,10 +177,6 @@
   },
   {
     "file": "apps/apple/Bonfire/UI/SessionView.swift",
-    "sf": "arrow.left.arrow.right"
-  },
-  {
-    "file": "apps/apple/Bonfire/UI/SessionView.swift",
     "sf": "arrow.right"
   },
   {
@@ -210,10 +206,6 @@
   {
     "file": "apps/apple/Bonfire/UI/SessionView.swift",
     "sf": "play.fill"
-  },
-  {
-    "file": "apps/apple/Bonfire/UI/SessionView.swift",
-    "sf": "text.bubble"
   },
   {
     "file": "apps/apple/Bonfire/UI/SettingsSheets.swift",

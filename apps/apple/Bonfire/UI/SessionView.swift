@@ -1260,7 +1260,7 @@ struct SessionView: View {
             }
         }
         if HeadlessMoveRules.canShowMenuItem(for: summary, canMoveHeadless: hub.canMoveHeadless) {
-            Button("切到无头", systemImage: "arrow.left.arrow.right") {
+            Button("切到无头", systemImage: BonfireIcon.moveToHeadless.systemName) {
                 headlessMoveError = nil
                 headlessMoveSheetOpen = true
             }
@@ -1359,7 +1359,7 @@ struct SessionView: View {
                  suppressTeamWords: suppressTeamWords,
                  waiting: waiting,
                  background: summary?.background ?? []) { text, note, files in
-            let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
+            let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : BonfireIcon.interject.systemName, attachments: files)
             if note == nil, canRewind {
                 bubble.contextMenu { promptMenu(t) }
             } else {

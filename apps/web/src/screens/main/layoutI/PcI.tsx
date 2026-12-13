@@ -7,6 +7,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canOpenNewSession, projectKeepers, sessionById } from "@/model/selectors";
+import { buildTaskModel } from "@/model/tasks";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { ProjectView, SessionView as Session } from "@/model/types";
 import { SpaceSwitcher, SpaceSwitcherInToolbar } from "@/spaces/SpaceSwitcher";
@@ -27,7 +28,9 @@ import { SessionView } from "../../session/SessionView";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { AddProjectSheet } from "../AddProjectSheet";
 import { DecisionSheet } from "../layoutH/DecisionSheet";
+import { FinishConfirmSheet, FinishUndoBar } from "../layoutH/FinishConfirmSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
+import { usePhoneFinish, type FinishTarget } from "../layoutH/usePhoneFinish";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { ManagePage } from "../ManagePage";
 import { PairRequestCards } from "../PairRequests";
@@ -69,8 +72,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
   const givenRepo = given && given.role !== "super" && given.role !== "solo" ? repoOfSession(hub, repos, given.id) : undefined;
 
-  const desktopModel = useMemo(() => buildDesktopModel(hub, localMachine), [hub, localMachine]);
-  const initialTaskForGiven = given ? desktopModel.taskBySessionId.get(given.id) : undefined;
+  const initialDesktopModel = useMemo(() => buildDesktopModel(hub, localMachine), [hub, localMachine]);
+  const initialTaskForGiven = given ? initialDesktopModel.taskBySessionId.get(given.id) : undefined;
 
   const [view, setView] = useState<View>(() => {
     if (initial?.start) return { kind: "start", seed: initial.start === true ? undefined : initial.start };
@@ -146,7 +149,91 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [pendingOpen, setPendingOpen] = useState<string>();
   const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
 
-  const toast = useToast();
+  const hubRef = useRef(hub);
+  const navSnapshotRef = useRef({
+    view,
+    lastTarget,
+    taskWorkerPanel,
+    focusedLeaderByTask,
+    workerFocused,
+    inspector,
+  });
+  useLayoutEffect(() => {
+    hubRef.current = hub;
+    navSnapshotRef.current = {
+      view,
+      lastTarget,
+      taskWorkerPanel,
+      focusedLeaderByTask,
+      workerFocused,
+      inspector,
+    };
+  });
+
+  const finish = usePhoneFinish(hub, transport, {
+    findTask: (taskId) => buildTaskModel(hubRef.current).tasks.find((t) => t.id === taskId),
+    onOptimisticHide: (target: FinishTarget) => {
+      const saved = {
+        view: navSnapshotRef.current.view,
+        lastTarget: navSnapshotRef.current.lastTarget,
+        taskWorkerPanel: navSnapshotRef.current.taskWorkerPanel,
+        focusedLeaderByTask: navSnapshotRef.current.focusedLeaderByTask,
+        workerFocused: navSnapshotRef.current.workerFocused,
+        inspector: navSnapshotRef.current.inspector,
+      };
+      if (target.kind === "task") {
+        if (saved.view.kind === "task" && saved.view.id === target.taskId) {
+          setView({ kind: "home" });
+          setLastTarget({ kind: "home" });
+          setInspector(false);
+          setWorkerFocused(false);
+        }
+      } else if (saved.view.kind === "task") {
+        const curTaskId = saved.view.id;
+        const curPanel = saved.taskWorkerPanel[curTaskId];
+        const curTask = buildTaskModel(hubRef.current).tasks.find((t) => t.id === curTaskId);
+        if (curPanel?.kind === "worker" && curPanel.workerId === target.sessionId) {
+          setTaskWorkerPanel((prev) => ({ ...prev, [curTaskId]: { kind: "list" } }));
+          setWorkerFocused(false);
+        } else if (curTask && curTask.leaderIds.includes(target.sessionId)) {
+          const remainingLeaders = curTask.leaderIds.filter((id) => id !== target.sessionId);
+          if (remainingLeaders.length === 0) {
+            setView({ kind: "home" });
+            setLastTarget({ kind: "home" });
+            setInspector(false);
+            setWorkerFocused(false);
+          } else {
+            setFocusedLeaderByTask((prev) => ({ ...prev, [curTaskId]: remainingLeaders[0] }));
+            if (curPanel?.kind === "worker") {
+              const openW = sessionById(hubRef.current, curPanel.workerId);
+              if (openW?.parentId === target.sessionId) {
+                setTaskWorkerPanel((prev) => ({ ...prev, [curTaskId]: undefined }));
+                setWorkerFocused(false);
+              }
+            }
+          }
+        }
+      }
+      return () => {
+        setView(saved.view);
+        setLastTarget(saved.lastTarget);
+        setTaskWorkerPanel(saved.taskWorkerPanel);
+        setFocusedLeaderByTask(saved.focusedLeaderByTask);
+        setWorkerFocused(saved.workerFocused);
+        setInspector(saved.inspector);
+      };
+    },
+  });
+
+  const desktopModel = useMemo(
+    () =>
+      buildDesktopModel(hub, localMachine, {
+        finishingTaskIds: finish.finishingTaskIds,
+        finishingSessionIds: finish.finishingSessionIds,
+      }),
+    [finish.finishingSessionIds, finish.finishingTaskIds, hub, localMachine],
+  );
+
   const openPalette = () => setPalette(true);
   useRegisterDesktopSearch(openPalette);
 
@@ -301,46 +388,22 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const handleSidebarFinishTask = (taskId: string) => {
     const target = desktopModel.taskById.get(taskId);
-    if (!target || !desktopModel.caps.canFinish || !transport.finish) return;
-    const requestId = `finish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const primaryId = target.leaders[0]?.id;
-    const input = target.task
-      ? { taskId: target.task.id, requestId }
-      : primaryId
-        ? { sessionId: primaryId, requestId }
-        : undefined;
-    if (!input) return;
-    void transport
-      .finish(input)
-      .then((running) => {
-        if (running.length > 0) {
-          toast.error(`${running.length} 个还没做完，请先打开任务确认中断`);
-          const primary = target.leaders[0];
-          if (primary) openSession(primary.id);
-          return;
-        }
-        toast.done(`已完成「${target.title}」`);
-      })
-      .catch((err) => {
-        toast.error(err instanceof Error ? err.message : "完成失败，请重试");
-      });
+    if (!target || !finish.canFinish) return;
+    finish.requestFinish({
+      kind: "task",
+      taskId: target.id,
+      title: target.title,
+      fallbackSessionId: target.leaders[0]?.id,
+    });
   };
 
   const handleFinishSession = (sessionId: string, label: string) => {
-    if (!desktopModel.caps.canFinish || !transport.finish) return;
-    const requestId = `finish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    void transport
-      .finish({ sessionId, requestId })
-      .then((running) => {
-        if (running.length > 0) {
-          toast.error(`${running.length} 个还没做完，请先确认中断`);
-          return;
-        }
-        toast.done(`已完成「${label}」`);
-      })
-      .catch((err) => {
-        toast.error(err instanceof Error ? err.message : "完成失败，请重试");
-      });
+    if (!finish.canFinish) return;
+    finish.requestFinish({
+      kind: "session",
+      sessionId,
+      title: label,
+    });
   };
 
   const pending = sessionById(hub, pendingOpen);
@@ -439,17 +502,43 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const onKey = (e: KeyboardEvent) => {
     if (e.target instanceof Element && e.target.closest("[data-terminal-page]")) return;
+    const hasOpenOverlay = Boolean(
+      document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [data-popover-popup]'),
+    );
     const action = keyAction(e);
-    if (!action) return;
-    if (document.querySelector("[role=dialog], dialog[open], [role=menu]") && action.kind !== "palette") return;
+    if (!action) {
+      // Esc fallback priority (layout.md 13.9): after pickers, popovers, approval confirm,
+      // and empty busy composer interrupt, close right panel (WorkerPanel) or IInspector.
+      if (
+        e.key === "Escape" &&
+        !e.isComposing &&
+        !e.defaultPrevented &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !hasOpenOverlay
+      ) {
+        if (view.kind === "task" && activeTask && taskWorkerPanel[activeTask.id]) {
+          e.preventDefault();
+          setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: undefined }));
+          setWorkerFocused(false);
+          return;
+        }
+        if (view.kind === "session" && activeSession && openWorkers[activeSession.id]) {
+          e.preventDefault();
+          setOpenWorkers((prev) => ({ ...prev, [activeSession.id]: undefined }));
+          setWorkerFocused(false);
+          return;
+        }
+        if (inspector) {
+          e.preventDefault();
+          setInspector(false);
+        }
+      }
+      return;
+    }
+    if (hasOpenOverlay && action.kind !== "palette") return;
     if (action.kind === "new-start") {
-      const target = e.target;
-      const inEditable =
-        target instanceof HTMLInputElement
-        || target instanceof HTMLTextAreaElement
-        || target instanceof HTMLSelectElement
-        || (target instanceof HTMLElement && target.isContentEditable);
-      if (inEditable) return;
       e.preventDefault();
       goHome({ projectId: activeRepo?.projectId ?? activeRepo?.key });
       return;
@@ -678,20 +767,22 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   } else if (view.kind === "task" && activeTask) {
     const panelMode = taskWorkerPanel[activeTask.id];
     const openWorkerId = panelMode?.kind === "worker" ? panelMode.workerId : undefined;
-    const taskProjectSeed = activeTask.projectId || activeTask.projectKey;
-    const openAddLeader = desktopModel.caps.canAddLeader
-      ? () => openStart({ projectId: taskProjectSeed, role: "leader" })
-      : undefined;
-    const openAddWorker = desktopModel.caps.canAddWorker
-      ? () => openStart({ projectId: taskProjectSeed, role: "leader" })
-      : undefined;
-    const finishLeader = desktopModel.caps.canFinish
+    const handleLeaderCreated = (created: Session) => {
+      setFocusedLeaderByTask((prev) => ({ ...prev, [activeTask.id]: created.id }));
+      setWorkerFocused(false);
+    };
+    const handleWorkerCreated = () => {
+      setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: { kind: "list" } }));
+      setWorkerFocused(false);
+      setInspector(false);
+    };
+    const finishLeader = finish.canFinish
       ? (leaderId: string) => {
           const l = activeTask.allLeaders.find((item) => item.id === leaderId);
           handleFinishSession(leaderId, l?.title || activeTask.title);
         }
       : undefined;
-    const finishWorker = desktopModel.caps.canFinish
+    const finishWorker = finish.canFinish
       ? (workerId: string) => {
           const w = activeTask.workers.find((item) => item.id === workerId);
           handleFinishSession(workerId, w?.title || "Worker");
@@ -714,6 +805,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               caps={desktopModel.caps}
               focused={workerFocused}
               focusSignal={workerPanelFocusSignal}
+              defaultOwnerLeaderId={focusedLeaderByTask[activeTask.id] ?? activeTask.leaders[0]?.id}
               onModeChange={(next) => {
                 setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: next }));
                 setWorkerFocused(next.kind === "worker");
@@ -724,7 +816,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
                 setTaskWorkerPanel((prev) => ({ ...prev, [activeTask.id]: undefined }));
                 setWorkerFocused(false);
               }}
-              onAddWorker={openAddWorker}
+              onWorkerCreated={desktopModel.caps.canAddWorker ? handleWorkerCreated : undefined}
               onFinishWorker={finishWorker}
               onOpenSession={openSession}
               onReplaceSession={openSession}
@@ -757,9 +849,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         }}
         onOpenSession={openSession}
         onReplaceSession={openSession}
-        onAddLeader={openAddLeader}
-        onAddWorker={openAddWorker}
-        onFinishTask={desktopModel.caps.canFinish ? () => handleSidebarFinishTask(activeTask.id) : undefined}
+        onLeaderCreated={desktopModel.caps.canAddLeader ? handleLeaderCreated : undefined}
+        onWorkerCreated={desktopModel.caps.canAddWorker ? handleWorkerCreated : undefined}
+        onFinishTask={finish.canFinish ? () => handleSidebarFinishTask(activeTask.id) : undefined}
         onFinishLeader={finishLeader}
         onInspector={() => {
           setInspector((v) => {
@@ -981,6 +1073,12 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           onOpenProject={openAddedProject}
         />
       ) : null}
+      <FinishConfirmSheet
+        state={finish.confirmState}
+        onConfirm={finish.confirmFinish}
+        onCancel={finish.cancelConfirm}
+      />
+      <FinishUndoBar undo={finish.activeUndo} />
     </div>
   );
 }

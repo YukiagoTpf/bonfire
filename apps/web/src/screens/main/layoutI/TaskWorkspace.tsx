@@ -43,6 +43,7 @@ import { useMarkSeen } from "../../session/WorkerPane";
 import { WorktreeAskCard } from "../../session/WorktreeCard";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
+import { CreateSessionPopover } from "./CreateSessionPopover";
 import { desktopAgentLabel } from "./DesktopStartControls";
 import { MOD } from "./keys";
 import { PinnedAsk, pinnedItems } from "./PinnedAsk";
@@ -112,6 +113,9 @@ export function TaskWorkspace({
   onReplaceSession,
   onAddLeader,
   onAddWorker,
+  onLeaderCreated,
+  onWorkerCreated,
+  defaultCreateOpen,
   onFinishTask,
   onFinishLeader,
   onInspector,
@@ -133,6 +137,9 @@ export function TaskWorkspace({
   onReplaceSession?: (id: string) => void;
   onAddLeader?: () => void;
   onAddWorker?: () => void;
+  onLeaderCreated?: (session: Session) => void;
+  onWorkerCreated?: (session: Session) => void;
+  defaultCreateOpen?: "leader" | "worker";
   onFinishTask?: () => void;
   onFinishLeader?: (leaderId: string) => void;
   onInspector?: () => void;
@@ -229,7 +236,21 @@ export function TaskWorkspace({
             {task.counts.total > 0 && onToggleWorkerPanel ? (
               <WorkerCountPill counts={task.counts} active={workerPanelOpen} onClick={onToggleWorkerPanel} />
             ) : null}
-            {caps.canAddLeader && onAddLeader ? (
+            {caps.canAddLeader && onLeaderCreated ? (
+              <CreateSessionPopover
+                kind="leader"
+                task={task}
+                tooltip="新建 Leader"
+                defaultOpen={defaultCreateOpen === "leader"}
+                onCreated={onLeaderCreated}
+                trigger={
+                  <button type="button" data-add-leader="" className={headerActionBtn}>
+                    <AddIcon aria-hidden className="size-3.5" />
+                    <span>Leader</span>
+                  </button>
+                }
+              />
+            ) : caps.canAddLeader && onAddLeader ? (
               <Tooltip label="新建 Leader">
                 <button
                   type="button"
@@ -242,7 +263,22 @@ export function TaskWorkspace({
                 </button>
               </Tooltip>
             ) : null}
-            {caps.canAddWorker && onAddWorker ? (
+            {caps.canAddWorker && onWorkerCreated ? (
+              <CreateSessionPopover
+                kind="worker"
+                task={task}
+                defaultOwnerLeaderId={activeLeaderId}
+                tooltip="新建 Worker"
+                defaultOpen={defaultCreateOpen === "worker"}
+                onCreated={onWorkerCreated}
+                trigger={
+                  <button type="button" data-add-worker="" className={headerActionBtn}>
+                    <AddIcon aria-hidden className="size-3.5" />
+                    <span>Worker</span>
+                  </button>
+                }
+              />
+            ) : caps.canAddWorker && onAddWorker ? (
               <Tooltip label="新建 Worker">
                 <button
                   type="button"

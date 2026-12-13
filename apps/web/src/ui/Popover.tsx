@@ -88,7 +88,7 @@ export function Popover({
           collisionPadding={collisionPadding}
           className="z-50 outline-none"
         >
-          <BasePopover.Popup ref={panel} initialFocus={focusPanel ? panel : undefined} aria-label={ariaLabel} className={cn(popoverPanelClass, "motion-popup", className)}>
+          <BasePopover.Popup ref={panel} data-popover-popup="" initialFocus={focusPanel ? panel : undefined} aria-label={ariaLabel} className={cn(popoverPanelClass, "motion-popup", className)}>
             {title !== undefined || description !== undefined ? (
               <div className="mb-3 flex flex-col gap-0.5">
                 {title !== undefined ? <BasePopover.Title className="text-base font-medium text-text">{title}</BasePopover.Title> : null}

@@ -28,6 +28,7 @@ import { SessionTroubleNotice } from "../../session/TroubleNotice";
 import { useMarkSeen } from "../../session/WorkerPane";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
+import { CreateSessionPopover } from "./CreateSessionPopover";
 import { desktopAgentLabel } from "./DesktopStartControls";
 import { PinnedAsk, pinnedItems } from "./PinnedAsk";
 import { SendBox, type SendBoxHandle } from "./SendBox";
@@ -69,6 +70,8 @@ export function WorkerPanel({
   onFocus,
   onClose,
   onAddWorker,
+  onWorkerCreated,
+  defaultOwnerLeaderId,
   onFinishWorker,
   onOpenSession,
   onReplaceSession,
@@ -84,6 +87,8 @@ export function WorkerPanel({
   onFocus?: () => void;
   onClose: () => void;
   onAddWorker?: () => void;
+  onWorkerCreated?: (session: Session) => void;
+  defaultOwnerLeaderId?: string;
   onFinishWorker?: (workerId: string) => void;
   onOpenSession: (id: string) => void;
   onReplaceSession?: (id: string) => void;
@@ -154,7 +159,25 @@ export function WorkerPanel({
         <h2 className="text-sm font-medium text-text">Worker</h2>
         <span className="text-xs text-secondary tabular-nums">{task.workers.length}</span>
         <span className="flex-1" />
-        {caps.canAddWorker && onAddWorker ? (
+        {caps.canAddWorker && onWorkerCreated ? (
+          <CreateSessionPopover
+            kind="worker"
+            task={task}
+            defaultOwnerLeaderId={defaultOwnerLeaderId}
+            tooltip="新建 Worker"
+            onCreated={onWorkerCreated}
+            trigger={
+              <IconButton
+                icon={AddIcon}
+                size="sm"
+                variant="ghost"
+                label="新建 Worker"
+                noTooltip
+                data-panel-add-worker=""
+              />
+            }
+          />
+        ) : caps.canAddWorker && onAddWorker ? (
           <IconButton
             icon={AddIcon}
             size="sm"

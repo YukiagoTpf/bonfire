@@ -333,8 +333,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
     else setUncontrolledScopeId(next);
   };
 
-  // Destructive two-step confirm state
+  // Destructive two-step confirm state (Esc cancels step 2 before composer interrupt or panel close, layout 13.9).
   const [confirmingDestructive, setConfirmingDestructive] = useState(false);
+  useEffect(() => {
+    if (!confirmingDestructive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [data-popover-popup]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setConfirmingDestructive(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [confirmingDestructive]);
 
   // Question stepper state
   const questions = props.variant === "question" ? props.questions : [];

@@ -309,7 +309,10 @@ export const SendBox = forwardRef<SendBoxHandle, {
               const key = composition.keyDown(event, event.altKey || event.metaKey || event.ctrlKey);
               if (event.key === "Escape") {
                 const esc = escapeAction(key, { line, canStop: interrupt.canEscInterrupt, canFold: onCancel !== undefined });
-                if (esc) event.preventDefault();
+                if (esc) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
                 if (esc === "interrupt") interrupt.trigger();
                 else if (esc === "fold") onCancel?.();
                 return;

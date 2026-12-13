@@ -856,9 +856,12 @@ struct NewTaskSheet: View {
                     if !isKeeperSelected {
                         modelCapsule(hairline: hairline)
 
-                        if !NewTaskSheetRules.isDefaultPermission(permissionMode),
-                           let perm = permission(selectedAgentKind, permissionMode) {
-                            permissionBadgeCapsule(perm: perm, hairline: hairline)
+                        if !SessionOptionsRules.isDefaultPermission(mode: permissionMode, capsModes: availablePermissionModes),
+                           !NewTaskSheetRules.isDefaultPermission(permissionMode) {
+                            let label = permission(selectedAgentKind, permissionMode)?.name
+                                ?? SessionOptionsRules.permissionModeName(permissionMode)
+                            let warn = SessionOptionsRules.isDangerousPermission(permissionMode)
+                            permissionBadgeCapsule(label: label, warning: warn, hairline: hairline)
                         }
 
                         if supportsWorktrees {
@@ -1007,7 +1010,7 @@ struct NewTaskSheet: View {
         .accessibilityLabel("模型、强度与权限")
     }
 
-    private func permissionBadgeCapsule(perm: Permission, hairline: CGFloat) -> some View {
+    private func permissionBadgeCapsule(label: String, warning: Bool, hairline: CGFloat) -> some View {
         Button {
             promptFocused = false
             optionsSheetOpen = true
@@ -1015,19 +1018,19 @@ struct NewTaskSheet: View {
             HStack(spacing: Space.xs) {
                 Image(systemName: BonfireIcon.permission.systemName)
                     .font(.dsXs)
-                Text(perm.name)
+                Text(label)
                     .font(.dsXsMedium)
                     .lineLimit(1)
             }
-            .foregroundStyle(perm.loud ? Color.warning : Color.textSecondary)
+            .foregroundStyle(warning ? Color.warning : Color.textSecondary)
             .padding(.horizontal, Space.md)
             .frame(minHeight: 30)
             .overlay {
-                Capsule().strokeBorder(perm.loud ? Color.warning.opacity(0.6) : Color.lineStrong, lineWidth: hairline)
+                Capsule().strokeBorder(warning ? Color.warning.opacity(0.6) : Color.lineStrong, lineWidth: hairline)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("权限模式：\(perm.name)")
+        .accessibilityLabel("权限模式：\(label)")
     }
 
     private func worktreeCapsule(hairline: CGFloat) -> some View {

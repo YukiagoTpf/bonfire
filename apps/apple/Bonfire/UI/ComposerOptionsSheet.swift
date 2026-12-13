@@ -49,7 +49,25 @@ struct ComposerOptionsSheet: View {
                         || (agentCaps.livePermissionSwitch && !agentCaps.permissionModes.isEmpty && !s.permissionMode.isEmpty)
 
                     if showsPicker {
+                        let showsPermPill = SessionOptionsRules.showsStandalonePermissionPill(mode: s.permissionMode, caps: agentCaps)
                         Section("模型、思考强度与权限") {
+                            if showsPermPill {
+                                HStack(spacing: Space.sm) {
+                                    Text(
+                                        SessionOptionsRules.modelPillText(
+                                            model: s.model,
+                                            effort: s.effort,
+                                            availableEfforts: SessionOptionsRules.availableEfforts(for: s)
+                                        )
+                                    )
+                                    .font(.dsXsMedium)
+                                    .foregroundStyle(Color.textSecondary)
+                                    .lineLimit(1)
+                                    Spacer(minLength: Space.sm)
+                                    SessionPermissionPillButton(session: s, model: model, fleet: fleet, envCaps: caps)
+                                        .environment(board)
+                                }
+                            }
                             SessionOptionsPickerPanel(
                                 session: s,
                                 model: model,

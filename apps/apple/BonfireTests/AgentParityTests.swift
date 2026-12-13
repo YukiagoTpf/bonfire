@@ -245,5 +245,14 @@ struct AgentParityTests {
             livePermissionSwitch: true,
             permissionModes: ["default", "plan", "auto"]
         ))
+
+        let dangerousSession = SessionSummary.with {
+            $0.ref = session.ref
+            $0.agent = "claude"
+            $0.permissionMode = "bypassPermissions"
+        }
+        #expect(SessionOptionsRules.effectivePermissionModes(for: dangerousSession, caps: resolved) == ["default", "plan", "auto", "bypassPermissions"])
+        #expect(SessionOptionsRules.showsStandalonePermissionPill(mode: "bypassPermissions", caps: resolved))
+        #expect(SessionOptionsRules.isDangerousPermission("bypassPermissions"))
     }
 }

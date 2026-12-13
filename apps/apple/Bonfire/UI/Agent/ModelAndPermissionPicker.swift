@@ -577,6 +577,7 @@ struct SessionModelPillButton: View {
     let model: SessionModel
     let fleet: Fleet
     let envCaps: EnvCaps
+    var autoOpenOnAppear: Bool = false
 
     @Environment(\.displayScale) private var displayScale
     @State private var open = false
@@ -645,6 +646,9 @@ struct SessionModelPillButton: View {
             .disabled(disabled)
             .accessibilityLabel("模型与思考强度：\(text)")
             .accessibilityIdentifier("composer.modelPill")
+            .onAppear {
+                if autoOpenOnAppear && !open { open = true }
+            }
             .popover(isPresented: $open) {
                 SessionOptionsPickerPanel(
                     session: session,
@@ -655,6 +659,130 @@ struct SessionModelPillButton: View {
                 .presentationCompactAdaptation(.sheet)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
+
+/// Standalone non-default (or locked) permission pill rendered beside `SessionModelPillButton`
+/// (`permission` in `design/components.json`, `PermissionPill` in `ModelPill.tsx`, `design-system.md` 6):
+/// - Hidden when permission is the agent's default and live-switchable.
+/// - Renders in `Color.warning` with a warning-tinted hairline border for dangerous / auto-approve modes.
+/// - Interactive `Menu` when `livePermissionSwitch` is true (remains enabled while working); static pill when locked.
+struct SessionPermissionPillButton: View {
+    let session: SessionSummary
+    let model: SessionModel
+    let fleet: Fleet
+    let envCaps: EnvCaps
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(NoticeBoard.self) private var board
+    @State private var selectedMode: String = ""
+    @State private var pending = false
+    @State private var doneCount = 0
+
+    private var agentCaps: SessionAgentOptionsCaps {
+        SessionAgentOptionsCaps.resolve(for: session, in: fleet, envCaps: envCaps)
+    }
+
+    private var activeMode: String {
+        selectedMode.isEmpty ? session.permissionMode : selectedMode
+    }
+
+    private var modes: [String] {
+        SessionOptionsRules.effectivePermissionModes(for: session, caps: agentCaps)
+    }
+
+    private var shouldShow: Bool {
+        SessionOptionsRules.showsStandalonePermissionPill(mode: activeMode, caps: agentCaps)
+    }
+
+    private var displayName: String {
+        permission(session.agent, activeMode)?.name ?? SessionOptionsRules.permissionModeName(activeMode)
+    }
+
+    private var isWarning: Bool {
+        SessionOptionsRules.isDangerousPermission(activeMode)
+    }
+
+    var body: some View {
+        if shouldShow {
+            let hairline = 1 / max(displayScale, 1)
+            let pillBody = HStack(spacing: Space.xs) {
+                if pending {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(displayName)
+                    .font(.dsXsMedium)
+                    .foregroundStyle(isWarning ? Color.warning : Color.textSecondary)
+                    .lineLimit(1)
+                if agentCaps.livePermissionSwitch {
+                    Image(systemName: BonfireIcon.expand.systemName)
+                        .font(.ds2xsMedium)
+                        .foregroundStyle(isWarning ? Color.warning.opacity(0.8) : Color.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, Space.md)
+            .frame(minHeight: 32)
+            .background(Color.surface.opacity(0.85), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(isWarning ? Color.warning.opacity(0.6) : Color.line, lineWidth: hairline)
+            }
+            .contentShape(.rect)
+
+            Group {
+                if agentCaps.livePermissionSwitch {
+                    Menu {
+                        ForEach(modes, id: \.self) { mode in
+                            let label = permission(session.agent, mode)?.name ?? SessionOptionsRules.permissionModeName(mode)
+                            Button {
+                                pick(mode)
+                            } label: {
+                                if mode == activeMode {
+                                    Label(label, systemImage: BonfireIcon.done.systemName)
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    } label: {
+                        pillBody
+                    }
+                    .disabled(pending)
+                    .accessibilityLabel("权限模式：\(displayName)")
+                    .accessibilityHint("切换权限模式")
+                } else {
+                    pillBody
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("权限模式：\(displayName)（本次会话固定）")
+                }
+            }
+            .accessibilityIdentifier("composer.permissionPill")
+            .sensoryFeedback(.success, trigger: doneCount)
+            .onAppear {
+                selectedMode = session.permissionMode
+            }
+            .onChange(of: session.permissionMode) { _, next in
+                if !pending { selectedMode = next }
+            }
+        }
+    }
+
+    private func pick(_ mode: String) {
+        guard !pending, mode != activeMode else { return }
+        let previous = selectedMode
+        pending = true
+        selectedMode = mode
+        board.clear()
+        Task {
+            let err = await model.setOptions(permissionMode: mode)
+            pending = false
+            if let err {
+                selectedMode = previous
+                board.fail("没换成权限模式：\(err)")
+            } else {
+                doneCount += 1
             }
         }
     }

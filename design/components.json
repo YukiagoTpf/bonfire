@@ -344,15 +344,19 @@
         "apps/web/src/screens/session/SessionView.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift"
+        "apps/apple/Bonfire/UI/Agent/ModelAndPermissionPicker.swift",
+        "apps/apple/Bonfire/Data/SessionOptionsRules.swift",
+        "apps/apple/Bonfire/UI/SessionView.swift",
+        "apps/apple/Bonfire/UI/ComposerOptionsSheet.swift",
+        "apps/apple/Bonfire/UI/LayoutH/NewTaskSheet.swift"
       ],
       "testdata": null,
       "gallery": [
         "session/codex"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "桌面/Web 端已全部接入非默认权限胶囊；iOS 只有权限菜单，缺非默认权限胶囊。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "contextRing",

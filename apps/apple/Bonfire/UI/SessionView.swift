@@ -1940,7 +1940,15 @@ private struct Composer: View {
                                 .frame(minHeight: 36)
 
                             if let s = session, !chat, horizontalSizeClass == .regular {
-                                SessionModelPillButton(session: s, model: model, fleet: fleet, envCaps: caps)
+                                SessionModelPillButton(
+                                    session: s,
+                                    model: model,
+                                    fleet: fleet,
+                                    envCaps: caps,
+                                    autoOpenOnAppear: demoOpenModelPopover
+                                )
+                                SessionPermissionPillButton(session: s, model: model, fleet: fleet, envCaps: caps)
+                                    .environment(board)
                             }
 
                             if let s = session, !chat, s.contextWindow > 0 {
@@ -2015,7 +2023,8 @@ private struct Composer: View {
                 }
             }
             if model.demo,
-               ProcessInfo.processInfo.environment["BONFIRE_DEMO_OPEN_OPTIONS"] == "1" {
+               ProcessInfo.processInfo.environment["BONFIRE_DEMO_OPEN_OPTIONS"] == "1",
+               horizontalSizeClass != .regular {
                 optionsOpen = true
             }
             #endif
@@ -2155,6 +2164,16 @@ private struct Composer: View {
             .padding(.vertical, Space.sm)
             .bonfireCard(cornerRadius: Radius.composer)
         }
+    }
+
+    private var demoOpenModelPopover: Bool {
+        #if DEBUG
+        return model.demo
+            && horizontalSizeClass == .regular
+            && ProcessInfo.processInfo.environment["BONFIRE_DEMO_OPEN_OPTIONS"] == "1"
+        #else
+        return false
+        #endif
     }
 
     private var plusButton: some View {

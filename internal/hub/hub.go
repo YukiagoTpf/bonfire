@@ -55,6 +55,7 @@ type Hub struct {
 
 	mu           sync.Mutex
 	rev          uint64
+	fleetHead    fleetMark
 	gen          uint64
 	machines     map[string]*pb.Machine
 	envs         map[string]*pb.Env  // machine/env
@@ -592,7 +593,18 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		if err := write(tx); err != nil {
 			return err
 		}
-		return tx.Commit()
+		head, err := h.nextFleetMarkLocked(tx)
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		if head != h.fleetHead {
+			// A command receipt may be the only change in this transaction.
+			h.pushFleetLocked(nil, head)
+		}
+		return nil
 	}
 	objs = h.teamPublishLocked(objs)
 
@@ -646,13 +658,28 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 	if len(upd.Interactions) != 0 {
 		handoffAfter = h.escalateAfterLocked()
 	}
+	var head fleetMark
 	got, err := h.store.put(changes, func(tx *sql.Tx) error {
 		if write != nil {
 			if err := write(tx); err != nil {
 				return err
 			}
 		}
-		return h.storeTeamLocked(tx, upd, handoffAfter)
+		// An archived task stays in objects but leaves the fleet. Preserve
+		// the removal in the log even if its project later reopens.
+		for _, d := range upd.Deleted {
+			if d.Kind == kindTask {
+				if _, err := tx.Exec("UPDATE changes SET deleted=1,data=NULL WHERE rev=? AND kind=? AND key=?", rev, d.Kind, d.Key); err != nil {
+					return err
+				}
+			}
+		}
+		if err := h.storeTeamLocked(tx, upd, handoffAfter); err != nil {
+			return err
+		}
+		var err error
+		head, err = h.nextFleetMarkLocked(tx)
+		return err
 	})
 	if err != nil {
 		return err
@@ -668,21 +695,12 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 			s.queueTurnPush = false
 		}
 	}
+	h.pushFleetLocked(upd, head)
 	if len(upd.Interactions) > 0 {
 		h.dispatchLocked()
 	}
 	h.team.kickLocked()
 	h.pluginFleetLocked(upd)
-	events := map[fleetCaps]*pb.Envelope{}
-	for s := range h.fleet {
-		features := fleetFeatures(s)
-		ev := events[features]
-		if ev == nil {
-			ev = &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: h.fleetViewLocked(upd, features)}}
-			events[features] = ev
-		}
-		s.push(ev)
-	}
 	h.kickRelayAttentionLocked()
 	return nil
 }
@@ -788,68 +806,9 @@ func filterFleetForLegacy(upd *pb.FleetUpdate) *pb.FleetUpdate {
 	return cp
 }
 
-// subscribeFleet sends a snapshot (full, or the changes since rev) and then
-// every change.
+// subscribeFleet keeps internal sinks and legacy clients on revision cursors.
 func (h *Hub) subscribeFleet(s sink, since uint64) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	full := since == 0 || since > h.rev || since < h.store.TombstoneFloor()
-	from := since
-	if full {
-		from = 0
-	}
-	objs, err := h.store.Since(from)
-	if err != nil {
-		return err
-	}
-	upd := &pb.FleetUpdate{Rev: h.rev, Full: full}
-	for _, o := range objs {
-		if o.Deleted {
-			upd.Deleted = append(upd.Deleted, &pb.Deleted{Kind: o.Kind, Key: o.Key})
-			continue
-		}
-		var err error
-		switch o.Kind {
-		case kindMachine:
-			m := &pb.Machine{}
-			err = proto.Unmarshal(o.Data, m)
-			upd.Machines = append(upd.Machines, m)
-		case kindEnv:
-			m := &pb.Env{}
-			err = proto.Unmarshal(o.Data, m)
-			upd.Envs = append(upd.Envs, m)
-		case kindSession:
-			m := &pb.SessionSummary{}
-			err = proto.Unmarshal(o.Data, m)
-			upd.Sessions = append(upd.Sessions, m)
-		case kindInteraction:
-			m := &pb.Interaction{}
-			err = proto.Unmarshal(o.Data, m)
-			upd.Interactions = append(upd.Interactions, m)
-		case kindPersona:
-			m := &pb.Persona{}
-			err = proto.Unmarshal(o.Data, m)
-			upd.Personas = append(upd.Personas, m)
-		case kindProject:
-			m := &pb.Project{}
-			err = proto.Unmarshal(o.Data, m)
-			upd.Projects = append(upd.Projects, m)
-		case kindTask:
-			m := &pb.Task{}
-			err = proto.Unmarshal(o.Data, m)
-			h.ledger.appendFleetTask(upd, m)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if full {
-		upd.Spaces = h.linkedSpacesLocked()
-	}
-	upd = h.fleetViewLocked(upd, fleetFeatures(s))
-	s.push(&pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}})
-	h.fleet[s] = true
-	return nil
+	return h.subscribeFleetFrom(s, since, nil)
 }
 
 // drop forgets a client's subscriptions.

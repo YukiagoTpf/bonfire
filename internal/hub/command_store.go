@@ -29,6 +29,19 @@ CREATE TABLE IF NOT EXISTS changes (
  kind TEXT NOT NULL, key TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, data BLOB
 );
 CREATE INDEX IF NOT EXISTS changes_rev ON changes(rev);
+-- Each checkpoint survives a restart, but a restored database that reuses
+-- a sequence number assigns it a different identity. Keep the checkpoint
+-- just before the oldest retained change as a valid resume point.
+CREATE TABLE IF NOT EXISTS fleet_marks (
+ seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL
+);
+INSERT OR IGNORE INTO fleet_marks SELECT COALESCE(MAX(seq),0), hex(randomblob(16)) FROM changes;
+CREATE TRIGGER IF NOT EXISTS fleet_mark_insert AFTER INSERT ON changes BEGIN
+ INSERT INTO fleet_marks VALUES (NEW.seq, hex(randomblob(16)));
+END;
+CREATE TRIGGER IF NOT EXISTS fleet_mark_delete AFTER DELETE ON changes BEGIN
+ DELETE FROM fleet_marks WHERE seq = OLD.seq - 1;
+END;
 CREATE TABLE IF NOT EXISTS outbox (
  ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
  command_id TEXT NOT NULL REFERENCES commands(id),
@@ -57,10 +70,17 @@ func (s *Store) prepareCommands() error {
 	}
 	if !upgrading {
 		err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='team_relations') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='worker_tasks')").Scan(&upgrading)
+		if err != nil {
+			return err
+		}
+		if upgrading {
+			return s.backupProjectStore("before-worker-tasks")
+		}
+		err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='worker_tasks') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='fleet_marks')").Scan(&upgrading)
 		if err != nil || !upgrading {
 			return err
 		}
-		return s.backupProjectStore("before-worker-tasks")
+		return s.backupProjectStore("before-fleet-resume")
 	}
 	return s.backupProjectStore("before-team-relations")
 

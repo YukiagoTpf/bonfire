@@ -47,6 +47,8 @@ const (
 	CapRuntime = "runtime"
 	// Projects, tasks, ledger, and Fire Keeper (docs/protocol.md §5.9).
 	CapLedger = "ledger"
+	// Bounded replay of the fleet change log (docs/protocol.md §5).
+	CapFleetResume = "fleet_resume"
 	// Daemon ledger sync: project startup briefs, deltas and Git commits.
 	CapLedgerSync = "ledger_sync"
 	// Fire Keeper replacement, also advertised by supporting runtime environments.

@@ -175,6 +175,9 @@ test('fleet deltas preserve absent links and replace the list when supplied', ()
   assert.equal(wire.linked.get('target').waiting, 2);
   assert.equal(updateLinks(wire, { full: false, spaces: [{ hubId: 'other', relay: true, waiting: 3 }] }), true);
   assert.deepEqual([...wire.linked.keys()], ['other']);
+  assert.equal(updateLinks(wire, { full: false, replaceSpaces: true, spaces: [] }), true);
+  assert.equal(wire.linked.size, 0);
+  assert.equal(updateLinks(wire, { full: false, spaces: [{ hubId: 'next', relay: true }] }), true);
   assert.equal(updateLinks(wire, { full: true, spaces: [] }), true);
   assert.equal(wire.linked.size, 0);
 });

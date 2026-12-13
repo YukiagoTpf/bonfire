@@ -2,7 +2,7 @@
 // computes everything and the page applies its updates in order. Pure, as
 // iOS's Fleet.swift; tests in mapping.test.ts.
 
-import type { FleetUpdate, Persona } from "@/protocol/bonfire/v1/client_pb";
+import type { FleetCursor, FleetUpdate, Persona } from "@/protocol/bonfire/v1/client_pb";
 import type { Project, Task } from "@/protocol/bonfire/v1/ledger_pb";
 import type { Env, Interaction, Machine, SessionRef, SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
@@ -19,6 +19,7 @@ export function refParts(key: string): { machineId: string; envId: string; sessi
 
 export interface Fleet {
   rev: bigint;
+  cursor?: FleetCursor;
   machines: ReadonlyMap<string, Machine>;
   /** By "machine/env". */
   envs: ReadonlyMap<string, Env>;
@@ -43,7 +44,16 @@ export const EMPTY_FLEET: Fleet = {
   tasks: new Map(),
 };
 
-/** The fleet after one update: a full one starts over; deletions last. */
+/** The hub may cover many rows per frame, including receipt-only rows. */
+export function followsFleet(fleet: Fleet, u: FleetUpdate): boolean {
+  if (!u.cursor?.epoch) return false;
+  if (u.full) return true;
+  const after = u.afterCursor;
+  return !!after && after.seq === fleet.cursor?.seq && after.epoch === fleet.cursor.epoch &&
+    (u.cursor.seq > after.seq || (u.cursor.seq === after.seq && u.cursor.epoch === after.epoch));
+}
+
+/** Clone once per frame and apply each revision's deletions before the next revision. */
 export function applyFleet(fleet: Fleet, u: FleetUpdate): Fleet {
   const base = u.full ? EMPTY_FLEET : fleet;
   const machines = new Map(base.machines);
@@ -53,25 +63,25 @@ export function applyFleet(fleet: Fleet, u: FleetUpdate): Fleet {
   const personas = new Map(base.personas);
   const projects = new Map(base.projects);
   const tasks = new Map(base.tasks);
-  for (const m of u.machines) machines.set(m.machineId, m);
-  for (const e of u.envs) envs.set(`${e.machineId}/${e.envId}`, e);
-  for (const s of u.sessions) sessions.set(sessionKey(s.ref), s);
-  for (const i of u.interactions) interactions.set(i.id, i);
-  for (const p of u.personas) personas.set(p.family, p);
-  for (const p of u.projects) projects.set(p.id, p);
-  for (const t of u.tasks) tasks.set(t.id, t);
-  for (const d of u.deleted) {
-    const maps: Record<string, Map<string, unknown>> = {
-      machine: machines,
-      env: envs,
-      session: sessions,
-      interaction: interactions,
-      persona: personas,
-      project: projects,
-      task: tasks,
-    };
-    maps[d.kind]?.delete(d.key);
+  const maps: Record<string, Map<string, unknown>> = {
+    machine: machines,
+    env: envs,
+    session: sessions,
+    interaction: interactions,
+    persona: personas,
+    project: projects,
+    task: tasks,
+  };
+  for (const batch of [...u.replay, u]) {
+    for (const m of batch.machines) machines.set(m.machineId, m);
+    for (const e of batch.envs) envs.set(`${e.machineId}/${e.envId}`, e);
+    for (const s of batch.sessions) sessions.set(sessionKey(s.ref), s);
+    for (const i of batch.interactions) interactions.set(i.id, i);
+    for (const p of batch.personas) personas.set(p.family, p);
+    for (const p of batch.projects) projects.set(p.id, p);
+    for (const t of batch.tasks) tasks.set(t.id, t);
+    for (const d of batch.deleted) maps[d.kind]?.delete(d.key);
   }
   const rev = u.full ? u.rev : u.rev > fleet.rev ? u.rev : fleet.rev;
-  return { rev, machines, envs, sessions, interactions, personas, projects, tasks };
+  return { rev, cursor: u.cursor, machines, envs, sessions, interactions, personas, projects, tasks };
 }

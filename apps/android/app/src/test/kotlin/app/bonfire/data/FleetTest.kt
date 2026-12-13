@@ -1,7 +1,9 @@
 package app.bonfire.data
 
 import bonfire.v1.Deleted
+import bonfire.v1.FleetCursor
 import bonfire.v1.FleetUpdate
+import bonfire.v1.LinkedSpace
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
 import bonfire.v1.Machine
@@ -44,6 +46,29 @@ class FleetTest {
         f = f.apply(FleetUpdate(rev = 9, full = true))
         assertEquals(0, f.sessions.size)
         assertEquals(9L, f.rev)
+    }
+
+    @Test
+    fun mirrorsPageResumeWithoutLosingUnchangedRows() {
+        val base = FleetCursor(seq = 1, epoch = "first")
+        val end = FleetCursor(seq = 3, epoch = "last")
+        val initial = Fleet().apply(FleetUpdate(
+            full = true, cursor = base, spaces = listOf(LinkedSpace(hub_id = "relay")),
+            machines = listOf(Machine(machine_id = "m1"), Machine(machine_id = "m2")),
+        ))
+        val replay = FleetUpdate(
+            after_cursor = base, cursor = end, replace_spaces = true,
+            replay = listOf(
+                FleetUpdate(deleted = listOf(Deleted(kind = "machine", key = "m1"))),
+                FleetUpdate(machines = listOf(Machine(machine_id = "m1", name = "new"))),
+            ),
+        )
+        assertEquals(initial, initial.apply(replay.copy(after_cursor = end)))
+        val next = initial.apply(replay)
+        assertEquals(setOf("m1", "m2"), next.machines.keys)
+        assertEquals("new", next.machines["m1"]?.name)
+        assertEquals(0, next.spaces.size)
+        assertEquals(end, next.cursor)
     }
 
     @Test

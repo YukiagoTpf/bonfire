@@ -374,17 +374,19 @@ func (h *Hub) recordTurnLedgerLocked(s *pb.SessionSummary, t *pb.Turn) error {
 }
 
 type fleetCaps struct {
-	runtime, ledger, spaces bool
+	runtime, ledger, spaces, resume bool
 }
 
 func fleetFeatures(s sink) fleetCaps {
 	runtime, hasRuntime := s.(runtimeAwareSink)
 	ledger, hasLedger := s.(interface{ supportsLedger() bool })
 	spaces, hasSpaces := s.(interface{ supportsSpaces() bool })
+	resume, hasResume := s.(interface{ supportsFleetResume() bool })
 	return fleetCaps{
 		runtime: !hasRuntime || runtime.supportsRuntime(),
 		ledger:  hasLedger && ledger.supportsLedger(),
 		spaces:  hasSpaces && spaces.supportsSpaces(),
+		resume:  hasResume && resume.supportsFleetResume(),
 	}
 }
 

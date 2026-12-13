@@ -136,6 +136,7 @@ message Error {
 | `trouble` | hub（`Welcome`） | 卡住和中断：会话摘要带 `trouble`，任务有 `interrupted`；接 `NudgeSession`、`ResolveTrouble`（第 5.10 节）。没有这一项时客户端不显示这几个按钮 |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
 | `runtime` | daemon（`DaemonHello`）、hub（两种 Welcome）、网页与桌面（`ClientHello`） | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
+| `fleet_resume` | 网页、桌面、Android、iOS（`ClientHello`），hub 在 `Welcome` 中回给声明此能力的客户端 | 按 `changes.seq` 有界续传、缺口重订（第 5 节） |
 | `ledger` | hub（两种 Welcome）、daemon（`DaemonHello`）、网页、桌面、iOS（`ClientHello`） | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
 | `add_project` | 客户端和 daemon 握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。支持的环境在 `EnvInfo.caps` 中列出 `folders`（第 5.9 节） |
 | `remove_project` | 客户端握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。没有这一项时客户端不显示「移除项目」（第 5.9 节） |
@@ -446,7 +447,7 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 
 ## 4. 主题和订阅
 
-客户端用 `Subscribe{topic, since}` 订阅，用 `Unsubscribe{topic}` 退订，都回 `Ok`；数据随后作为事件推过来。
+客户端用 `Subscribe` 订阅，用 `Unsubscribe{topic}` 退订，都回 `Ok`。订阅数据作为事件推过来。以收到并应用数据为准，不能把 `Ok` 当成已补齐。
 
 | 主题 | 内容 | 谁订阅 |
 | --- | --- | --- |
@@ -467,17 +468,22 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - `Interaction`；
 - `Persona`：人设图（第 5.3 节），在 `FleetUpdate.personas`；
 - `Project`、`Task`：项目、任务（第 5.9 节），在 `FleetUpdate.projects` 和 `tasks`；
-- `LinkedSpace`：这个 hub 中转的空间（能力 `spaces`，第 11.7 节），在 `FleetUpdate.spaces`。全量快照列出全部；增量里非空列表整表替换，省略表示没变。没有会话、条目或卡片内容。
+- `LinkedSpace`：这个 hub 中转的空间（能力 `spaces`，第 11.7 节），在 `FleetUpdate.spaces`。全量快照列出全部。增量里有非空列表或 `replace_spaces=true` 就整表替换，其余情况保持原样。没有会话、条目或卡片内容。
 
-流程：
+**双方协商了 `fleet_resume`**
 
-1. 订阅时带上本地记的 `since`（第一次是 0）。
-   - App 换了版本以后第一次订阅也用 0：本地缓存是旧版写的，旧版不认识的字段（比如 226 才有的 `personas`）没存下来，接着旧的 `since` 订阅永远补不回来。两端在缓存旁边记下写它的 build，对不上就用 0（`ui-polish.md` F19）。
-2. hub 推 `FleetUpdate`：
-   - `since` 是 0、比 hub 的 `rev` 还大（hub 的库换过），或者太旧（hub 只留最近 10 万个 `rev` 里的删除记录），推全量，并标 `full: true`；客户端清空本地再装。
-   - 否则只推 `rev > since` 的对象和删除记录。
-3. 之后每有变化，hub 都推一条 `FleetUpdate{rev, 变化的对象, deleted}`（`full` 为 false）。同一连接上按 `rev` 从小到大推，客户端每应用一条就更新本地的 `since`。
-4. 断线重连后从第 1 步重来。
+1. 订阅 `fleet` 时把上次成功应用的 `FleetCursor{seq, epoch}` 放在 `Subscribe.fleet_cursor`（字段 6），`since` 留零。第一次、没有完整缓存或缓存来自不同构建时省略游标。序号 0 也可以是有效位置。
+2. hub 在同一个读事务里核对起点、读取到当前序号的所有记录。最多 **256 行、256 KiB**，命令回执也计入行数。先限制原始对象总字节数，再检查过滤后的整个 protobuf 信封大小。满足条件就推一条 `FleetUpdate`，随后接上实时流。
+3. 增量的 `after_cursor`（13）是起点，`cursor`（12）是终点。`replay`（14）按提交顺序列出各个 `rev` 的对象和删除记录，不再嵌套。每批先按键覆盖，再删除。最后应用外层字段，整条消息成功后才保存终点。没有变化也回一条。比如同一会话先删除再新建，后一批的新摘要应当保留。归档项目时，任务留在对象表里，变更日志记下任务的删除。恢复项目时再发任务。
+4. 缺游标、游标超前或身份不符、日志已裁掉或中间缺行、超过任一上限、遇到未知类型或损坏记录时，从当前对象表发 `full=true` 和 `cursor`。客户端替换整个 fleet，允许版本和序号变小。不会先发一段不完整的增量。
+5. 实时推送沿用外层对象、删除记录和起止游标。每条增量的起点都要等于缓存游标。对不上时先丢弃，从最后成功位置重订。一次提交可写多行，`pending`、`done`、`retryable` 命令回执只推进位置。不能要求每次只增加 1。
+6. 同时协商 `spaces` 时，每次订阅都附上当前的中转空间。补发和单独的空间更新带 `replace_spaces=true`（15），空列表也能清空。空间状态不写入日志，单独推送时起止游标相同。
+
+`seq` 是 `changes` 的行号，按最新 1 万行保留。`epoch` 是不透明标识，绑定 hub、该行的随机标识和当前能看的字段。标识和行一起提交，正常重启后仍能核对。假设客户端读到 100，hub 恢复了 80 的备份又写到 110，新旧 100 的标识不同，必须换快照。会话对话仍用第 6.2 节的 `history` 和条目序号。
+
+**未协商时**
+
+沿用 `Subscribe.since` 传最后应用的 `rev`。hub 从对象表取此后每个键的最新值和删除记录。首次、换构建、`since=0`、版本超前或低于墓碑下界（保留最近 10 万个修订）时发全量。桌面和 Android 连接支持 `spaces` 的旧 hub 时仍传 0 刷新空间。后续按 `rev` 推送。
 
 删除记录是 `Deleted{kind, key}`：
 
@@ -2131,7 +2137,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 | `reachable` | 链路连着 |
 | `relay` | 这条链路提供 CONNECT |
 
-客户端要在 `ClientHello` 里报 `spaces` 才收得到。全量快照列出全部 relay 空间；增量里有列表就整表替换。
+客户端要在 `ClientHello` 里报 `spaces` 才收得到。全量快照列出全部 relay 空间。增量的空列表是否替换见第 5 节的 `replace_spaces`。
 
 只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、四个消息（信封 720–723）、上面列的字段（50–54 号：各消息的 `machine_id` 50，`InteractionClosed` 的 `resolved_by`、`resolution` 51、52，`DaemonSession` 的 `settings`、`seen_at_ms`、`account_id`、`user_emoji`、`user_title` 50–54；`Machine.hub_id`、`hub_name` 50、51）。`DaemonSession` 的 55–57 是简报（第 5.7 节），不只用在链路上。`FleetUpdate.spaces` 11、`LinkedSpace`、能力 `spaces`。
 

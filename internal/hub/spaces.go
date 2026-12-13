@@ -73,21 +73,7 @@ func (h *Hub) publishSpaces() {
 }
 
 func (h *Hub) publishSpacesLocked() {
-	spaces := h.linkedSpacesLocked()
-	events := map[fleetCaps]*pb.Envelope{}
-	for s := range h.fleet {
-		f := fleetFeatures(s)
-		if !f.spaces {
-			continue
-		}
-		ev := events[f]
-		if ev == nil {
-			upd := &pb.FleetUpdate{Rev: h.rev, Spaces: spaces}
-			ev = &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: h.fleetViewLocked(upd, f)}}
-			events[f] = ev
-		}
-		s.push(ev)
-	}
+	h.pushFleetLocked(&pb.FleetUpdate{Rev: h.rev, Spaces: h.linkedSpacesLocked(), ReplaceSpaces: true}, h.fleetHead)
 }
 
 func (h *Hub) kickRelayAttentionLocked() {

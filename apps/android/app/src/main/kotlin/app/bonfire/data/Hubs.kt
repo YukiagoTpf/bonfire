@@ -117,8 +117,9 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         if (account != renamed) {
             runCatching { accounts.save(accounts().map { if (it.hubId == hub) renamed else it }) }
         }
-        // The page starts its fleet subscription at zero. The old fleet is only a cache.
-        states[hub] = previous.copy(account = renamed, welcome = welcome, fleet = Fleet(), relayed = via != null)
+        // The WebView may resume its in-memory fleet on the same wire.
+        val fleet = if ("fleet_resume" in welcome.capabilities) previous.fleet else Fleet()
+        states[hub] = previous.copy(account = renamed, welcome = welcome, fleet = fleet, relayed = via != null)
         publish()
     }
 

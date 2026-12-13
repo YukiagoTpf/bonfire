@@ -864,11 +864,15 @@ func TestFilterFleetForLegacyCopiesAllFields(t *testing.T) {
 			Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
 			Content: &pb.Interaction_Form{Form: &pb.FormRequest{Title: "Inner", SchemaJson: `{}`}},
 		}},
-		Deleted:  []*pb.Deleted{{Kind: "session", Key: "m1/runtime/old"}},
-		Personas: []*pb.Persona{{Family: "claude", ImageId: "img1"}},
-		Projects: []*pb.Project{{Id: "project-one"}},
-		Tasks:    []*pb.Task{{Id: "task-one", ProjectId: "project-one"}},
-		Spaces:   []*pb.LinkedSpace{{HubId: "h1", Name: "work", Waiting: 1, Reachable: true, Relay: true}},
+		Deleted:       []*pb.Deleted{{Kind: "session", Key: "m1/runtime/old"}},
+		Personas:      []*pb.Persona{{Family: "claude", ImageId: "img1"}},
+		Projects:      []*pb.Project{{Id: "project-one"}},
+		Tasks:         []*pb.Task{{Id: "task-one", ProjectId: "project-one"}},
+		Spaces:        []*pb.LinkedSpace{{HubId: "h1", Name: "work", Waiting: 1, Reachable: true, Relay: true}},
+		Cursor:        &pb.FleetCursor{Seq: 9, Epoch: "new"},
+		AfterCursor:   &pb.FleetCursor{Seq: 8, Epoch: "old"},
+		Replay:        []*pb.FleetUpdate{{Rev: 42}},
+		ReplaceSpaces: true,
 	}
 
 	// Ensure our test fixture populates every descriptor field on FleetUpdate so

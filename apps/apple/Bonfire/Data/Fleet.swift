@@ -20,6 +20,7 @@ extension Bonfire_V1_SessionRef {
 /// app applies its updates in order (docs/protocol.md §5).
 struct Fleet: Equatable {
     var rev: UInt64 = 0
+    var cursor: Bonfire_V1_FleetCursor?
     var machines: [String: Bonfire_V1_Machine] = [:]
     /// By "machine/env".
     var envs: [String: Bonfire_V1_Env] = [:]
@@ -37,36 +38,42 @@ struct Fleet: Equatable {
 
     func applying(_ u: Bonfire_V1_FleetUpdate) -> Fleet {
         var f = u.full ? Fleet() : self
-        for m in u.machines { f.machines[m.machineID] = m }
-        for e in u.envs { f.envs[e.machineID + "/" + e.envID] = e }
-        for s in u.sessions { f.sessions[s.ref.key] = s }
-        for i in u.interactions { f.interactions[i.id] = i }
-        for p in u.personas { f.personas[p.family] = p }
-        for p in u.projects { f.projects[p.id] = p }
-        for t in u.tasks { f.tasks[t.id] = t }
-        // Protocol §11.7: full snapshot lists every relay space; non-empty list on an
-        // incremental update replaces the client's copy; empty on incremental means unchanged.
-        if u.full || !u.spaces.isEmpty {
-            f.linkedSpaces = Dictionary(
+        for batch in u.replay { f.merge(batch) }
+        f.merge(u)
+        f.rev = max(u.rev, u.full ? 0 : rev)
+        f.cursor = u.hasCursor ? u.cursor : nil
+        return f
+    }
+
+    private mutating func merge(_ u: Bonfire_V1_FleetUpdate) {
+        for m in u.machines { machines[m.machineID] = m }
+        for e in u.envs { envs[e.machineID + "/" + e.envID] = e }
+        for s in u.sessions { sessions[s.ref.key] = s }
+        for i in u.interactions { interactions[i.id] = i }
+        for p in u.personas { personas[p.family] = p }
+        for p in u.projects { projects[p.id] = p }
+        for t in u.tasks { tasks[t.id] = t }
+        // Protocol §11.7: full snapshot lists every relay space; replaceSpaces can
+        // also explicitly clear the relay list on an incremental update.
+        if u.full || u.replaceSpaces || !u.spaces.isEmpty {
+            linkedSpaces = Dictionary(
                 u.spaces.filter { !$0.hubID.isEmpty }.map { ($0.hubID, LinkedSpace($0)) },
                 uniquingKeysWith: { _, newer in newer }
             )
         }
         for d in u.deleted {
             switch d.kind {
-            case "machine": f.machines[d.key] = nil
-            case "env": f.envs[d.key] = nil
-            case "session": f.sessions[d.key] = nil
-            case "interaction": f.interactions[d.key] = nil
-            case "persona": f.personas[d.key] = nil
-            case "project": f.projects[d.key] = nil
-            case "task": f.tasks[d.key] = nil
-            case "linked_space": f.linkedSpaces[d.key] = nil
+            case "machine": machines[d.key] = nil
+            case "env": envs[d.key] = nil
+            case "session": sessions[d.key] = nil
+            case "interaction": interactions[d.key] = nil
+            case "persona": personas[d.key] = nil
+            case "project": projects[d.key] = nil
+            case "task": tasks[d.key] = nil
+            case "linked_space": linkedSpaces[d.key] = nil
             default: break
             }
         }
-        f.rev = max(u.rev, u.full ? 0 : rev)
-        return f
     }
 
     /// The fleet a cache file holds. One another build of the app wrote may
@@ -76,7 +83,10 @@ struct Fleet: Equatable {
     /// whole fleet again (docs/protocol.md §5).
     static func cached(_ u: Bonfire_V1_FleetUpdate, writtenBy build: String?, current: Int64) -> Fleet {
         var f = Fleet().applying(u)
-        if build?.trimmingCharacters(in: .whitespacesAndNewlines) != String(current) { f.rev = 0 }
+        if build?.trimmingCharacters(in: .whitespacesAndNewlines) != String(current) {
+            f.rev = 0
+            f.cursor = nil
+        }
         return f
     }
 
@@ -85,6 +95,7 @@ struct Fleet: Equatable {
         .with {
             $0.rev = rev
             $0.full = true
+            if let cursor { $0.cursor = cursor }
             $0.machines = Array(machines.values)
             $0.envs = Array(envs.values)
             $0.sessions = Array(sessions.values)
@@ -147,6 +158,49 @@ struct Fleet: Equatable {
             if $0.state == .working { return workingSince($0) > workingSince($1) }
             return $0.updatedAtMs > $1.updatedAtMs
         }
+    }
+}
+
+/// One connection's fleet subscription. A gap leaves the cache untouched
+/// until the hub sends a frame starting at the last applied checkpoint.
+struct FleetSubscription {
+    enum Action: Equatable { case apply, resubscribe, ignore }
+    private var resume = false
+    private var repairing = false
+    private(set) var waiting = true
+
+    mutating func begin(_ welcome: Bonfire_V1_Welcome, fleet: Fleet) -> Bonfire_V1_Subscribe {
+        resume = welcome.capabilities.contains("fleet_resume")
+        repairing = false
+        waiting = true
+        return request(fleet)
+    }
+
+    func request(_ fleet: Fleet) -> Bonfire_V1_Subscribe {
+        .with {
+            $0.topic = "fleet"
+            if resume {
+                if let cursor = fleet.cursor { $0.fleetCursor = cursor }
+            } else {
+                $0.since = fleet.rev
+            }
+        }
+    }
+
+    mutating func receive(_ u: Bonfire_V1_FleetUpdate, fleet: Fleet) -> Action {
+        if resume {
+            let follows = u.hasAfterCursor && u.afterCursor == fleet.cursor &&
+                (u.cursor.seq > u.afterCursor.seq || u.cursor == u.afterCursor)
+            guard u.hasCursor, !u.cursor.epoch.isEmpty, u.full || follows else {
+                if repairing { return .ignore }
+                repairing = true
+                waiting = true
+                return .resubscribe
+            }
+        }
+        repairing = false
+        waiting = false
+        return .apply
     }
 }
 

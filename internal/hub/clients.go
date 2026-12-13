@@ -57,6 +57,7 @@ type clientConn struct {
 	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
 	runtime           atomic.Bool
 	ledger            atomic.Bool
+	fleetResume       atomic.Bool
 	addProject        atomic.Bool
 	removeProject     atomic.Bool
 	userLeaders       atomic.Bool
@@ -79,9 +80,10 @@ type clientConn struct {
 // inFront reports whether the app is in the foreground.
 func (c *clientConn) inFront() bool { return c.foreground.Load() }
 
-func (c *clientConn) supportsRuntime() bool { return c.runtime.Load() }
-func (c *clientConn) supportsLedger() bool  { return c.ledger.Load() }
-func (c *clientConn) supportsSpaces() bool  { return c.spaces.Load() }
+func (c *clientConn) supportsRuntime() bool     { return c.runtime.Load() }
+func (c *clientConn) supportsLedger() bool      { return c.ledger.Load() }
+func (c *clientConn) supportsFleetResume() bool { return c.fleetResume.Load() }
+func (c *clientConn) supportsSpaces() bool      { return c.spaces.Load() }
 
 // ServeClient runs a client's connection until it ends.
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
@@ -525,6 +527,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
 	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
 	c.ledger.Store(protocol.HasCap(hello.Capabilities, protocol.CapLedger))
+	c.fleetResume.Store(protocol.HasCap(hello.Capabilities, protocol.CapFleetResume))
 	c.fireKeeperSwap.Store(protocol.HasCap(hello.Capabilities, protocol.CapFireKeeperSwap))
 	c.headlessMove.Store(c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(hello.Capabilities, protocol.CapHeadlessMove))
 	c.spaces.Store(protocol.HasCap(hello.Capabilities, protocol.CapSpaces))
@@ -575,6 +578,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	}
 	if c.headlessMove.Load() {
 		caps = append(caps, protocol.CapHeadlessMove)
+	}
+	if c.supportsFleetResume() {
+		caps = append(caps, protocol.CapFleetResume)
 	}
 	if desktopNotify {
 		caps = append(caps, protocol.CapDesktopNotify)
@@ -661,7 +667,7 @@ func wrap(env *pb.Envelope, err error) (*pb.Envelope, error) {
 func (c *clientConn) subscribe(s *pb.Subscribe) error {
 	switch topic := s.GetTopic(); {
 	case topic == "fleet":
-		return c.hub.subscribeFleet(c, s.Since)
+		return c.hub.subscribeFleetFrom(c, s.Since, s.FleetCursor)
 	case topic == "plugins":
 		return c.subscribePlugins()
 	case topic == "plugin_approvals":

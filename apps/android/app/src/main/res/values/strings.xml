@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Bonfire</string>
     <string name="widget_label">Bonfire 概览</string>
-    <string name="widget_description">哪些在等你、哪些在干活</string>
+    <string name="widget_description">待处理和工作中的会话</string>
     <string name="tile_label">Bonfire</string>
 </resources>

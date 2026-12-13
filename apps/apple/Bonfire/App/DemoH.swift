@@ -57,7 +57,7 @@ extension DemoFleet {
             $0.hostStatus = .idle
             $0.updatedAtMs = now - 9 * min
             $0.lastTurnEndedAtMs = now - 9 * min
-            $0.brief = .with { $0.now = "换证书和清旧证书都在等你"; $0.source = .digest }
+            $0.brief = .with { $0.now = "换证书和清旧证书都待批准"; $0.source = .digest }
             $0.team = .with { $0.leaders = 2 }
             $0.permissionMode = "bypassPermissions"
         }
@@ -434,7 +434,7 @@ extension DemoFleet {
             $0.attention = .quiet
             $0.hostStatus = .idle
             $0.updatedAtMs = now - 4 * min
-            $0.brief = .with { $0.now = "月末对账任务在等你确认"; $0.source = .digest }
+            $0.brief = .with { $0.now = "月末对账任务待确认"; $0.source = .digest }
             $0.team = .with { $0.leaders = 1 }
         }
 
@@ -570,7 +570,7 @@ extension DemoFleet {
             turn(4, "quiz-plugin 那边把港股题也排进 backlog", ["交给 quiz-plugin Keeper 了，等 #22 合并以后它再开。"], at: 50,
                  tools: [(.read, 1)]),
             turn(5, "今天各处怎么样？",
-                 ["三个 Keeper 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。"],
+                 ["三个 Keeper 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书的 `systemctl restart` 命令待批准；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的是待处理事项。"],
                  at: 12, tools: [(.read, 4), (.search, 2), (.edit, 1)],
                  notices: [("tool_error", "读 gateway 的账本超时，用的是 20 分钟前的缓存")]),
         ]

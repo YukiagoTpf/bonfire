@@ -296,7 +296,7 @@ export function FireKeeperPage({
 export function fleetLine(hub: HubSnapshot): string {
   const smiths = keeperHome(hub).keepers.length;
   const leaders = leaderGroups(hub).reduce((n, g) => n + g.leaders.filter((l) => !l.ended).length, 0);
-  return [smiths ? `${smiths} 个 ${NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 在跑` : ""].filter(Boolean).join(" · ");
+  return [smiths ? `${smiths} 个 ${NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 工作中` : ""].filter(Boolean).join(" · ");
 }
 
 function FireKeeperIntro({ empty, children }: { empty: boolean; children?: React.ReactNode }) {

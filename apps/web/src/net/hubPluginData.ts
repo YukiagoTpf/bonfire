@@ -75,9 +75,9 @@ export function hubPluginApprovalNoticeText(approvals: readonly HubPluginToolApp
   if (approvals.length === 0) return null;
   if (approvals.length === 1) {
     const name = approvals[0]?.pluginId.trim() || "插件";
-    return `Firelink 插件 ${name} 要你批准 1 个操作`;
+    return `Firelink 插件 ${name} 有 1 个操作待批准`;
   }
-  return `Firelink 插件要你批准 ${approvals.length} 个操作`;
+  return `Firelink 插件有 ${approvals.length} 个操作待批准`;
 }
 
 const ROLE_TO_PLUGIN: Record<Role, string> = {

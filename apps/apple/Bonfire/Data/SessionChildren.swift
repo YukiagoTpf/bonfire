@@ -26,7 +26,7 @@ enum SessionMarkState: Int, Comparable, Equatable {
 
     var spokenWord: String {
         switch self {
-        case .asks: "要你回答"
+        case .asks: "待处理"
         case .error: "出错了"
         case .working: "工作中"
         case .unseen: "做完未看"
@@ -416,13 +416,13 @@ enum SessionChildren {
 
         if role == .leader {
             if waitingCount > 0 {
-                return "\(liveCount) 个 \(noun) · \(waitingCount) 个等你"
+                return "\(liveCount) 个 \(noun) · \(waitingCount) 个待处理"
             }
             if workingCount > 0 && unseenCount == 0 && workingCount == liveCount {
-                return "\(workingCount) 个 \(noun) 在跑"
+                return "\(workingCount) 个 \(noun) 工作中"
             }
             if workingCount > 0 {
-                return "\(liveCount) 个 \(noun) · \(workingCount) 个在跑"
+                return "\(liveCount) 个 \(noun) · \(workingCount) 个工作中"
             }
             if unseenCount > 0 {
                 return "\(liveCount) 个 \(noun) · \(unseenCount) 个做完未看"
@@ -430,13 +430,13 @@ enum SessionChildren {
             return "\(liveCount) 个 \(noun)"
         } else {
             if workingCount > 0 && waitingCount > 0 {
-                return "\(workingCount) 个 \(noun) 在跑 · \(waitingCount) 个等你"
+                return "\(workingCount) 个 \(noun) 工作中 · \(waitingCount) 个待处理"
             }
             if workingCount > 0 {
-                return "\(workingCount) 个 \(noun) 在跑"
+                return "\(workingCount) 个 \(noun) 工作中"
             }
             if waitingCount > 0 {
-                return "\(waitingCount) 个 \(noun) 等你"
+                return "\(waitingCount) 个 \(noun) 待处理"
             }
             if unseenCount > 0 {
                 return "\(liveCount) 个 \(noun) · \(unseenCount) 个做完未看"

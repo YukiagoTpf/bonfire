@@ -28,7 +28,7 @@ class NotifierTest {
             "hub" to "work",
             "hub_name" to "公司",
             "title" to "ignored-title",
-            "text" to "有 3 件事要你回答",
+            "text" to "有 3 项待处理",
             "waiting" to "3",
             "link" to "bonfire://space/work",
             // Even if stray session/machine keys are present, space_waiting carries no session content.
@@ -38,12 +38,12 @@ class NotifierTest {
         val parsed = Notifier.spaceWaitingContent(payload)!!
         assertEquals("work", parsed.hubId)
         assertEquals("公司", parsed.title)
-        assertEquals("有 3 件事要你回答", parsed.text)
+        assertEquals("有 3 项待处理", parsed.text)
         assertEquals("bonfire://space/work", parsed.link)
         assertEquals(NotificationRoute(hubId = "work", spaceOnly = true), Spaces.parseNotificationRoute(parsed.link))
 
         // Tapping a notification carrying hub_id switches to that space with no warp destination.
-        val missingLink = Notifier.spaceWaitingContent(mapOf("kind" to "space_waiting", "hub_id" to "lab", "hub_name" to "实验室", "waiting" to "1", "text" to "有 1 件事要你回答"))!!
+        val missingLink = Notifier.spaceWaitingContent(mapOf("kind" to "space_waiting", "hub_id" to "lab", "hub_name" to "实验室", "waiting" to "1", "text" to "有 1 项待处理"))!!
         assertEquals("bonfire://space/lab", missingLink.link)
         assertEquals(NotificationRoute(hubId = "lab", spaceOnly = true), Spaces.parseNotificationRoute(missingLink.link))
 

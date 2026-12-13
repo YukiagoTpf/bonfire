@@ -491,7 +491,7 @@ struct DecisionSheet: View {
                 }
                 Button("取消", role: .cancel) { confirmAbandonTask = nil }
             } message: {
-                Text("任务会标为失败并退出「需要你」。对话记录还在。")
+                Text("任务会标为失败并移出「待处理」。对话记录还在。")
             }
             .alert(
                 "仍然删掉 worktree？",

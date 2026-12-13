@@ -180,7 +180,7 @@ function FullTreeNode({
 
   const rollupParts: string[] = [];
   if (rollup.errors > 0) rollupParts.push(`${rollup.errors} 出错`);
-  if (rollup.needs > 0) rollupParts.push(`${rollup.needs} 等你`);
+  if (rollup.needs > 0) rollupParts.push(`${rollup.needs} 个待处理`);
 
   const rowTrigger = (
     <button

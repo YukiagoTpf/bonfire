@@ -85,12 +85,12 @@ async function smoke() {
     assert.deepEqual(await send('phone'), { phone: 0 });
     const trayShows = (label) => instance.evaluate((_, text) =>
       globalThis.bonfireNotificationSmoke.menu?.items.some((item) => item.label === text), label);
-    await until(() => trayShows('notification-smoke · 已连接 · 1 件要你回答'), 'missing live space count');
+    await until(() => trayShows('notification-smoke · 已连接 · 1 项待处理'), 'missing live space count');
     await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('lock-screen'));
-    await until(() => trayShows('notification-smoke · 未连接 · 上次 1 件要你回答'), 'missing last known count while parked');
+    await until(() => trayShows('notification-smoke · 未连接 · 上次 1 项待处理'), 'missing last known count while parked');
     await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('unlock-screen'));
     await until(async () => (await send('ready')).ready, 'desktop did not report ready after unlock');
-    await until(() => trayShows('notification-smoke · 已连接 · 1 件要你回答'), 'missing space count after unlock');
+    await until(() => trayShows('notification-smoke · 已连接 · 1 项待处理'), 'missing space count after unlock');
     assert.equal(await instance.evaluate(() => globalThis.bonfireNotificationSmoke.calls.length), 1);
     assert.deepEqual(await send('phone'), { phone: 0 });
     await instance.evaluate(() => globalThis.bonfireNotificationSmoke.notice.emit('click'));

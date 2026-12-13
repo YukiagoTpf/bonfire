@@ -29,7 +29,7 @@ const legacyAcme = reposOf(legacyHub).find((r) => r.project === "acme-api");
 const canonicalAcme = reposOf(hub).find((r) => r.projectId === "acme-api");
 
 describe("layout I: canonical projects and IA-1 project tree", () => {
-  it("merges multi-machine locations into one canonical project row and places all live solo sessions in 「独行」", () => {
+  it("merges multi-machine locations into one canonical project row and places all live solo sessions in 「其他会话」", () => {
     const repos = reposOf(hub);
     expect(canonicalAcme?.key).toBe("acme-api");
     expect(canonicalAcme?.projectId).toBe("acme-api");
@@ -38,7 +38,7 @@ describe("layout I: canonical projects and IA-1 project tree", () => {
     const solo = repos.at(-1);
     expect(solo?.key).toBe(SOLO_REPO_KEY);
     expect(solo?.isSolo).toBe(true);
-    expect(solo?.project).toBe("独行");
+    expect(solo?.project).toBe("其他会话");
     expect(solo?.solo.map((s) => s.id)).toContain("claude:s-scratch");
 
     // In the IA-1 project tree, project branches own Keeper + Leaders only; all live solo sessions sit in the bottom 独行 section.

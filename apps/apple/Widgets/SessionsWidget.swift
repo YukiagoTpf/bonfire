@@ -11,7 +11,7 @@ struct SessionsWidget: Widget {
             SessionsWidgetView(entry: entry)
         }
         .configurationDisplayName("会话")
-        .description("哪些等你，哪些工作中，哪些有新进展。")
+        .description("待处理、工作中和有新进展的会话。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -91,12 +91,13 @@ struct SessionsWidgetView: View {
                 // None: faint by the text's levels, not by fading (docs/ui-guidelines.md 4.5).
                 HStack(spacing: 6) {
                     Circle().fill(n == 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(k.dot)).frame(width: 8, height: 8)
-                    Text(k.label).font(.caption).foregroundStyle(n == 0 ? .tertiary : .secondary)
                     Spacer(minLength: 4)
                     Text("\(n)").font(.title3.weight(.semibold)).monospacedDigit()
                         .foregroundStyle(n == 0 ? .tertiary : .primary)
                         .contentTransition(.numericText(value: Double(n)))
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(n) 个\(k.label)")
             }
             Footer(snapshot: s)
         }

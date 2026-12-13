@@ -416,7 +416,7 @@ export function RepoSidebar({
     const open = machineExpansion.isExpanded(key, holdsOpen);
     const { state, asks } = soloBranchState(hub, group.solo);
     const spoken = [
-      "独行",
+      "其他会话",
       `${group.solo.length} 个会话`,
       !open && asks > 0 ? askSpoken(asks) : "",
       !open && state !== "idle" && state !== "asks" ? STATE_WORDS[state] : "",
@@ -435,9 +435,9 @@ export function RepoSidebar({
           )}
         >
           <SoloAvatar size="xs" leading />
-          <span data-row-title="" className="min-w-0 flex-1 truncate font-medium">独行</span>
+          <span data-row-title="" className="min-w-0 flex-1 truncate font-medium">其他会话</span>
           {!open && asks > 0 ? (
-            <span className="shrink-0 text-xs text-secondary tabular-nums">{asks} 等你</span>
+            <span className="shrink-0 text-xs text-secondary tabular-nums">{asks}</span>
           ) : (
             <span className="shrink-0 text-xs text-tertiary tabular-nums">{group.solo.length}</span>
           )}
@@ -449,7 +449,7 @@ export function RepoSidebar({
           </span>
         </button>
         {open ? (
-          <ul aria-label={`${group.label} 的独行会话`} className="mt-0.5 mr-2 mb-1 ml-6 flex flex-col gap-0.5 border-l border-border pl-2">
+          <ul aria-label={`${group.label} 的其他会话`} className="mt-0.5 mr-2 mb-1 ml-6 flex flex-col gap-0.5 border-l border-border pl-2">
             {group.solo.map((s) => renderSolo(s, !group.online))}
           </ul>
         ) : null}
@@ -476,7 +476,7 @@ export function RepoSidebar({
           data-machine-toggle={group.key}
           data-list-row=""
           aria-expanded={isExpanded}
-          aria-label={`${group.label}，${group.online ? `${group.projectCount} 个项目` : "离线"}${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${isExpanded ? "收起" : "展开"}`}
+          aria-label={`${group.label}，${group.online ? `${group.projectCount} 个项目` : "离线"}${group.waitingCount ? `，${group.waitingCount} 项待处理` : ""}，${isExpanded ? "收起" : "展开"}`}
           onClick={() => machineExpansion.toggle(group.key, holdsCurrent)}
           className={cn(
             "mx-2 flex min-h-ctl-row items-center gap-2 rounded-md px-2 text-left text-sm outline-none select-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -493,10 +493,10 @@ export function RepoSidebar({
           {group.waitingCount > 0 ? (
             <span className="inline-flex shrink-0 items-center gap-1 text-xs text-secondary tabular-nums">
               <StatusMark state="needs" slot={false} />
-              <span>{`${group.waitingCount} 等你`}</span>
+              <span>{`${group.waitingCount}`}</span>
             </span>
           ) : group.online && group.runningCount > 0 ? (
-            <span className="shrink-0 text-xs text-secondary tabular-nums">{`${group.runningCount} 在跑`}</span>
+            <span className="shrink-0 text-xs text-secondary tabular-nums">{`${group.runningCount} 个工作中`}</span>
           ) : !group.online ? (
             <span className="shrink-0 text-xs text-tertiary">离线</span>
           ) : null}
@@ -558,7 +558,7 @@ export function RepoSidebar({
             ) : null}
           </button>
         </Tooltip>
-        {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" hint={`${MOD}N`} onClick={onNewSession} /> : null}
+        {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建任务" hint={`${MOD}N`} onClick={onNewSession} /> : null}
       </div>
       <ScrollArea
         aria-label="项目列表"
@@ -603,7 +603,7 @@ export function RepoSidebar({
                   <StatusMark state={pinnedGroup ? (pinnedGroup.online ? "online" : "offline") : "offline"} slot={false} />
                   <span className="min-w-0 flex-1 truncate">{pinnedLabel}</span>
                   {pinnedRunningCount > 0 ? (
-                    <span className="shrink-0 text-tertiary tabular-nums">{`${pinnedRunningCount} 在跑`}</span>
+                    <span className="shrink-0 text-tertiary tabular-nums">{`${pinnedRunningCount} 个工作中`}</span>
                   ) : null}
                 </button>
                 {onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : null}

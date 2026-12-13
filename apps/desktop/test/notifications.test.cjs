@@ -28,8 +28,8 @@ test('notification uses the connected space and opens the session without action
 });
 
 test('a space badge uses current, relayed, or last known waiting counts', () => {
-  assert.deepEqual(waitingBadge(true, 1, [{ waiting: 5 }]), { count: 1, status: '已连接 · 1 件要你回答' });
-  assert.deepEqual(waitingBadge(false, 1, [{ waiting: 2 }]), { count: 2, status: '未连接 · 2 件要你回答' });
+  assert.deepEqual(waitingBadge(true, 1, [{ waiting: 5 }]), { count: 1, status: '已连接 · 1 项待处理' });
+  assert.deepEqual(waitingBadge(false, 1, [{ waiting: 2 }]), { count: 2, status: '未连接 · 2 项待处理' });
   assert.deepEqual(waitingBadge(false, 1, [{ waiting: 0 }]), { count: 0, status: '未连接' });
-  assert.deepEqual(waitingBadge(false, 1, []), { count: 1, status: '未连接 · 上次 1 件要你回答' });
+  assert.deepEqual(waitingBadge(false, 1, []), { count: 1, status: '未连接 · 上次 1 项待处理' });
 });

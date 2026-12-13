@@ -181,7 +181,7 @@ func TestRelayE2E(t *testing.T) {
 	waitFor(t, "space push", func() bool { return len(fs.kinds()) >= 1 })
 	m := fs.last()
 	if d := m.Data; d["kind"] != "space_waiting" || d["hub"] != company.ID ||
-		d["text"] != "有 1 件事要你回答" || d["link"] != "bonfire://space/"+company.ID ||
+		d["text"] != "有 1 项待处理" || d["link"] != "bonfire://space/"+company.ID ||
 		strings.Contains(d["text"], "Pick a color") || m.CollapseKey != "space:"+company.ID {
 		t.Fatalf("space push %+v", m)
 	}

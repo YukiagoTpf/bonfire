@@ -191,7 +191,7 @@ struct ComposerOptionsSheet: View {
                                     optionRow(
                                         title: "后台任务",
                                         symbol: "timer",
-                                        value: runningBg > 0 ? "\(runningBg) 个在跑" : "\(s.background.count) 条记录"
+                                        value: runningBg > 0 ? "\(runningBg) 个工作中" : "\(s.background.count) 条记录"
                                     )
                                 }
                             }

@@ -35,7 +35,7 @@ async function exercise(page, rig, step, shot) {
   const composer = main.locator('textarea');
   const smithMessage = 'Smoke Keeper message';
   const reply = (prompt, scope = main) => scope.getByText('Echo: ' + prompt, { exact: true });
-  const soloRow = ({ ref }) => nav.getByRole('list', { name: / 的独行会话$/u })
+  const soloRow = ({ ref }) => nav.getByRole('list', { name: / 的其他会话$/u })
     .locator(`[data-tree-session="${ref.machineId}/${ref.envId}/${ref.sessionId}"]`);
   const fireKeeper = () => button('Fire Keeper', nav).click();
   const selectProject = async (project) => {
@@ -185,7 +185,7 @@ async function exercise(page, rig, step, shot) {
 
   await step('05-sidebar-session', async () => {
     await selectProject(active);
-    await button('新建会话', nav).click();
+    await button('新建任务', nav).click();
     const start = main.locator('[data-start-page="desktop"]');
     await visible(start.getByRole('heading', exact(`在 ${active} 里做什么？`)));
     await start.getByRole('tab', exact('会话')).click();
@@ -203,8 +203,8 @@ async function exercise(page, rig, step, shot) {
 
   await step('05-local-solo', async () => {
     await button('本机').click();
-    const form = dialog('新建会话');
-    await button('新建会话', dialog('本机')).click();
+    const form = dialog('新建任务');
+    await button('新建任务', dialog('本机')).click();
     await visible(form.getByLabel('电脑', { exact: true }));
     await expect(form.getByLabel('启动配置')).toHaveText(launcher, { timeout });
     const dir = rig.dirs['local-solo'];

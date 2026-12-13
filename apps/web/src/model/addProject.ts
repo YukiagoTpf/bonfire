@@ -225,7 +225,7 @@ export interface FolderSuggestionGroup {
 }
 
 const SUGGESTION_GROUP_META: ReadonlyArray<{ key: SuggestionGroupKey; label: string }> = [
-  { key: "running", label: "在跑的 agent" },
+  { key: "running", label: "工作中的 agent" },
   { key: "workspace", label: "herdr 工作区" },
   { key: "recent", label: "最近" },
   { key: "scan", label: "其他检出" },

@@ -93,9 +93,33 @@ struct HearthFilament: View {
     }
 }
 
+/// The row speaks the full summary. Each visible count already has a state mark.
+struct HFireKeeperSummary: View {
+    let keeper: HomeModel.FireKeeper
+    let fleet: Fleet
+
+    var body: some View {
+        if (keeper.sessionId == nil && fleet.hiddenFireKeeper != nil) || (keeper.waiting == 0 && keeper.working == 0) {
+            Text(HomeLayoutRules.fireKeeperSummary(keeper, fleet: fleet))
+        } else {
+            HStack(spacing: Space.xs) {
+                if keeper.waiting > 0 {
+                    HStateMark(kind: .asks, size: 9, slot: false)
+                    Text("\(keeper.waiting)")
+                }
+                if keeper.working > 0 {
+                    HStateMark(kind: .working, size: 9, slot: false)
+                    Text("\(keeper.working)")
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 /// Machine group header for the single Home screen and iPad sidebar (docs/design-system.md 3.5, 4.2, 7.1):
 /// leading disclosure chevron (16 pt slot), online/offline mark, machine name (500),
-/// summary 「3 项目 · 2 在跑」, and trailing ⋯ button opening machine details.
+/// summary 「3 项目 · 2 个工作中」, and trailing ⋯ button opening machine details.
 struct HomeMachineHeader: View {
     let machine: HomeModel.Machine
     let expanded: Bool
@@ -149,7 +173,7 @@ struct HomeMachineHeader: View {
 
     private var spokenLabel: String {
         var parts = [machine.name, HomeLayoutRules.machineMeta(machine)]
-        if machine.waiting > 0 { parts.append("\(machine.waiting) 个等你") }
+        if machine.waiting > 0 { parts.append("\(machine.waiting) 个待处理") }
         return parts.joined(separator: "，")
     }
 }

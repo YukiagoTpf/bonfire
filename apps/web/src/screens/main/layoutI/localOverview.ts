@@ -389,9 +389,9 @@ function sessionActivityItem(hub: HubSnapshot, s: Session): ActivityItem & { at:
     state === "error"
       ? "遇到错误"
       : state === "asks"
-        ? "需要你确认"
+        ? "待处理"
         : state === "working"
-          ? "正在处理"
+          ? "工作中"
           : state === "unseen"
             ? "完成了新一轮"
             : s.ended

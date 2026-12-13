@@ -115,7 +115,7 @@ func (u *uplink) applyAttention(a *pb.LinkAttention) {
 }
 
 func spaceWaitingText(n uint32) string {
-	return fmt.Sprintf("有 %d 件事要你回答", n)
+	return fmt.Sprintf("有 %d 项待处理", n)
 }
 
 func (h *Hub) pushSpaceWaiting(spaceID, spaceName string, n uint32) {

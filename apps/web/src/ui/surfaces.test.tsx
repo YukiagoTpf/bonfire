@@ -36,7 +36,7 @@ describe("Surface primitives", () => {
 
     const waiting = renderToStaticMarkup(
       <Card padding="sm" accent="waiting" selected onOpen={() => {}} label="打开">
-        要你回答
+        待回答
       </Card>,
     );
     expect(waiting).toContain("p-3");
@@ -69,7 +69,7 @@ describe("Surface primitives", () => {
     expect(md).toContain("size-3.5");
 
     const lg = renderToStaticMarkup(
-      <ListRow size="lg" leadingSlot="avatar" title="acme-api Keeper" detail="正在跑" selected look="bleed" label="Keeper" onOpen={() => {}} />,
+      <ListRow size="lg" leadingSlot="avatar" title="acme-api Keeper" detail="工作中" selected look="bleed" label="Keeper" onOpen={() => {}} />,
     );
     expect(lg).toContain("py-3");
     expect(lg).toContain("font-medium");

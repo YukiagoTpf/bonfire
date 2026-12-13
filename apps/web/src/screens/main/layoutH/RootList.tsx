@@ -32,6 +32,7 @@ import { ListRow } from "@/ui/ListRow";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { ContextMenu, Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
+import { StateCounts } from "@/ui/StateCounts";
 
 import { boardEntryTitle } from "../../board/boardState";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
@@ -130,11 +131,11 @@ function buildNeedItem(hub: HubSnapshot, row: NeedRow): NeedYouItem | undefined 
           ? `${projectName} · Worker`
           : "Worker"
         : session.role === "solo" || (hub.hub.caps.ledger && !hasProject)
-          ? "独行"
-          : projectName || "独行";
+          ? "其他会话"
+          : projectName || "其他会话";
   const question = trouble
     ? troubleLineText(trouble, hub.now)
-    : row.subtitle || session.brief?.ask || session.brief?.now || "要你回答";
+    : row.subtitle || session.brief?.ask || session.brief?.now || "待回答";
   return {
     session,
     worker,
@@ -203,7 +204,7 @@ function projectLiveSubtitle(hub: HubSnapshot, repo: Repo | undefined, proj: Hom
       if (liveKeeper.attention === "working") return `${NAMES.keeperWord} 工作中`;
     }
   }
-  if (proj.runningLeaders > 0) return `${proj.runningLeaders} 个任务在跑`;
+  if (proj.runningLeaders > 0) return `${proj.runningLeaders} 个任务工作中`;
   return `${NAMES.keeperWord} 空闲`;
 }
 
@@ -215,9 +216,9 @@ function fireKeeperSummaryText(
 ): string {
   if (!runningFk && hiddenFk) return "在电脑上运行，认不出窗格";
   const parts: string[] = [];
-  if (fk.working > 0) parts.push(`${fk.working} 个在跑`);
-  if (fk.waiting > 0) parts.push(`${fk.waiting} 个等你`);
-  if (parts.length > 0) return parts.join(" · ");
+  if (fk.working > 0) parts.push(`${fk.working} 个工作中`);
+  if (fk.waiting > 0) parts.push(`${fk.waiting} 个待处理`);
+  if (parts.length > 0) return parts.join("、");
   if (!runningFk && hub.hub.caps.ledger && hub.hub.role === "owner") {
     return "还没有开启，点这里开启";
   }
@@ -230,8 +231,8 @@ function machineCountsText(machine: HomeMachine): string {
     return machine.projects.length > 0 ? `离线 · ${machine.projects.length} 项目` : "离线";
   }
   const parts = [`${machine.projects.length} 项目`];
-  if (machine.working > 0) parts.push(`${machine.working} 在跑`);
-  if (machine.waiting > 0) parts.push(`${machine.waiting} 等你`);
+  if (machine.working > 0) parts.push(`${machine.working} 个工作中`);
+  if (machine.waiting > 0) parts.push(`${machine.waiting} 个待处理`);
   return parts.join(" · ");
 }
 
@@ -540,14 +541,14 @@ export function RootList({
           size="md"
           muted={!machine.online}
           avatar={<SoloAvatar size="md" />}
-          title={`独行 ${machine.soloCount}`}
+          title={`其他会话 ${machine.soloCount}`}
           chevron
           expanded={open}
-          label={`独行，${machine.soloCount} 个会话`}
+          label={`其他会话，${machine.soloCount} 个会话`}
           onOpen={() => machineExpansion.toggle(key, holdsSelected)}
         />
         {open && machineSolo.length > 0 ? (
-          <ul aria-label={`${machine.name} 的独行会话`} className="flex flex-col gap-0.5 border-t border-border bg-surface-sunken py-1">
+          <ul aria-label={`${machine.name} 的其他会话`} className="flex flex-col gap-0.5 border-t border-border bg-surface-sunken py-1">
             {shownSolo.map((s) => (
               <li key={s.id}>
                 <SoloRow
@@ -567,9 +568,9 @@ export function RootList({
                   look="inset"
                   inset
                   muted={!machine.online}
-                  title={`全部 ${machineSolo.length} 个独行会话`}
+                  title={`全部 ${machineSolo.length} 个其他会话`}
                   chevron
-                  label={`查看全部 ${machineSolo.length} 个独行会话`}
+                  label={`查看全部 ${machineSolo.length} 个其他会话`}
                   onOpen={onOpenSolo}
                 />
               </li>
@@ -621,7 +622,10 @@ export function RootList({
             </span>
             <MachineOnlineMark online={machine.online} />
             <span className="min-w-0 truncate text-sm font-medium">{machineLabel}</span>
-            <span className="shrink-0 text-xs text-tertiary tabular-nums">{counts}</span>
+            <span className="shrink-0 text-xs text-tertiary tabular-nums">{machine.online ? `${machine.projects.length} 项目` : counts}</span>
+                {machine.online && (machine.waiting > 0 || machine.working > 0) ? (
+                  <StateCounts waiting={machine.waiting} working={machine.working} fresh={0} />
+                ) : null}
           </button>
           {onOpenMachine ? (
             <IconButton
@@ -735,22 +739,22 @@ export function RootList({
           {banner}
 
           {totalNeeds > 0 || focus === "needs-you" ? (
-            <section aria-label="需要你" className="flex flex-col gap-1.5">
+            <section aria-label="待处理" className="flex flex-col gap-1.5">
               <div className="flex items-center gap-2 px-1">
                 <h2
                   ref={needsYouHeading}
                   tabIndex={focus === "needs-you" ? -1 : undefined}
                   className="text-xs font-medium text-text"
                 >
-                  需要你
+                  待处理
                 </h2>
-                <CountBadge count={totalNeeds} label={`${totalNeeds} 项需要你`} />
+                <CountBadge count={totalNeeds} label={`${totalNeeds} 项待处理`} />
               </div>
               {totalNeeds === 0 ? (
-                <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p>
+                <p className="px-1 text-sm text-secondary">没有待处理事项</p>
               ) : (
                 <Card padding="none">
-                  <ul aria-label="需要你列表" className="flex flex-col divide-y divide-border">
+                  <ul aria-label="待处理列表" className="flex flex-col divide-y divide-border">
                     {needEntries.map((entry) => {
                       if (entry.kind === "batch") {
                         const batchTitle = batchInterruptedTitle(entry.group.count);
@@ -790,7 +794,7 @@ export function RootList({
                       const { row, key } = entry;
                       if (row.kind === "board") {
                         const board = hub.boards.find((b) => b.id === row.targetSessionId);
-                        const title = board ? boardEntryTitle(board) : `${needRowTitle(hub, row, undefined)}：${row.subtitle ?? "等你审批"}`;
+                        const title = board ? boardEntryTitle(board) : `${needRowTitle(hub, row, undefined)}：${row.subtitle ?? "待批准"}`;
                         const machineName = board
                           ? (hub.machines.find((m) => m.id === board.machineId)?.name
                             ?? hub.envs.find((e) => e.machineId === board.machineId && e.envId === board.envId)?.machineName)
@@ -825,7 +829,7 @@ export function RootList({
                           ? `${row.worker.title} 出错 · ${row.subtitle ?? "需要处理"}`
                           : where && item?.question
                             ? `${where} · ${item.question}`
-                            : item?.question ?? row.subtitle ?? "要你回答";
+                            : item?.question ?? row.subtitle ?? "待回答";
                       const subNode = interruptedTrouble ? <TroubleText trouble={interruptedTrouble} /> : subText;
                       const active = selectedSessionId === row.targetSessionId;
                       const hasDraft = Boolean(session && hasSessionDraft(session));
@@ -910,7 +914,9 @@ export function RootList({
                 size="lg"
                 avatar={<FireKeeperAvatar size="md" />}
                 title={NAMES.superAgent}
-                subtitle={<span className="tabular-nums">{fkSummary}</span>}
+                subtitle={(!runningFk && hiddenFk) || !(model.fireKeeper.waiting || model.fireKeeper.working)
+              ? <span className="tabular-nums">{fkSummary}</span>
+              : <StateCounts waiting={model.fireKeeper.waiting} working={model.fireKeeper.working} fresh={0} />}
                 meta={
                   runningFk && hasSessionDraft(runningFk) ? (
                     <DraftMark />

@@ -129,7 +129,7 @@ func TestJ9FixHeadAfterAReloadIsNotResentBlindly(t *testing.T) {
 			if len(q) != 1 || q[0]["state"] != "failed" {
 				t.Fatalf("queue: %v", q)
 			}
-			r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。后面排队的消息会等你处理完再发")
+			r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。处理后继续发送排队的消息")
 		})
 	}
 }

@@ -7,7 +7,7 @@ function notificationState({ online, enabled, supported, visible, minimized, foc
 }
 
 function notificationDetails(space, { kind, session, title, text }) {
-  const fallback = kind === 'needs_you' ? '有一件事要你回答' : kind === 'turn_done' ? '有新进展' : null;
+  const fallback = kind === 'needs_you' ? '有 1 项待处理' : kind === 'turn_done' ? '有新进展' : null;
   if (!fallback || !session) return;
   const parts = [space.id, session.machineId, session.envId, session.sessionId];
   if (parts.some((part) => typeof part !== 'string' || !part || part.length > 200 ||
@@ -23,7 +23,7 @@ function waitingBadge(connected, waiting, relay) {
   if (!connected && relay.length) count = Math.max(...relay.map((offer) => offer.waiting));
   const stale = !connected && relay.length === 0;
   const words = [connected ? '已连接' : '未连接'];
-  if (count) words.push(`${stale ? '上次 ' : ''}${count} 件要你回答`);
+  if (count) words.push(`${stale ? '上次 ' : ''}${count} 项待处理`);
   return { count, status: words.join(' · ') };
 }
 

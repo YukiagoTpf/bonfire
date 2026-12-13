@@ -297,7 +297,7 @@ export function AgentTeamShowcase() {
       </Shelf>
       <Shelf
         title="团队层级树（TeamTree：完整 3 层与侧栏 2 层 compact）"
-        note="完整态含 1 px 引导线与子级出错/等你自动上报；侧栏 compact 态严格 2 层（Keeper + Leader），在 Leader 行显示 Worker 个数。"
+        note="完整态含 1 px 引导线与子级出错/待处理自动上报；侧栏 compact 态严格 2 层（Keeper + Leader），在 Leader 行显示 Worker 个数。"
       >
         <DemoBox label="完整态（3 层展开，子级状态上报）">
           <TeamTree
@@ -650,7 +650,7 @@ export function AgentLiveShowcase() {
       </Shelf>
       <Shelf
         title="输入框与火塘灯丝（Composer + HearthFilament）"
-        note="工作中顶缘燃起余烬呼吸灯丝（空框显示停止）；需要你时顶缘常亮红线（不动）；空闲淡出。"
+        note="工作中顶缘燃起余烬呼吸灯丝（空框显示停止）；待处理时顶缘常亮红线（不动）；空闲淡出。"
       >
         <DemoBox label="工作中（余烬呼吸灯丝 + 空框停止键）">
           <Composer
@@ -662,7 +662,7 @@ export function AgentLiveShowcase() {
             placeholder="忙时默认等这轮结束发送…"
           />
         </DemoBox>
-        <DemoBox label="需要你（常亮红线）与桌面空闲态">
+        <DemoBox label="待处理（常亮红线）与桌面空闲态">
           <div className="flex flex-col gap-3">
             <Composer
               value={needsDraft}

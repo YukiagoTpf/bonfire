@@ -544,7 +544,7 @@ function refreshTray() {
   const machineState = { running: '运行中', stopped: '已停止', missing: '未安装', unknown: '状态待确认' }[local?.state] ?? '状态待确认';
   const localContext = [...contexts.values()].find((context) => !context.retired && context.connected && context.record?.id === local?.hubId);
   const agents = localContext?.localAgents ?? local?.agents;
-  const localLine = `本机 · ${machineState}${agents ? ` · ${agents.working} 个工作中，${agents.waiting} 个等你` : ''}`;
+  const localLine = `本机 · ${machineState}${agents ? ` · ${agents.working} 个工作中，${agents.waiting} 个待处理` : ''}`;
   tray.setToolTip([localLine, ...entries.map(({ record, status }) => `${record.label} · ${status}`)].join('\n'));
   if (process.platform === 'darwin') {
     const count = entries.reduce((sum, entry) => sum + entry.count, 0);

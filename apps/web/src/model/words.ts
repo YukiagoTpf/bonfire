@@ -11,7 +11,7 @@ export const AGENT_NAME: Record<AgentKind, string> = {
   codex: "Codex",
   pi: "Pi",
   grok: "Grok",
-  agy: "Agy",
+  agy: "Antigravity",
 };
 
 /** An agent's name; one the screens do not know (a plugin's) keeps its own. */
@@ -20,7 +20,7 @@ export function agentName(agent: AgentKind): string {
 }
 
 export const ATTENTION_WORD: Record<Attention, string> = {
-  waiting: "要你回答",
+  waiting: "待回答",
   new: "新进展",
   working: "工作中",
   quiet: "空闲",
@@ -133,5 +133,5 @@ export const SEND_WHILE_WORKING: Record<Delivery, string> = {
   steer: "立即发送",
 };
 
-/** Attention order on lists: 要你回答 → 新进展 → 工作中 → 空闲 (docs/layout.md 3.3). */
+/** Attention order on lists: 待回答 → 新进展 → 工作中 → 空闲 (docs/layout.md 3.3). */
 export const ATTENTION_RANK: Record<Attention, number> = { waiting: 0, new: 1, working: 2, quiet: 3, archived: 4 };

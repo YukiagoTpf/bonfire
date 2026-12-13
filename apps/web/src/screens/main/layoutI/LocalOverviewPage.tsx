@@ -157,7 +157,7 @@ export function LocalOverviewPage({
               <EmptyState
                 icon={ComputerIcon}
                 title="还没有电脑连上来"
-                detail="配对一台电脑后，这里会显示它上面正在跑的会话和团队动态。"
+                detail="配对一台电脑后，这里会显示它上面工作中的会话和团队动态。"
               />
             </Card>
           ) : (
@@ -250,7 +250,7 @@ export function LocalOverviewPage({
                       <Card>
                         <EmptyState
                           icon={AskKeeperIcon}
-                          title={selection.isLocal ? "本机现在没有在跑的会话" : "这台电脑现在没有在跑的会话"}
+                          title={selection.isLocal ? "本机没有工作中的会话" : "这台电脑没有工作中的会话"}
                           detail={`按 ${MOD}N 派活，或从下方最近文件夹开启一个会话。`}
                         />
                       </Card>

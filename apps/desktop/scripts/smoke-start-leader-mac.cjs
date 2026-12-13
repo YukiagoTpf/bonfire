@@ -131,7 +131,7 @@ async function exercise(page, rig, { project, repo, git }, shot) {
   }
 
   const cardFor = ({ key }) => main.locator(`[data-worktree-ask="${key}"]`);
-  const needsYou = ({ key }) => nav.getByRole('region', exact('需要你')).locator(`[data-need-you="${key}"]`);
+  const needsYou = ({ key }) => nav.getByRole('region', exact('待处理')).locator(`[data-need-you="${key}"]`);
   const waitState = ({ key }, next) => rig.waitFleet((fleet) => fleet.sessions.some((session) =>
     keyOf(session.ref) === key && session.hostStatus === ended && session.worktree?.state === next),
   `ended worktree state ${next}`);
@@ -165,7 +165,7 @@ async function exercise(page, rig, { project, repo, git }, shot) {
   const firstCard = await endLeader(first, '01-english');
   await button(firstCard, '删掉').click();
   await checkRemoved(first, '01-english');
-  console.log('[pass] 01-english: startup shown; ASK shown in 需要你; clean delete removed worktree and branch');
+  console.log('[pass] 01-english: startup shown; ASK shown in 待处理; clean delete removed worktree and branch');
 
   await nav.getByRole('list', exact(projectName + ' 的任务')).locator(`[data-tree-session="${second.key}"]`).click();
   const dirty = path.join(second.worktree.dir, 'uncommitted.txt');

@@ -660,7 +660,7 @@ describe("HubTransport", () => {
                     question: "选哪种排法？",
                     options: [
                       { label: "留在电脑下 (Recommended)", preview: "my-mac\n  bonfire" },
-                      { label: "独行提到顶层", preview: "独行" },
+                      { label: "其他会话提到顶层", preview: "其他会话" },
                     ],
                   },
                 ],

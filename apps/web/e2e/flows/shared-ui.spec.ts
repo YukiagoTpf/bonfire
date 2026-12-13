@@ -12,7 +12,7 @@ for (const [name, viewport] of Object.entries({ phone, fold, desktop })) {
     await page.setViewportSize(viewport);
     await page.goto(`${app}?scenario=${worktrees ? "start" : "without-worktrees"}`);
     if (name === "desktop") {
-      await page.getByRole("button", { name: "新建会话", exact: true }).click();
+      await page.getByRole("button", { name: "新建任务", exact: true }).click();
     } else {
       await page.getByRole("button", { name: "派活", exact: true }).click();
     }

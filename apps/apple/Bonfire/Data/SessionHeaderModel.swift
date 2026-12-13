@@ -68,7 +68,7 @@ struct SessionHeaderSubtitle: Equatable {
                 || pendingCards > 0
                 || s.pendingInteractions > 0
             if waiting {
-                return (.asks, "要你回答")
+                return (.asks, "待处理")
             }
             if s.state == .working {
                 return (.working, "工作中")
@@ -96,7 +96,7 @@ struct SessionHeaderSubtitle: Equatable {
         case .leader: "Leader"
         case .worker: "Worker"
         case .fireKeeper: HNames.fireKeeper
-        default: "独行"
+        default: "其他会话"
         }
     }
 }
@@ -172,7 +172,7 @@ enum TeamActivityBuilder {
                         let at = call.endedAtMs ?? call.startedAtMs ?? (turn.endedAtMs > 0 ? turn.endedAtMs : turn.startedAtMs)
                         let tone: TeamActivityEntry.Tone = call.failed ? .error : call.running ? .working : .neutral
                         let target = call.subject(relativeTo: parent.session.cwd).trimmed
-                        let suffix = call.failed ? "· 失败" : call.running ? "· 在跑" : nil
+                        let suffix = call.failed ? "· 失败" : call.running ? "· 工作中" : nil
                         entries.append(
                             TeamActivityEntry(
                                 id: "\(parent.id):\(call.id)",
@@ -238,7 +238,7 @@ enum TeamActivityBuilder {
             default: .neutral
             }
             let action: String = switch child.markState {
-            case .asks: "等你决定"
+            case .asks: "待处理"
             case .error: "遇到出错"
             case .working: "正在处理"
             case .ended: "已完成"
@@ -280,7 +280,7 @@ enum TeamActivityBuilder {
                     TeamActivityEntry(
                         id: "\(parent.id):summary",
                         actor: parent.role == .leader ? "Leader" : parent.goal,
-                        action: tone == .needs ? "等你决定" : tone == .error ? "遇到出错" : tone == .working ? "正在处理" : "最近进展",
+                        action: tone == .needs ? "待处理" : tone == .error ? "遇到出错" : tone == .working ? "正在处理" : "最近进展",
                         target: summary,
                         isMono: false,
                         suffix: nil,

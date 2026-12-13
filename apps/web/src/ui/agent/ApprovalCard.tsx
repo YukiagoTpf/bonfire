@@ -597,7 +597,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <StatusMark state="needs" />
-            <span className="sr-only">要你回答</span>
+            <span className="sr-only">待批准</span>
             <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{props.title}</h3>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -696,7 +696,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <StatusMark state="needs" />
-          <span className="sr-only">要你回答</span>
+          <span className="sr-only">待批准</span>
           <h3 tabIndex={-1} data-card-heading="" className="min-w-0 flex-1 truncate text-base font-medium text-text outline-none">{props.title}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">

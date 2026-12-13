@@ -29,7 +29,7 @@ interface Props {
 
 /**
  * Connected desktop space wrapper: binds `HubTransport`, reports desktop focus/attention
- * to the Electron bridge, and wires the 「本机」 side panel and 「新建会话」 sheet.
+ * to the Electron bridge, and wires the 「本机」 side panel and 「新建任务」 sheet.
  */
 export default function ConnectedSpace(props: Props) {
   const { space, bridge } = props;

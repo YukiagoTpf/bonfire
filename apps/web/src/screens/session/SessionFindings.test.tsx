@@ -137,7 +137,7 @@ describe("runtime session rendering", () => {
         <BackgroundTasks session={session} tasks={background} onError={() => {}} />
       </TransportProvider>,
     );
-    expect(html).toContain("后台任务 · 2 个在跑");
+    expect(html).toContain("后台任务 · 2 个工作中");
     expect(html).toMatch(/工作流.*Build docs/u);
     expect(html).toMatch(/定时任务.*Check inbox/u);
     expect(html).not.toContain("Old command");

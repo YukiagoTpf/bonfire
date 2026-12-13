@@ -89,8 +89,8 @@ struct TimelineRenderTests {
         #expect(ProcessFormat.duration(ms: 999) == nil)
         #expect(ProcessFormat.duration(ms: 1000) == "1 秒")
         #expect(ProcessFormat.duration(ms: 130_000) == "2 分 10 秒")
-        #expect(ProcessFormat.running(ms: 0) == "在跑")
-        #expect(ProcessFormat.running(ms: 12_000) == "在跑 · 12 秒")
+        #expect(ProcessFormat.running(ms: 0) == "工作中")
+        #expect(ProcessFormat.running(ms: 12_000) == "工作中 · 12 秒")
 
         let cmd = ProcessRunCommand.parse(summary: "git status", input: "{\"command\":\"line1\\nline2\\nline3\\nline4\"}")
         #expect(cmd.lines.count == 4)

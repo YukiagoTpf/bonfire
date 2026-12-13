@@ -85,7 +85,7 @@ export function AndroidSettings({ bridge, foreground, updateBanner, checkUpdate 
                 value={settings.turnDone === "TURN_DONE_PUSH_UNSPECIFIED" ? "TURN_DONE_PUSH_LONG" : settings.turnDone}
                 onValueChange={(value) => change("turnDone", value)} />
             </Field>
-            <Switch label="静音「需要你」推送" checked={settings.muteNeedsYou} disabled={busy || !settings.pushAvailable}
+            <Switch label="静音「待处理」推送" checked={settings.muteNeedsYou} disabled={busy || !settings.pushAvailable}
               onCheckedChange={(value) => change("muteNeedsYou", value)} />
             <Switch label="电脑使用中也推送轮次结束" checked={settings.pushAtComputer} disabled={busy || !settings.pushAvailable}
               onCheckedChange={(value) => change("pushAtComputer", value)} />

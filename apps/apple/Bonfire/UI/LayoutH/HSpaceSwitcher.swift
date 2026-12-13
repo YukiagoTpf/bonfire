@@ -129,7 +129,7 @@ struct HSpaceSwitcher: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("切换到 \(other.name) 空间" + (hasDot ? "，有要你回答的事" : ""))
+                    .accessibilityLabel("切换到 \(other.name) 空间" + (hasDot ? "，有待处理事项" : ""))
                     .contextMenu {
                         if let onEditAppearance {
                             Button("编辑 \(other.name) 外观", systemImage: "paintbrush") { onEditAppearance(other.id) }

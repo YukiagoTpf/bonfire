@@ -22,11 +22,13 @@ function halfWidth(text) {
 function occurs(text, word, id) {
   // A robot is not a host. A description of the role is not a project name.
   if (id === "computer") text = text.replace(/机器人|机器学习/g, "{}");
+  // Commands and tests can run. Session states have their own fixed labels.
+  if (id === "working") text = text.replace(/在跑(?=的?命令|单测|(?:最后一轮)?单元测试)/gu, "{}");
   if (id === "new-session") text = text.replace(/打开新会话/g, "{}");
-  if (id === "project-keeper") text = text.replace(/(?:在跑|上次|电脑上|各处|各项目)的 Keeper/g, "{}");
+  if (id === "project-keeper") text = text.replace(/(?:工作中|上次|电脑上|各处|各项目)的 Keeper/g, "{}");
   if (!/^[\x20-\x7e]+$/.test(word)) return text.includes(word);
   const escaped = RegExp.escape(word);
-  return new RegExp("(?<![a-z0-9_-])" + escaped + "(?![a-z0-9_-])", "i").test(text);
+  return new RegExp("(?<![a-z0-9_-])" + escaped + "(?![a-z0-9_-])", id === "antigravity" ? "" : "i").test(text);
 }
 
 export function checkText({ text, button }, { terms }) {

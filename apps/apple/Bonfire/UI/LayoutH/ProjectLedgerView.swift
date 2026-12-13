@@ -611,7 +611,7 @@ struct ProjectLedgerPage: View {
                     }
                 }
             } header: {
-                Text("在跑的 Leader").textCase(nil)
+                Text("工作中的 Leader").textCase(nil)
             }
         }
 
@@ -626,7 +626,7 @@ struct ProjectLedgerPage: View {
                     .sessionActions(s, hubs: hubs, board: board, onEnd: { endingSession = $0 })
                 }
             } header: {
-                Text("独行").textCase(nil)
+                Text("其他会话").textCase(nil)
             }
         }
 

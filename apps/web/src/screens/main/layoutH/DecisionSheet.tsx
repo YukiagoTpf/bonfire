@@ -236,7 +236,7 @@ export function DecisionSheet({
   const whereLabel = session
     ? session.role === "super"
       ? ""
-      : projectName || "独行"
+      : projectName || "其他会话"
     : "";
 
   const goTo = (nextIndex: number) => {
@@ -714,7 +714,7 @@ export function DecisionSheet({
                         if (!next) setConfirmAbandon(null);
                       }}
                       title="放弃这个任务？"
-                      description="任务会标为失败并退出「需要你」。对话记录还在。"
+                      description="任务会标为失败并移出「待处理」。对话记录还在。"
                       confirmLabel="放弃"
                       onConfirm={async () => {
                         const targetId = confirmAbandon?.sessionId;
@@ -747,7 +747,7 @@ export function DecisionSheet({
               ) : (
                 <Card padding="sm">
                   <div className="flex flex-col gap-3">
-                    <p className="text-base text-text">{currentRow.subtitle ?? session.escalation?.text ?? session.brief?.ask ?? "要你回答"}</p>
+                    <p className="text-base text-text">{currentRow.subtitle ?? session.escalation?.text ?? session.brief?.ask ?? "待回答"}</p>
                     {session.escalation?.options?.length ? (
                       <div className="flex flex-wrap gap-2">
                         {session.escalation.options.map((opt) => (

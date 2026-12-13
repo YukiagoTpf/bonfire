@@ -404,7 +404,7 @@ func TestV4QueueFailedHeadStopsAndWithdrawFromOldApp(t *testing.T) {
 	r.mustQueue("A", "qa")
 	r.mustQueue("B", "qb")
 	r.turnEnd("t0")
-	r.waitNotice("排队的消息没发出去：操作失败，请稍后重试。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发")
+	r.waitNotice("排队的消息没发出去：操作失败，请稍后重试。可以撤回，或点立即发送重试；处理后继续发送排队的消息")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
 	// The hub cleared its queue when the session turned done; it was told
 	// the queue again.
@@ -1622,7 +1622,7 @@ func TestV4QueueUnknownDeliveryNotice(t *testing.T) {
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 	r.mustQueue("A", "qa")
 	r.turnEnd("t0")
-	r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。后面排队的消息会等你处理完再发")
+	r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。处理后继续发送排队的消息")
 	for _, n := range r.notices() {
 		if strings.Contains(n, "没发出去") {
 			t.Fatalf("unknown delivery told as not sent: %q", n)

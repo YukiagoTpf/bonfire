@@ -476,7 +476,7 @@ struct HFinishedLeaderRow: View {
     }
 }
 
-/// Full solo sessions page in Layout H (behind 「全部 N 个独行会话 ›」).
+/// Full solo sessions page in Layout H (behind 「全部 N 个其他会话 ›」).
 struct HSoloAllPage: View {
     let hubs: Hubs
     var spaceId: String? = nil
@@ -507,7 +507,7 @@ struct HSoloAllPage: View {
         .listStyle(.insetGrouped)
         .overlay {
             if home.solo.isEmpty {
-                ContentUnavailableView("没有独行的会话", systemImage: "person")
+                ContentUnavailableView("没有其他会话", systemImage: "person")
             }
         }
         .holdsFleets(hold, hubs)
@@ -523,7 +523,7 @@ struct HSoloAllPage: View {
                     .padding(.bottom, 8)
             }
         }
-        .navigationTitle("独行")
+        .navigationTitle("其他会话")
         .navigationSubtitle("\(home.soloCount) 个会话")
         .environment(board)
         .environment(activeAsks)

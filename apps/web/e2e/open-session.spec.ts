@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 // Layout I (desktop) & H (narrow): in IA-1 a project row opens its Keeper chat directly;
 // without a running Keeper, the bottom composer starts one; an ended Keeper can also resume;
-// 「新建会话」 is beside Fire Keeper; Workers fold under a Leader's header.
+// 「新建任务」 is beside Fire Keeper; Workers fold under a Leader's header.
 
 const wide = async (page: Page, path: string) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -23,9 +23,9 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await expect(page.getByRole("textbox", { name: /^跟 Keeper/u })).toBeVisible();
   });
 
-  test("「新建会话」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
+  test("「新建任务」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
-    await page.getByRole("navigation").getByRole("button", { name: "新建会话" }).click();
+    await page.getByRole("navigation").getByRole("button", { name: "新建任务" }).click();
     const dispatch = page.getByRole("dialog", { name: "派活" });
     await dispatch.getByRole("tab", { name: "自己开", exact: true }).click();
     await expect(dispatch.getByRole("button", { name: /选择电脑和项目.*notes/u })).toBeVisible();
@@ -37,10 +37,10 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await expect(page.locator("[data-session-scroller]").getByText(message).first()).toBeVisible();
   });
 
-  test("the light 「新建会话」 button on NoSmith opens NewSessionForm prefilled with the project's location", async ({ page }) => {
+  test("the light 「新建任务」 button on NoSmith opens NewSessionForm prefilled with the project's location", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
-    await page.locator("[data-smith-pane]").getByRole("button", { name: "新建会话" }).click();
-    const sheet = page.getByRole("dialog", { name: "新建会话" });
+    await page.locator("[data-smith-pane]").getByRole("button", { name: "新建任务" }).click();
+    const sheet = page.getByRole("dialog", { name: "新建任务" });
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("textbox", { name: "工作目录" })).toHaveValue("/home/me/notes");
     await sheet.getByRole("button", { name: "开启会话" }).click();
@@ -59,7 +59,7 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await sheet.getByRole("button", { name: "添加项目", exact: true }).click();
     await expect(sheet).toHaveCount(0);
     await expect(page.getByText("ui-kit 还没有 Keeper")).toBeVisible();
-    await expect(page.locator("[data-smith-pane]").getByRole("button", { name: "新建会话" })).toBeVisible();
+    await expect(page.locator("[data-smith-pane]").getByRole("button", { name: "新建任务" })).toBeVisible();
   });
 
   // Below 1100 px (layout H) a Leader's Workers open from the sub-bar sheet (TeamTree + Activity) and push read-only.

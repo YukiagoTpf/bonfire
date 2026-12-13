@@ -202,7 +202,7 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
   const where = keeperWhere(snapshot, session);
   const title = isKeeper ? `${NAMES.keeper(session.project)}${where ? ` · ${where}` : ""}` : sessionName(session);
   if (trouble) {
-    const detail = [session.role === "solo" ? "独行" : null].filter(Boolean).join(" · ") || undefined;
+    const detail = [session.role === "solo" ? "其他会话" : null].filter(Boolean).join(" · ") || undefined;
     const troubleTime: CardTime | undefined = trouble.kind === "interrupted" ? { since: trouble.sinceMs, now: snapshot.now, style: "ago" } : undefined;
     return {
       emoji: session.emoji,
@@ -211,14 +211,14 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
       meta:
         place === "home"
           ? { text: session.project || sessionName(session), detail, ...(troubleTime ? { time: troubleTime } : {}) }
-          : { tone: "waiting", text: ATTENTION_WORD.waiting, ...(troubleTime ? { time: troubleTime } : {}) },
+          : { tone: "waiting", text: "待处理", ...(troubleTime ? { time: troubleTime } : {}) },
       files: [],
       answer: { kind: "open", label: "打开会话" },
     };
   }
   const at = session.escalation?.at ?? session.updatedAt;
   const from = sessionById(snapshot, session.escalation?.fromId);
-  const detail = [isKeeper && from ? `来自 Leader ${sessionName(from)}` : null, session.role === "solo" ? "独行" : null].filter(Boolean).join(" · ") || undefined;
+  const detail = [isKeeper && from ? `来自 Leader ${sessionName(from)}` : null, session.role === "solo" ? "其他会话" : null].filter(Boolean).join(" · ") || undefined;
   const card = escalationCard(snapshot, session);
   const permission = card?.kind === "permission" && card.state === "pending" ? card : undefined;
   return {
@@ -232,7 +232,7 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
     meta:
       place === "home"
         ? { text: session.project || sessionName(session), detail, time: { since: at, now: snapshot.now, style: "ago" } }
-        : { tone: "waiting", text: ATTENTION_WORD.waiting, time: { since: at, now: snapshot.now, style: "ago" } },
+        : { tone: "waiting", text: permission ? "待批准" : card?.kind === "plan" ? "计划待批" : ATTENTION_WORD.waiting, time: { since: at, now: snapshot.now, style: "ago" } },
     files: filesOf(session),
     answer: answerData(snapshot, session),
   };

@@ -957,7 +957,7 @@ final class SessionModel {
             })
             return nil
         } catch let e as HubError where e.code == "not_found" {
-            return "已经不在跑了"
+            return "后台任务已结束"
         } catch {
             return reason(error)
         }

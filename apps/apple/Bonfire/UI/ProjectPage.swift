@@ -405,7 +405,7 @@ struct ProjectPage: View {
             // by itself, until the user folds it.
             ForEach(parts.solo) { g in
                 if g.name.isEmpty {
-                    Section(parts.leaders.isEmpty && keepers.isEmpty ? "在跑" : "独行") {
+                    Section(parts.leaders.isEmpty && keepers.isEmpty ? "工作中" : "其他会话") {
                         ForEach(g.sessions) { item($0) }
                     }
                 } else {
@@ -493,7 +493,7 @@ struct ProjectPage: View {
                 }
             }
         } header: {
-            Text("在跑的 Leader")
+            Text("工作中的 Leader")
         }
     }
 

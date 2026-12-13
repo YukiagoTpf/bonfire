@@ -45,7 +45,7 @@ export function boardsWaitingTotal(boards: readonly Pick<BoardView, "waiting">[]
 }
 
 export function boardEntryTitle(board: Pick<BoardView, "name" | "waiting">): string {
-  return board.waiting > 0 ? `${board.name}：${board.waiting} 件等你` : `${board.name}：看板`;
+  return board.waiting > 0 ? `${board.name}：${board.waiting} 项待处理` : `${board.name}：看板`;
 }
 
 /** Boards whose env or cards belong to a given project. */
@@ -72,7 +72,7 @@ export function boardCardSummary(hub: HubSnapshot, card: SessionView): string {
   if (card.attention === "waiting") {
     const raw = askLine(askData(hub, card)).trim();
     if (raw && !raw.endsWith("：")) return raw;
-    return card.escalation?.text || card.brief?.ask || card.brief?.now || "要你回答";
+    return card.escalation?.text || card.brief?.ask || card.brief?.now || "待回答";
   }
   return card.brief?.now || card.brief?.outcome || ATTENTION_WORD[card.attention];
 }

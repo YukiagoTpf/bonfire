@@ -58,8 +58,8 @@ describe("Keeper helpers", () => {
   });
   it("says a Keeper's state, the most pressing first (layout 11.2)", () => {
     const get = (id: string) => snapshot.sessions.find((s) => s.id === id)!;
-    expect(keeperState(snapshot, get("codex:k-shop"))).toEqual({ tone: "waiting", text: "要你回答 · 1 个 Leader 在干" });
-    expect(keeperState(snapshot, get("claude:k-acme"))).toEqual({ tone: "working", text: "1 个 Leader 在干" });
+    expect(keeperState(snapshot, get("codex:k-shop"))).toEqual({ tone: "waiting", text: "待回答 · 1 个 Leader 工作中" });
+    expect(keeperState(snapshot, get("claude:k-acme"))).toEqual({ tone: "working", text: "1 个 Leader 工作中" });
     expect(keeperState(snapshot, { ...get("claude:k-notes"), attention: "working" })).toEqual({ tone: "working", text: "工作中" });
     expect(keeperState(snapshot, get("claude:k-notes"))).toEqual({ tone: "idle", text: "空闲" });
   });

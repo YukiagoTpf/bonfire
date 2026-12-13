@@ -14,6 +14,7 @@ import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 
 import NewSessionForm from "./NewSessionForm";
+import { useForm } from "./useForm";
 
 // AskKeeper has no client message ID. Keep one request in flight per project
 // in this transport, even if the user leaves the pane and mounts it again.
@@ -108,6 +109,7 @@ export function NoSmith({ project, projectId, machineKey, safeBottom = false, on
   const transport = useTransport();
   const localMachine = useLocalMachine()?.machineId;
   const [launching, setLaunching] = useState(false);
+  const newSessionLabel = useForm() === "pc" ? "新建任务" : "新建会话";
 
   const canLaunch = canOpenNewSession(hub);
   const locations = projectById(hub, projectId)?.locations;
@@ -125,13 +127,13 @@ export function NoSmith({ project, projectId, machineKey, safeBottom = false, on
         {canLaunch ? (
           <div className="mt-2 flex justify-center">
             <Button variant="secondary" size="sm" onClick={() => setLaunching(true)}>
-              新建会话
+              {newSessionLabel}
             </Button>
           </div>
         ) : null}
       </div>
       {canLaunch ? (
-        <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
+        <Sheet open={launching} onOpenChange={setLaunching} title={newSessionLabel}>
           {launching ? (
             <NewSessionForm
               envs={hub.envs}

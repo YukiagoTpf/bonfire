@@ -19,7 +19,7 @@ export function ProjectRollupMark({ mark, waitingCount = 0 }: { mark: HomeMark; 
   if (mark === "none") return null;
   const state = homeMarkToStatus(mark);
   if (mark === "error") {
-    const text = waitingCount > 0 ? `出错 · ${waitingCount} 等你` : "出错";
+    const text = waitingCount > 0 ? `出错 · ${waitingCount} 项待处理` : "出错";
     return (
       <span className="inline-flex shrink-0 items-center gap-1 text-xs text-secondary tabular-nums">
         <StatusMark state={state} slot={false} />
@@ -31,7 +31,7 @@ export function ProjectRollupMark({ mark, waitingCount = 0 }: { mark: HomeMark; 
     return (
       <span className="inline-flex shrink-0 items-center gap-1 text-xs text-secondary tabular-nums">
         <StatusMark state={state} slot={false} pop />
-        <span>{`${waitingCount} 等你`}</span>
+        <span>{waitingCount}</span>
       </span>
     );
   }

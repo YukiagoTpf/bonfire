@@ -77,7 +77,7 @@ describe("headlessMove helpers", () => {
       expect(headlessMoveFailureReason(code)).toBe(expected);
     }
     expect(headlessMoveFailureText({ phase: "failed", problem: "start_failed", oldRunning: true })).toBe(
-      "没切成：无头会话没起来。旧会话照旧在跑",
+      "没切成：无头会话没起来。旧会话继续运行",
     );
     expect(headlessMoveFailureText({ phase: "failed", problem: "end_unconfirmed", oldRunning: false })).toBe(
       "没切成：没能结束终端里的会话。旧会话已结束，可以恢复",
@@ -246,7 +246,7 @@ describe("HeadlessMoveNotice, confirm sheet, menu item, and transition jump", ()
     const failedRunningT = makeTransport(() => headlessMoveFailedSnapshot(true));
     const failedRunningS = failedRunningT.getSnapshot().sessions.find((s) => s.id === "claude:k-acme")!;
     await renderNode(failedRunningT, <HeadlessMoveNotice session={failedRunningS} />);
-    expect(host.textContent).toContain("没切成：无头环境接不了。旧会话照旧在跑");
+    expect(host.textContent).toContain("没切成：无头环境接不了。旧会话继续运行");
     expect(host.textContent).toContain("runtime policy denies /home/me/acme-api");
     expect(host.textContent).toContain("再试");
 
@@ -339,7 +339,7 @@ describe("HeadlessMoveNotice, confirm sheet, menu item, and transition jump", ()
     expect(dialogText).toContain("在无头运行时里接着同一段对话，上下文都在。");
     expect(dialogText).toContain("等这一轮结束 → 结束终端里的会话 → 在无头里接着");
     expect(dialogText).toContain("接不上时改成先写交接。");
-    expect(dialogText).toContain("终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话照旧在跑。");
+    expect(dialogText).toContain("终端里的窗格会关掉；项目、角色、队伍和名字都保留。没切成时旧会话继续运行。");
     const idleButtons = [...dialog.querySelectorAll("button")].map((b) => b.textContent?.trim());
     expect(idleButtons).toContain("切到无头");
     expect(idleButtons).toContain("取消");

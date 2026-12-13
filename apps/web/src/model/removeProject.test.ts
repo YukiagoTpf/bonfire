@@ -36,7 +36,7 @@ describe("removeProject model helpers", () => {
   it("formats confirmation copy and hub error messages with MaybeDoneError support", () => {
     expect(removeProjectConfirmTitle("acme-api")).toBe("移除项目「acme-api」？");
     expect(REMOVE_PROJECT_CONFIRM_BODY).toBe(
-      "只从列表里拿掉，文件夹不动。会话会归到上一级项目或独行；任务和账本保留，再添加这个文件夹就会回来。",
+      "只从列表里拿掉，文件夹不动。会话会归到上一级项目或「其他会话」；任务和账本保留，再添加这个文件夹就会回来。",
     );
 
     expect(failureText("没移除成", new Error(mapRemoveProjectHubError("not_found")))).toBe(

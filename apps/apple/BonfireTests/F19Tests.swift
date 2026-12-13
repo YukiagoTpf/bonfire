@@ -91,7 +91,7 @@ struct F19Tests {
             $0.hostStatus = .paneUnverified
             $0.state = .needsYou
             $0.attention = .waitingOnYou
-            $0.title = "隐藏独行"
+            $0.title = "隐藏的其他会话"
             $0.updatedAtMs = now - 5_000
             $0.trouble = .with { $0.kind = .interrupted; $0.sinceMs = now - 5_000 }
         }
@@ -669,7 +669,7 @@ struct F19Tests {
             $0.launcher = "codex"
             $0.cwd = "/home/me/docs"
             $0.updatedAtMs = now - 5 * minMs
-            $0.title = "普通独行中断"
+            $0.title = "其他会话中断"
             $0.trouble = .with {
                 $0.kind = .interrupted
                 $0.sinceMs = now - 5 * minMs
@@ -688,7 +688,7 @@ struct F19Tests {
             $0.launcher = "claude"
             $0.cwd = "/home/me/docs2"
             $0.updatedAtMs = now - 4 * minMs
-            $0.title = "普通独行中断二"
+            $0.title = "其他会话中断二"
             $0.trouble = .with {
                 $0.kind = .interrupted
                 $0.sinceMs = now - 4 * minMs
@@ -906,11 +906,11 @@ struct F19Tests {
         let homeCode = stripComments(
             try String(contentsOf: appleRoot.appendingPathComponent("Bonfire/UI/LayoutH/HHomePage.swift"), encoding: .utf8)
         )
-        #expect(!homeCode.contains("answerStyle(primary: true)"), "HHomePage must use light buttons in 需要你")
+        #expect(!homeCode.contains("answerStyle(primary: true)"), "HHomePage must use light buttons in 待处理")
         let prominentMatches = homeCode.components(separatedBy: "borderedProminent").count - 1
         #expect(prominentMatches == 1, "HHomePage may have only one prominent button (派活), got \(prominentMatches)")
         let dispatchRange = try #require(homeCode.range(of: "private var dispatchButton"))
         let beforeDispatch = String(homeCode[..<dispatchRange.lowerBound])
-        #expect(!beforeDispatch.contains("borderedProminent"), "HHomePage 需要你 sections must not use borderedProminent")
+        #expect(!beforeDispatch.contains("borderedProminent"), "HHomePage 待处理 sections must not use borderedProminent")
     }
 }

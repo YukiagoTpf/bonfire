@@ -116,7 +116,7 @@ struct AddProjectTests {
         ]
         let groups = AddProjectDisplay.groupSuggestions(entries)
         #expect(groups.map(\.kind) == [.running, .workspace, .recent, .scan])
-        #expect(groups.map(\.title) == ["在跑的 agent", "herdr 工作区", "最近", "其他检出"])
+        #expect(groups.map(\.title) == ["工作中的 agent", "herdr 工作区", "最近", "其他检出"])
         #expect(AddProjectDisplay.groupSuggestions([folderEntry(path: "/r", name: "recent", source: "recent")]).map(\.kind) == [.recent])
 
         let existingProject = HubProject.with {

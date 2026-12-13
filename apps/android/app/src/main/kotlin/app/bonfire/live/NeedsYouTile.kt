@@ -44,7 +44,7 @@ class NeedsYouTile : TileService() {
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification)
         if (o.needsYou > 0) {
             tile.state = Tile.STATE_ACTIVE
-            tile.label = "${o.needsYou} 件等你"
+            tile.label = "${o.needsYou} 项待处理"
             tile.subtitle = o.top.firstOrNull { it.state == "needs_you" }?.title.orEmpty()
         } else {
             tile.state = Tile.STATE_INACTIVE

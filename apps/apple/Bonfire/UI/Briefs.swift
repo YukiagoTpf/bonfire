@@ -300,14 +300,14 @@ struct KeeperRow: View {
         return team.leaders > 0 || item.state == .working ? .working : .idle
     }
 
-    /// "等你 · 2 个 Leader 在干" / "2 个 Leader 在干" / "空闲".
+    /// "待处理 · 2 个 Leader 工作中" / "2 个 Leader 工作中" / "空闲".
     private var stateLine: String {
         let n = max(team.leaders, leaders.count)
         var parts: [String] = []
-        if item.waitsOnYou { parts.append("等你") }
+        if item.waitsOnYou { parts.append("待处理") }
         if item.waitsOnYou, let asker { parts.append("来自 \(asker)") }
         if n > 0 {
-            parts.append("\(n) 个 Leader 在干")
+            parts.append("\(n) 个 Leader 工作中")
         } else if !item.waitsOnYou {
             parts.append(item.state == .working ? "工作中" : "空闲")
         }

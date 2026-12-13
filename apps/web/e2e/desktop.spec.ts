@@ -43,14 +43,14 @@ test.describe("desktop sign-in and local panel", () => {
     await expect(sheet.getByText("查 session 查询为什么慢")).toBeVisible();
 
     await sheet.getByRole("button", { name: /在 Ubuntu 开启会话/ }).click();
-    const wslLauncher = page.getByRole("dialog", { name: "新建会话" });
+    const wslLauncher = page.getByRole("dialog", { name: "新建任务" });
     await expect(wslLauncher).toBeVisible();
     await expect(wslLauncher.getByRole("combobox", { name: "电脑" })).toContainText("my-mac · WSL (Ubuntu)");
     await expect(wslLauncher.getByRole("combobox", { name: "电脑" })).not.toContainText("本机");
     await wslLauncher.getByRole("button", { name: "返回本机" }).click();
 
-    await sheet.getByRole("button", { name: "新建会话" }).click();
-    const launcherDialog = page.getByRole("dialog", { name: "新建会话" });
+    await sheet.getByRole("button", { name: "新建任务" }).click();
+    const launcherDialog = page.getByRole("dialog", { name: "新建任务" });
     await expect(launcherDialog).toBeVisible();
     const envSelect = launcherDialog.getByRole("combobox", { name: "电脑" });
     await expect(envSelect).toContainText("本机 · my-mac");

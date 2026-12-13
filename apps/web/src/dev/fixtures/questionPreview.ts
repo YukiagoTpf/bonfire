@@ -11,29 +11,29 @@ const SINGLE_PREVIEW_QUESTION: Extract<InteractionView, { kind: "question" }> = 
   state: "pending",
   questions: [
     {
-      header: "独行位置",
+      header: "其他会话位置",
       question:
-        "现在「独行」是每台电脑自己的一组（这台电脑上、不属于任何项目的会话），但小标题和「本机 · my-mac」一样顺着左边排、又没有箭头，看起来像和电脑平级。你想要哪种？",
+        "现在「其他会话」是每台电脑自己的一组（这台电脑上、不属于任何项目的会话），但小标题和「本机 · my-mac」一样顺着左边排、又没有箭头，看起来像和电脑平级。你想要哪种？",
       multiSelect: false,
       options: [
         {
           label: "留在电脑下，样子改成一行 (Recommended)",
           description:
-            "每台电脑底下一行「独行 · 3」，样子和项目行一样（带图标、同样缩进），点开展开会话。一眼看出它属于这台电脑，不会和电脑标题混。",
+            "每台电脑底下一行「其他会话 · 3」，样子和项目行一样（带图标、同样缩进），点开展开会话。一眼看出它属于这台电脑，不会和电脑标题混。",
           preview:
-            "∨ 本机 · my-mac      8 个项目\n    bonfire\n    notes\n    …\n    ○ 独行                3  ›\n∨ my-pc              4 个项目\n    blog\n    …",
+            "∨ 本机 · my-mac      8 个项目\n    bonfire\n    notes\n    …\n    ○ 其他会话            3  ›\n∨ my-pc              4 个项目\n    blog\n    …",
         },
         {
-          label: "独行提到顶层",
-          description: "独行和电脑平级，放在所有电脑下面；各台电脑的独行会话放在一起，每行写是哪台电脑。",
+          label: "其他会话提到顶层",
+          description: "其他会话和电脑平级，放在所有电脑下面；各台电脑的其他会话放在一起，每行写是哪台电脑。",
           preview:
-            "∨ 本机 · my-mac      8 个项目\n    bonfire\n    …\n∨ my-pc              4 个项目\n    blog\n    …\n∨ 独行                  3\n    整理周报   my-mac\n    写博客草稿…          my-mac",
+            "∨ 本机 · my-mac      8 个项目\n    bonfire\n    …\n∨ my-pc              4 个项目\n    blog\n    …\n∨ 其他会话              3\n    整理周报   my-mac\n    写博客草稿…          my-mac",
         },
         {
           label: "只改缩进",
-          description: "结构不动，只把「独行」小标题往里缩，和项目名对齐，看起来是电脑的下一级。",
+          description: "结构不动，只把「其他会话」小标题往里缩，和项目名对齐，看起来是电脑的下一级。",
           preview:
-            "∨ 本机 · my-mac      8 个项目\n    bonfire\n    …\n    独行\n      整理周报\n      写博客草稿…",
+            "∨ 本机 · my-mac      8 个项目\n    bonfire\n    …\n    其他会话\n      整理周报\n      写博客草稿…",
         },
       ],
     },
@@ -57,10 +57,10 @@ const MULTI_PREVIEW_QUESTION: Extract<InteractionView, { kind: "question" }> = {
             "∨ 本机 · my-mac\n  bonfire\n  │ 正在跑单测\n  │ 改预览布局\n  notes",
         },
         {
-          label: "独行计数角标",
-          description: "在独行行尾显示进行中的会话数目。",
+          label: "其他会话计数角标",
+          description: "在「其他会话」行尾显示工作中的会话数。",
           preview:
-            "∨ 本机 · my-mac\n  bonfire\n  notes\n  ○ 独行                3  ›",
+            "∨ 本机 · my-mac\n  bonfire\n  notes\n  ○ 其他会话            3  ›",
         },
         {
           label: "保持精简（不加额外标记）",
@@ -75,10 +75,10 @@ function buildQuestionPreviewSnapshot(interaction: Extract<InteractionView, { ki
   const snap = baseSnapshot();
   const session = snap.sessions.find((s) => s.id === QUESTION_PREVIEW_SESSION_ID);
   if (session) {
-    session.title = "调整侧栏独行分组";
+    session.title = "调整侧栏其他会话分组";
     session.brief = {
-      goal: "调整侧栏独行分组",
-      now: "整理了几种排法，等你对照预览选一种",
+      goal: "调整侧栏其他会话分组",
+      now: "已整理几种排法，可对照预览选择",
       ask: askText,
     };
     session.attention = "waiting";
@@ -94,7 +94,7 @@ function buildQuestionPreviewSnapshot(interaction: Extract<InteractionView, { ki
       {
         id: "t-ask-preview",
         cause: "you",
-        prompt: "侧栏里「独行」的位置有点和电脑平级，帮我看下怎么调整更清楚。",
+        prompt: "侧栏里「其他会话」的位置有点和电脑平级，帮我看下怎么调整更清楚。",
         startedAt: minutesAgo(3),
         state: "running",
         blocks: [
@@ -117,7 +117,7 @@ function buildQuestionPreviewSnapshot(interaction: Extract<InteractionView, { ki
 
 export const QUESTION_PREVIEW_SCENARIO: Scenario = {
   title: "提问卡（带选项预览）",
-  snapshot: () => buildQuestionPreviewSnapshot(SINGLE_PREVIEW_QUESTION, "「独行」放在电脑下还是提到顶层？"),
+  snapshot: () => buildQuestionPreviewSnapshot(SINGLE_PREVIEW_QUESTION, "「其他会话」放在电脑下还是提到顶层？"),
   fake: {
     terminalSessionIds: [QUESTION_PREVIEW_SESSION_ID],
   },
@@ -125,7 +125,7 @@ export const QUESTION_PREVIEW_SCENARIO: Scenario = {
 
 export const QUESTION_PREVIEW_FAILED_SCENARIO: Scenario = {
   title: "提问卡（带预览：回答未确认 + 看终端）",
-  snapshot: () => buildQuestionPreviewSnapshot(SINGLE_PREVIEW_QUESTION, "「独行」放在电脑下还是提到顶层？"),
+  snapshot: () => buildQuestionPreviewSnapshot(SINGLE_PREVIEW_QUESTION, "「其他会话」放在电脑下还是提到顶层？"),
   fake: {
     terminalSessionIds: [QUESTION_PREVIEW_SESSION_ID],
     respondOutcome: "not_confirmed",

@@ -31,6 +31,7 @@ import { useScreenScroll } from "../main/layoutH/useScreenScroll";
 import { useScrollEdgeKey } from "../main/layoutH/useScrollEdge";
 import NewSessionForm from "../main/NewSessionForm";
 import { ConnectionLine, type OpenSession } from "../main/parts";
+import { useForm } from "../main/useForm";
 import { LedgerLogTab } from "./LedgerLogTab";
 import { LedgerNotesTab } from "./LedgerNotesTab";
 import { EndedSessionsDisclosure } from "./ProjectActions";
@@ -95,6 +96,7 @@ export function ProjectPage({
   onNewSession,
 }: ProjectPageProps) {
   const hub = useHub();
+  const newSessionLabel = useForm() === "pc" ? "新建任务" : "新建会话";
   const transport = useTransport();
   const localMachine = useLocalMachine()?.machineId;
   const hasLedger = hub.hub.caps.ledger;
@@ -175,7 +177,7 @@ export function ProjectPage({
                   else setSheet("new-session");
                 }}
               >
-                在这个项目里新建会话
+                在这个项目里{newSessionLabel}
               </MenuItem>
             ) : null}
             {hub.hub.caps.teams && canWrite && onDispatch ? (
@@ -368,7 +370,7 @@ export function ProjectPage({
           onOpenChange={(open) => {
             if (!open) setSheet(null);
           }}
-          title="新建会话"
+          title={newSessionLabel}
         >
           {sheet === "new-session" ? (
             <NewSessionForm

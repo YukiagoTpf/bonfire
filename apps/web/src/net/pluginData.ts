@@ -353,7 +353,7 @@ const ROLE_LABELS: Record<string, string> = {
   keeper: "Keeper",
   leader: "Leader",
   worker: "Worker",
-  solo: "独行",
+  solo: "其他会话",
 };
 
 export function pluginRoleLabel(role: string): string {

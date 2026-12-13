@@ -28,7 +28,7 @@ object LiveNotification {
     private const val PREFS = "live"
 
     fun channel() = NotificationChannel(CHANNEL, "常驻状态", NotificationManager.IMPORTANCE_DEFAULT).apply {
-        description = "等你、工作中的会话，一直显示在通知栏和状态栏"
+        description = "待处理和工作中的会话，一直显示在通知栏和状态栏"
         // It changes all the time; only the cards' own notifications make a sound.
         setSound(null, null)
         enableVibration(false)
@@ -84,7 +84,7 @@ object LiveNotification {
                 .setContentText(counts(o))
                 .build())
         // The chip: how many need you; else the working one's clock.
-        if (o.needsYou > 0) b.setShortCriticalText("${o.needsYou} 等你")
+        if (o.needsYou > 0) b.setShortCriticalText("${o.needsYou} 待处理")
         if (head.since > 0 && head.state != "unread") {
             b.setWhen(head.since).setUsesChronometer(true).setShowWhen(true)
         } else {
@@ -92,7 +92,7 @@ object LiveNotification {
         }
         if (Build.VERSION.SDK_INT >= 37) {
             b.setStyle(NotificationCompat.MetricStyle()
-                .addMetric(metric(o.needsYou, "等你", NotificationCompat.SEMANTIC_STYLE_DANGER))
+                .addMetric(metric(o.needsYou, "待处理", NotificationCompat.SEMANTIC_STYLE_DANGER))
                 .addMetric(metric(o.working, "工作中", NotificationCompat.SEMANTIC_STYLE_CAUTION))
                 .addMetric(metric(o.unread, "新进展", NotificationCompat.SEMANTIC_STYLE_SAFE))
                 .setCriticalMetric(if (o.needsYou > 0) 0 else NotificationCompat.MetricStyle.METRIC_INDEX_NONE))
@@ -109,7 +109,7 @@ object LiveNotification {
     )
 
     fun stateLabel(state: String) = when (state) {
-        "needs_you" -> "等你"
+        "needs_you" -> "待处理"
         "working" -> "工作中"
         else -> "新进展"
     }
@@ -119,7 +119,7 @@ object LiveNotification {
 
     /** What the most pressing session is about. */
     private fun headline(e: SummaryEntry) = when (e.state) {
-        "needs_you" -> if (e.text.isBlank()) "等你" else "等你：${e.text}"
+        "needs_you" -> if (e.text.isBlank()) "待处理" else "待处理：${e.text}"
         "working" -> listOf("工作中", agentLabel(e.agent), e.machine).filter { it.isNotBlank() }.joinToString(" · ")
         else -> if (e.text.isBlank()) "新进展" else "新进展：${e.text}"
     }

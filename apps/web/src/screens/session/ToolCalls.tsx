@@ -105,7 +105,7 @@ function StillRunning({ since }: { since?: number }) {
   const now = useOptionalTransport()?.getSnapshot().now;
   return (
     <span className="shrink-0 text-xs text-secondary tabular-nums">
-      在跑{since !== undefined && now !== undefined ? <> · <Elapsed since={since} now={now} format={elapsed} /></> : null}
+      工作中{since !== undefined && now !== undefined ? <> · <Elapsed since={since} now={now} format={elapsed} /></> : null}
     </span>
   );
 }
@@ -333,7 +333,7 @@ function BatchRow({ batch, defaultOpen = false }: { batch: Extract<ToolCallGroup
             <span className="min-w-0 flex-1 truncate text-xs text-secondary">{batch.label}</span>
             {batch.family === "edit" ? <DiffCounts added={batch.added} removed={batch.removed} /> : null}
             {took ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{took}</span> : null}
-            {!open && batch.running ? <span className="shrink-0 text-xs text-secondary">在跑</span> : null}
+            {!open && batch.running ? <span className="shrink-0 text-xs text-secondary">工作中</span> : null}
             {batch.failed > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger">
                 <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
@@ -434,7 +434,7 @@ export function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "
 
   const state = running ? (
     <span className="shrink-0 text-xs text-secondary tabular-nums">
-      在跑
+      工作中
       {block.startedAt !== undefined && now !== undefined ? (
         <>
           {" · "}

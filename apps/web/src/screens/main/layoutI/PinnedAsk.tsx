@@ -409,8 +409,8 @@ export function PinnedAsk({
 
   const title =
     item.kind === "worker"
-      ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "要权限" : item.interaction.kind === "form" ? "要你填写" : "要你回答"}`
-      : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "form" ? "要你填写" : "要你回答"}`;
+      ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "待批准" : item.interaction.kind === "plan" ? "计划待批" : "待回答"}`
+      : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "permission" ? "待批准" : item.kind === "own" && item.interaction.kind === "plan" ? "计划待批" : "待回答"}`;
 
   const stepper =
     displayItems.length > 1 ? (
@@ -453,9 +453,9 @@ export function PinnedAsk({
   return (
     <div ref={dockRef} className={className}>
       {receiptNode}
-      <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="-m-1">
+      <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}，待处理`} className="-m-1">
         <InteractionDraftProvider store={draftStore}>
-          <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
+          <ScrollArea aria-label={`${nameOf(session)}，待处理`} edgeFade fadeFrom="bg" viewportClassName="max-h-dock">
             <div key={item.key} className={slideClass ? `${slideClass} flex flex-col gap-1.5 p-1` : "flex flex-col gap-1.5 p-1"}>
               {waitingComputerConfirm ? (
                 <Notice tone="warning" live={false}>

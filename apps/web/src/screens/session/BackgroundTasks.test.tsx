@@ -105,7 +105,7 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
       makeTask("run-1", { description: "k6 stress test", state: "running" }),
       makeTask("done-1", { description: "old completed task", state: "completed", endedAt: 9_000 }),
     ]);
-    expect(host.textContent).toContain("后台任务 · 1 个在跑");
+    expect(host.textContent).toContain("后台任务 · 1 个工作中");
     expect(host.textContent).not.toContain("个结束");
     expect(host.textContent).toContain("k6 stress test");
     expect(host.textContent).not.toContain("old completed task");
@@ -113,7 +113,7 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
 
   it("lingers a just-finished task for 5s with 「后台任务 · 刚结束」, then disappears", async () => {
     renderBar([makeTask("t1", { description: "npm test", state: "running" })]);
-    expect(host.textContent).toContain("后台任务 · 1 个在跑");
+    expect(host.textContent).toContain("后台任务 · 1 个工作中");
 
     renderBar([makeTask("t1", { description: "npm test", state: "completed", endedAt: 4_000 })]);
     expect(host.textContent).toContain("后台任务 · 刚结束");
@@ -130,7 +130,7 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
     expect(host.textContent).toBe("");
   });
 
-  it("shows mixed summary 「N 个在跑，M 个刚结束」 while lingering alongside a running task", async () => {
+  it("shows mixed summary 「N 个工作中，M 个刚结束」 while lingering alongside a running task", async () => {
     renderBar([
       makeTask("r1", { description: "worker watch", state: "running" }),
       makeTask("r2", { description: "typecheck", state: "running" }),
@@ -139,13 +139,13 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
       makeTask("r1", { description: "worker watch", state: "running" }),
       makeTask("r2", { description: "typecheck", state: "completed", endedAt: 5_000 }),
     ]);
-    expect(host.textContent).toContain("后台任务 · 1 个在跑，1 个刚结束");
+    expect(host.textContent).toContain("后台任务 · 1 个工作中，1 个刚结束");
     expect(host.textContent).toContain("typecheck");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_100);
     });
-    expect(host.textContent).toContain("后台任务 · 1 个在跑");
+    expect(host.textContent).toContain("后台任务 · 1 个工作中");
     expect(host.textContent).not.toContain("typecheck");
   });
 
@@ -276,7 +276,7 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
           <LiveRegionProvider>
             <ConversationScreen
               sessionId="grok:s-research"
-              backLabel="独行"
+              backLabel="其他会话"
               asks={EMPTY_ASKS}
               onBack={() => {}}
               onOpenSession={() => {}}

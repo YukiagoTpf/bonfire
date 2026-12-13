@@ -8,24 +8,24 @@ struct QuestionPreviewTests {
     private func samplePreviewQuestion(multiSelect: Bool = false, emptySecondPreview: Bool = false) -> Bonfire_V1_Question {
         .with {
             $0.id = "q-solo-pos"
-            $0.header = "独行位置"
+            $0.header = "其他会话位置"
             $0.multiSelect = multiSelect
             $0.question = "你想要哪种？"
             $0.options = [
                 .with {
-                    $0.label = "独行提到顶层"
-                    $0.description_p = "独行和电脑平级"
-                    $0.preview = "∨ 独行\n    整理周报   my-mac"
+                    $0.label = "其他会话提到顶层"
+                    $0.description_p = "其他会话和电脑平级"
+                    $0.preview = "∨ 其他会话\n    整理周报   my-mac"
                 },
                 .with {
                     $0.label = "留在电脑下，样子改成一行 (Recommended)"
-                    $0.description_p = "每台电脑底下一行「独行 · 3」"
-                    $0.preview = emptySecondPreview ? "" : "∨ 本机 · my-mac      8 个项目\n    ○ 独行                3  ›"
+                    $0.description_p = "每台电脑底下一行「其他会话 · 3」"
+                    $0.preview = emptySecondPreview ? "" : "∨ 本机 · my-mac      8 个项目\n    ○ 其他会话            3  ›"
                 },
                 .with {
                     $0.label = "只改缩进"
-                    $0.description_p = "只把「独行」小标题往里缩"
-                    $0.preview = "∨ 本机 · my-mac\n    独行"
+                    $0.description_p = "只把「其他会话」小标题往里缩"
+                    $0.preview = "∨ 本机 · my-mac\n    其他会话"
                 },
             ]
         }
@@ -204,7 +204,7 @@ struct QuestionPreviewTests {
         // Toggle two options on, then uncheck the second.
         #expect(state.pick(questionIndex: 0, displayIndex: 0) == .none)
         #expect(state.pick(questionIndex: 0, displayIndex: 1) == .none)
-        #expect(state.picked[0] == ["留在电脑下，样子改成一行 (Recommended)", "独行提到顶层"])
+        #expect(state.picked[0] == ["留在电脑下，样子改成一行 (Recommended)", "其他会话提到顶层"])
         #expect(state.previewOptionIndex(for: 0) == 0)
         #expect(state.isAnswered(0))
 

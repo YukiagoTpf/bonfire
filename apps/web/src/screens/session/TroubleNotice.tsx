@@ -213,7 +213,7 @@ export function TroubleActions({
         open={confirmAbandon}
         onOpenChange={setConfirmAbandon}
         title="放弃这个任务？"
-        description="任务会标为失败并退出「需要你」。对话记录还在。"
+        description="任务会标为失败并移出「待处理」。对话记录还在。"
         confirmLabel="放弃"
         onConfirm={async () => {
           await run("abandon", () => transport.resolveTrouble(session.id, "failed"), "没放弃成");
@@ -229,7 +229,7 @@ export function SessionTroubleNotice({ session }: { session: Session }) {
   if (!hasUserTrouble(hub, session) || !session.trouble) return null;
   const name = nameOf(session);
   return (
-    <section data-trouble-notice={session.id} aria-label={`${name}需要你处理`}>
+    <section data-trouble-notice={session.id} aria-label={`${name}，待处理`}>
       <div className="motion-card-needs">
         <Card padding="sm">
           <div className="flex flex-col gap-2">

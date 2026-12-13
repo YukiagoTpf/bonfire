@@ -53,7 +53,7 @@ struct SessionView: View {
     @State private var viewportHeight: CGFloat = 800
     /// Delivery mode when sending while the agent is working (after_turn vs steer).
     @State private var busyMode: ComposerBusyMode = .afterTurn
-    /// Scroll straight to the pending question card (or escalated brief) when opened from 「需要你」.
+    /// Scroll straight to the pending question card (or escalated brief) when opened from 「待处理」.
     @State private var pendingAskScroll = false
     @State private var handledAskToken = 0
     @State private var confirmInterrupt = false
@@ -1904,7 +1904,7 @@ private struct Composer: View {
             .bonfireCard(cornerRadius: Radius.composer)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("后台任务 \(count) 个在跑")
+        .accessibilityLabel("后台任务 \(count) 个工作中")
         .popover(isPresented: $showBackground) {
             BackgroundPanel(session: s, model: model, taskStop: taskStop)
                 .presentationCompactAdaptation(.sheet)

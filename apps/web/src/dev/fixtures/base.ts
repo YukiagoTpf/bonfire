@@ -96,7 +96,7 @@ const sessions: SessionView[] = [
     agent: "claude",
     role: "keeper",
     attention: "quiet",
-    brief: { goal: "acme-api Keeper", now: "登录超时在修；CI 和索引两件在等你定" },
+    brief: { goal: "acme-api Keeper", now: "登录超时在修；CI 和索引两项待处理" },
     startedAt: minutesAgo(60 * 26),
     updatedAt: minutesAgo(10),
   }),
@@ -135,7 +135,7 @@ const sessions: SessionView[] = [
     taskId: "t-login",
     attention: "waiting",
     emoji: "🔍",
-    brief: { goal: "查 session 查询为什么慢", now: "要跑压测脚本，等你允许", ask: "允许运行 npm run bench:login？" },
+    brief: { goal: "查 session 查询为什么慢", now: "压测脚本待批准", ask: "允许运行 npm run bench:login？" },
     effort: "high",
     permissionMode: "auto",
     turnStartedAt: minutesAgo(12),
@@ -152,7 +152,7 @@ const sessions: SessionView[] = [
     taskId: "t-login",
     attention: "working",
     emoji: "🧪",
-    brief: { goal: "补登录超时的回归测试", now: "写好 3 个用例，在跑" },
+    brief: { goal: "补登录超时的回归测试", now: "正在运行 3 个新用例" },
     model: "Sonnet 5.5",
     turnStartedAt: minutesAgo(8),
     updatedAt: minutesAgo(1),
@@ -187,7 +187,7 @@ const sessions: SessionView[] = [
     editedFiles: 1,
     linesAdded: 18,
     linesRemoved: 4,
-    recent: ["Read test/cart.test.ts", "Bash npm test -- --shard=3/4", "依赖缓存能省 3 分钟，放哪要你定"],
+    recent: ["Read test/cart.test.ts", "Bash npm test -- --shard=3/4", "依赖缓存能省 3 分钟，存放位置待确认"],
   }),
   session({
     id: "claude:l-index",
@@ -239,7 +239,7 @@ const sessions: SessionView[] = [
     role: "solo",
     attention: "waiting",
     emoji: "🧩",
-    brief: { goal: "重写限流中间件", now: "计划写好了，等你批", ask: "批准计划？" },
+    brief: { goal: "重写限流中间件", now: "计划待批", ask: "批准计划？" },
     escalation: { text: "计划写好了，批准吗？", card: { sessionId: "claude:s-plan", interactionId: "ix-plan" }, at: minutesAgo(9) },
     permissionMode: "plan",
     updatedAt: minutesAgo(9),
@@ -254,7 +254,7 @@ const sessions: SessionView[] = [
     role: "solo",
     attention: "waiting",
     emoji: "👋",
-    brief: { goal: "新用户引导", now: "引导页的草图画好了，有三件要你定", ask: "三个问题" },
+    brief: { goal: "新用户引导", now: "引导页的草图画好了，有三个问题待回答", ask: "三个问题" },
     escalation: { text: "引导放在哪一步、上哪些平台、用什么语气？", card: { sessionId: "claude:s-onboard", interactionId: "ix-onboard" }, at: minutesAgo(3) },
     updatedAt: minutesAgo(3),
   }),
@@ -483,8 +483,8 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Keeper 派的任务：修登录超时。高峰期登录 p95 超过 3 秒，用户投诉。验收：p95 低于 800 ms，有回归测试。",
-        digest: "Keeper 派的任务 → 找到原因：session 查询没有超时",
+        prompt: "Keeper 开的任务：修登录超时。高峰期登录 p95 超过 3 秒，用户投诉。验收：p95 低于 800 ms，有回归测试。",
+        digest: "Keeper 开的任务 → 找到原因：session 查询没有超时",
         startedAt: minutesAgo(130),
         endedAt: minutesAgo(95),
         state: "done",
@@ -550,7 +550,7 @@ const details: Record<string, SessionDetail> = {
             ],
           },
           tools(run("npm test", undefined, { running: true, startedAt: NOW - 12_000 })),
-          text("全量测试在跑，已经过了 182 个，", true),
+          text("正在运行全量测试，已经过了 182 个，", true),
         ],
       }),
     ],
@@ -665,8 +665,8 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Keeper 派的任务：CI 提速到 5 分钟内。",
-        digest: "Keeper 派的任务 → 现在 9 分 12 秒，依赖安装占 3 分钟",
+        prompt: "Keeper 开的任务：CI 提速到 5 分钟内。",
+        digest: "Keeper 开的任务 → 现在 9 分 12 秒，依赖安装占 3 分钟",
         startedAt: minutesAgo(70),
         endedAt: minutesAgo(55),
         state: "done",
@@ -688,7 +688,7 @@ const details: Record<string, SessionDetail> = {
             read("test/cart.test.ts"),
             run("npm test -- --shard=3/4", "Tests: 48 passed, 48 total", { startedAt: minutesAgo(25), endedAt: minutesAgo(25) + 49_000 }),
           ),
-          text("分片试过了，4 片的时候测试是 1 分 50 秒。缓存这一步要你定："),
+          text("分片试过了，4 片的时候测试是 1 分 50 秒。缓存位置待确认："),
           {
             kind: "interaction",
             id: id("ix"),
@@ -752,7 +752,7 @@ const details: Record<string, SessionDetail> = {
         state: "running",
         blocks: [
           tools(read("src/pages/signup.tsx"), read("src/pages/home.tsx")),
-          text("注册到首页之间可以插一段引导。动手前有三件要你定："),
+          text("注册到首页之间可以插一段引导。动手前有三个问题待回答："),
           {
             kind: "interaction",
             id: id("ix"),
@@ -841,16 +841,16 @@ const details: Record<string, SessionDetail> = {
         endedAt: minutesAgo(18),
         state: "done",
         unseen: true,
-        blocks: [text("结账页改版到了验收：360 和 1280 两种宽度的截图、一段下单录屏都在任务里。等你看一眼。")],
+        blocks: [text("结账页改版到了验收：360 和 1280 两种宽度的截图、一段下单录屏都在任务里。")],
       }),
       turn({
         cause: "team",
         prompt: "Leader 求助（理清优惠券叠加规则）：满减和折扣券能不能叠加？",
-        digest: "转上来一件要你定的事",
+        digest: "转来一个提问待回答",
         startedAt: minutesAgo(6),
         endedAt: minutesAgo(5),
         state: "done",
-        blocks: [text("这件要你定：**满减和折扣券能不能叠加？** 现在的代码两种能一起用，产品文档没写。你定了我转给 Leader。")],
+        blocks: [text("**满减和折扣券能不能叠加？** 现在的代码两种能一起用，产品文档没写。你定了我转给 Leader。")],
       }),
     ],
     queued: [],
@@ -860,8 +860,8 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Keeper 派的任务：理清优惠券叠加规则，写进文档，补测试。",
-        digest: "Keeper 派的任务 → 规则有一处要定，问了 Keeper",
+        prompt: "Keeper 开的任务：理清优惠券叠加规则，写进文档，补测试。",
+        digest: "Keeper 开的任务 → 规则有一处要定，问了 Keeper",
         startedAt: minutesAgo(50),
         endedAt: minutesAgo(6),
         state: "done",
@@ -878,7 +878,7 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Keeper 派的任务：sessions 表的 token 列加索引，不能锁表。",
+        prompt: "Keeper 开的任务：sessions 表的 token 列加索引，不能锁表。",
         startedAt: minutesAgo(9),
         state: "running",
         blocks: [
@@ -940,8 +940,8 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Keeper 派的任务：整理 11 月读书清单，按主题分组。",
-        digest: "Keeper 派的任务 → 列好 12 本，分了 4 组",
+        prompt: "Keeper 开的任务：整理 11 月读书清单，按主题分组。",
+        digest: "Keeper 开的任务 → 列好 12 本，分了 4 组",
         startedAt: minutesAgo(60),
         endedAt: minutesAgo(25),
         state: "done",
@@ -1018,7 +1018,7 @@ const details: Record<string, SessionDetail> = {
       turn({
         cause: "you",
         prompt: "交给 acme-api：登录页加「记住我」，连同上周说的登录太慢一起看。",
-        digest: "交给 acme-api → 写好了，等你发",
+        digest: "交给 acme-api → 已写好，待发送",
         startedAt: minutesAgo(36),
         endedAt: minutesAgo(35),
         state: "done",
@@ -1045,8 +1045,8 @@ const details: Record<string, SessionDetail> = {
     turns: [
       turn({
         cause: "team",
-        prompt: "Keeper 派的任务：结账页改版，按设计稿，手机和桌面都要过。",
-        digest: "Keeper 派的任务 → 改完了，截了图",
+        prompt: "Keeper 开的任务：结账页改版，按设计稿，手机和桌面都要过。",
+        digest: "Keeper 开的任务 → 改完了，截了图",
         startedAt: minutesAgo(120),
         endedAt: minutesAgo(60),
         state: "done",
@@ -1499,7 +1499,7 @@ export function baseSnapshot(): HubSnapshot {
         entries: [
           { id: "le-1", projectId: "acme-api", at: minutesAgo(30), source: "session", text: "修登录超时：压测 p95 620 ms，达标", ref: "claude:l-login" },
           { id: "le-2", projectId: "acme-api", at: minutesAgo(40), source: "session", text: "修登录超时：sessions.find 加了 2 秒上限，超时记告警", ref: "claude:l-login" },
-          { id: "le-3", projectId: "acme-api", at: minutesAgo(55), source: "task", text: "CI 提速：等你定缓存放哪", ref: "t-ci" },
+          { id: "le-3", projectId: "acme-api", at: minutesAgo(55), source: "task", text: "CI 提速：缓存位置待确认", ref: "t-ci" },
           { id: "le-4", projectId: "acme-api", at: minutesAgo(130), source: "task", text: "新任务：修登录超时、CI 提速到 5 分钟内", ref: "t-login" },
           { id: "le-5", projectId: "acme-api", at: minutesAgo(60 * 6), source: "git", text: "main 合并：升级 Node 到 24", ref: "a1b2c3d4e5f6" },
           { id: "le-6", projectId: "acme-api", at: minutesAgo(60 * 7), source: "user", text: "想法：登录页加「记住我」", ref: "handoff:internal-99" },

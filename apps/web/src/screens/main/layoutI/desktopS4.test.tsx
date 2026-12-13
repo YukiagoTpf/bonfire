@@ -174,7 +174,7 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
         </TransportProvider>
       </LocalMachine>,
     );
-    expect(idleHtml).toContain("本机现在没有在跑的会话");
+    expect(idleHtml).toContain("本机没有工作中的会话");
 
     // 2. Daemon offline
     const offlineTransport = new FakeTransport({
@@ -367,7 +367,7 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
           canAllowOnce: false,
         },
       ],
-      { session: loginWorker, worker: loginWorker, title: loginWorker.title, where: "acme-api · Worker", question: "要你允许" },
+      { session: loginWorker, worker: loginWorker, title: loginWorker.title, where: "acme-api · Worker", question: "待批准" },
     );
     expect(keyFromWorker).toBe("ix:ix-worker-perm");
 

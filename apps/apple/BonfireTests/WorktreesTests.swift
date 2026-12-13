@@ -167,7 +167,7 @@ struct WorktreesTests {
         let forceEnv = WorktreeRules.resolveEnvelope(session: s.ref, action: .delete, force: true)
         sent.append(forceEnv.resolveWorktree)
         #expect(sent.map(\.force) == [false, true])
-        #expect(WorktreeRules.errorMessage(HubError(code: "busy", message: ""), action: .delete).contains("还在跑"))
+        #expect(WorktreeRules.errorMessage(HubError(code: "busy", message: ""), action: .delete).contains("工作中"))
         #expect(WorktreeRules.errorMessage(HubError(code: "env_offline", message: ""), action: .delete).contains("不在线"))
         _ = liveHub
     }

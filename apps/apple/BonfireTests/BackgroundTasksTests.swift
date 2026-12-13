@@ -82,7 +82,7 @@ struct BackgroundTasksTests {
         let finished = (1...23).map { task("\($0)", state: "completed", ended: Int64($0)) }
         #expect(BackgroundTasks.foldedCount(BackgroundTasks.history(finished, hostStatus: .idle)) == "23 个")
         let mixed = [task("r", state: "running")] + finished
-        #expect(BackgroundTasks.foldedCount(BackgroundTasks.history(mixed, hostStatus: .idle)) == "1 个在跑")
+        #expect(BackgroundTasks.foldedCount(BackgroundTasks.history(mixed, hostStatus: .idle)) == "1 个工作中")
         #expect(BackgroundTasks.foldedCount(BackgroundTasks.history(mixed, hostStatus: .notRunning)) == "24 个")
     }
 

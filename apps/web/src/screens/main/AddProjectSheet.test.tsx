@@ -112,10 +112,10 @@ describe("AddProjectSheet & entry points", () => {
       expect(dialog.textContent).toContain("文件夹");
       expect(searchInput(dialog).getAttribute("placeholder")).toBe("搜索，或输入路径（如 ~/code/app）");
       expect(dialog.textContent).not.toContain("搜索或输入路径");
-      expect(dialog.textContent).toContain("在跑的 agent");
+      expect(dialog.textContent).toContain("工作中的 agent");
       expect(dialog.textContent).toContain("最近");
       expect(dialog.textContent).toContain("其他检出");
-      expect(dialog.textContent).toContain("Codex 在跑");
+      expect(dialog.textContent).toContain("Codex 工作中");
       expect(dialog.textContent).toContain("同一仓库的另一个检出");
       expect(dialog.textContent).toContain("已添加");
       expect(dialog.textContent).toContain("~/auth-service");

@@ -199,14 +199,14 @@ function SidebarNeedYouList({
   return (
     <section
       ref={sectionRef}
-      aria-label="需要你"
+      aria-label="待处理"
       data-sidebar-needs=""
       data-frozen={frozenKeys ? "true" : undefined}
       className="flex flex-col"
     >
       <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-1">
         <div className="flex items-center gap-1.5">
-          <h2 className="text-xs font-medium text-secondary">需要你</h2>
+          <h2 className="text-xs font-medium text-secondary">待处理</h2>
           <span
             data-needs-badge=""
             className="motion-pop inline-flex min-w-4 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums"
@@ -215,7 +215,7 @@ function SidebarNeedYouList({
           </span>
         </div>
       </div>
-      <ul aria-label="需要你列表" className="flex flex-col gap-0.5">
+      <ul aria-label="待处理列表" className="flex flex-col gap-0.5">
         {visibleRows.map((row) => {
           if (row.kind === "board") {
             const active = activeBoardId === row.boardId;

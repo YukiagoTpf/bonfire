@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A machine group's header in the machine-first lists (docs/design-system.md 3.5, 4.2):
 /// fixed 16x16 online/offline mark slot (ink dot online, muted ring offline),
-/// computer name (500), quiet "N 等你" with ring (never a second red pill badge),
+/// computer name (500), quiet count with ring (never a second red pill badge),
 /// project count (tabular-nums), and trailing fold chevron.
 struct MachineGroupHeader: View {
     let group: MachineGroup
@@ -21,7 +21,7 @@ struct MachineGroupHeader: View {
                 if group.hasWaiting {
                     HStack(spacing: Space.xs) {
                         HStateMark(kind: .asks, size: 9, slot: false)
-                        Text("\(group.waitingCount) 等你")
+                        Text("\(group.waitingCount)")
                             .font(.rowMeta)
                             .foregroundStyle(Color.textSecondary)
                     }
@@ -54,7 +54,7 @@ struct MachineGroupHeader: View {
 
     private var spokenLabel: String {
         var parts = [group.name, "\(group.projectCount) 个项目"]
-        if group.hasWaiting { parts.append("\(group.waitingCount) 个等你") }
+        if group.hasWaiting { parts.append("\(group.waitingCount) 个待处理") }
         if !group.online { parts.append("离线") }
         return parts.joined(separator: "，")
     }

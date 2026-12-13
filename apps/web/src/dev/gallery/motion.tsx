@@ -134,7 +134,7 @@ const DURATION_TOKENS = [
   { token: "--duration-fast", ms: 140, use: "悬停变色、弹层进入、箭头转、图标换" },
   { token: "--duration-base", ms: 220, use: "对话框进入、标签滑块、行和工具展开、提示进入" },
   { token: "--duration-slow", ms: 340, use: "面板滑入、翻页、批准卡收起" },
-  { token: "--duration-expressive", ms: 420, use: "「需要你」环出现、完成对勾、计数变化" },
+  { token: "--duration-expressive", ms: 420, use: "「待处理」环出现、完成对勾、计数变化" },
   { token: "--duration-exit-fast", ms: 100, use: "短离场（0.71× fast）" },
   { token: "--duration-exit-base", ms: 150, use: "标准离场（0.68× base）" },
   { token: "--duration-exit-slow", ms: 240, use: "面板离场（0.71× slow）" },
@@ -145,7 +145,7 @@ const EASING_TOKENS = [
   { name: "ease-in", curve: "cubic-bezier(0.4, 0, 1, 1)", use: "退出、收起", cls: "ease-in" },
   { name: "ease-sheet", curve: "cubic-bezier(0.32, 0.72, 0, 1)", use: "面板、翻页（无过冲）", cls: "ease-sheet" },
   { name: "ease-snappy", curve: "linear(0, 0.118, …, 1.017, …, 1) · 约 1.5% 过冲", use: "滑块、开关、对勾", cls: "ease-snappy" },
-  { name: "ease-bouncy", curve: "linear(0, 0.063, …, 1.094, …, 1) · 约 9% 过冲", use: "需要你环、完成对勾、计数变化", cls: "ease-bouncy" },
+  { name: "ease-bouncy", curve: "linear(0, 0.063, …, 1.094, …, 1) · 约 9% 过冲", use: "待处理环、完成对勾、计数变化", cls: "ease-bouncy" },
 ] as const;
 
 function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boolean }) {
@@ -592,11 +592,11 @@ function SidebarMotion({ factor, reduced }: { factor: number; reduced: boolean }
 const INITIAL_CHAT_TURN: TurnView = {
   id: "motion-chat-0",
   cause: "you",
-  prompt: "帮我看看今天有哪些项目在跑。",
+  prompt: "帮我看看今天有哪些项目在工作。",
   startedAt: NOW - 120_000,
   endedAt: NOW - 110_000,
   state: "done",
-  blocks: [{ kind: "text", id: "mc-0-t", text: "现在有 3 个项目在跑，登录超时那条已经快测完了。" }],
+  blocks: [{ kind: "text", id: "mc-0-t", text: "现在有 3 个项目工作中，登录超时那条已经快测完了。" }],
 };
 
 function MessageSendMotion({ factor, reduced }: { factor: number; reduced: boolean }) {
@@ -865,7 +865,7 @@ function RedDotMotion({ factor, reduced }: { factor: number; reduced: boolean })
       <Demo scenario={SCENARIOS.default}>
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between rounded-xl border border-border bg-bg px-3 py-2">
-            <span className="text-sm font-medium text-text">需要你</span>
+            <span className="text-sm font-medium text-text">待处理</span>
             <span
               key={`dot-${gen}`}
               data-agents-dot=""
@@ -971,7 +971,7 @@ function MotionSoloList({ asks }: { asks: AskControls }) {
   const count = soloCount({ asking, folded });
   if (count === 0) return null;
   return (
-    <section ref={group} aria-label="独行" className="rounded-lg bg-surface-sunken py-1">
+    <section ref={group} aria-label="其他会话" className="rounded-lg bg-surface-sunken py-1">
       <ul className="flex flex-col gap-0.5">
         {asking.map((s) => (
           <li key={s.id}>
@@ -979,7 +979,7 @@ function MotionSoloList({ asks }: { asks: AskControls }) {
           </li>
         ))}
         <li>
-          <ListRow look="inset" leadingSlot="avatar" title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={() => undefined} />
+          <ListRow look="inset" leadingSlot="avatar" title={`其他会话 · ${count} 个会话`} chevron label={`其他会话，${count} 个会话`} onOpen={() => undefined} />
         </li>
       </ul>
     </section>

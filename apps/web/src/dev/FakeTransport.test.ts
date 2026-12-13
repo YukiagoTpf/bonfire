@@ -436,7 +436,7 @@ describe("FakeTransport", () => {
     }
   });
 
-  it("removes a project, re-attributes sessions to deepest root or 独行, keeps data, and restores on re-add", async () => {
+  it("removes a project, re-attributes sessions to deepest root or 其他会话, keeps data, and restores on re-add", async () => {
     const parentId = "dir:m-1:native:/home/me/work";
     const childDir = "/home/me/work/ui-kit";
     const childId = `dir:m-1:native:${childDir}`;

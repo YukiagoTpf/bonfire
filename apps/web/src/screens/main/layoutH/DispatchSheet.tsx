@@ -547,7 +547,7 @@ function DispatchSheetBody({
   const hasStaleSessionFiles = Boolean(keeper && keeperFiles.some((f) => f.sessionId !== keeper.id));
   const keeperFileDeliveryBlock = keeperFiles.length > 0
     ? !keeper
-      ? "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件"
+      ? "当前目标没有工作中的 Keeper，无法随消息发送附件，请先移除附件"
       : hasStaleSessionFiles
         ? "Keeper 已重启，原有附件无法直接发送，请重新添加附件"
         : undefined
@@ -629,7 +629,7 @@ function DispatchSheetBody({
         tone: "error",
         text: keeper
           ? "Keeper 已重启，原有附件无法直接发送，请重新添加附件"
-          : "当前目标没有在跑的 Keeper，无法随消息发送附件，请先移除附件",
+          : "当前目标没有工作中的 Keeper，无法随消息发送附件，请先移除附件",
       });
       return;
     }

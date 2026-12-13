@@ -63,9 +63,9 @@ const (
 	msgQueueCancelled      = "会话已结束，排队的消息没有发出："
 	msgQueueNoRelease      = "还有排队的消息，暂时不能休眠"
 	// msgQueueFailedFmt takes the reason the head was not sent.
-	msgQueueFailedFmt = "排队的消息没发出去：%s。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发"
+	msgQueueFailedFmt = "排队的消息没发出去：%s。可以撤回，或点立即发送重试；处理后继续发送排队的消息"
 	// msgQueueUnknownNotice stands alone: the message may well have gone.
-	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。后面排队的消息会等你处理完再发"
+	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送。处理后继续发送排队的消息"
 )
 
 // queuedMsg is one message waiting for the agent.

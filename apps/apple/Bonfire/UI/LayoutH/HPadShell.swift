@@ -6,7 +6,7 @@ enum HPadDestination: Hashable {
     case fireKeeper
     case project(name: String, hubId: String?, projectId: String?, tab: ProjectTab = .sessions)
     case session(hubId: String, key: String)
-    /// A 需要你 row: the same session, opened scrolled to its pending question.
+    /// A 待处理 row: the same session, opened scrolled to its pending question.
     case ask(hubId: String, key: String)
     case solo
     case machine(hubId: String, machineId: String)
@@ -74,7 +74,7 @@ private struct HPadSidebarRow: ViewModifier {
 
 /// Layout H on iPad (`sizeClass == .regular`): a balanced `NavigationSplitView`
 /// whose sidebar mirrors the exact sections of the single phone Home
-/// (需要你 -> Fire Keeper -> Machines with projects & 独行) (docs/design-system.md 1, 7.1).
+/// (待处理 -> Fire Keeper -> Machines with projects & 其他会话) (docs/design-system.md 1, 7.1).
 struct HPadShell: View {
     let hubs: Hubs
     let updates: Updates
@@ -269,7 +269,7 @@ struct HPadShell: View {
                         }
                     } header: {
                         HStack(spacing: Space.sm) {
-                            Text("需要你")
+                            Text("待处理")
                                 .font(.sectionLabel)
                             Text("\(total)")
                                 .font(.badgeCount)
@@ -280,7 +280,7 @@ struct HPadShell: View {
                         }
                         .textCase(nil)
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("需要你 \(total)")
+                        .accessibilityLabel("待处理 \(total)")
                         .accessibilityIdentifier("home.needs")
                     }
                 }
@@ -294,7 +294,7 @@ struct HPadShell: View {
                     ) {
                         FireKeeperAvatar(size: RowLeadingSlot.avatarCompact.width, hubId: spaceId, strict: true)
                     } subtitle: {
-                        Text(HomeLayoutRules.fireKeeperSummary(model.fireKeeper, fleet: fleet))
+                        HFireKeeperSummary(keeper: model.fireKeeper, fleet: fleet)
                             .monospacedDigit()
                             .lineLimit(1)
                     } trailing: {
@@ -340,7 +340,7 @@ struct HPadShell: View {
                                     BonfireRow(
                                         leadingSlot: .avatarCompact,
                                         density: .compact,
-                                        title: "独行 \(soloCount)",
+                                        title: "其他会话 \(soloCount)",
                                         titleLineLimit: 1
                                     ) {
                                         RoundedRectangle(cornerRadius: RowLeadingSlot.avatarCompact.width * 0.28, style: .continuous)
@@ -367,7 +367,7 @@ struct HPadShell: View {
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("home.solo.\(m.id)")
                                 .contextMenu {
-                                    Button("查看全部独行会话", systemImage: "circle.dashed") {
+                                    Button("查看全部其他会话", systemImage: "circle.dashed") {
                                         selection = .solo
                                     }
                                 }
@@ -376,7 +376,7 @@ struct HPadShell: View {
                                     ForEach(soloList) { s in
                                         soloSidebarRow(s)
                                     }
-                                    Text("查看全部独行会话")
+                                    Text("查看全部其他会话")
                                         .font(.dsXsMedium)
                                         .foregroundStyle(Color.textSecondary)
                                         .padding(.leading, RowDensity.compact.childIndent(for: .avatarCompact))

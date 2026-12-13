@@ -254,11 +254,11 @@ struct LayoutHTests {
             $0.plan = .with { $0.planMarkdown = "\n# 添加 **LICENSE** 文件\n\n## Context\n目录是空的。" }
         }
         let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
-        #expect(ask.line == "计划要你批：添加 LICENSE 文件")
+        #expect(ask.line == "计划待批：添加 LICENSE 文件")
         #expect(ask.isPlan && ask.openLabel == "看计划")
         guard case .open = ask.answer else { Issue.record("a plan answered on a row"); return }
         #expect(planTitle("") == "")
-        #expect(cardLine(.with { $0.plan = .with { $0.planMarkdown = "  " } }) == "计划要你批")
+        #expect(cardLine(.with { $0.plan = .with { $0.planMarkdown = "  " } }) == "计划待批")
     }
 
     // Answered on its row, a session on its own is back at work: it would
@@ -297,8 +297,8 @@ struct LayoutHTests {
     }
 
     @Test func layoutHUsesWaitingAndCardWording() {
-        #expect(HNames.waiting == "要你回答")
-        #expect(HNames.cardHeadline("plan", agent: "claude") == "计划要你批")
+        #expect(HNames.waiting == "待回答")
+        #expect(HNames.cardHeadline("plan", agent: "claude") == "计划待批")
         #expect(HNames.cardHeadline("permission", agent: "claude") == nil)
     }
 
@@ -309,7 +309,7 @@ struct LayoutHTests {
         // Its one Leader waits on it, idle: the Smith is not busy.
         #expect(smithState(k, team: team) == "空闲")
         team.leadersWorking = 1
-        #expect(smithState(k, team: team) == "1 个 Leader 在干")
+        #expect(smithState(k, team: team) == "1 个 Leader 工作中")
         #expect(smithState(item(session("k2", .working, role: .keeper)), team: TeamLine()) == "工作中")
     }
 
@@ -721,8 +721,8 @@ struct LayoutHTests {
         #expect(home.needYou[0].subtitle == "acme-api · staging 还是 prod？")
         #expect(home.needYou[1].worker?.id == item(worker).id)
         #expect(home.needYou[1].subtitle == "acme-api · 查慢查询（Worker）：要运行 psql 吗？")
-        #expect(home.needYou[2].whereLabel == "独行")
-        #expect(home.needYou[2].subtitle == "独行 · 加目录吗？")
+        #expect(home.needYou[2].whereLabel == "其他会话")
+        #expect(home.needYou[2].subtitle == "其他会话 · 加目录吗？")
     }
 
     @Test func soloSectionShowsFirstFiveWhenMoreThanSix() {
@@ -750,7 +750,7 @@ struct LayoutHTests {
             item(session("l1", .working, project: "a", role: .leader, attention: .running, parent: "k1")),
             item(session("l2", .idle, project: "b", role: .leader, attention: .quiet, parent: "k2")),
         ]
-        #expect(HHome.fleetLine(listed) == "3 个 Keeper · 2 个 Leader 在跑")
+        #expect(HHome.fleetLine(listed) == "3 个 Keeper · 2 个 Leader 工作中")
         #expect(HHome.fleetLine([item(session("k1", project: "a", role: .keeper))]) == "1 个 Keeper")
         #expect(HHome.fleetLine([item(session(fireKeeperSessionID))]) == "")
     }
@@ -799,7 +799,7 @@ struct LayoutHTests {
         #expect(parts.lastSmith?.id == item(smithEnded).id)
         #expect(parts.runningLeaders.map(\.id) == [item(lRun).id])
         #expect(parts.finishedLeaders.map(\.id) == [item(lDone).id])
-        #expect(parts.subtitle == "1 个任务在跑")
+        #expect(parts.subtitle == "1 个任务工作中")
     }
 
     @Test func demoFleetHasListsOverhaulRequirements() {
@@ -863,9 +863,9 @@ struct LayoutHTests {
         #expect(withAsks.count == 5)
         #expect(withAsks.askingCount == 2)
         #expect(withAsks.state == .asks)
-        #expect(withAsks.accessibilityLabel == "独行，5 个会话，2 件等你")
+        #expect(withAsks.accessibilityLabel == "其他会话，5 个会话，2 项待处理")
         // Collapsed with asks: 「N 等你」 replaces total count, followed by .asks mark.
-        #expect(withAsks.trailingText(expanded: false) == ("2 等你", true))
+        #expect(withAsks.trailingText(expanded: false) == ("2", true))
         #expect(withAsks.trailingMark(expanded: false) == .asks)
         // Expanded: total count returns, no mark.
         #expect(withAsks.trailingText(expanded: true) == ("5", false))
@@ -875,20 +875,20 @@ struct LayoutHTests {
         #expect(withError.count == 4)
         #expect(withError.askingCount == 0)
         #expect(withError.state == .error)
-        #expect(withError.accessibilityLabel == "独行，4 个会话，出错了")
+        #expect(withError.accessibilityLabel == "其他会话，4 个会话，出错了")
         #expect(withError.trailingText(expanded: false) == ("4", false))
         #expect(withError.trailingMark(expanded: false) == .error)
         #expect(withError.trailingMark(expanded: true) == nil)
 
         let withWorking = HSoloGroup(sessions: [idle, unseen, working])
         #expect(withWorking.state == .working)
-        #expect(withWorking.accessibilityLabel == "独行，3 个会话，工作中")
+        #expect(withWorking.accessibilityLabel == "其他会话，3 个会话，工作中")
         #expect(withWorking.trailingText(expanded: false) == ("3", false))
         #expect(withWorking.trailingMark(expanded: false) == .working)
 
         let withUnseen = HSoloGroup(sessions: [idle, unseen])
         #expect(withUnseen.state == .unseen)
-        #expect(withUnseen.accessibilityLabel == "独行，2 个会话，做完了，还没看")
+        #expect(withUnseen.accessibilityLabel == "其他会话，2 个会话，做完了，还没看")
         #expect(withUnseen.trailingText(expanded: false) == ("2", false))
         #expect(withUnseen.trailingMark(expanded: false) == .unseen)
 
@@ -896,7 +896,7 @@ struct LayoutHTests {
         #expect(onlyQuiet.count == 3)
         #expect(onlyQuiet.askingCount == 0)
         #expect(onlyQuiet.state == .idle)
-        #expect(onlyQuiet.accessibilityLabel == "独行，3 个会话")
+        #expect(onlyQuiet.accessibilityLabel == "其他会话，3 个会话")
         #expect(onlyQuiet.trailingText(expanded: false) == ("3", false))
         #expect(onlyQuiet.trailingMark(expanded: false) == nil)
     }

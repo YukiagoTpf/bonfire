@@ -114,7 +114,7 @@ enum WorktreeRules {
         }
         switch e.code {
         case "busy":
-            return "\(prefix)：会话还在跑，结束后才能处理 worktree"
+            return "\(prefix)：会话工作中，结束后才能处理 worktree"
         case "env_offline":
             return "\(prefix)：这台电脑现在不在线"
         case "forbidden":

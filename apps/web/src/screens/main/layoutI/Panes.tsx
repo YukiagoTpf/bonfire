@@ -302,7 +302,7 @@ function SessionPaneBody({
                 <span className="min-w-0 truncate">{`Leader · ${agentName(session.agent)}`}</span>
               ) : (
                 <>
-                  {projectName ? <span className="max-w-32 shrink-0 truncate">{projectName}</span> : <span className="shrink-0">独行</span>}
+                  {projectName ? <span className="max-w-32 shrink-0 truncate">{projectName}</span> : <span className="shrink-0">其他会话</span>}
                   <HeaderPart className="shrink-0 @max-xl/talk:hidden">{agentName(session.agent)}</HeaderPart>
                 </>
               )}

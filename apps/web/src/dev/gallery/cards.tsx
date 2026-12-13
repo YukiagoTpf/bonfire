@@ -37,10 +37,10 @@ const leaders: LeaderCardData[] = [
 
 const waiting: WaitingCardData[] = [
   { emoji: "🗂️", title: "给 sessions 表加索引", ask: "要运行", code: "psql \"$STAGING_URL\" -c 'CREATE INDEX CONCURRENTLY idx_sessions_token ON sessions (token)'", meta: { text: "acme-api", time: { text: "6 分钟前" } }, files: [], answer: { kind: "allow" } },
-  { emoji: "📝", title: "改登录页文案", ask: "要改", code: "src/…/login/LoginForm.tsx", meta: { text: "web-shop", detail: "独行", time: { text: "2 分钟前" } }, files: [], answer: { kind: "allow" } },
+  { emoji: "📝", title: "改登录页文案", ask: "要改", code: "src/…/login/LoginForm.tsx", meta: { text: "web-shop", detail: "其他会话", time: { text: "2 分钟前" } }, files: [], answer: { kind: "allow" } },
   { title: "web-shop Keeper", ask: "满减和折扣券能不能叠加？", meta: { text: "web-shop", detail: "来自 Leader 理清优惠券叠加规则", time: { text: "5 分钟前" } }, files: [{ name: "coupon-rules.md", kind: "file" }], answer: { kind: "choose", choices: [{ label: "能叠加" }, { label: "只用力度大的那张" }] } },
-  { emoji: "🧩", title: "重写限流中间件", ask: "计划写好了，批准吗？", meta: { text: "acme-api", detail: "独行", time: { text: "9 分钟前" } }, files: [], answer: { kind: "open", label: "看计划" } },
-  { emoji: "⏱️", title: LONG_EN, ask: `Leader 求助：${LONG_ZH}`, meta: { tone: "waiting", text: "要你回答", time: { text: "4 分钟前" } }, files: [{ name: "ci-timing.png", kind: "image" }, { name: "ci.yml", kind: "file" }], answer: { kind: "choose", choices: [{ label: "自建 S3", recommended: true }, { label: "GitHub Actions cache" }] } },
+  { emoji: "🧩", title: "重写限流中间件", ask: "计划写好了，批准吗？", meta: { text: "acme-api", detail: "其他会话", time: { text: "9 分钟前" } }, files: [], answer: { kind: "open", label: "看计划" } },
+  { emoji: "⏱️", title: LONG_EN, ask: `Leader 求助：${LONG_ZH}`, meta: { tone: "waiting", text: "待回答", time: { text: "4 分钟前" } }, files: [{ name: "ci-timing.png", kind: "image" }, { name: "ci.yml", kind: "file" }], answer: { kind: "choose", choices: [{ label: "自建 S3", recommended: true }, { label: "GitHub Actions cache" }] } },
 ];
 
 export function HomeCardsShowcase() {

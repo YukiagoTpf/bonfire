@@ -87,7 +87,7 @@ function phoneRoleWord(role: Session["role"]): string {
     case "super":
       return "Fire Keeper";
     case "solo":
-      return "独行";
+      return "其他会话";
   }
 }
 

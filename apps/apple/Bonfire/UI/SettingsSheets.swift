@@ -19,7 +19,7 @@ struct NotifySettingsSheet: View {
                     }
                 }
                 Section {
-                    Toggle("agent 等你回答时", isOn: $settings.cards)
+                    Toggle("有待处理事项时", isOn: $settings.cards)
                 }
                 Section {
                     Picker("一轮做完时", selection: $settings.turnDone) {
@@ -47,7 +47,7 @@ struct NotifySettingsSheet: View {
                         }
                     }
                 } footer: {
-                    Text("有 agent 工作中或等你时显示几个会话和它们在做什么；都停下几分钟后收起。")
+                    Text("有工作中或待处理的会话时显示会话和进展；都停下几分钟后收起。")
                 }
             }
             .navigationTitle("通知")

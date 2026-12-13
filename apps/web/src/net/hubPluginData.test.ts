@@ -83,7 +83,7 @@ describe("prettyPluginArgs and notice text", () => {
 
   it("names one plugin and counts several", () => {
     expect(hubPluginApprovalNoticeText([])).toBeNull();
-    expect(hubPluginApprovalNoticeText([approval()])).toBe("Firelink 插件 hub-echo 要你批准 1 个操作");
-    expect(hubPluginApprovalNoticeText([approval(), approval({ id: "appr-2" })])).toBe("Firelink 插件要你批准 2 个操作");
+    expect(hubPluginApprovalNoticeText([approval()])).toBe("Firelink 插件 hub-echo 有 1 个操作待批准");
+    expect(hubPluginApprovalNoticeText([approval(), approval({ id: "appr-2" })])).toBe("Firelink 插件有 2 个操作待批准");
   });
 });

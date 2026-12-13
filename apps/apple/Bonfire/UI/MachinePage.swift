@@ -174,7 +174,7 @@ struct MachinePage: View {
                             HStack {
                                 Label("看板", systemImage: "rectangle.split.3x1")
                                 Spacer()
-                                Text(b.waiting > 0 ? "\(b.waiting) 件等你" : "\(b.total) 件").foregroundStyle(.secondary)
+                                Text(b.waiting > 0 ? "\(b.waiting) 项待处理" : "\(b.total) 件").foregroundStyle(.secondary)
                                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                                     .accessibilityHidden(true)
                             }

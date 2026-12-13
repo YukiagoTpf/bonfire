@@ -281,8 +281,8 @@
       "needYou": {
         "visible": [
           {"targetSessionId":"main/native/legacy","kind":"question","since":20,"canAllowOnce":false,"subtitle":"Check the terminal"},
-          {"targetSessionId":"main/native/ended","kind":"question","since":30,"canAllowOnce":false,"subtitle":"要你回答"},
-          {"targetSessionId":"main/native/unexplained","kind":"question","since":50,"canAllowOnce":false,"subtitle":"要你回答"}
+          {"targetSessionId":"main/native/ended","kind":"question","since":30,"canAllowOnce":false,"subtitle":"待回答"},
+          {"targetSessionId":"main/native/unexplained","kind":"question","since":50,"canAllowOnce":false,"subtitle":"待回答"}
         ],
         "overflow": []
       },
@@ -550,7 +550,7 @@
       "needYou": {
         "visible": [
           {"targetSessionId":"main/native/wt","kind":"worktree","since":50,"canAllowOnce":false,"subtitle":"worktree 留着还是删？"},
-          {"targetSessionId":"board-box/plugin:plaza","kind":"board","since":10,"canAllowOnce":false,"subtitle":"2 件等你"}
+          {"targetSessionId":"board-box/plugin:plaza","kind":"board","since":10,"canAllowOnce":false,"subtitle":"2 项待处理"}
         ],
         "overflow": []
       },

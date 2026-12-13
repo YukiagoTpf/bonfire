@@ -37,7 +37,7 @@ enum BackgroundTasks {
     static func foldedCount(_ history: (running: [BackgroundTask], finished: [BackgroundTask], moreCount: Int)) -> String {
         history.running.isEmpty
             ? "\(history.finished.count + history.moreCount) 个"
-            : "\(history.running.count) 个在跑"
+            : "\(history.running.count) 个工作中"
     }
 
     private static func historyTime(_ task: BackgroundTask) -> Int64 {

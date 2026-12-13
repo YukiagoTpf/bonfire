@@ -43,7 +43,7 @@ export function MachineChip({
   onClick,
   ariaLabel,
 }: MachineChipProps) {
-  const meta = label !== undefined ? label : !online ? "离线" : running > 0 ? `${running} 在跑` : "空闲";
+  const meta = label !== undefined ? label : !online ? "离线" : running > 0 ? `${running} 个工作中` : "空闲";
   const shell = cn(
     "inline-flex min-h-ctl-sm max-w-full items-center gap-1.5 rounded-md border-hairline border-border px-2 text-xs whitespace-nowrap",
     online ? "bg-surface text-text shadow-xs" : "bg-surface-sunken text-secondary",

@@ -96,7 +96,7 @@ function BoardCardTile({
         accent={waiting ? "waiting" : "none"}
         selected={selected}
         onOpen={() => onOpen(card.id)}
-        label={[title, waiting ? "要你回答" : "", summary, hasDraft ? "草稿" : ""].filter(Boolean).join("，")}
+        label={[title, waiting ? "待处理" : "", summary, hasDraft ? "草稿" : ""].filter(Boolean).join("，")}
         trailing={
           canMove ? (
             <Menu

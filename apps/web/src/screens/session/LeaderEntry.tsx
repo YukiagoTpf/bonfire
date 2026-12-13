@@ -8,7 +8,7 @@ import { sessionState, type IState } from "../main/layoutI/model";
 import { STATE_WORDS, StateMark } from "../main/layoutI/StateMark";
 
 const INLINE_STATE_WORD: Record<IState, string> = {
-  asks: "等你",
+  asks: "待处理",
   error: "出错了",
   working: "工作中",
   unseen: "新进展",

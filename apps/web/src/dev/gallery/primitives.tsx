@@ -133,7 +133,7 @@ export function AgentPrimitivesShowcase() {
       </Shelf>
       <Note title="ListRow：size=lg、qualifier 不截（7.7）、detail、aside；chevron 去别处；SectionHeader inset 对齐卡片" />
       <div className="flex max-w-md flex-col gap-3 px-4 pb-6">
-        <SectionHeader inset title="Keeper" count={2} trailing="在跑的 Leader" />
+        <SectionHeader inset title="Keeper" count={2} trailing="工作中的 Leader" />
         <Card padding="none">
           <ul className="divide-y divide-border">
             <li>
@@ -142,15 +142,15 @@ export function AgentPrimitivesShowcase() {
                 avatar={<ProjectAvatar project="acme-api" />}
                 title="acme-api Keeper"
                 qualifier="my-mac"
-                subtitle={<StateLabel tone="working">2 个 Leader 在干</StateLabel>}
-                detail="登录超时在修；CI 和索引两件在等你定"
+                subtitle={<StateLabel tone="working">2 个 Leader 工作中</StateLabel>}
+                detail="登录超时在修；CI 和索引两项待处理"
                 aside={<StateCounts waiting={1} working={2} fresh={0} />}
                 label="acme-api Keeper · my-mac"
                 onOpen={() => {}}
               />
             </li>
             <li>
-              <ListRow leadingSlot="avatar" title="独行 · 3 个会话" chevron label="独行，3 个会话" onOpen={() => {}} />
+              <ListRow leadingSlot="avatar" title="其他会话 · 3 个会话" chevron label="其他会话，3 个会话" onOpen={() => {}} />
             </li>
           </ul>
         </Card>
@@ -377,7 +377,7 @@ export function RowsShowcase() {
   const [selected, setSelected] = useState("2");
   const rows = [
     { id: "1", agent: "claude", emoji: "🚨", title: "修登录超时", sub: "acme-api · Claude Code · my-mac · 压测通过", time: "25 分钟", tone: "working" },
-    { id: "2", agent: "codex", emoji: "🔍", title: "查 session 查询为什么慢", sub: "要你回答：允许运行 npm run bench:login？ · acme-api · Codex · my-mac", time: "3 分钟前", tone: "waiting" },
+    { id: "2", agent: "codex", emoji: "🔍", title: "查 session 查询为什么慢", sub: "待批准：允许运行 npm run bench:login？ · acme-api · Codex · my-mac", time: "3 分钟前", tone: "waiting" },
     { id: "3", agent: "pi", emoji: undefined, title: "整理本周读书笔记", sub: "notes · Pi · my-mac · 找到 3 篇重复的草稿", time: "14:28", tone: "new" },
     {
       id: "4",
@@ -440,7 +440,7 @@ export function RowsShowcase() {
       </ul>
       <Note title="状态：点 + 字、状态数目、数字角标（4.1、4.3）" />
       <div className="flex flex-wrap items-center gap-4 px-4 py-2">
-        <StateLabel tone="waiting">要你回答</StateLabel>
+        <StateLabel tone="waiting">待回答</StateLabel>
         <StateLabel tone="working">工作中</StateLabel>
         <StateLabel tone="new">新进展</StateLabel>
         <StateLabel tone="idle">空闲</StateLabel>
@@ -456,9 +456,9 @@ export function RowsShowcase() {
         </span>
         <StateCounts waiting={1} working={2} fresh={0} />
         <StateCounts waiting={0} working={1} fresh={3} />
-        <CountBadge count={3} label="3 件要你回答" />
-        <CountBadge count={12} label="12 件要你回答" />
-        <CountBadge count={128} label="128 件要你回答" />
+        <CountBadge count={3} label="3 项待处理" />
+        <CountBadge count={12} label="12 项待处理" />
+        <CountBadge count={128} label="128 项待处理" />
       </div>
       <Note title="卡片：默认平铺 / 紧凑内边距 / 等待态 / 选中态 / 抬升阴影" />
       <div className="grid max-w-xl gap-3 px-4 pb-6">
@@ -998,7 +998,7 @@ export function LoadingShowcase() {
         </span>
       </div>
       <Note title="空：说现在的情况，给下一步（5.1）" />
-      <EmptyState title="都在自己跑，没有要你回答的" detail="新的进展和要你定的事会出现在这里。" action={<Button variant="primary">跟 Fire Keeper 说</Button>} />
+      <EmptyState title="没有待处理事项" detail="新进展和待处理事项会出现在这里。" action={<Button variant="primary">跟 Fire Keeper 说</Button>} />
     </Page>
   );
 }

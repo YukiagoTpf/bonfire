@@ -346,8 +346,8 @@ async function smoke() {
     await localButton(a).click();
     const localPanel = a.getByRole('dialog', { name: '本机', exact: true });
     await localPanel.getByText(localName, { exact: true }).waitFor();
-    await localPanel.getByRole('button', { name: '新建会话', exact: true }).click();
-    const launcher = a.getByRole('dialog', { name: '新建会话', exact: true });
+    await localPanel.getByRole('button', { name: '新建任务', exact: true }).click();
+    const launcher = a.getByRole('dialog', { name: '新建任务', exact: true });
     const destination = launcher.getByRole('combobox', { name: '电脑与 WSL', exact: true });
     await expect(destination).toHaveText(`本机 · ${localName}`);
     await destination.click();

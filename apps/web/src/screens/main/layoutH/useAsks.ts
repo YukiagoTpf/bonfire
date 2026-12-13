@@ -61,7 +61,7 @@ export interface ReplyControls {
 }
 
 /** Why words are not sent: a card came up meanwhile, and words would land in its menu. */
-export const CARD_NOW = "它现在在等你答一张卡，打开会话看看";
+export const CARD_NOW = "有一项待处理，打开会话查看";
 
 /** A card waits on it: one placed in its turns, or one the Firelink counts that is not here yet or that its Leader handles. */
 function hasCard(hub: HubSnapshot, s: Session): boolean {
@@ -209,7 +209,7 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
       : worktreeAsk
         ? WORKTREE_ASK_QUESTION
         : !raw || raw.endsWith("：")
-          ? (target.session.brief?.now || s.brief?.now || "等你确认")
+          ? (target.session.brief?.now || s.brief?.now || "待处理")
           : raw;
     const where =
       s.role === "super"
@@ -219,8 +219,8 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
             ? `${projectName} · Worker`
             : "Worker"
           : s.role === "solo" || (hub.hub.caps.ledger && !hasProject)
-            ? "独行"
-            : projectName || "独行";
+            ? "其他会话"
+            : projectName || "其他会话";
     const priority = needItemPriority(hub, target.session, trouble, worktreeAsk);
     const since = target.session.trouble?.sinceMs ?? target.session.escalation?.at ?? target.session.updatedAt;
     out.push({
@@ -279,7 +279,7 @@ export function partitionNeedYou(items: readonly NeedYouItem[], hub: Pick<HubSna
 
 /** What a red dot says to screen readers (docs/layout.md 12.3): 「acme-api Keeper，有 1 件要你回答」. */
 export function askSpoken(count = 1): string {
-  return `有 ${count} 件要你回答`;
+  return `有 ${count} 项待处理`;
 }
 
 export interface AskOptions {

@@ -252,7 +252,7 @@ func workingSince(_ s: SessionSummary) -> Int64 {
 /// Capability gating, confirmation copy, error mapping, and path matching for 「移除项目」
 /// (docs/protocol.md §5.9, docs/ui-guidelines.md §1.5, §5.4, §5.7, §6.1).
 enum ProjectRemoval {
-    static let confirmMessage = "只从列表里拿掉，文件夹不动。会话会归到上一级项目或独行；任务和账本保留，再添加这个文件夹就会回来。"
+    static let confirmMessage = "只从列表里拿掉，文件夹不动。会话会归到上一级项目或「其他会话」；任务和账本保留，再添加这个文件夹就会回来。"
 
     static func confirmTitle(projectName: String) -> String {
         "移除项目「\(projectTitle(projectName))」？"

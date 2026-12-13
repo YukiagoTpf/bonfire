@@ -33,7 +33,7 @@ export function WaitingCard({
     <Card
       selected={selected}
       onOpen={onOpen}
-      label={`${data.title}，${state.kind === "done" ? state.line : `要你回答，${data.ask}${data.code ? ` ${data.code}` : ""}`}`}
+      label={`${data.title}，${state.kind === "done" ? state.line : `${data.card === "permission" ? "待批准" : data.card === "plan" ? "计划待批" : data.card ? "待回答" : "待处理"}，${data.ask}${data.code ? ` ${data.code}` : ""}`}`}
       trailing={<AnswerButtons answer={data.answer} state={state} onAnswer={(pick) => void send(pick)} onOpen={onOpen} />}
       footer={
         state.kind === "failed" ? (

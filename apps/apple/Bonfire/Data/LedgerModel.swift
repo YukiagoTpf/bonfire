@@ -770,7 +770,7 @@ final class DemoLedgerStore {
             },
             .with {
                 $0.id = "e-bf-24"; $0.projectID = "proj-bonfire"; $0.atMs = now - 18 * min; $0.source = .session
-                $0.text = "bonfire 团队页 Leader 完成队伍卡片与成员状态汇总，正在跑 hub 单测"
+                $0.text = "bonfire 团队页 Leader 完成队伍卡片与成员状态汇总，正在运行 hub 单测"
                 $0.ref = "my-mac/native/claude:lt"
             },
             .with {
@@ -780,7 +780,7 @@ final class DemoLedgerStore {
             },
             .with {
                 $0.id = "e-bf-22"; $0.projectID = "proj-bonfire"; $0.atMs = now - 95 * min; $0.source = .user
-                $0.text = "记住：未确认沉淀和未看证据一律用中性标签，不能借红点，红点只留给要你回答"
+                $0.text = "记住：未确认沉淀和未看证据一律用中性标签，不能借红点，红点只用于待处理事项"
             },
             .with {
                 $0.id = "e-bf-21"; $0.projectID = "proj-bonfire"; $0.atMs = now - 3 * hour; $0.source = .session
@@ -808,14 +808,14 @@ final class DemoLedgerStore {
         notesByProject["proj-bonfire"] = [
             .with {
                 $0.id = "n-bf-1"; $0.projectID = "proj-bonfire"; $0.kind = .decision
-                $0.title = "红点只给「要你回答」"
+                $0.title = "红点只给「待处理」"
                 $0.body = "待确认沉淀用中性标签「待确认」，未看证据用中性标签「未看」，避免与需要马上回应的权限或提问混淆。"
                 $0.reviewed = false; $0.updatedAtMs = now - 14 * min; $0.rev = 2
             },
             .with {
                 $0.id = "n-bf-2"; $0.projectID = "proj-bonfire"; $0.kind = .decision
                 $0.title = "项目按 project_id 规范分组"
-                $0.body = "hub 报了 ledger 能力后，客户端不再按 workspace_name 或目录名猜项目；无 project_id 的会话留在独行。"
+                $0.body = "hub 报了 ledger 能力后，客户端不再按 workspace_name 或目录名猜项目；无 project_id 的会话归入「其他会话」。"
                 $0.reviewed = true; $0.updatedAtMs = now - 5 * hour; $0.rev = 3
             },
             .with {

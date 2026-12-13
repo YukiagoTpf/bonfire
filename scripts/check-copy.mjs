@@ -10,6 +10,8 @@ const ios = "apps/apple/Bonfire";
 const roots = ["apps/web/src", "apps/desktop/src", ios];
 
 export function scan(root, glossary, iosOnly) {
+  // Agent display names also occur in lookup tables outside visible controls.
+  const names = new Set(glossary.terms.filter(t => t.section === "11.2").flatMap(t => t.forbidden.map(v => v.text)));
   const hits = [];
   let files = 0;
   for (const dir of iosOnly ? [ios] : roots) {
@@ -20,7 +22,7 @@ export function scan(root, glossary, iosOnly) {
       const source = readFileSync(join(root, file), "utf8");
       let lines;
       try {
-        lines = dir === ios ? extractSwift(source) : extractJS(file, source);
+        lines = dir === ios ? extractSwift(source, names) : extractJS(file, source, names);
       } catch (error) {
         throw new Error(file + ": " + error.message);
       }

@@ -91,7 +91,7 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await expect(page.getByText("迁移旧定时任务到队列")).toBeVisible();
   });
 
-  test("desktop layout I: canonical sidebar, bottom 「独行」, breadcrumb to Keeper + ⌘I project inspector, and owner rename", async ({ page }) => {
+  test("desktop layout I: canonical sidebar, bottom 「其他会话」, breadcrumb to Keeper + ⌘I project inspector, and owner rename", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dev/frame/session/claude?theme=light");
 
@@ -101,7 +101,7 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     const soloToggle = nav.locator("[data-solo-toggle]").first();
     await expect(soloToggle).toHaveAttribute("aria-expanded", "false");
     await expect(nav.locator('[data-tree-session="claude:s-plan"]')).toHaveCount(0);
-    await nav.locator('[data-solo-branch]:has([data-solo-toggle][aria-label*="要你回答"]) [data-solo-toggle]').first().click();
+    await nav.locator('[data-solo-branch]:has([data-solo-toggle][aria-label*="待处理"]) [data-solo-toggle]').first().click();
     await expect(nav.locator('[data-tree-session="claude:s-plan"]')).toBeVisible();
 
     // Jump from Leader breadcrumb to Keeper chat, then open inspector to inspect project tabs.
@@ -175,7 +175,7 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
       await sheet.getByRole("button", { name: "换", exact: true }).click();
       await expect(page.getByText("正在交接…")).toBeVisible();
       await expect(page.getByText("已换成 Claude Code")).toBeVisible();
-      await expect(page.getByText("接替了 Agy 的 Fire Keeper")).toBeVisible();
+      await expect(page.getByText("接替了 Antigravity 的 Fire Keeper")).toBeVisible();
       await page.getByRole("button", { name: "看上次的对话" }).click();
       await expect(page.getByRole("heading", { name: "上次的 Fire Keeper 对话" })).toBeVisible();
     });

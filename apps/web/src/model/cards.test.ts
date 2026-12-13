@@ -44,7 +44,7 @@ describe("card data", () => {
   });
 
   it("beside the home page the state shows with its dot", () => {
-    expect(waitingCard(snapshot, get("grok:l-ci"), "beside").meta).toMatchObject({ tone: "waiting", text: "要你回答", time: { style: "ago" } });
+    expect(waitingCard(snapshot, get("grok:l-ci"), "beside").meta).toMatchObject({ tone: "waiting", text: "待回答", time: { style: "ago" } });
     expect(waitingCard(snapshot, get("grok:l-ci"), "home").ask.startsWith("Leader 求助：")).toBe(true);
     expect(waitingCard(snapshot, get("grok:l-ci"), "home").files.map((f) => f.name)).toEqual(["ci-timing.png", "ci.yml"]);
   });
@@ -83,13 +83,13 @@ describe("card data", () => {
 
   it("a Keeper row: state words, latest words, faces of Leaders at work", () => {
     const data = keeperRow(snapshot, get("claude:k-acme"));
-    expect(data.state).toMatchObject({ tone: "working", text: "1 个 Leader 在干" });
+    expect(data.state).toMatchObject({ tone: "working", text: "1 个 Leader 工作中" });
     expect(data.faces.map((f) => f.id)).toEqual(["claude:l-login"]);
   });
 
   it("a Keeper that waits shows its question and which Leader it came from (layout 11.2)", () => {
     const data = keeperRow(snapshot, get("codex:k-shop"));
-    expect(data.state).toMatchObject({ tone: "waiting", text: "要你回答 · 1 个 Leader 在干", detail: "来自 Leader 理清优惠券叠加规则" });
+    expect(data.state).toMatchObject({ tone: "waiting", text: "待回答 · 1 个 Leader 工作中", detail: "来自 Leader 理清优惠券叠加规则" });
     expect(data.words).toBe("满减和折扣券能不能叠加？代码里都能，产品文档没写。");
     expect(data.name).toBe("web-shop Keeper");
   });

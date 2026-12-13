@@ -188,8 +188,8 @@ struct HAskDot: View {
     }
 }
 
-/// A row in 「需要你 N」 (docs/layout.md 12.1, 12.3): red ring mark, title +
-/// 「项目 · 问题」(or 「独行 · 问题」). Tapping the row opens the session at its
+/// A row in 「待处理 N」 (docs/layout.md 12.1, 12.3): red ring mark, title +
+/// 「项目 · 问题」(or 「其他会话 · 问题」). Tapping the row opens the session at its
 /// waiting card; eligible items (12.3) expose a trailing button to expand the
 /// in-place answer right below.
 struct HNeedYouRow: View {
@@ -356,7 +356,7 @@ struct HSoloGroupRow: View {
         }
 
         /// Leading inset for expanded child solo rows so their content starts
-        /// at the 「独行」 title's x (`avatarSize + spacing`, design-system 3.5).
+        /// at the 「其他会话」 title's x (`avatarSize + spacing`, design-system 3.5).
         var childIndent: CGFloat { density.childIndent(for: leadingSlot) }
 
         var verticalPadding: CGFloat {
@@ -377,7 +377,7 @@ struct HSoloGroupRow: View {
             BonfireRow(
                 leadingSlot: style.leadingSlot,
                 density: style.density,
-                title: "独行",
+                title: "其他会话",
                 titleLineLimit: 1
             ) {
                 tile
@@ -411,7 +411,7 @@ struct HSoloGroupRow: View {
             .accessibilityHidden(true)
     }
 
-    /// Order: [count or 「N 等你」] [mark] (mark only when collapsed and non-idle).
+    /// Order: [total or pending count] [mark] (mark only when collapsed and non-idle).
     @ViewBuilder
     private var trailingSummary: some View {
         let badge = summary.trailingText(expanded: expanded)
@@ -541,7 +541,7 @@ struct HSmithRow: View {
 
 /// A Smith's state in words: its Leaders at work, else its own.
 func smithState(_ s: HubSession, team: TeamLine) -> String {
-    team.leadersWorking > 0 ? "\(team.leadersWorking) 个 Leader 在干" : s.state == .working ? "工作中" : "空闲"
+    team.leadersWorking > 0 ? "\(team.leadersWorking) 个 Leader 工作中" : s.state == .working ? "工作中" : "空闲"
 }
 
 /// A Leader in two lines: its task's face and goal, the time and status mark
@@ -826,7 +826,7 @@ struct HAskPanel: View {
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: failed)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(HNames.of(ask.item)) 要你回答的事")
+        .accessibilityLabel("\(HNames.of(ask.item))，待处理")
     }
 
     @ViewBuilder private var question: some View {

@@ -5,9 +5,9 @@ import type { IState } from "./model";
 
 /** What each mark says, for the label of the row it sits on (the mark itself is hidden from screen readers, 4.3). */
 export const STATE_WORDS: Record<IState, string> = {
-  asks: "要你回答",
+  asks: "待处理",
   error: "出错了",
-  working: "在跑",
+  working: "工作中",
   unseen: "做完了，还没看",
   idle: "空闲",
   ended: "已结束",

@@ -253,7 +253,7 @@ func fireKeeperAgentName(_ name: String) -> String {
     switch name {
     case "claude": "Claude Code"
     case "codex": "Codex"
-    case "agy": "Agy"
+    case "agy": "Antigravity"
     case "pi": "Pi"
     case "grok": "Grok"
     default: name.isEmpty ? "新 agent" : name

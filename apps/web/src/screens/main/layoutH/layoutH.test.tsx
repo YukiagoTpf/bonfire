@@ -43,7 +43,7 @@ function renderWithDemo(node: ReactNode): string {
 }
 
 describe("layoutH components", () => {
-  it("renders RootList from buildHomeModel with toolbar, 需要你 cap + overflow, Fire Keeper filament, machines, task ring, and single solid 派活", () => {
+  it("renders RootList from buildHomeModel with toolbar, 待处理 cap + overflow, Fire Keeper filament, machines, task ring, and single solid 派活", () => {
     const emptyHtml = renderToStaticMarkup(<NoSessionsH onDispatch={noop} />);
     expect(emptyHtml).toContain("还没有会话");
     expect(emptyHtml).toContain("派活");
@@ -68,12 +68,12 @@ describe("layoutH components", () => {
     expect(rootHtml).toContain("Bonfire");
     expect(rootHtml).toContain("Fire Keeper");
     expect(rootHtml).toContain("data-hearth-filament=");
-    expect(rootHtml).toContain("需要你");
+    expect(rootHtml).toContain("待处理");
     expect(rootHtml).toContain("还有 ");
     expect(rootHtml).toContain("回答");
     expect(rootHtml).toContain("acme-api");
     expect(rootHtml).toContain("data-task-ring=");
-    expect(rootHtml).toContain("独行");
+    expect(rootHtml).toContain("其他会话");
     expect(rootHtml).toContain("data-card=");
     expect(rootHtml).toContain('aria-label="管理"');
     expect(rootHtml).toContain('aria-label="my-mac 详情"');
@@ -204,7 +204,7 @@ describe("layoutH components", () => {
   it("renders PhoneH on Root by default and FoldH split pane with RootList + right conversation", () => {
     const phoneHtml = renderWithDemo(<PhoneH initial={{ page: "fire-keeper" }} />);
     expect(phoneHtml).toContain("data-root-list=");
-    expect(phoneHtml).toContain("需要你");
+    expect(phoneHtml).toContain("待处理");
 
     const leader = SCENARIOS.default.snapshot().sessions.find((s) => s.role === "leader" && !s.ended);
     expect(leader).toBeDefined();
@@ -302,7 +302,7 @@ describe("layoutH components", () => {
     expect(htmlWithDraft).toContain("草稿");
   });
 
-  it("shows 独行 row for a machine whose only solo session is troubled-but-ended and on non-ledger hubs (item 6)", () => {
+  it("shows 其他会话 row for a machine whose only solo session is troubled-but-ended and on non-ledger hubs (item 6)", () => {
     const snap = SCENARIOS.default.snapshot();
     snap.projects = [];
     snap.machines = [{ ...snap.machines[0]!, id: "m-solo", name: "solo-box", online: true }];
@@ -314,7 +314,7 @@ describe("layoutH components", () => {
         machineId: "m-solo",
         envId: "native",
         machine: "solo-box",
-        title: "中断的独行任务",
+        title: "其他会话中的中断任务",
         ended: true,
         attention: "waiting",
         trouble: { kind: "interrupted", sinceMs: snap.now - 10_000, parentTold: false, step: 1 },
@@ -340,7 +340,7 @@ describe("layoutH components", () => {
       </Demo>,
     );
     expect(html).toContain('data-solo-branch="m-solo/native"');
-    expect(html).toContain("独行 1");
+    expect(html).toContain("其他会话 1");
 
     // Non-ledger hub with an ungrouped leader session also counts consistently in 独行.
     const legacySnap = {
@@ -376,10 +376,10 @@ describe("layoutH components", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(legacyHtml).toContain("独行 1");
+    expect(legacyHtml).toContain("其他会话 1");
   });
 
-  it("matches project error rollup copy (「出错」 / 「出错 · N 等你」), keeps TaskRing ember while working, never falls back to raw keys, and hides quick-allow on destructive commands (items 7, 12, 13, 16)", () => {
+  it("matches project error rollup copy (「出错」 / 「出错 · N 项待处理」), keeps TaskRing ember while working, never falls back to raw keys, and hides quick-allow on destructive commands (items 7, 12, 13, 16)", () => {
     const snap = SCENARIOS.default.snapshot();
     // Make acme-api have an error rollup (failed worker) AND waiting sessions AND a working session with todos.
     snap.sessions = snap.sessions.map((s) => {
@@ -446,7 +446,7 @@ describe("layoutH components", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    // Item 12: error rollup + waiting shows 「出错 · N 等你」 (not just 「N 等你」).
+    // Item 12: error rollup + waiting shows 「出错 · N 项待处理」 (not just 「N 项待处理」).
     expect(html).toContain("出错 · ");
     // Item 13: TaskRing is ember (data-active="true") while project has a working session even when rollup mark is error.
     expect(html).toContain('data-task-ring="" data-active="true"');

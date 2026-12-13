@@ -149,7 +149,7 @@ struct ControlBar: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("看后台任务")
-                        .accessibilityValue(running > 0 ? "\(running) 个在跑" : "刚结束")
+                        .accessibilityValue(running > 0 ? "\(running) 个工作中" : "刚结束")
                         .popover(isPresented: $showBackground) {
                             BackgroundPanel(session: s, model: model, taskStop: taskStop)
                                 .presentationCompactAdaptation(.sheet)
@@ -420,7 +420,7 @@ struct BackgroundPanel: View {
                             }
                     }
                 } header: {
-                    Text("在跑")
+                    Text("工作中")
                 } footer: {
                     if let error {
                         Text(error).foregroundStyle(Color.danger)
@@ -500,7 +500,7 @@ struct BackgroundTaskRow: View {
         }
         let running = BackgroundTasks.isRunning(t, hostStatus: hostStatus)
         let word = switch t.state {
-        case "running": running ? (stopping ? "停止中…" : "在跑") : "状态未知"
+        case "running": running ? (stopping ? "停止中…" : "工作中") : "状态未知"
         case "completed": "完成"
         case "failed": "失败"
         case "stopped": "停了"

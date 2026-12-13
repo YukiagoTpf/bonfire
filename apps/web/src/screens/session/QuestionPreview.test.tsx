@@ -23,19 +23,19 @@ const PREVIEW_INTERACTION: Extract<InteractionView, { kind: "question" }> = {
   state: "pending",
   questions: [
     {
-      header: "独行位置",
+      header: "其他会话位置",
       question: "你想要哪种排法？",
       multiSelect: false,
       options: [
         {
           label: "留在电脑下 (Recommended)",
           description: "每台电脑底下一行",
-          preview: "∨ 本机 · my-mac      8 个项目\n    bonfire\n    ○ 独行                3  ›\nline 4\nline 5\nline 6",
+          preview: "∨ 本机 · my-mac      8 个项目\n    bonfire\n    ○ 其他会话            3  ›\nline 4\nline 5\nline 6",
         },
         {
-          label: "独行提到顶层",
-          description: "独行和电脑平级",
-          preview: "∨ 独行                  3\n    整理周报   my-mac",
+          label: "其他会话提到顶层",
+          description: "其他会话和电脑平级",
+          preview: "∨ 其他会话              3\n    整理周报   my-mac",
         },
         {
           label: "暂不调整",
@@ -61,8 +61,8 @@ const MULTI_PREVIEW_INTERACTION: Extract<InteractionView, { kind: "question" }> 
           preview: "bonfire\n  │ 正在跑单测",
         },
         {
-          label: "独行角标",
-          preview: "○ 独行  3 ›",
+          label: "其他会话角标",
+          preview: "○ 其他会话  3 ›",
         },
         {
           label: "保持精简",
@@ -144,7 +144,7 @@ describe("QuestionCard with option previews", () => {
     act(() => {
       radios[1]?.focus();
     });
-    expect(wide?.querySelector("[data-preview-caption]")?.textContent).toBe("独行提到顶层");
+    expect(wide?.querySelector("[data-preview-caption]")?.textContent).toBe("其他会话提到顶层");
     expect(wide?.textContent).toContain("整理周报");
 
     // Hovering option without preview shows muted 「这个选项没有预览」.
@@ -158,7 +158,7 @@ describe("QuestionCard with option previews", () => {
     act(() => {
       radios[2]?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
     });
-    expect(wide?.querySelector("[data-preview-caption]")?.textContent).toBe("独行提到顶层");
+    expect(wide?.querySelector("[data-preview-caption]")?.textContent).toBe("其他会话提到顶层");
   });
 
   it("picks without answering on click or number key, rejects note-only submission, and sends picked label + note text on explicit button click", async () => {
@@ -327,8 +327,8 @@ describe("QuestionCard with option previews", () => {
       boxes[1]?.click();
     });
     expect(boxes[1]?.getAttribute("aria-checked")).toBe("true");
-    expect(wide.querySelector("[data-preview-caption]")?.textContent).toBe("独行角标");
-    expect(narrow.textContent).toContain("独行角标");
+    expect(wide.querySelector("[data-preview-caption]")?.textContent).toBe("其他会话角标");
+    expect(narrow.textContent).toContain("其他会话角标");
 
     // Toggle option without preview.
     act(() => {
@@ -344,8 +344,8 @@ describe("QuestionCard with option previews", () => {
     });
     expect(onRespond).toHaveBeenCalledWith({
       kind: "answer",
-      text: "独行角标、保持精简",
-      answers: [{ picked: ["独行角标", "保持精简"], own: "" }],
+      text: "其他会话角标、保持精简",
+      answers: [{ picked: ["其他会话角标", "保持精简"], own: "" }],
     });
   });
 

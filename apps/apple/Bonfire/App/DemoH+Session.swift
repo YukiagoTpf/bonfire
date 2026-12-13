@@ -125,7 +125,7 @@ extension DemoFleet {
             smith.linesRemoved = 52
             smith.brief = .with {
                 $0.goal = "quiz-plugin 总控"
-                $0.now = "4 个 Leader 推进中：#22 等你定港股范围，#23/#24 在跑"
+                $0.now = "4 个 Leader 推进中：#22 港股范围待确认，#23/#24 工作中"
                 $0.source = .digest
             }
             smith.team = .with {
@@ -354,7 +354,7 @@ extension DemoFleet {
                 makeTurn(
                     "kq-t4", seq: 400,
                     prompt: "Leader「#22 日股题型」求助：Worker「查兼容」问要不要连港股一起支持？",
-                    answer: "这类产品范围交给用户决定比较好，已转到「#22 日股题型」卡片等你拍板。",
+                    answer: "这类产品范围交给用户决定比较好，已转到「#22 日股题型」卡片，待回答。",
                     digest: "#22 港股兼容范围已转你拍板",
                     at: 12, took: 2, team: true
                 ),
@@ -384,7 +384,7 @@ extension DemoFleet {
             return [
                 makeTurn(
                     "l23-t1", seq: 100,
-                    prompt: "Keeper 派的任务：做 #23 题库去重，先把 SimHash 和 MinHash 耗时对比出来",
+                    prompt: "Keeper 开的任务：做 #23 题库去重，先把 SimHash 和 MinHash 耗时对比出来",
                     answer: "拆成两个 Worker：「写指纹索引」和「跑基准对比」。",
                     digest: "拆成 2 个 Worker 写索引与基准对比",
                     at: 70, took: 4, team: true
@@ -404,7 +404,7 @@ extension DemoFleet {
             var waitingTurn = makeTurn(
                 "w4-t2", seq: 20,
                 prompt: "顺便核一下港股代码的 5 位数字和日股 4 位+字母混合规则要不要兼容",
-                answer: "日股已经改成兼容东证新字母尾缀（比如 `130A`），港股 5 位前导零写法和现有校验有冲突，需要你定范围。",
+                answer: "日股已经改成兼容东证新字母尾缀（比如 `130A`），港股 5 位前导零写法和现有校验有冲突，范围待确认。",
                 digest: "",
                 at: 15, took: 1, running: true, team: true
             )

@@ -32,7 +32,7 @@ struct BoardEntry: Identifiable, Equatable {
     var route: Route { .board(hub: hubId, env: envKey, column: column) }
 
     /// "plaza：3 件等你", "plaza：看板".
-    var line: String { waiting > 0 ? "\(name)：\(waiting) 件等你" : "\(name)：看板" }
+    var line: String { waiting > 0 ? "\(name)：\(waiting) 项待处理" : "\(name)：看板" }
 }
 
 /// One board's cards by column, as the board page shows them.

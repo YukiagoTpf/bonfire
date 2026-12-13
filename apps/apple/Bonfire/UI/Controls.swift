@@ -496,6 +496,7 @@ struct BackgroundTaskRow: View {
         case "shell": ("terminal", "命令")
         case "agent": ("person.2", "子 agent")
         case "monitor": ("dot.radiowaves.left.and.right", "监视")
+        case "workflow": (BonfireIcon.workflow.systemName, "工作流")
         default: ("gearshape", t.kind)
         }
         let running = BackgroundTasks.isRunning(t, hostStatus: hostStatus)
@@ -881,19 +882,19 @@ func permission(_ agent: String, _ mode: String) -> Permission? {
         case "read-only": return Permission(name: "read only", symbol: "eye")
         case "workspace-write" where parts.count > 2 && parts[2] == "auto_review":
             return Permission(name: "approve for me", symbol: "wand.and.stars")
-        case "workspace-write": return Permission(name: "ask for approval", symbol: "hand.raised")
+        case "workspace-write": return Permission(name: "ask for approval", symbol: BonfireIcon.permission.systemName)
         case "danger-full-access": return Permission(name: "full access", symbol: "exclamationmark.shield", loud: true)
-        default: return Permission(name: mode, symbol: "shield")
+        default: return Permission(name: mode, symbol: BonfireIcon.permission.systemName)
         }
     }
     switch mode {
-    case "default": return Permission(name: "manual", symbol: "hand.raised")
+    case "default": return Permission(name: "manual", symbol: BonfireIcon.permission.systemName)
     case "acceptEdits", "accept-edits": return Permission(name: "accept edits", symbol: "pencil.and.outline")
     case "plan": return Permission(name: "plan", symbol: "list.bullet.clipboard")
     case "auto": return Permission(name: "auto", symbol: "wand.and.stars")
     case "dontAsk": return Permission(name: "don't ask", symbol: "hand.raised.slash")
     case "bypassPermissions": return Permission(name: "bypass", symbol: "exclamationmark.shield", loud: true)
-    default: return Permission(name: mode, symbol: "shield")
+    default: return Permission(name: mode, symbol: BonfireIcon.permission.systemName)
     }
 }
 

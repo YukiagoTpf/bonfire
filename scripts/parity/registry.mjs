@@ -8,8 +8,9 @@ const path = (s, pattern) => line(s) && !/(?:^|\/)\.{0,2}\//.test(s) && pattern.
 const basic = new Set(["chevron.left", "chevron.right", "chevron.down", "chevron.up", "xmark", "ellipsis.circle"]);
 const basicLucide = new Set(["ChevronLeft", "ChevronRight", "ChevronDown", "ChevronUp", "X", "Ellipsis"]);
 
-function validIcon({ sf, lucide, react, aliases, basic: isBasic, status }) {
+function validIcon({ sf, sfFilled, lucide, react, aliases, basic: isBasic, status }) {
   return (sf === null || (line(sf) && /^[a-z0-9]+(\.[a-z0-9]+)*$/.test(sf))) &&
+    (sfFilled === undefined || (sf && !sf.endsWith(".fill") && sfFilled === sf + ".fill")) &&
     ((react === null && lucide === null && sf && aliases === undefined) ||
       (name(react) && name(lucide) && (aliases === undefined || (list(aliases, name) && aliases.length)))) &&
     typeof isBasic === "boolean" && (!isBasic || (basic.has(sf) && basicLucide.has(lucide))) &&
@@ -32,7 +33,7 @@ export function loadRegistry(root, key) {
   }
   const icons = key === "icons";
   const keys = ["id", "meaning", "status", "notes", "react",
-    ...(icons ? ["sf", "lucide", "aliases", "basic"] : ["swift", "testdata", "gallery", "preview"])];
+    ...(icons ? ["sf", "sfFilled", "lucide", "aliases", "basic"] : ["swift", "testdata", "gallery", "preview"])];
   const ids = new Set();
   const meanings = new Set();
   for (const row of rows) {
@@ -47,7 +48,17 @@ export function loadRegistry(root, key) {
     ids.add(row.id);
     meanings.add(row.meaning);
   }
+  if (icons && rows.some(row => row.sfFilled && ids.has(row.id + "Filled"))) {
+    throw new Error("Duplicate Swift case for a filled icon");
+  }
   return rows;
+}
+
+// An explicitly registered fill is a second rendering of the same meaning.
+export function swiftIcons(icons) {
+  return icons.filter(row => row.sf).flatMap(row => row.sfFilled
+    ? [row, { id: row.id + "Filled", sf: row.sfFilled, basic: row.basic }]
+    : [row]);
 }
 
 export function table(headers, rows) {

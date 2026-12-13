@@ -11,7 +11,7 @@ import type { ProjectView } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Field } from "@/ui/Field";
-import { DeleteIcon, PinIcon, RenameIcon, TeamIcon, TerminalIcon, UnpinIcon } from "@/ui/icons";
+import { DeleteIcon, LeaderIcon, PinIcon, RenameIcon, TerminalIcon, UnpinIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { MenuItem, MenuSeparator } from "@/ui/Menu";
@@ -167,7 +167,7 @@ export function ProjectMenuItems({
       {topItems}
       {onStart ? (
         <>
-          <MenuItem icon={TeamIcon} disabled={!hub.hub.connected} onSelect={() => onStart("leader")}>
+          <MenuItem icon={LeaderIcon} disabled={!hub.hub.connected} onSelect={() => onStart("leader")}>
             开 Leader
           </MenuItem>
           <MenuItem icon={TerminalIcon} disabled={!hub.hub.connected} onSelect={() => onStart("session")}>

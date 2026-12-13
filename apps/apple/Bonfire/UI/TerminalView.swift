@@ -54,9 +54,9 @@ struct TerminalView: View {
             // Icons, named for what they do (docs/ui-guidelines.md 1.1, 1.2).
             ToolbarItem(placement: .topBarTrailing) {
                 if model.driving {
-                    Button("交还终端", systemImage: "keyboard.chevron.compact.down") { model.release() }
+                    Button("交还终端", systemImage: BonfireIcon.releaseTerminal.systemName) { model.release() }
                 } else if canDrive {
-                    Button("接管终端", systemImage: "keyboard") { takeOver() }.buttonStyle(.glassProminent)
+                    Button("接管终端", systemImage: BonfireIcon.takeTerminal.systemName) { takeOver() }.buttonStyle(.glassProminent)
                 }
             }
         }
@@ -120,7 +120,7 @@ struct TerminalView: View {
         if let text {
             // One notice line (docs/ui-guidelines.md 5.10), its one action at the end.
             let action: NoticeAction? = if model.mode == .busy {
-                NoticeAction(label: "强制接管终端", symbol: "keyboard") { takeOver(force: true) }
+                NoticeAction(label: "强制接管终端", symbol: BonfireIcon.takeTerminal.systemName) { takeOver(force: true) }
             } else if model.mode == .ended && model.reason != "session_gone" {
                 NoticeAction(label: "重新连接终端") { Task { await model.reopen() } }
             } else {

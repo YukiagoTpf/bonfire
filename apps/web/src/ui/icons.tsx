@@ -22,6 +22,8 @@ export {
   Monitor as ComputerIcon,
   Folder as ProjectIcon,
   SquareTerminal as TerminalIcon,
+  Keyboard as TakeTerminalIcon,
+  KeyboardOff as ReleaseTerminalIcon,
   TriangleAlert as AlertIcon,
   Info as InfoIcon,
   Sparkles as SuggestionIcon,
@@ -49,8 +51,13 @@ export {
   MessageCircle as AskKeeperIcon,
   ListFilter as HomeRulesIcon,
   Columns3 as BoardIcon,
+  SquareArrowRight as MoveCardIcon,
   CircleDashed as SoloIcon,
-  ArrowRightFromLine as MoveToHeadlessIcon,
+  ArrowRightToLine as MoveToHeadlessIcon,
+  ClipboardPaste as PastePairingIcon,
+  BadgeCheck as ReadyIcon,
+  CircleMinus as MissingIcon,
+  CircleX as NotReadyIcon,
   ChevronRight as ForwardIcon,
   ChevronDown as ExpandIcon,
   ChevronUp as CollapseIcon,
@@ -65,7 +72,7 @@ export {
   Clock as DurationIcon,
   ClipboardList as PlanIcon,
   CircleHelp as QuestionIcon,
-  ShieldQuestion as PermissionIcon,
+  Hand as PermissionIcon,
   Paperclip as AttachIcon,
   PanelRight as InspectorIcon,
   Workflow as WorkflowIcon,
@@ -82,7 +89,7 @@ export {
   Route as SpaceRelayIcon,
   Shield as ProjectKeeperIcon,
   Flame as SuperAgentIcon,
-  FlameKindling as NowIcon,
+  Zap as NowIcon,
   // 插话: a line to a working agent from a list row, without opening it (layout I's Leader board).
   MessageSquarePlus as InterjectIcon,
   // Layout I's desktop sidebar: 设置 at the foot.
@@ -90,7 +97,7 @@ export {
   // CodeBlock wrap toggle (spec B).
   WrapText as WrapIcon,
   // TeamTree roles (design-system 6).
-  Compass as LeaderIcon,
+  Flag as LeaderIcon,
   Hammer as WorkerIcon,
   // Background task row stop button (ghost stop-in-circle glyph, not a bare solid square).
   CircleStop as StopTaskIcon,

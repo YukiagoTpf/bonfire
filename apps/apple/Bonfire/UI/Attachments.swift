@@ -168,7 +168,7 @@ struct AddFilesButton: View {
             addAfterKeyboard = true
             focused.wrappedValue = false
         } label: {
-            Image(systemName: "plus")
+            Image(systemName: BonfireIcon.attach.systemName)
                 .font(.body.weight(.semibold))
                 .frame(width: 32, height: 32)
         }

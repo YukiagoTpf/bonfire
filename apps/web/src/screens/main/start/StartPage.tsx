@@ -8,7 +8,7 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { Composer, type ComposerHandle } from "@/ui/Composer";
 import { EmptyState } from "@/ui/EmptyState";
-import { ComputerIcon, ExpandIcon, SubagentIcon, TeamIcon, TerminalIcon } from "@/ui/icons";
+import { ComputerIcon, ExpandIcon, LeaderIcon, SubagentIcon, TerminalIcon } from "@/ui/icons";
 import { Menu, MenuChoices } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Pill } from "@/ui/Pill";
@@ -354,7 +354,7 @@ function StartPageInner({
             <div className="flex min-h-ctl-row items-center justify-between gap-3 px-3 py-1.5">
               <span className="flex min-w-0 items-center gap-3 text-sm text-text">
                 <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-md bg-control text-secondary">
-                  {effectiveRole === "leader" ? <TeamIcon className="size-4" /> : <TerminalIcon className="size-4" />}
+                  {effectiveRole === "leader" ? <LeaderIcon className="size-4" /> : <TerminalIcon className="size-4" />}
                 </span>
                 <span className="truncate">角色</span>
               </span>

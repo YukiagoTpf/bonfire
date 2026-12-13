@@ -43,6 +43,10 @@
               "null"
             ]
           },
+          "sfFilled": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(\\.[a-z0-9]+)*\\.fill$"
+          },
           "lucide": {
             "type": [
               "string",

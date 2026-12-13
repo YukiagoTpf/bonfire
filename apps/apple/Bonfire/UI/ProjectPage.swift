@@ -42,7 +42,7 @@ struct ProjectMenu: View {
         }
         if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
             if canStartLeader {
-                Button("新建 Leader", systemImage: "person.3") {
+                Button("新建 Leader", systemImage: BonfireIcon.leader.systemName) {
                     var leaderSeed = seed
                     leaderSeed.role = .leader
                     new(leaderSeed)

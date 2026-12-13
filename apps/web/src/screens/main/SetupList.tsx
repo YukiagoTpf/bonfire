@@ -1,6 +1,6 @@
 import type { MachineView, SetupItem } from "@/model/types";
 import { cn } from "@/ui/cn";
-import { CloseIcon, DoneIcon } from "@/ui/icons";
+import { MissingIcon, NotReadyIcon, ReadyIcon } from "@/ui/icons";
 import { Spinner } from "@/ui/Spinner";
 
 import { CopyableCommand } from "./CopyableCommand";
@@ -51,11 +51,11 @@ export function SetupList({
             <li key={item.name} data-setup-item={item.name} data-setup-status={status} className="flex items-start gap-3 px-4 py-3">
               <span aria-hidden className="mt-0.5 flex size-5 shrink-0 items-center justify-center">
                 {status === "ok" ? (
-                  <DoneIcon className="size-4 text-new-text" />
+                  <ReadyIcon className="size-4 text-new-text" />
                 ) : status === "problem" ? (
-                  <CloseIcon className="size-4 text-danger" />
+                  <NotReadyIcon className="size-4 text-danger" />
                 ) : (
-                  <span className="inline-block h-0.5 w-2.5 rounded-full bg-tertiary" />
+                  <MissingIcon className="size-4 text-tertiary" />
                 )}
               </span>
               <div className="flex min-w-0 flex-1 flex-col gap-2">

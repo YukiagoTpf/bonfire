@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { codeOf, pair, PairError, type Pairing } from "@/net/pairing";
 import { BonfireMark } from "@/ui/BonfireMark";
+import { PastePairingIcon } from "@/ui/icons";
 import { LineInput } from "@/ui/LineInput";
 import { Notice } from "@/ui/Notice";
 
@@ -36,7 +37,14 @@ export function PairScreen({ said, onPaired }: { said?: string; onPaired: (pairi
           在装 Firelink 的服务器上运行 <code className="font-mono text-text">firelink kindle device 名字</code>，把打出来的配对码或链接贴到这里。
         </p>
         {said ? <Notice tone="warning">{said}</Notice> : null}
-        <LineInput placeholder="配对码或配对链接" sendLabel="配对这个浏览器" onSend={submit} clearOnSend={false} focusOnMount />
+        <LineInput
+          leadingIcon={PastePairingIcon}
+          placeholder="配对码或配对链接"
+          sendLabel="配对这个浏览器"
+          onSend={submit}
+          clearOnSend={false}
+          focusOnMount
+        />
         {busy ? <Notice tone="progress">正在配对</Notice> : null}
         {error ? (
           <Notice tone="error" onDismiss={() => setError(null)}>

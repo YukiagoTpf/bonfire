@@ -176,7 +176,7 @@ func cardIcon(_ ix: Interaction) -> String {
     switch ix.content {
     case .question: "questionmark"
     case .plan: "list.clipboard"
-    case .permission: "shield"
+    case .permission: BonfireIcon.permission.systemName
     case .form: "list.bullet.rectangle"
     default: "terminal"
     }

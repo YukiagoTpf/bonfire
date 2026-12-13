@@ -137,6 +137,7 @@ describe("DecisionSheet", () => {
     });
 
     expect(counterText()).toMatch(/^1\/\d+$/u);
+    expect(document.body.querySelectorAll("[data-decision-pager] button").length).toBeGreaterThan(1);
 
     // Move to the question card (grok:l-ci, card 3/N) and type a custom draft in 「自己写…」.
     act(() => nextBtn().click());
@@ -327,6 +328,10 @@ describe("DecisionSheet", () => {
     });
 
     expect(document.body.querySelector('[data-approval-card="destructive"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("待处理");
+    expect(document.body.querySelector("[data-decision-context]")?.textContent).toContain("·");
+    expect(document.body.textContent).toContain("申请运行命令");
+    expect(Array.from(document.body.querySelectorAll("button")).some((b) => b.textContent?.trim() === "看对话")).toBe(true);
     const reviewBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent === "核对并允许…",
     )!;
@@ -466,6 +471,10 @@ describe("DecisionSheet", () => {
     // Card stays open (no receipt) and shows a visible formatted error notice.
     expect(document.body.querySelector("[data-decision-receipt]")).toBeNull();
     expect(document.body.querySelector('[data-approval-card="destructive"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("待处理");
+    expect(document.body.querySelector("[data-decision-context]")?.textContent).toContain("·");
+    expect(document.body.textContent).toContain("申请运行命令");
+    expect(Array.from(document.body.querySelectorAll("button")).some((b) => b.textContent?.trim() === "看对话")).toBe(true);
     expect(document.body.textContent).toContain("连接已断开");
 
     // When a destructive card offers no allow scope, 「核对并允许…」 is hidden (only 拒绝).

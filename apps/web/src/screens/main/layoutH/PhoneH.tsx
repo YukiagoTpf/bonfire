@@ -22,12 +22,13 @@ import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DecisionSheet } from "./DecisionSheet";
-import { DispatchSheet, type AddedProjectRequest, type DispatchMode } from "./DispatchSheet";
+import type { AddedProjectRequest } from "./DispatchSheet";
 import { DoneTasksPage } from "./DoneTasksPage";
 import { FinishConfirmSheet, FinishUndoBar } from "./FinishConfirmSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
+import { NewTaskSheet, type NewTaskSheetMode } from "./NewTaskSheet";
 import { RoutePage } from "./Pages";
 import { buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
 import { PhoneSearchSheet } from "./PhoneSearchSheet";
@@ -220,10 +221,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     stackRef.current = stack;
   }, [stack]);
 
-  const [dispatching, setDispatching] = useState(false);
-  const [dispatchMode, setDispatchMode] = useState<DispatchMode>("keeper");
-  const [dispatchProject, setDispatchProject] = useState<string | undefined>();
-  const [dispatchSeed, setDispatchSeed] = useState<StartPageSeed | undefined>();
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [newTaskMode, setNewTaskMode] = useState<NewTaskSheetMode>({ kind: "task" });
   const [dispatchAddedProject, setDispatchAddedProject] = useState<AddedProjectRequest | undefined>();
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [decisionKey, setDecisionKey] = useState<string | undefined>();
@@ -270,10 +269,13 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const canLaunch = canOpenNewSession(hub);
 
   const openStart = (seed?: StartPageSeed) => {
-    setDispatchMode("manual");
-    setDispatchProject(seed?.projectId);
-    setDispatchSeed(seed);
-    setDispatching(true);
+    setNewTaskMode({
+      kind: "task",
+      projectId: seed?.projectId,
+      machineId: seed?.machineId ?? (selectedMachineId !== "all" ? selectedMachineId : undefined),
+      seed,
+    });
+    setNewTaskOpen(true);
   };
 
   const currentScreenBackLabel = (frame: PhoneFrame | undefined): string => {
@@ -340,13 +342,15 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   };
 
   const openSession = (id: string, opts?: { backLabel?: string; jump?: boolean }) => {
-    const target = sessionById(hub, id);
+    const latest = transport.getSnapshot();
+    const target = sessionById(latest, id) ?? sessionById(hub, id);
     const back = opts?.backLabel ?? currentScreenBackLabel(top);
     if (target?.role === "super") {
       push({ kind: "fire-keeper", backLabel: back });
       return;
     }
-    const matched = findTaskForSession(phoneModel, id);
+    const latestModel = buildPhoneHomeModel(latest, { selectedMachineId });
+    const matched = findTaskForSession(latestModel, id) ?? findTaskForSession(phoneModel, id);
     if (matched) {
       openSeqRef.current += 1;
       push({
@@ -373,10 +377,22 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   };
 
   const openDispatch = (projectId?: string) => {
-    setDispatchMode("keeper");
-    setDispatchProject(projectId);
-    setDispatchSeed(selectedMachineId !== "all" ? { machineId: selectedMachineId, projectId } : undefined);
-    setDispatching(true);
+    setNewTaskMode({
+      kind: "task",
+      projectId,
+      machineId: selectedMachineId !== "all" ? selectedMachineId : undefined,
+    });
+    setNewTaskOpen(true);
+  };
+
+  const openAddLeader = (task: TaskEntry) => {
+    setNewTaskMode({ kind: "leader", task });
+    setNewTaskOpen(true);
+  };
+
+  const openAddWorker = (task: TaskEntry, parentLeaderId?: string) => {
+    setNewTaskMode({ kind: "worker", task, defaultParentLeaderId: parentLeaderId });
+    setNewTaskOpen(true);
   };
 
   const openTask = (task: TaskEntry, opts?: { leaderId?: string; workerId?: string }) => {
@@ -418,7 +434,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     setAddingProject(false);
-    if (dispatching) {
+    if (newTaskOpen) {
       setDispatchAddedProject((cur) => ({ projectId, seq: (cur?.seq ?? 0) + 1 }));
       return;
     }
@@ -529,26 +545,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenSession={(id) => openSession(id, { backLabel: task?.title ?? frame.backLabel })}
                 onReplaceSession={(id) => openSession(id, { backLabel: frame.backLabel })}
                 onOpenProject={openProjectDetail}
-                onAddLeader={
-                  canLaunch
-                    ? (targetTask) =>
-                        openStart({
-                          projectId: targetTask.projectId,
-                          machineId: targetTask.machineId,
-                          role: "leader",
-                        })
-                    : undefined
-                }
-                onAddWorker={
-                  canLaunch
-                    ? (targetTask) =>
-                        openStart({
-                          projectId: targetTask.projectId,
-                          machineId: targetTask.machineId,
-                          role: "leader",
-                        })
-                    : undefined
-                }
+                onAddLeader={canLaunch ? openAddLeader : undefined}
+                onAddWorker={canLaunch ? openAddWorker : undefined}
                 onFinishTask={(targetTask) =>
                   finish.requestFinish({
                     kind: "task",
@@ -805,13 +803,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   return (
     <div className="relative h-dvh bg-bg">
       <NavStack frames={frames} onPop={pop} />
-      <DispatchSheet
-        open={dispatching}
-        onOpenChange={setDispatching}
+      <NewTaskSheet
+        open={newTaskOpen}
+        mode={newTaskMode}
+        onOpenChange={setNewTaskOpen}
         onOpen={(id) => openSession(id, { backLabel: rootTitle })}
-        project={dispatchProject}
-        initialMode={dispatchMode}
-        seed={dispatchSeed}
         addedProject={dispatchAddedProject}
         onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
       />

@@ -23,12 +23,13 @@ import { StartPage, type StartPageSeed } from "../start/StartPage";
 import { useShort } from "../useForm";
 import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DecisionSheet } from "./DecisionSheet";
-import { DispatchSheet, type AddedProjectRequest } from "./DispatchSheet";
+import type { AddedProjectRequest } from "./DispatchSheet";
 import { DoneTasksPage } from "./DoneTasksPage";
 import { FinishConfirmSheet, FinishUndoBar } from "./FinishConfirmSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
+import { NewTaskSheet, type NewTaskSheetMode } from "./NewTaskSheet";
 import { RoutePage, SoloPage } from "./Pages";
 import { buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
 import { PhoneSearchSheet } from "./PhoneSearchSheet";
@@ -174,8 +175,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     return true;
   }, "page");
 
-  const [dispatching, setDispatching] = useState(false);
-  const [dispatchProject, setDispatchProject] = useState<string | undefined>();
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [newTaskMode, setNewTaskMode] = useState<NewTaskSheetMode>({ kind: "task" });
   const [dispatchAddedProject, setDispatchAddedProject] = useState<AddedProjectRequest | undefined>();
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [decisionKey, setDecisionKey] = useState<string | undefined>();
@@ -219,8 +220,22 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   };
 
   const openDispatch = (projectId?: string) => {
-    setDispatchProject(projectId);
-    setDispatching(true);
+    setNewTaskMode({
+      kind: "task",
+      projectId,
+      machineId: selectedMachineId !== "all" ? selectedMachineId : undefined,
+    });
+    setNewTaskOpen(true);
+  };
+
+  const openAddLeader = (task: TaskEntry) => {
+    setNewTaskMode({ kind: "leader", task });
+    setNewTaskOpen(true);
+  };
+
+  const openAddWorker = (task: TaskEntry, parentLeaderId?: string) => {
+    setNewTaskMode({ kind: "worker", task, defaultParentLeaderId: parentLeaderId });
+    setNewTaskOpen(true);
   };
 
   const openDecision = (key?: string) => {
@@ -230,13 +245,15 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   const openSession = (id: string, opts?: { jump?: boolean }) => {
     if (asks.expanded === id) asks.collapse();
-    const s = sessionById(hub, id);
+    const latest = transport.getSnapshot();
+    const s = sessionById(latest, id) ?? sessionById(hub, id);
     if (s?.role === "super") {
       setRightOverlay(null);
       setDetail({ kind: "fire-keeper" });
       return;
     }
-    const matched = findTaskForSession(phoneModel, id);
+    const latestModel = buildPhoneHomeModel(latest, { selectedMachineId });
+    const matched = findTaskForSession(latestModel, id) ?? findTaskForSession(phoneModel, id);
     if (matched) {
       setRightOverlay(null);
       openSeqRef.current += 1;
@@ -324,7 +341,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     setAddingProject(false);
-    if (dispatching) {
+    if (newTaskOpen) {
       setDispatchAddedProject((cur) => ({ projectId, seq: (cur?.seq ?? 0) + 1 }));
       return;
     }
@@ -521,26 +538,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           onOpenSession={(id) => openSession(id)}
           onReplaceSession={(id) => openSession(id)}
           onOpenProject={(id, tab) => openProjectPage(id, tab)}
-          onAddLeader={
-            canLaunch
-              ? (targetTask) =>
-                  openStart({
-                    projectId: targetTask.projectId,
-                    machineId: targetTask.machineId,
-                    role: "leader",
-                  })
-              : undefined
-          }
-          onAddWorker={
-            canLaunch
-              ? (targetTask) =>
-                  openStart({
-                    projectId: targetTask.projectId,
-                    machineId: targetTask.machineId,
-                    role: "leader",
-                  })
-              : undefined
-          }
+          onAddLeader={canLaunch ? openAddLeader : undefined}
+          onAddWorker={canLaunch ? openAddWorker : undefined}
           onFinishTask={(targetTask) =>
             finish.requestFinish({
               kind: "task",
@@ -744,11 +743,11 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
         <NavStack className="flex-1" frames={rightFrames} onPop={() => setRightOverlay(null)} />
       </main>
-      <DispatchSheet
-        open={dispatching}
-        onOpenChange={setDispatching}
+      <NewTaskSheet
+        open={newTaskOpen}
+        mode={newTaskMode}
+        onOpenChange={setNewTaskOpen}
         onOpen={(id) => openSession(id)}
-        project={dispatchProject}
         addedProject={dispatchAddedProject}
         onOpenAddProject={canAdd ? () => setAddingProject(true) : undefined}
       />

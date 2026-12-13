@@ -11,15 +11,16 @@ import { useLocalMachine } from "@/model/localMachine";
 import { DraftId } from "@/model/messageId";
 import { scopesOffered } from "@/model/permission";
 import { projectById, sessionById, sessionProjectKey, taskOfSession } from "@/model/selectors";
+import { taskSessionTitle } from "@/model/tasks";
 import { failureText, MaybeDoneError, type Resolution } from "@/model/transport";
 import { interruptedBatchKey } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, PermissionScope, SessionView } from "@/model/types";
-import { permissionToolWords } from "@/model/words";
 import { ApprovalCard, ApprovalReceipt } from "@/ui/agent";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
-import { BackIcon, CloseIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
+import { BackIcon, CloseIcon, ComputerIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
@@ -49,6 +50,39 @@ interface TextDraftEntry {
 
 function isInterruptedTaskLeader(hub: HubSnapshot, session: SessionView | undefined): boolean {
   return Boolean(session && session.role === "leader" && taskOfSession(hub, session)?.state === "interrupted");
+}
+
+function permissionHeading(actor: string, tool: string): string {
+  const prefix = actor ? `「${actor}」` : "";
+  if (tool === "shell") return `${prefix}申请运行命令`;
+  if (tool === "edit") return `${prefix}申请修改文件`;
+  return `${prefix}申请使用 ${tool}`;
+}
+
+function decisionMachineName(hub: HubSnapshot, session: SessionView | undefined): string {
+  if (!session) return "";
+  if (session.machineId) {
+    const m = hub.machines.find((item) => item.id === session.machineId);
+    if (m?.name) return m.name;
+  }
+  return session.machine || session.machineId || "";
+}
+
+function resolveInitialQueueKey(
+  queue: readonly NeedRow[],
+  queueKeys: readonly string[],
+  initialKey: string | undefined,
+): string | undefined {
+  if (!initialKey) return queueKeys[0];
+  if (queueKeys.includes(initialKey)) return initialKey;
+  const hit = queue.find(
+    (row) =>
+      row.interactionId === initialKey ||
+      `${row.interactionSessionId ?? row.targetSessionId}:${row.interactionId ?? ""}` === initialKey ||
+      row.interactionSessionId === initialKey ||
+      row.targetSessionId === initialKey,
+  );
+  return hit ? needRowKey(hit) : queueKeys[0];
 }
 
 /** Local answer-tracking key: uses interaction id when present, else includes subtitle so a new question in the same session is never hidden. */
@@ -202,7 +236,7 @@ export function DecisionSheet({
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      const startKey = initialKey && queueKeys.includes(initialKey) ? initialKey : queueKeys[0];
+      const startKey = resolveInitialQueueKey(queue, queueKeys, initialKey);
       const startIdx = startKey ? Math.max(0, queueKeys.indexOf(startKey)) : 0;
       setSelectedKey(startKey);
       setLastIndex(startIdx);
@@ -233,11 +267,18 @@ export function DecisionSheet({
 
   const projectKey = session ? sessionProjectKey(hub, session) : undefined;
   const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? session?.project ?? "";
-  const whereLabel = session
+  const matchedTask = session ? taskOfSession(hub, session) : undefined;
+  const machineName = decisionMachineName(hub, session);
+  const contextTarget = session
     ? session.role === "super"
-      ? ""
-      : projectName || "其他会话"
+      ? "Fire Keeper"
+      : currentRow?.worker
+        ? (matchedTask?.goal || taskSessionTitle(session) || projectName || "其他会话")
+        : (matchedTask?.goal || projectName || "其他会话")
     : "";
+  const contextLine = [machineName, contextTarget].filter(Boolean).join(" · ");
+  const actorTitle = currentRow?.worker?.title || (session ? taskSessionTitle(session) : "");
+  const openTargetSessionId = currentRow ? (currentRow.interactionSessionId ?? currentRow.targetSessionId) : undefined;
 
   const goTo = (nextIndex: number) => {
     if (receipt || nextIndex < 0 || nextIndex >= queue.length) return;
@@ -498,9 +539,9 @@ export function DecisionSheet({
       layout="scroll"
       header={
         <div className="flex h-12 shrink-0 items-center gap-2 border-b-hairline border-border px-4">
-          <span className="shrink-0 text-lg font-medium text-text">
-            <OverlaySheetTitle>决定</OverlaySheetTitle>
-          </span>
+          <OverlaySheetTitle className="shrink-0">
+            <span className="text-lg font-medium text-text">待处理</span>
+          </OverlaySheetTitle>
           {displayTotal > 0 ? (
             <span data-decision-counter="" className="text-xs text-secondary tabular-nums">
               {`${displayIndex + 1}/${displayTotal}`}
@@ -528,7 +569,7 @@ export function DecisionSheet({
               </>
             ) : null}
             <OverlaySheetClose
-              render={<IconButton icon={CloseIcon} label="关闭决定面板" size="sm" shape="round" variant="ghost" noTooltip />}
+              render={<IconButton icon={CloseIcon} label="关闭待处理面板" size="sm" shape="round" variant="ghost" noTooltip />}
             />
           </div>
         </div>
@@ -582,12 +623,15 @@ export function DecisionSheet({
             <div key={currentKey} data-decision-card={currentRow.targetSessionId} className="motion-appear flex flex-col gap-3">
               <div className="flex items-center gap-2 px-1">
                 {cardOwnsMark ? null : <NeedMark kind={currentRow.kind} />}
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm font-medium text-text">{nameOf(session)}</span>
-                  {whereLabel || currentRow.worker ? (
-                    <span className="truncate text-xs text-secondary">
-                      {[whereLabel, currentRow.worker ? `来自 Worker ${currentRow.worker.title}` : ""].filter(Boolean).join(" · ")}
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  {contextLine ? (
+                    <span data-decision-context="" className="flex min-w-0 items-center gap-1 text-xs text-tertiary">
+                      <ComputerIcon aria-hidden className="size-3 shrink-0" />
+                      <span className="truncate">{contextLine}</span>
                     </span>
+                  ) : null}
+                  {!interaction ? (
+                    <span className="truncate text-sm font-medium text-text">{actorTitle || nameOf(session)}</span>
                   ) : null}
                 </div>
                 <Button
@@ -595,10 +639,10 @@ export function DecisionSheet({
                   variant="ghost"
                   onClick={() => {
                     onOpenChange(false);
-                    onOpenSession(currentRow.targetSessionId);
+                    if (openTargetSessionId) onOpenSession(openTargetSessionId);
                   }}
                 >
-                  打开会话
+                  看对话
                 </Button>
               </div>
 
@@ -606,7 +650,7 @@ export function DecisionSheet({
                 <ApprovalCard
                   key={interaction.id}
                   variant="destructive"
-                  title={permissionToolWords(interaction.tool).title}
+                  title={permissionHeading(actorTitle, interaction.tool)}
                   subtitle={interaction.reason}
                   command={interaction.summary}
                   reason={interaction.destructiveReason}
@@ -616,7 +660,15 @@ export function DecisionSheet({
                   onDeny={() => handleDestructiveRespond({ kind: "permission", allow: false })}
                 />
               ) : interaction ? (
-                <InteractionCard interaction={interaction} onRespond={handleInteractionRespond} />
+                <InteractionCard
+                  interaction={interaction}
+                  header={
+                    interaction.kind === "permission"
+                      ? { title: permissionHeading(actorTitle, interaction.tool) }
+                      : undefined
+                  }
+                  onRespond={handleInteractionRespond}
+                />
               ) : currentRow.kind === "worktree" ? (
                 <WorktreeAskCard session={session} />
               ) : currentRow.kind === "error" && session.trouble?.kind === "interrupted" ? (
@@ -793,6 +845,26 @@ export function DecisionSheet({
               <span>全部处理完毕</span>
             </div>
           )}
+          {queue.length > 1 && !receipt ? (
+            <div data-decision-pager="" aria-label="待处理翻页" className="mt-3 flex items-center justify-center gap-1.5">
+              {queue.map((row, idx) => {
+                const active = idx === currentIndex;
+                return (
+                  <button
+                    key={needRowKey(row)}
+                    type="button"
+                    aria-label={`第 ${idx + 1} 张，共 ${queue.length} 张`}
+                    aria-current={active ? "true" : undefined}
+                    onClick={() => goTo(idx)}
+                    className={cn(
+                      "size-2 cursor-pointer rounded-full outline-none transition-colors duration-fast focus-visible:ring-2 focus-visible:ring-focus/45",
+                      active ? "bg-text" : "bg-border-strong hover:bg-secondary",
+                    )}
+                  />
+                );
+              })}
+            </div>
+          ) : null}
         </InteractionDraftProvider>
       ) : null}
     </OverlaySheet>

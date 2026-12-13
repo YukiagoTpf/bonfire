@@ -530,16 +530,6 @@
     "text": "当前卡片已处理，已切到下一件"
   },
   {
-    "file": "apps/web/src/screens/main/layoutI/Sidebar.tsx",
-    "rule": "empty-filler",
-    "text": "还没有项目"
-  },
-  {
-    "file": "apps/web/src/screens/main/layoutI/Sidebar.tsx",
-    "rule": "empty-filler",
-    "text": "还没有项目"
-  },
-  {
     "file": "apps/web/src/screens/main/parts.tsx",
     "rule": "empty-filler",
     "text": "还没有沉淀"

@@ -27,7 +27,7 @@ import { MachinePage } from "../main/MachinePage";
 import { LocalOverviewPage } from "../main/layoutI/LocalOverviewPage";
 import { SessionPane } from "../main/layoutI/Panes";
 import { RepoSidebar } from "../main/layoutI/Sidebar";
-import { SidebarNeedYou } from "../main/layoutI/SidebarNeedYou";
+import { buildDesktopModel } from "../main/layoutI/taskModel";
 import { ProjectTasksTab } from "../project/ProjectTasksTab";
 import { TerminalOverlay } from "../terminal/TerminalOverlay";
 import { SessionStateLine } from "./SessionParts";
@@ -152,6 +152,23 @@ const keeperStep1AutoNudgeSnapshot = (): HubSnapshot => {
   );
   return snap;
 };
+
+function renderTroubleRootList(onOpenDecision?: (key?: string) => void) {
+  return (
+    <RootList
+      asks={EMPTY_ASKS}
+      onOpenFireKeeper={() => {}}
+      onJumpAsk={() => {}}
+      onOpenDecision={onOpenDecision}
+      onOpenProject={() => {}}
+      onOpenSession={() => {}}
+      onOpenSolo={() => {}}
+      onDispatch={() => {}}
+      onManage={() => {}}
+      onOpenPlugins={() => {}}
+    />
+  );
+}
 
 describe("TroubleNotice & trouble UI integration", () => {
   let host: HTMLDivElement;
@@ -355,70 +372,48 @@ describe("TroubleNotice & trouble UI integration", () => {
   it("renders batch_size > 1 as one ordinary row with a single light 处理 button opening DecisionSheet at first member", async () => {
     const transport = makeTransport(troubleBatchInterruptedSnapshot);
     const openedRoot: Array<string | undefined> = [];
-    const openedSidebar: Array<string | undefined> = [];
 
     await mountWith(
       transport,
-      <div>
-        <div data-host-root="">
-          <RootList
-            asks={EMPTY_ASKS}
-            onOpenFireKeeper={() => {}}
-            onJumpAsk={() => {}}
-            onOpenDecision={(key) => openedRoot.push(key)}
-            onOpenProject={() => {}}
-            onOpenSession={() => {}}
-            onOpenSolo={() => {}}
-            onDispatch={() => {}}
-            onManage={() => {}}
-            onOpenPlugins={() => {}}
-          />
-        </div>
-        <div data-host-sidebar="">
-          <SidebarNeedYou onSelect={() => {}} onOpenDecision={(key) => openedSidebar.push(key)} />
-        </div>
+      <div data-host-root="">
+        {renderTroubleRootList((key) => openedRoot.push(key))}
       </div>,
     );
 
-    for (const [selector, opened] of [
-      ["[data-host-root]", openedRoot],
-      ["[data-host-sidebar]", openedSidebar],
-    ] as const) {
-      const box = host.querySelector(selector)!;
-      const batchRow = box.querySelector('[data-batch-interrupted="batch:batch-herdr-restart"]');
-      expect(batchRow).not.toBeNull();
-      expect(batchRow?.textContent).toContain("herdr 重启，3 个会话已中断");
-      // Subtitle names all members, no boxed 全部恢复 or per-row 恢复 buttons.
-      expect(batchRow?.textContent).toContain("acme-api Keeper");
-      expect(batchRow?.textContent).not.toContain("全部恢复");
-      expect(batchRow?.querySelector(".bg-ink")).toBeNull();
-      // Individual member rows are collapsed into the single batch row.
-      expect(box.querySelector('[data-need-you="claude:k-acme"]')).toBeNull();
-      expect(box.querySelector('[data-need-you="grok:l-ci"]')).toBeNull();
-      expect(box.querySelector('[data-need-you="grok:s-research"]')).toBeNull();
+    const box = host.querySelector("[data-host-root]")!;
+    const batchRow = box.querySelector('[data-batch-interrupted="batch:batch-herdr-restart"]');
+    expect(batchRow).not.toBeNull();
+    expect(batchRow?.textContent).toContain("herdr 重启，3 个会话已中断");
+    // Subtitle names all members, no boxed 全部恢复 or per-row 恢复 buttons.
+    expect(batchRow?.textContent).toContain("acme-api Keeper");
+    expect(batchRow?.textContent).not.toContain("全部恢复");
+    expect(batchRow?.querySelector(".bg-ink")).toBeNull();
+    // Individual member rows are collapsed into the single batch row.
+    expect(box.querySelector('[data-need-you="claude:k-acme"]')).toBeNull();
+    expect(box.querySelector('[data-need-you="grok:l-ci"]')).toBeNull();
+    expect(box.querySelector('[data-need-you="grok:s-research"]')).toBeNull();
 
-      // Exactly one light action button (处理) beside the row button.
-      const actionButtons = Array.from(batchRow!.querySelectorAll<HTMLButtonElement>("button")).filter(
-        (b) => b.textContent?.trim() === "处理",
-      );
-      expect(actionButtons).toHaveLength(1);
-      await act(async () => {
-        actionButtons[0]!.click();
-      });
-      expect(opened).toEqual(["claude:k-acme:error"]);
-    }
+    // Exactly one light action button (处理) beside the row button.
+    const actionButtons = Array.from(batchRow!.querySelectorAll<HTMLButtonElement>("button")).filter(
+      (b) => b.textContent?.trim() === "处理",
+    );
+    expect(actionButtons).toHaveLength(1);
+    await act(async () => {
+      actionButtons[0]!.click();
+    });
+    expect(openedRoot).toEqual(["claude:k-acme:error"]);
     transport.dispose();
 
     // Two remaining (even with stale batchSize: 3) -> counts actually listed 2 sessions.
     const twoLeftTransport = makeTransport(batchTwoLeftSnapshot);
-    await mountWith(twoLeftTransport, <SidebarNeedYou onSelect={() => {}} />);
+    await mountWith(twoLeftTransport, renderTroubleRootList());
     expect(host.textContent).toContain("herdr 重启，2 个会话已中断");
     twoLeftTransport.dispose();
 
     // One remaining (even with stale batchSize: 3) -> normal single interrupted row with one light 处理 button.
     const oneLeftTransport = makeTransport(batchOneLeftSnapshot);
     const openedSingle: Array<string | undefined> = [];
-    await mountWith(oneLeftTransport, <SidebarNeedYou onSelect={() => {}} onOpenDecision={(key) => openedSingle.push(key)} />);
+    await mountWith(oneLeftTransport, renderTroubleRootList((key) => openedSingle.push(key)));
     expect(host.textContent).not.toContain("herdr 重启，");
     expect(host.querySelector("[data-batch-interrupted]")).toBeNull();
     expect(host.querySelector('[data-need-you="grok:s-research"]')).not.toBeNull();
@@ -504,7 +499,17 @@ describe("TroubleNotice & trouble UI integration", () => {
     await mountWith(
       transport,
       <div>
-        <SidebarNeedYou onSelect={() => {}} />
+        <RootList
+          asks={EMPTY_ASKS}
+          onOpenFireKeeper={() => {}}
+          onJumpAsk={() => {}}
+          onOpenProject={() => {}}
+          onOpenSession={() => {}}
+          onOpenSolo={() => {}}
+          onDispatch={() => {}}
+          onManage={() => {}}
+          onOpenPlugins={() => {}}
+        />
         <SessionTroubleNotice session={legacyLeader} />
         <SessionStateLine session={legacyTold} />
       </div>,
@@ -521,12 +526,12 @@ describe("TroubleNotice & trouble UI integration", () => {
 
   it("shows stalled Worker at step 2 with parentTold=false in ask list and WorkerPane with 打断并继续, while parentTold=true has no ask", async () => {
     const toldTransport = makeTransport(troubleStalledSnapshot);
-    await mountWith(toldTransport, <SidebarNeedYou onSelect={() => {}} />);
-    expect(host.querySelector('[data-need-you="claude:w-login-2"]')).toBeNull();
+    expect(buildDesktopModel(toldTransport.getSnapshot()).needs.some((n) => n.sessionId === "claude:w-login-2")).toBe(false);
     toldTransport.dispose();
 
     const transport = makeTransport(step2WorkerSnapshot);
     const worker = transport.getSnapshot().sessions.find((s) => s.id === "claude:w-login-2")!;
+    expect(buildDesktopModel(transport.getSnapshot()).needs.some((n) => n.sessionId === "claude:w-login-2")).toBe(true);
     const nudgeSpy = vi.spyOn(transport, "nudgeSession").mockResolvedValue();
 
     function WorkerAskHarness() {
@@ -534,7 +539,6 @@ describe("TroubleNotice & trouble UI integration", () => {
       const ask = asks.askOf(worker);
       return (
         <div>
-          <SidebarNeedYou onSelect={() => {}} />
           {ask ? <AskPanel ask={ask} onOpen={() => {}} onClose={() => {}} /> : null}
           <WorkerPane worker={worker} />
         </div>
@@ -542,7 +546,6 @@ describe("TroubleNotice & trouble UI integration", () => {
     }
 
     await mountWith(transport, <WorkerAskHarness />);
-    expect(host.querySelector('[data-need-you="claude:w-login-2"]')).not.toBeNull();
     expect(host.textContent).toContain("32 分钟没有进展");
     const nudgeBtns = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).filter(
       (b) => b.textContent?.trim() === "打断并继续",
@@ -565,7 +568,17 @@ describe("TroubleNotice & trouble UI integration", () => {
     await mountWith(
       transport,
       <div>
-        <SidebarNeedYou onSelect={() => {}} />
+        <RootList
+          asks={EMPTY_ASKS}
+          onOpenFireKeeper={() => {}}
+          onJumpAsk={() => {}}
+          onOpenProject={() => {}}
+          onOpenSession={() => {}}
+          onOpenSolo={() => {}}
+          onDispatch={() => {}}
+          onManage={() => {}}
+          onOpenPlugins={() => {}}
+        />
         <SessionTroubleNotice session={keeper} />
       </div>,
     );

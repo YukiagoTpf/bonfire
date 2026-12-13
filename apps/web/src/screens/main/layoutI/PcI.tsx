@@ -1,6 +1,6 @@
 import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { useDesktopToolbar, useRegisterDesktopSearch } from "@/desktop/toolbarContext";
+import { useDesktopToolbar, useRegisterDesktopSearch, useRegisterDesktopTrailing } from "@/desktop/toolbarContext";
 import { canAddProject } from "@/model/addProject";
 import { fireKeeperForList } from "@/model/home";
 import { useHub, useTransport } from "@/model/hub";
@@ -45,6 +45,8 @@ import { asks as asksUser, repoOfSession, soloSessionsOf, treeReposOf } from "./
 import { Palette } from "./Palette";
 import { SessionPane, SmithPane } from "./Panes";
 import { RepoSidebar, type View } from "./Sidebar";
+import { buildDesktopModel, type DesktopNeedItem } from "./taskModel";
+import { TitlebarNeeds } from "./TitlebarNeeds";
 
 /**
  * Layout I on desktop (D3, design-system 7.4):
@@ -131,8 +133,22 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [pendingOpen, setPendingOpen] = useState<string>();
   const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
 
+  const toast = useToast();
+  const desktopModel = useMemo(() => buildDesktopModel(hub, localMachine), [hub, localMachine]);
   const openPalette = () => setPalette(true);
   useRegisterDesktopSearch(openPalette);
+
+  const selectNeedRef = useRef<(item: DesktopNeedItem) => void>(() => undefined);
+  const titlebarNeedsNode = useMemo(
+    () => (
+      <TitlebarNeeds
+        needs={desktopModel.needs}
+        onSelect={(item) => selectNeedRef.current(item)}
+      />
+    ),
+    [desktopModel.needs],
+  );
+  useRegisterDesktopTrailing(titlebarNeedsNode);
 
   const openLocalDrawer = () => {
     if (desktopToolbar?.openLocal) {
@@ -229,6 +245,37 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         el?.focus();
       }),
     );
+  };
+
+  useLayoutEffect(() => {
+    selectNeedRef.current = (item) => jumpToQuestion(item.sessionId);
+  });
+
+  const handleSidebarFinishTask = (taskId: string) => {
+    const target = desktopModel.taskById.get(taskId);
+    if (!target || !desktopModel.caps.canFinish || !transport.finish) return;
+    const requestId = `finish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const primaryId = target.leaders[0]?.id;
+    const input = target.task
+      ? { taskId: target.task.id, requestId }
+      : primaryId
+        ? { sessionId: primaryId, requestId }
+        : undefined;
+    if (!input) return;
+    void transport
+      .finish(input)
+      .then((running) => {
+        if (running.length > 0) {
+          toast.error(`${running.length} 个还没做完，请先打开任务确认中断`);
+          const primary = target.leaders[0];
+          if (primary) openSession(primary.id);
+          return;
+        }
+        toast.done(`已完成「${target.title}」`);
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : "完成失败，请重试");
+      });
   };
 
   const pending = sessionById(hub, pendingOpen);
@@ -404,6 +451,12 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const overviewHealth = useMemo(
     () => localHealthSummary(hub, overviewSelection.machine),
     [hub, overviewSelection.machine],
+  );
+  const localUnhealthy = Boolean(
+    overviewSelection.isLocal &&
+      (!overviewHealth.daemonOnline ||
+        overviewHealth.herdrEnvs.some((e) => !e.online && e.hostState !== "ready") ||
+        overviewHealth.runtimeEnvs.some((e) => !e.online && e.hostState !== "ready")),
   );
   const localNavLabel = overviewSelection.machine
     ? overviewSelection.isLocal
@@ -598,17 +651,20 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
             <Kbd>{`${MOD}K`}</Kbd>
           </Button>
           <span className="flex-1" />
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={openLocalDrawer}
-            aria-haspopup="dialog"
-            data-desktop-local-btn=""
-          >
-            <ComputerIcon aria-hidden />
-            <StatusMark state={overviewHealth.daemonOnline ? "online" : "offline"} slot={false} />
-            本机
-          </Button>
+          {titlebarNeedsNode}
+          {localUnhealthy ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={openLocalDrawer}
+              aria-haspopup="dialog"
+              data-desktop-local-btn=""
+            >
+              <ComputerIcon aria-hidden />
+              <StatusMark state={overviewHealth.daemonOnline ? "error" : "offline"} slot={false} />
+              本机
+            </Button>
+          ) : null}
         </header>
       ) : null}
       <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", inElectronToolbar && "pt-2")}>
@@ -624,12 +680,13 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           <SpaceSwitcherInToolbar value>
             <RepoSidebar
               view={view}
+              model={desktopModel}
               expanded={expanded}
               onToggleProject={(key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))}
               onView={onView}
-              onJumpAsk={(item) => jumpToQuestion(item.session.id)}
-              onOpenDecision={(key) => setDecision({ open: true, key })}
-              onNewSession={canDispatch ? () => openDispatch(undefined, { projectId: activeRepo?.projectId ?? activeRepo?.key }) : undefined}
+              onFinishTask={desktopModel.caps.canFinish ? handleSidebarFinishTask : undefined}
+              onNewTask={canDispatch ? () => openDispatch(undefined, { projectId: activeRepo?.projectId ?? activeRepo?.key }) : undefined}
+              onStartTaskInProject={canLaunch ? (projectId) => openDispatch("manual", { projectId }) : undefined}
               onStartProject={canLaunch ? (projectId, role) => openStart({ projectId, role }) : undefined}
               onAddProject={canAdd ? () => setAddingProject(true) : undefined}
               onProjectRemoved={handleProjectRemoved}

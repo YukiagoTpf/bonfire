@@ -9,7 +9,6 @@ import { FakeTransport } from "@/dev/FakeTransport";
 import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { TransportProvider } from "@/model/hub";
 import { LocalMachine } from "@/model/localMachine";
-import type { HubSnapshot } from "@/model/types";
 import { TeamTree } from "@/ui/agent";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
@@ -25,18 +24,7 @@ import { LocalOverviewPage } from "./LocalOverviewPage";
 import { SessionPane } from "./Panes";
 import { PcI } from "./PcI";
 import { RepoSidebar } from "./Sidebar";
-import { SidebarNeedYou, decisionKeyForNeedItem } from "./SidebarNeedYou";
-
-function makeWaitingSnap(ids: string[]): HubSnapshot {
-  const next = SCENARIOS.default.snapshot();
-  const keep = new Set(ids);
-  next.sessions = next.sessions.map((s) =>
-    keep.has(s.id) ? { ...s, attention: "waiting" as const } : { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined },
-  );
-  next.boards = [];
-  next.details = {};
-  return next;
-}
+import { TitlebarNeeds } from "./TitlebarNeeds";
 
 describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", () => {
   let host: HTMLDivElement;
@@ -98,8 +86,8 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
 
     expect(host.querySelector("[data-local-overview]")).not.toBeNull();
     expect(host.querySelector("h1")?.textContent).toBe("本机 · my-mac");
-    // Sidebar has local machine pinned and expanded, other computers collapsed.
-    const otherToggle = host.querySelector<HTMLButtonElement>('[data-machine-toggle="m-2/native"]');
+    // Sidebar has 「本机」 expanded and 「其他电脑」 collapsed by default.
+    const otherToggle = host.querySelector<HTMLButtonElement>("[data-other-machines-toggle]");
     expect(otherToggle).not.toBeNull();
     expect(otherToggle?.getAttribute("aria-expanded")).toBe("false");
     // No solid primary button in the main overview area.
@@ -227,205 +215,79 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
     expect(webHtml).toContain(browserPicked.machine!.name);
   });
 
-  it("SidebarNeedYou counts boards per board, unfreezes on blur/visibility/empty, fills free slots while frozen, and opens first hidden item (rev1 #2)", () => {
-    const snap = SCENARIOS["android-parity"].snapshot();
-    // Bump board waiting to 4 to verify badge counts boards 1 per board (not +4).
-    snap.boards = snap.boards.map((b) => ({ ...b, waiting: 4 }));
-    const transport = new FakeTransport({ title: "s4-need-rev1", snapshot: () => snap });
+  it("TitlebarNeeds hides when empty, renders 待处理 N button, opens popover list, and jumps on click (layout 13.3)", () => {
     const selected: string[] = [];
     act(() => {
       root.render(
-        <TransportProvider transport={transport}>
-          <SidebarNeedYou onSelect={(item) => selected.push(item.session.id)} onSelectBoard={(id) => selected.push(id)} />
-        </TransportProvider>,
+        <TooltipProvider>
+          <TitlebarNeeds needs={[]} onSelect={(item) => selected.push(item.sessionId)} />
+        </TooltipProvider>,
       );
     });
+    expect(host.querySelector("[data-titlebar-needs]")).toBeNull();
 
-    const section = host.querySelector<HTMLElement>("[data-sidebar-needs]");
-    expect(section).not.toBeNull();
-    const visibleIds = Array.from(section!.querySelectorAll("[data-need-you]")).map((el) => el.getAttribute("data-need-you"));
-    expect(visibleIds.length).toBeLessThanOrEqual(3);
-    // Overflow button opens the first hidden item (not one of the already visible rows).
-    const overflowBtn = section!.querySelector<HTMLButtonElement>("[data-needs-overflow]");
-    expect(overflowBtn).not.toBeNull();
-    act(() => {
-      overflowBtn!.click();
-    });
-    expect(selected.length).toBe(1);
-    expect(visibleIds).not.toContain(selected[0]);
-
-    // Hover freezes silently (no visible 「已冻结」 text), then window blur clears freeze.
-    act(() => {
-      section!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-    });
-    expect(section!.getAttribute("data-frozen")).toBe("true");
-    expect(section!.textContent).not.toContain("已冻结");
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
-    expect(section!.getAttribute("data-frozen")).toBeNull();
-
-    // While frozen with < 3 rows, newly arrived asks fill free slots instead of being hidden.
-    const twoAskBase = SCENARIOS.default.snapshot();
-    const waitingSessions = twoAskBase.sessions.filter(
-      (s) => s.attention === "waiting" && s.role !== "super" && s.role !== "worker",
-    );
-    const first = waitingSessions[0]!;
-    const second = waitingSessions[1]!;
-    const t1 = new FakeTransport({ title: "one-ask", snapshot: () => makeWaitingSnap([first.id]) });
-    act(() => {
-      root.render(
-        <TransportProvider transport={t1}>
-          <SidebarNeedYou onSelect={() => {}} />
-        </TransportProvider>,
-      );
-    });
-    const sec1 = host.querySelector<HTMLElement>("[data-sidebar-needs]")!;
-    act(() => {
-      sec1.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-    });
-    expect(sec1.getAttribute("data-frozen")).toBe("true");
-    // New ask arrives while frozen with only 1 slot occupied -> fills slot 2 immediately.
-    const t2 = new FakeTransport({ title: "two-asks", snapshot: () => makeWaitingSnap([first.id, second.id]) });
-    act(() => {
-      root.render(
-        <TransportProvider transport={t2}>
-          <SidebarNeedYou onSelect={() => {}} />
-        </TransportProvider>,
-      );
-    });
-    expect(host.querySelectorAll("[data-need-you]").length).toBe(2);
-
-    // Dropping to 0 rows unmounts and clears freeze when rows return later.
-    const t0 = new FakeTransport({ title: "no-asks", snapshot: () => makeWaitingSnap([]) });
-    act(() => {
-      root.render(
-        <TransportProvider transport={t0}>
-          <SidebarNeedYou onSelect={() => {}} />
-        </TransportProvider>,
-      );
-    });
-    expect(host.querySelector("[data-sidebar-needs]")).toBeNull();
-    act(() => {
-      root.render(
-        <TransportProvider transport={t1}>
-          <SidebarNeedYou onSelect={() => {}} />
-        </TransportProvider>,
-      );
-    });
-    expect(host.querySelector("[data-sidebar-needs]")?.getAttribute("data-frozen")).toBeNull();
-  });
-
-  it("opens shared DecisionSheet from desktop sidebar 处理 button on a batch interrupted row", () => {
-    const transport = new FakeTransport(SCENARIOS["trouble-batch"]);
     act(() => {
       root.render(
         <TooltipProvider>
-          <LiveRegionProvider>
-            <DispatchDraftProvider>
-              <LocalMachine value={{ spaceId: "s4-batch", machineId: "m-1", inDesktop: true }}>
-                <TransportProvider transport={transport}>
-                  <PcI />
-                </TransportProvider>
-              </LocalMachine>
-            </DispatchDraftProvider>
-          </LiveRegionProvider>
+          <TitlebarNeeds
+            needs={[
+              {
+                key: "w-1:perm",
+                kind: "approval",
+                label: "待批准",
+                title: "写迁移脚本",
+                taskId: "t-auth",
+                taskTitle: "重构 auth",
+                sessionId: "codex:w-1",
+                leaderId: "claude:l-1",
+                isWorker: true,
+                since: 100,
+              },
+              {
+                key: "l-2:plan",
+                kind: "plan",
+                label: "计划待批",
+                title: "补审计日志",
+                taskId: "t-audit",
+                taskTitle: "补审计日志",
+                sessionId: "codex:l-2",
+                isWorker: false,
+                since: 200,
+              },
+            ]}
+            onSelect={(item) => selected.push(item.sessionId)}
+          />
         </TooltipProvider>,
       );
     });
 
-    const batchRow = host.querySelector('[data-batch-interrupted="batch:batch-herdr-restart"]');
-    expect(batchRow).not.toBeNull();
-    const handleBtn = Array.from(batchRow!.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "处理",
-    );
-    expect(handleBtn).toBeDefined();
+    const trigger = host.querySelector<HTMLButtonElement>("[data-titlebar-needs]");
+    expect(trigger).not.toBeNull();
+    expect(trigger?.textContent).toContain("待处理");
+    expect(trigger?.textContent).toContain("2");
     act(() => {
-      handleBtn!.click();
+      trigger!.click();
     });
-    const card = document.body.querySelector('[data-decision-interrupted="claude:k-acme"]');
-    expect(card).not.toBeNull();
-    expect(card?.textContent).toContain("都知道了");
-    expect(card?.textContent).toContain("全部恢复");
-    transport.dispose();
+    const list = document.body.querySelector("[data-titlebar-needs-list]");
+    expect(list).not.toBeNull();
+    expect(list?.textContent).toContain("写迁移脚本");
+    expect(list?.textContent).toContain("待批准");
+    expect(list?.textContent).toContain("重构 auth");
+    expect(list?.textContent).toContain("计划待批");
+    const firstRow = list!.querySelector<HTMLButtonElement>('[data-need-row="w-1:perm"]');
+    expect(firstRow).not.toBeNull();
+    act(() => {
+      firstRow!.click();
+    });
+    expect(selected).toEqual(["codex:w-1"]);
   });
 
-  it("derives DecisionSheet keys from the home model (W7), opens DecisionSheet for overflow batch rows (W9a), and opens detached Workers directly (W4)", () => {
-    // W7: decisionKeyForNeedItem uses the home model's interaction key (ix:<id>) when a session has a pending interaction or re-targeted Worker ask.
-    const snap = SCENARIOS.default.snapshot();
-    const loginLeader = snap.sessions.find((s) => s.id === "claude:l-login")!;
-    const loginWorker = snap.sessions.find((s) => s.id === "codex:w-login-1")!;
-    const keyFromWorker = decisionKeyForNeedItem(
-      [
-        {
-          targetSessionId: loginLeader.id,
-          kind: "approval",
-          since: 100,
-          interactionId: "ix-worker-perm",
-          interactionSessionId: loginWorker.id,
-          worker: { id: loginWorker.id, title: loginWorker.title },
-          canAllowOnce: false,
-        },
-      ],
-      { session: loginWorker, worker: loginWorker, title: loginWorker.title, where: "acme-api · Worker", question: "待批准" },
-    );
-    expect(keyFromWorker).toBe("ix:ix-worker-perm");
-
-    // W9a: when the first overflow entry in SidebarNeedYou is a batch interrupted group, clicking overflow opens DecisionSheet instead of onSelect.
-    const overflowBatchSnap = SCENARIOS.default.snapshot();
-    const older = overflowBatchSnap.now - 30 * 60_000;
-    const newer = overflowBatchSnap.now - 1 * 60_000;
-    overflowBatchSnap.boards = [];
-    overflowBatchSnap.details = {};
-    overflowBatchSnap.sessions = overflowBatchSnap.sessions.map((s) => {
-      // 3 older standalone troubles fill the 3 visible slots so the newer batch lands at overflow[0].
-      if (s.id === "claude:l-login" || s.id === "codex:k-shop" || s.id === "claude:s-plan") {
-        return {
-          ...s,
-          ended: true,
-          attention: "waiting" as const,
-          escalation: undefined,
-          trouble: { kind: "interrupted" as const, sinceMs: older, step: 0, parentTold: false },
-        };
-      }
-      if (s.id === "claude:k-acme" || s.id === "grok:s-research") {
-        return {
-          ...s,
-          ended: true,
-          attention: "waiting" as const,
-          escalation: undefined,
-          trouble: { kind: "interrupted" as const, sinceMs: newer, step: 0, parentTold: false, batchId: "b-over", batchSize: 2 },
-        };
-      }
-      return { ...s, attention: "quiet" as const, escalation: undefined, trouble: undefined };
-    });
-    const tOverflow = new FakeTransport({ title: "overflow-batch", snapshot: () => overflowBatchSnap });
-    const selectedItems: string[] = [];
-    const openedDecisions: Array<string | undefined> = [];
-    act(() => {
-      root.render(
-        <TransportProvider transport={tOverflow}>
-          <SidebarNeedYou
-            onSelect={(item) => selectedItems.push(item.session.id)}
-            onOpenDecision={(key) => openedDecisions.push(key)}
-          />
-        </TransportProvider>,
-      );
-    });
-    const overflowBtn = host.querySelector<HTMLButtonElement>("[data-needs-overflow]")!;
-    expect(overflowBtn).not.toBeNull();
-    act(() => {
-      overflowBtn.click();
-    });
-    expect(selectedItems).toEqual([]);
-    expect(openedDecisions).toEqual(["claude:k-acme:error"]);
-    tOverflow.dispose();
-
-    // W4: hidden Leader -> visible Worker asking appears in desktop sidebar and opens directly in PcI.
+  it("opens detached visible Worker directly from TitlebarNeeds in PcI when its parent Leader is hidden (W4)", () => {
     const hiddenLeaderSnap = SCENARIOS.default.snapshot();
     hiddenLeaderSnap.sessions = hiddenLeaderSnap.sessions.map((s) =>
       s.id === "claude:l-login" ? { ...s, paneUnverified: true } : s,
     );
+    const loginWorker = hiddenLeaderSnap.sessions.find((s) => s.id === "codex:w-login-1")!;
     const tDetached = new FakeTransport({ title: "detached-worker", snapshot: () => hiddenLeaderSnap });
     act(() => {
       root.render(
@@ -442,12 +304,19 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
         </TooltipProvider>,
       );
     });
-    const workerRow = host.querySelector<HTMLButtonElement>('[data-need-you="codex:w-login-1"]');
-    expect(workerRow).not.toBeNull();
+    const trigger = host.querySelector<HTMLButtonElement>("[data-titlebar-needs]");
+    expect(trigger).not.toBeNull();
+    act(() => {
+      trigger!.click();
+    });
+    const workerRow = Array.from(document.body.querySelectorAll<HTMLButtonElement>("[data-need-row]")).find((b) =>
+      b.textContent?.includes(loginWorker.title),
+    );
+    expect(workerRow).toBeDefined();
     act(() => {
       workerRow!.click();
     });
-    expect(host.querySelector('[data-pane][data-focused]')).not.toBeNull();
+    expect(host.querySelector("[data-pane][data-focused]")).not.toBeNull();
     expect(host.textContent).toContain(loginWorker.title);
     tDetached.dispose();
   });
@@ -775,15 +644,16 @@ describe("S4 desktop 本机 page, sidebar, header, inspector, and shortcuts", ()
       );
     });
 
-    const localNav = host.querySelector<HTMLButtonElement>("[data-local-nav]");
-    expect(localNav?.textContent?.trim()).toBe("本机");
-    expect(localNav?.textContent).not.toContain("my-mac");
-    expect(localNav?.textContent).not.toContain("dev-box");
     const localSection = host.querySelector('[data-machine-group="local"]');
     expect(localSection?.hasAttribute("data-machine-offline")).toBe(true);
     expect(localSection?.textContent).toContain("本机服务离线");
 
-    // Both fleet machines stay under 其他电脑.
+    // Both fleet machines stay under 其他电脑 (expand 其他电脑 to inspect them).
+    const otherToggle = host.querySelector<HTMLButtonElement>("[data-other-machines-toggle]");
+    expect(otherToggle).not.toBeNull();
+    act(() => {
+      otherToggle!.click();
+    });
     const otherSection = host.querySelector('[data-list="其他电脑"]');
     expect(otherSection?.textContent).toContain("my-mac");
     expect(otherSection?.textContent).toContain("dev-box");

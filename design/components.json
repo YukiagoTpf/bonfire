@@ -372,7 +372,9 @@
       "id": "taskRow",
       "meaning": "任务行",
       "react": [
-        "apps/web/src/screens/main/layoutH/SwipeableTaskRow.tsx"
+        "apps/web/src/screens/main/layoutH/SwipeableTaskRow.tsx",
+        "apps/web/src/screens/main/layoutI/Sidebar.tsx",
+        "apps/web/src/model/tasks.ts"
       ],
       "swift": [
         "apps/apple/Bonfire/UI/LayoutH/PhoneHomeViews.swift",

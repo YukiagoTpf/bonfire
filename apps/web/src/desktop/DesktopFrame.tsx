@@ -13,14 +13,16 @@ import "./desktop.css";
 
 export type DesktopPlatform = "mac" | "windows" | "other";
 
-export function DesktopFrame({ platform, switcher, windowControls, update, localRef, localStatus, onLocal, onSearch, children }: {
+export function DesktopFrame({ platform, switcher, windowControls, trailing, update, localRef, localStatus, onLocal, onSearch, children }: {
   platform: DesktopPlatform;
   switcher?: ReactNode;
   windowControls?: ReactNode;
+  /** Optional right-side titlebar slot (falls back to content registered by layout I). */
+  trailing?: ReactNode;
   /** The restart-to-update prompt, shown only when ready before 「本机」 (design-system 7.4). */
   update?: ReactNode;
   localRef?: RefObject<HTMLButtonElement | null>;
-  /** Optional local daemon status mark shown inside the 「本机」 status button. */
+  /** Local daemon status mark; 「本机」 button is hidden while healthy ("online", layout 13.3). */
   localStatus?: StatusMarkState;
   onLocal?: () => void;
   /** Explicit search handler; falls back to the ⌘K palette registered by layout I. */
@@ -28,14 +30,20 @@ export function DesktopFrame({ platform, switcher, windowControls, update, local
   children: ReactNode;
 }) {
   const [registeredSearch, setRegisteredSearch] = useState<(() => void) | null>(null);
+  const [registeredTrailing, setRegisteredTrailing] = useState<ReactNode>(null);
   const registerSearch = useCallback((opener: (() => void) | null) => {
     setRegisteredSearch(() => opener);
   }, []);
+  const registerTrailing = useCallback((node: ReactNode | null) => {
+    setRegisteredTrailing(node);
+  }, []);
   const toolbarBridge = useMemo<DesktopToolbarBridge>(
-    () => ({ openLocal: onLocal, registerSearch }),
-    [onLocal, registerSearch],
+    () => ({ openLocal: onLocal, registerSearch, registerTrailing }),
+    [onLocal, registerSearch, registerTrailing],
   );
   const triggerSearch = onSearch ?? registeredSearch ?? undefined;
+  const trailingNode = trailing ?? registeredTrailing;
+  const showLocal = Boolean(onLocal && localStatus !== "online");
 
   return (
     <DesktopToolbarContext value={toolbarBridge}>
@@ -60,8 +68,9 @@ export function DesktopFrame({ platform, switcher, windowControls, update, local
             </Button>
           )}
           <span className="flex-1" />
+          {trailingNode}
           {update}
-          {onLocal && (
+          {showLocal && (
             <Button
               ref={localRef}
               size="sm"

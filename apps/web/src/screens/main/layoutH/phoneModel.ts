@@ -5,6 +5,7 @@
 // testdata/task-model/phone-vectors.json so React and Swift tests run the same cases.
 
 import { homeSessions } from "@/model/boards";
+import { splitProjects } from "@/model/projectGroups";
 import { projectById, sessionProjectKey } from "@/model/selectors";
 import {
   buildTaskModel,
@@ -67,6 +68,7 @@ export interface PhoneMachineGroup {
   lastSeenAt?: number;
   counts: PhoneCounts;
   projects: PhoneProjectGroup[];
+  quietProjects: PhoneProjectGroup[];
   otherSessionIds: string[];
   lastActivityAt: number;
 }
@@ -221,6 +223,8 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
         name: string;
         pinned: boolean;
         hasUnread: boolean;
+        keeperWorking: boolean;
+        hasNeeds: boolean;
         keeperSessionId?: string;
         activeTaskIds: string[];
         doneTaskIds: string[];
@@ -264,6 +268,8 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
       name: canonical?.name || fallbackName || projectId,
       pinned: Boolean(canonical?.pinned),
       hasUnread: false,
+      keeperWorking: false,
+      hasNeeds: false,
       keeperSessionId: undefined as string | undefined,
       activeTaskIds: [] as string[],
       doneTaskIds: [] as string[],
@@ -357,7 +363,10 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
           proj.keeperSessionId = session.id;
         }
         if (session.attention === "new") proj.hasUnread = true;
-        if (isSessionBusy(session)) machine.workingCount++;
+        if (isSessionBusy(session)) {
+          proj.keeperWorking = true;
+          machine.workingCount++;
+        }
         if (lastTurnFailed(hub, session.id)) machine.errorCount++;
       }
       continue;
@@ -391,7 +400,17 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
       projectName: pName,
       isFireKeeper: session?.role === "super",
     });
-    if (mId) ensureMachine(mId, mName).needsCount++;
+    if (mId) {
+      const machine = ensureMachine(mId, mName);
+      machine.needsCount++;
+      // A detached Worker may have no task metadata. Keep its project visible too.
+      const id = need.projectId ?? (session && sessionProjectKey(hub, session));
+      const project = id && machine.projects.get(id);
+      if (project) {
+        project.hasNeeds = true;
+        project.lastActivityAt = Math.max(project.lastActivityAt, need.since, session?.updatedAt ?? 0);
+      }
+    }
     return {
       key: need.key,
       kind: need.kind,
@@ -446,18 +465,15 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
         needs: m.needsCount,
         working: m.workingCount,
       },
-      projects: [...m.projects.values()]
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActivityAt - a.lastActivityAt || compare(a.id, b.id))
-        .map(({ lastActivityAt: _last, ...project }) => ({
-          id: project.id,
-          name: project.name,
-          machineId: m.id,
-          pinned: project.pinned,
-          hasUnread: project.hasUnread,
-          ...(project.keeperSessionId ? { keeperSessionId: project.keeperSessionId } : {}),
-          activeTaskIds: project.activeTaskIds,
-          doneTaskIds: project.doneTaskIds,
-        })),
+      ...splitProjects([...m.projects.values()].map(({ lastActivityAt, keeperWorking, hasNeeds, ...project }) => ({
+        project: { ...project, machineId: m.id },
+        id: project.id,
+        lastActivityAt,
+        hasUnfinishedTasks: project.activeTaskIds.length > 0,
+        hasNeeds,
+        hasUnread: project.hasUnread,
+        keeperWorking,
+      }))),
       otherSessionIds: m.otherSessionIds,
       lastActivityAt: m.lastActivityAt,
     }));

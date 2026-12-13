@@ -281,6 +281,7 @@
               "doneTaskIds": []
             }
           ],
+          "quietProjects": [],
           "otherSessionIds": ["m1/native/claude:solo-1"],
           "lastActivityAt": 1797172190000
         },
@@ -300,6 +301,7 @@
               "doneTaskIds": []
             }
           ],
+          "quietProjects": [],
           "otherSessionIds": [],
           "lastActivityAt": 1797171480000
         },
@@ -310,6 +312,7 @@
           "lastSeenAt": 1797161400000,
           "counts": { "error": 0, "needs": 0, "working": 0 },
           "projects": [],
+          "quietProjects": [],
           "otherSessionIds": [],
           "lastActivityAt": 0
         }
@@ -512,6 +515,7 @@
           "projects": [
             { "id": "proj-acme", "name": "acme-api", "machineId": "m1", "pinned": false, "hasUnread": false, "activeTaskIds": ["t1"], "doneTaskIds": [] }
           ],
+          "quietProjects": [],
           "otherSessionIds": [],
           "lastActivityAt": 1797172100000
         },
@@ -523,6 +527,7 @@
           "projects": [
             { "id": "proj-game", "name": "game-client", "machineId": "m2", "pinned": false, "hasUnread": false, "activeTaskIds": ["t2"], "doneTaskIds": [] }
           ],
+          "quietProjects": [],
           "otherSessionIds": [],
           "lastActivityAt": 1797172000000
         }
@@ -645,6 +650,7 @@
               "doneTaskIds": ["t1"]
             }
           ],
+          "quietProjects": [],
           "otherSessionIds": [],
           "lastActivityAt": 1797172140000
         }
@@ -752,6 +758,7 @@
               "doneTaskIds": ["session:m1/native/closed"]
             }
           ],
+          "quietProjects": [],
           "otherSessionIds": [],
           "lastActivityAt": 5000
         }
@@ -855,6 +862,151 @@
     }
   },
   {
+    "name": "Split each computer by activity including unread and working Keepers, a pending Worker, idle Keeper and completed tasks",
+    "now": 10000,
+    "selectedMachineId": "m2",
+    "fleet": {
+      "full": true,
+      "machines": [
+        { "machineId": "m1", "name": "my-mac", "online": true },
+        { "machineId": "m2", "name": "work-pc", "online": true }
+      ],
+      "projects": [
+        { "id": "idle", "name": "docs", "locations": [{ "machineId": "m1", "envId": "native" }] },
+        { "id": "new", "name": "library", "locations": [{ "machineId": "m1", "envId": "native" }] },
+        { "id": "worker", "name": "tools", "locations": [{ "machineId": "m1", "envId": "native" }, { "machineId": "m2", "envId": "native" }] },
+        { "id": "closed", "name": "archive", "locations": [{ "machineId": "m1", "envId": "native" }] },
+        { "id": "busy", "name": "client", "locations": [{ "machineId": "m1", "envId": "native" }] }
+      ],
+      "sessions": [
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "old" },
+          "projectId": "closed", "role": "SESSION_ROLE_LEADER", "title": "旧任务",
+          "attention": "ATTENTION_QUIET", "doneAtMs": 9000, "updatedAtMs": 9000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "k1" },
+          "projectId": "idle", "role": "SESSION_ROLE_KEEPER",
+          "attention": "ATTENTION_QUIET", "updatedAtMs": 8000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "k2" },
+          "projectId": "busy", "role": "SESSION_ROLE_KEEPER",
+          "attention": "ATTENTION_RUNNING", "state": "SESSION_STATE_WORKING", "updatedAtMs": 6000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "k3" },
+          "projectId": "new", "role": "SESSION_ROLE_KEEPER",
+          "attention": "ATTENTION_NEW", "updatedAtMs": 5000
+        },
+        {
+          "ref": { "machineId": "m1", "envId": "native", "sessionId": "w" },
+          "projectId": "worker", "role": "SESSION_ROLE_WORKER", "title": "检查依赖",
+          "attention": "ATTENTION_WAITING_ON_YOU", "takenOver": true, "updatedAtMs": 7000
+        }
+      ],
+      "interactions": [
+        {
+          "id": "ask",
+          "session": { "machineId": "m1", "envId": "native", "sessionId": "w" },
+          "createdAtMs": 7000, "state": "INTERACTION_STATE_PENDING",
+          "question": { "questions": [{ "question": "继续吗？" }] }
+        }
+      ]
+    },
+    "expected": {
+      "machines": [
+        {
+          "id": "m1", "name": "my-mac", "online": true,
+          "counts": { "error": 0, "needs": 1, "working": 1 },
+          "projects": [
+            { "id": "worker", "name": "tools", "machineId": "m1", "pinned": false, "hasUnread": false, "activeTaskIds": [], "doneTaskIds": [] },
+            { "id": "busy", "name": "client", "machineId": "m1", "pinned": false, "hasUnread": false, "keeperSessionId": "m1/native/k2", "activeTaskIds": [], "doneTaskIds": [] },
+            { "id": "new", "name": "library", "machineId": "m1", "pinned": false, "hasUnread": true, "keeperSessionId": "m1/native/k3", "activeTaskIds": [], "doneTaskIds": [] }
+          ],
+          "quietProjects": [
+            { "id": "closed", "name": "archive", "machineId": "m1", "pinned": false, "hasUnread": false, "activeTaskIds": [], "doneTaskIds": ["session:m1/native/old"] },
+            { "id": "idle", "name": "docs", "machineId": "m1", "pinned": false, "hasUnread": false, "keeperSessionId": "m1/native/k1", "activeTaskIds": [], "doneTaskIds": [] }
+          ],
+          "otherSessionIds": [], "lastActivityAt": 9000
+        },
+        {
+          "id": "m2", "name": "work-pc", "online": true,
+          "counts": { "error": 0, "needs": 0, "working": 0 },
+          "projects": [],
+          "quietProjects": [
+            { "id": "worker", "name": "tools", "machineId": "m2", "pinned": false, "hasUnread": false, "activeTaskIds": [], "doneTaskIds": [] }
+          ],
+          "otherSessionIds": [], "lastActivityAt": 0
+        }
+      ],
+      "selectedMachineId": "m2",
+      "visibleMachineIds": ["m2"],
+      "needs": {
+        "visible": [
+          {
+            "key": "m1/native/w:ask", "kind": "question", "label": "待回答", "title": "检查依赖",
+            "machineId": "m1", "machineName": "my-mac", "context": "my-mac · tools", "projectName": "tools",
+            "sessionId": "m1/native/w", "isWorker": true, "since": 7000, "interactionId": "ask", "canAllowOnce": false
+          }
+        ],
+        "overflow": [], "total": 1
+      },
+      "fireKeeper": { "hidden": false, "state": "idle" },
+      "tasks": [],
+      "doneTasks": [
+        {
+          "id": "session:m1/native/old", "projectId": "closed", "projectName": "archive", "machineId": "m1",
+          "title": "旧任务", "byKeeper": false, "leaderIds": ["m1/native/old"], "allLeaderIds": ["m1/native/old"],
+          "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+          "state": "done", "waitingForWorkers": false, "previewLine": "", "lastActivityAt": 9000, "done": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "An unfinished idle task is active and equally recent empty projects use id order",
+    "now": 10000,
+    "fleet": {
+      "full": true,
+      "machines": [{ "machineId": "m1", "name": "my-mac", "online": true }],
+      "projects": [
+        { "id": "z", "name": "first", "createdAtMs": 8000, "locations": [{ "machineId": "m1", "envId": "native" }] },
+        { "id": "a", "name": "last", "createdAtMs": 8000, "locations": [{ "machineId": "m1", "envId": "native" }] },
+        { "id": "p", "name": "active", "createdAtMs": 1000, "locations": [{ "machineId": "m1", "envId": "native" }] }
+      ],
+      "sessions": [{
+        "ref": { "machineId": "m1", "envId": "native", "sessionId": "lead" },
+        "projectId": "p", "role": "SESSION_ROLE_LEADER", "title": "检查接口",
+        "attention": "ATTENTION_QUIET", "hostStatus": "HOST_STATUS_IDLE", "updatedAtMs": 3000
+      }]
+    },
+    "expected": {
+      "machines": [{
+        "id": "m1", "name": "my-mac", "online": true,
+        "counts": { "error": 0, "needs": 0, "working": 0 },
+        "projects": [
+          { "id": "p", "name": "active", "machineId": "m1", "pinned": false, "hasUnread": false, "activeTaskIds": ["session:m1/native/lead"], "doneTaskIds": [] }
+        ],
+        "quietProjects": [
+          { "id": "a", "name": "last", "machineId": "m1", "pinned": false, "hasUnread": false, "activeTaskIds": [], "doneTaskIds": [] },
+          { "id": "z", "name": "first", "machineId": "m1", "pinned": false, "hasUnread": false, "activeTaskIds": [], "doneTaskIds": [] }
+        ],
+        "otherSessionIds": [], "lastActivityAt": 3000
+      }],
+      "selectedMachineId": "all", "visibleMachineIds": ["m1"],
+      "needs": { "visible": [], "overflow": [], "total": 0 },
+      "fireKeeper": { "hidden": false, "state": "idle" },
+      "tasks": [{
+        "id": "session:m1/native/lead", "projectId": "p", "projectName": "active", "machineId": "m1",
+        "title": "检查接口", "byKeeper": false, "leaderIds": ["m1/native/lead"], "allLeaderIds": ["m1/native/lead"],
+        "workers": [], "counts": { "total": 0, "live": 0, "error": 0, "needs": 0, "working": 0, "stopped": 0, "done": 0 },
+        "state": "idle", "waitingForWorkers": false, "previewLine": "", "lastActivityAt": 3000, "done": false
+      }],
+      "doneTasks": []
+    }
+  },
+  {
     "name": "Legacy hub without Task records falls back to synthetic tasks grouped by computer and project name",
     "now": 1797172200000,
     "legacy": true,
@@ -902,6 +1054,7 @@
               "doneTaskIds": []
             }
           ],
+          "quietProjects": [],
           "otherSessionIds": ["m1/native/codex:legacy-solo"],
           "lastActivityAt": 1797172180000
         }

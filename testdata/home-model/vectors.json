@@ -76,7 +76,7 @@
         "sessionId": "remote/runtime/fire-keeper"
       },
       "machines": [
-        {"id":"local","name":"local","working":2,"waiting":4,"online":true,"expandedByDefault":true,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0,"keeperSessionId":"local/native/keep"},{"id":"recent","name":"recent","pinned":false,"mark":"error","keeperState":"none","runningLeaders":1,"progress":{"done":1,"total":2}}],"soloCount":2,"soloSessionIds":["local/native/interrupted","local/native/solo"]},
+        {"id":"local","name":"local","errors":1,"working":2,"waiting":4,"online":true,"expandedByDefault":true,"projects":[{"id":"pinned","name":"pinned","pinned":true,"mark":"none","keeperState":"none","runningLeaders":0,"keeperSessionId":"local/native/keep"},{"id":"recent","name":"recent","pinned":false,"mark":"error","keeperState":"none","runningLeaders":1,"progress":{"done":1,"total":2}}],"soloCount":2,"soloSessionIds":["local/native/interrupted","local/native/solo"]},
         {"id":"remote","name":"remote","working":1,"waiting":2,"online":true,"expandedByDefault":true,"projects":[],"soloCount":2,"soloSessionIds":["remote/native/danger","remote/native/prompt"]},
         {"id":"offline","name":"offline","working":0,"waiting":0,"online":false,"expandedByDefault":false,"projects":[],"soloCount":0}
       ],
@@ -255,7 +255,7 @@
         "waiting": 6
       },
       "machines": [
-        {"id":"main","name":"main","online":true,"expandedByDefault":true,"working":0,"waiting":6,"projects":[],"soloCount":5,"soloSessionIds":["main/native/approval","main/native/destructive","main/native/error","main/native/escalation","main/native/question"]}
+        {"id":"main","name":"main","online":true,"expandedByDefault":true,"errors":1,"working":0,"waiting":6,"projects":[],"soloCount":5,"soloSessionIds":["main/native/approval","main/native/destructive","main/native/error","main/native/escalation","main/native/question"]}
       ]
     }
   },
@@ -590,7 +590,7 @@
         "waiting": 1
       },
       "machines": [
-        {"id":"trouble-only","name":"trouble-only","online":true,"expandedByDefault":true,"working":0,"waiting":1,"projects":[],"soloCount":1,"soloSessionIds":["trouble-only/native/interrupted-solo"]}
+        {"id":"trouble-only","name":"trouble-only","online":true,"expandedByDefault":true,"errors":1,"working":0,"waiting":1,"projects":[],"soloCount":1,"soloSessionIds":["trouble-only/native/interrupted-solo"]}
       ]
     }
   },

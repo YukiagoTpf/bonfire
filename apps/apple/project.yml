@@ -127,6 +127,8 @@ targets:
       - BonfireTests
       - path: ../../testdata/home-model/vectors.json
         buildPhase: resources
+      - path: ../../testdata/agent-ui/phone-home.json
+        buildPhase: resources
     dependencies:
       - target: Bonfire
     settings:

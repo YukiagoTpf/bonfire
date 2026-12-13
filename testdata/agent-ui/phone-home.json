@@ -1,0 +1,344 @@
+[
+  {
+    "name": "Tasks grouped by computer and project with multi-Leader task, Workers, waiting_for_workers, finished count, and cross-computer needs",
+    "now": 10000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"my-mac","name":"my-mac","online":true},
+        {"machineId":"work-pc","name":"work-pc","online":true},
+        {"machineId":"lab-box","name":"lab-box","online":false,"lastSeenMs":500}
+      ],
+      "projects": [
+        {"id":"p-api","name":"acme-api","locations":[{"machineId":"my-mac","envId":"runtime","dir":"/home/me/acme-api"}]},
+        {"id":"p-client","name":"game-client","locations":[{"machineId":"work-pc","envId":"runtime","dir":"/home/me/game-client"}]}
+      ],
+      "tasks": [
+        {"id":"t-auth","projectId":"p-api","goal":"重构 auth 会话层","state":"TASK_STATE_WORKING","branch":"feat/auth-tokens","leaderSessionId":"my-mac/runtime/l-plan","leaderSessionIds":["my-mac/runtime/l-plan","my-mac/runtime/l-review"],"updatedAtMs":9900},
+        {"id":"t-audit","projectId":"p-api","goal":"补审计日志","state":"TASK_STATE_WAITING","leaderSessionId":"my-mac/runtime/l-audit","leaderSessionIds":["my-mac/runtime/l-audit"],"updatedAtMs":9600},
+        {"id":"t-flaky","projectId":"p-api","goal":"看 flaky 测试","state":"TASK_STATE_WORKING","leaderSessionId":"my-mac/runtime/l-flaky","leaderSessionIds":["my-mac/runtime/l-flaky"],"updatedAtMs":9200},
+        {"id":"t-done","projectId":"p-api","goal":"修限流器","state":"TASK_STATE_DONE","leaderSessionId":"my-mac/runtime/l-done","leaderSessionIds":["my-mac/runtime/l-done"],"updatedAtMs":7000},
+        {"id":"t-anim","projectId":"p-client","goal":"角色动画状态机","state":"TASK_STATE_WORKING","leaderSessionId":"work-pc/runtime/l-anim","leaderSessionIds":["work-pc/runtime/l-anim"],"updatedAtMs":9500}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"k-api"},"title":"acme-api keeper","role":"SESSION_ROLE_KEEPER","projectId":"p-api","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","updatedAtMs":5000},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"l-plan"},"title":"方案和实现","agent":"claude","role":"SESSION_ROLE_LEADER","projectId":"p-api","taskId":"t-auth","userDriven":true,"waitingForWorkers":true,"hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","updatedAtMs":9800},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"l-review"},"title":"审每个 diff","agent":"codex","role":"SESSION_ROLE_LEADER","projectId":"p-api","taskId":"t-auth","userDriven":true,"hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","updatedAtMs":9700},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"w-migrate"},"title":"写迁移脚本","agent":"codex","role":"SESSION_ROLE_WORKER","parent":{"machineId":"my-mac","envId":"runtime","sessionId":"l-plan"},"projectId":"p-api","taskId":"t-auth","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":9850},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"w-tests"},"title":"跑 auth 测试","agent":"claude","role":"SESSION_ROLE_WORKER","parent":{"machineId":"my-mac","envId":"runtime","sessionId":"l-plan"},"projectId":"p-api","taskId":"t-auth","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","activity":"运行 go test ./internal/auth/...","updatedAtMs":9880},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"w-done"},"title":"建表脚本","agent":"claude","role":"SESSION_ROLE_WORKER","parent":{"machineId":"my-mac","envId":"runtime","sessionId":"l-plan"},"projectId":"p-api","taskId":"t-auth","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_OFFLINE","attention":"ATTENTION_ARCHIVED","finishedAtMs":8000,"archivedAtMs":8000,"updatedAtMs":8000},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"l-audit"},"title":"补审计日志","agent":"codex","role":"SESSION_ROLE_LEADER","parent":{"machineId":"my-mac","envId":"runtime","sessionId":"k-api"},"projectId":"p-api","taskId":"t-audit","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":9600},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"l-flaky"},"title":"看 flaky 测试","agent":"codex","role":"SESSION_ROLE_LEADER","projectId":"p-api","taskId":"t-flaky","userDriven":true,"hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_UNREAD","attention":"ATTENTION_NEW","lastText":"原因找到了：测试用的是真实时钟","updatedAtMs":9200},
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"l-done"},"title":"修限流器","agent":"claude","role":"SESSION_ROLE_LEADER","projectId":"p-api","taskId":"t-done","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_OFFLINE","attention":"ATTENTION_ARCHIVED","finishedAtMs":7000,"archivedAtMs":7000,"updatedAtMs":7000},
+        {"ref":{"machineId":"work-pc","envId":"runtime","sessionId":"l-anim"},"title":"角色动画状态机","agent":"claude","role":"SESSION_ROLE_LEADER","projectId":"p-client","taskId":"t-anim","userDriven":true,"hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","activity":"运行 dotnet test","updatedAtMs":9500}
+      ],
+      "interactions": [
+        {"id":"ix-drop","session":{"machineId":"my-mac","envId":"runtime","sessionId":"w-migrate"},"state":"INTERACTION_STATE_PENDING","createdAtMs":9860,"permission":{"toolName":"Bash","summary":"psql -c DROP","input":"{\"command\":\"psql -c DROP\"}","destructive":true}},
+        {"id":"ix-plan","session":{"machineId":"my-mac","envId":"runtime","sessionId":"l-audit"},"state":"INTERACTION_STATE_PENDING","createdAtMs":9610,"plan":{"planMarkdown":"# 审计日志方案"}}
+      ]
+    },
+    "expected": {
+      "needs": {
+        "total": 2,
+        "visible": [
+          {
+            "id": "my-mac/runtime/l-plan|ix-drop|my-mac/runtime/w-migrate",
+            "targetSessionId": "my-mac/runtime/l-plan",
+            "machineId": "my-mac",
+            "taskId": "t-auth",
+            "title": "写迁移脚本",
+            "stateWord": "待批准",
+            "contextLine": "my-mac · 重构 auth 会话层",
+            "kind": "destructive",
+            "since": 9860,
+            "canAllowOnce": false,
+            "interactionId": "ix-drop",
+            "interactionSessionId": "my-mac/runtime/w-migrate",
+            "worker": {"id": "my-mac/runtime/w-migrate", "title": "写迁移脚本"}
+          },
+          {
+            "id": "my-mac/runtime/l-audit|ix-plan|",
+            "targetSessionId": "my-mac/runtime/l-audit",
+            "machineId": "my-mac",
+            "taskId": "t-audit",
+            "title": "补审计日志",
+            "stateWord": "计划待批",
+            "contextLine": "my-mac · acme-api",
+            "kind": "approval",
+            "since": 9610,
+            "canAllowOnce": false,
+            "interactionId": "ix-plan",
+            "interactionSessionId": "my-mac/runtime/l-audit"
+          }
+        ],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 2,
+        "waiting": 2
+      },
+      "machines": [
+        {
+          "id": "my-mac",
+          "name": "my-mac",
+          "online": true,
+          "errors": 0,
+          "waiting": 2,
+          "working": 1,
+          "projects": [
+            {
+              "id": "p-api",
+              "name": "acme-api",
+              "pinned": false,
+              "mark": "needs",
+              "hasUnread": false,
+              "keeperSessionId": "my-mac/runtime/k-api",
+              "finishedTaskCount": 1,
+              "tasks": [
+                {
+                  "id": "t-auth",
+                  "title": "重构 auth 会话层",
+                  "machineId": "my-mac",
+                  "projectId": "p-api",
+                  "projectName": "acme-api",
+                  "mark": "needs",
+                  "fromKeeper": false,
+                  "waitingForWorkers": true,
+                  "leaderSessionIds": ["my-mac/runtime/l-plan", "my-mac/runtime/l-review"],
+                  "workerSessionIds": ["my-mac/runtime/w-migrate", "my-mac/runtime/w-tests", "my-mac/runtime/w-done"],
+                  "errors": 0,
+                  "waiting": 1,
+                  "working": 1,
+                  "activityAtMs": 9900,
+                  "preview": "写迁移脚本 · 待批准",
+                  "branch": "feat/auth-tokens"
+                },
+                {
+                  "id": "t-audit",
+                  "title": "补审计日志",
+                  "machineId": "my-mac",
+                  "projectId": "p-api",
+                  "projectName": "acme-api",
+                  "mark": "needs",
+                  "fromKeeper": true,
+                  "waitingForWorkers": false,
+                  "leaderSessionIds": ["my-mac/runtime/l-audit"],
+                  "errors": 0,
+                  "waiting": 1,
+                  "working": 0,
+                  "activityAtMs": 9600,
+                  "preview": "计划待批"
+                },
+                {
+                  "id": "t-flaky",
+                  "title": "看 flaky 测试",
+                  "machineId": "my-mac",
+                  "projectId": "p-api",
+                  "projectName": "acme-api",
+                  "mark": "unread",
+                  "fromKeeper": false,
+                  "waitingForWorkers": false,
+                  "leaderSessionIds": ["my-mac/runtime/l-flaky"],
+                  "errors": 0,
+                  "waiting": 0,
+                  "working": 0,
+                  "activityAtMs": 9200,
+                  "preview": "原因找到了：测试用的是真实时钟"
+                }
+              ]
+            }
+          ],
+          "soloCount": 0
+        },
+        {
+          "id": "work-pc",
+          "name": "work-pc",
+          "online": true,
+          "errors": 0,
+          "waiting": 0,
+          "working": 1,
+          "projects": [
+            {
+              "id": "p-client",
+              "name": "game-client",
+              "pinned": false,
+              "mark": "working",
+              "hasUnread": false,
+              "tasks": [
+                {
+                  "id": "t-anim",
+                  "title": "角色动画状态机",
+                  "machineId": "work-pc",
+                  "projectId": "p-client",
+                  "projectName": "game-client",
+                  "mark": "working",
+                  "fromKeeper": false,
+                  "waitingForWorkers": false,
+                  "leaderSessionIds": ["work-pc/runtime/l-anim"],
+                  "errors": 0,
+                  "waiting": 0,
+                  "working": 1,
+                  "activityAtMs": 9500,
+                  "preview": "运行 dotnet test"
+                }
+              ]
+            }
+          ],
+          "soloCount": 0
+        },
+        {
+          "id": "lab-box",
+          "name": "lab-box",
+          "online": false,
+          "lastSeenMs": 500,
+          "errors": 0,
+          "waiting": 0,
+          "working": 0,
+          "projects": [],
+          "soloCount": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Selecting a single computer filters both needs and machine groups",
+    "now": 10000,
+    "selectedMachineId": "work-pc",
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"my-mac","name":"my-mac","online":true},
+        {"machineId":"work-pc","name":"work-pc","online":true}
+      ],
+      "projects": [
+        {"id":"p-api","name":"acme-api","locations":[{"machineId":"my-mac","envId":"runtime","dir":"/home/me/acme-api"}]},
+        {"id":"p-client","name":"game-client","locations":[{"machineId":"work-pc","envId":"runtime","dir":"/home/me/game-client"}]}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"my-mac","envId":"runtime","sessionId":"l-mac"},"title":"修接口","role":"SESSION_ROLE_LEADER","projectId":"p-api","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_NEEDS_YOU","attention":"ATTENTION_WAITING_ON_YOU","updatedAtMs":9800},
+        {"ref":{"machineId":"work-pc","envId":"runtime","sessionId":"l-pc"},"title":"修贴图","role":"SESSION_ROLE_LEADER","projectId":"p-client","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","activity":"运行 unity-test","updatedAtMs":9500}
+      ],
+      "interactions": [
+        {"id":"ix-mac","session":{"machineId":"my-mac","envId":"runtime","sessionId":"l-mac"},"state":"INTERACTION_STATE_PENDING","createdAtMs":9800,"question":{"questions":[{"question":"用哪种策略？"}]}}
+      ]
+    },
+    "expected": {
+      "needs": {
+        "total": 0,
+        "visible": [],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 1,
+        "waiting": 1
+      },
+      "machines": [
+        {
+          "id": "work-pc",
+          "name": "work-pc",
+          "online": true,
+          "errors": 0,
+          "waiting": 0,
+          "working": 1,
+          "projects": [
+            {
+              "id": "p-client",
+              "name": "game-client",
+              "pinned": false,
+              "mark": "working",
+              "hasUnread": false,
+              "tasks": [
+                {
+                  "id": "work-pc/runtime/l-pc",
+                  "title": "修贴图",
+                  "machineId": "work-pc",
+                  "projectId": "p-client",
+                  "projectName": "game-client",
+                  "mark": "working",
+                  "fromKeeper": false,
+                  "waitingForWorkers": false,
+                  "leaderSessionIds": ["work-pc/runtime/l-pc"],
+                  "errors": 0,
+                  "waiting": 0,
+                  "working": 1,
+                  "activityAtMs": 9500,
+                  "preview": "运行 unity-test"
+                }
+              ]
+            }
+          ],
+          "soloCount": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Legacy hub without HubTask records synthesizes tasks per Leader and attaches Workers by parent",
+    "now": 5000,
+    "fleet": {
+      "full": true,
+      "machines": [
+        {"machineId":"my-mac","name":"my-mac","online":true}
+      ],
+      "projects": [
+        {"id":"p-web","name":"web-shop","locations":[{"machineId":"my-mac","envId":"native","dir":"/home/me/web-shop"}]}
+      ],
+      "sessions": [
+        {"ref":{"machineId":"my-mac","envId":"native","sessionId":"l1"},"title":"修结账流程","role":"SESSION_ROLE_LEADER","projectId":"p-web","hostStatus":"HOST_STATUS_IDLE","state":"SESSION_STATE_IDLE","attention":"ATTENTION_QUIET","updatedAtMs":4000},
+        {"ref":{"machineId":"my-mac","envId":"native","sessionId":"w1"},"title":"跑单测","role":"SESSION_ROLE_WORKER","parent":{"machineId":"my-mac","envId":"native","sessionId":"l1"},"projectId":"p-web","hostStatus":"HOST_STATUS_WORKING","state":"SESSION_STATE_WORKING","attention":"ATTENTION_RUNNING","activity":"运行 vitest","updatedAtMs":4500},
+        {"ref":{"machineId":"my-mac","envId":"native","sessionId":"l-old"},"title":"旧任务","role":"SESSION_ROLE_LEADER","projectId":"p-web","hostStatus":"HOST_STATUS_NOT_RUNNING","state":"SESSION_STATE_OFFLINE","attention":"ATTENTION_QUIET","doneAtMs":2000,"updatedAtMs":2000}
+      ]
+    },
+    "expected": {
+      "needs": {
+        "total": 0,
+        "visible": [],
+        "overflow": []
+      },
+      "fireKeeper": {
+        "working": 1,
+        "waiting": 0
+      },
+      "machines": [
+        {
+          "id": "my-mac",
+          "name": "my-mac",
+          "online": true,
+          "errors": 0,
+          "waiting": 0,
+          "working": 1,
+          "projects": [
+            {
+              "id": "p-web",
+              "name": "web-shop",
+              "pinned": false,
+              "mark": "working",
+              "hasUnread": false,
+              "finishedTaskCount": 1,
+              "tasks": [
+                {
+                  "id": "my-mac/native/l1",
+                  "title": "修结账流程",
+                  "machineId": "my-mac",
+                  "projectId": "p-web",
+                  "projectName": "web-shop",
+                  "mark": "working",
+                  "fromKeeper": false,
+                  "waitingForWorkers": true,
+                  "leaderSessionIds": ["my-mac/native/l1"],
+                  "workerSessionIds": ["my-mac/native/w1"],
+                  "errors": 0,
+                  "waiting": 0,
+                  "working": 1,
+                  "activityAtMs": 4500,
+                  "preview": "运行 vitest"
+                }
+              ]
+            }
+          ],
+          "soloCount": 0
+        }
+      ]
+    }
+  }
+]

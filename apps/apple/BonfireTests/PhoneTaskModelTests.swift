@@ -1,0 +1,268 @@
+import Foundation
+import Testing
+@testable import Bonfire
+
+private final class PhoneTaskModelFixtureBundle {}
+
+@MainActor
+struct PhoneTaskModelTests {
+    private func ref(_ machine: String, _ session: String, env: String = "runtime") -> SessionRef {
+        .with { $0.machineID = machine; $0.envID = env; $0.sessionID = session }
+    }
+
+    @Test func sharedPhoneHomeVectors() throws {
+        let bundle = Bundle(for: PhoneTaskModelFixtureBundle.self)
+        let url = try #require(bundle.url(forResource: "phone-home", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        let vectors = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let name = try #require(vector["name"] as? String)
+            let now = try #require(vector["now"] as? Int64)
+            let selectedMachineId = vector["selectedMachineId"] as? String
+            let fleetObj = try #require(vector["fleet"] as? [String: Any])
+            let update = try Bonfire_V1_FleetUpdate(jsonUTF8Bytes: JSONSerialization.data(withJSONObject: fleetObj))
+            let expected = try #require(vector["expected"] as? NSDictionary)
+            let fleet = Fleet().applying(update)
+            let model = buildPhoneHomeModel(
+                fleet,
+                now: now,
+                ledger: true,
+                owner: true,
+                worktrees: true,
+                trouble: true,
+                selectedMachineId: selectedMachineId
+            )
+            let actual = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(model)) as? NSDictionary)
+            #expect(actual == expected, "\(name): \(actual)")
+        }
+    }
+
+    private func makeMultiComputerFleet(now: Int64 = 10_000) -> Fleet {
+        var f = Fleet()
+        f.machines["my-mac"] = .with { $0.machineID = "my-mac"; $0.name = "my-mac"; $0.online = true }
+        f.machines["work-pc"] = .with { $0.machineID = "work-pc"; $0.name = "work-pc"; $0.online = true }
+        f.machines["lab-box"] = .with { $0.machineID = "lab-box"; $0.name = "lab-box"; $0.online = false; $0.lastSeenMs = now - 3 * 3600_000 }
+
+        f.projects["p-api"] = .with {
+            $0.id = "p-api"
+            $0.name = "acme-api"
+            $0.locations = [.with { $0.machineID = "my-mac"; $0.envID = "runtime"; $0.dir = "/home/me/acme-api" }]
+        }
+        f.projects["p-client"] = .with {
+            $0.id = "p-client"
+            $0.name = "game-client"
+            $0.locations = [.with { $0.machineID = "work-pc"; $0.envID = "runtime"; $0.dir = "/home/me/game-client" }]
+        }
+
+        let keeper = ref("my-mac", "keeper-api")
+        f.sessions[keeper.key] = .with {
+            $0.ref = keeper; $0.role = .keeper; $0.projectID = "p-api"
+            $0.hostStatus = .idle; $0.state = .idle; $0.attention = .quiet
+            $0.updatedAtMs = now - 5000
+        }
+
+        let l1 = ref("my-mac", "claude:plan")
+        let l2 = ref("my-mac", "codex:review")
+        let w1 = ref("my-mac", "codex:migrate")
+        let w2 = ref("my-mac", "claude:tests")
+        let w3 = ref("my-mac", "claude:done-w")
+
+        f.tasks["t-auth"] = .with {
+            $0.id = "t-auth"
+            $0.projectID = "p-api"
+            $0.goal = "重构 auth 会话层"
+            $0.state = .working
+            $0.leaderSessionID = l1.key
+            $0.leaderSessionIds = [l1.key, l2.key]
+            $0.updatedAtMs = now - 100
+        }
+        f.sessions[l1.key] = .with {
+            $0.ref = l1; $0.role = .leader; $0.projectID = "p-api"; $0.taskID = "t-auth"
+            $0.agent = "claude"; $0.title = "方案和实现"; $0.userDriven = true
+            $0.hostStatus = .idle; $0.state = .idle; $0.attention = .quiet
+            $0.waitingForWorkers = true; $0.updatedAtMs = now - 200
+        }
+        f.sessions[l2.key] = .with {
+            $0.ref = l2; $0.role = .leader; $0.projectID = "p-api"; $0.taskID = "t-auth"
+            $0.agent = "codex"; $0.title = "审每个 diff"; $0.userDriven = true
+            $0.hostStatus = .idle; $0.state = .idle; $0.attention = .quiet
+            $0.updatedAtMs = now - 300
+        }
+        f.sessions[w1.key] = .with {
+            $0.ref = w1; $0.role = .worker; $0.parent = l1; $0.projectID = "p-api"; $0.taskID = "t-auth"
+            $0.agent = "codex"; $0.title = "写迁移脚本"
+            $0.hostStatus = .idle; $0.state = .needsYou; $0.attention = .waitingOnYou
+            $0.updatedAtMs = now - 150
+        }
+        f.sessions[w2.key] = .with {
+            $0.ref = w2; $0.role = .worker; $0.parent = l1; $0.projectID = "p-api"; $0.taskID = "t-auth"
+            $0.agent = "claude"; $0.title = "跑 auth 测试"
+            $0.hostStatus = .working; $0.state = .working; $0.attention = .running
+            $0.activity = "运行 go test ./internal/auth/..."
+            $0.turnStartedAtMs = now - 41_000
+            $0.updatedAtMs = now - 120
+        }
+        f.sessions[w3.key] = .with {
+            $0.ref = w3; $0.role = .worker; $0.parent = l1; $0.projectID = "p-api"; $0.taskID = "t-auth"
+            $0.agent = "claude"; $0.title = "建表脚本"
+            $0.hostStatus = .notRunning; $0.state = .offline; $0.attention = .archived
+            $0.finishedAtMs = now - 800; $0.archivedAtMs = now - 800; $0.updatedAtMs = now - 800
+        }
+        f.interactions["ix-drop"] = .with {
+            $0.id = "ix-drop"; $0.session = w1; $0.state = .pending; $0.createdAtMs = now - 140
+            $0.permission = .with {
+                $0.toolName = "Bash"
+                $0.summary = "psql -c DROP"
+                $0.input = "{\"command\":\"psql -c DROP\"}"
+                $0.destructive = true
+            }
+        }
+
+        let lDone = ref("my-mac", "claude:old")
+        f.tasks["t-done"] = .with {
+            $0.id = "t-done"; $0.projectID = "p-api"; $0.goal = "修限流器"; $0.state = .done
+            $0.leaderSessionID = lDone.key; $0.leaderSessionIds = [lDone.key]; $0.updatedAtMs = now - 3000
+        }
+        f.sessions[lDone.key] = .with {
+            $0.ref = lDone; $0.role = .leader; $0.projectID = "p-api"; $0.taskID = "t-done"
+            $0.hostStatus = .notRunning; $0.state = .offline; $0.attention = .archived
+            $0.finishedAtMs = now - 3000; $0.archivedAtMs = now - 3000; $0.updatedAtMs = now - 3000
+        }
+
+        return f
+    }
+
+    @Test func workerCardSortingAndSummaryPill() throws {
+        let fleet = makeMultiComputerFleet(now: 50_000)
+        let keys = [
+            "my-mac/runtime/claude:done-w",
+            "my-mac/runtime/claude:tests",
+            "my-mac/runtime/codex:migrate",
+        ]
+        let (active, finished, pill) = buildWorkerCards(for: keys, in: fleet, now: 50_000)
+        #expect(active.map(\.id) == ["my-mac/runtime/codex:migrate", "my-mac/runtime/claude:tests"])
+        #expect(active[0].stateWord == "待批准")
+        #expect(active[0].agentName == "Codex")
+        #expect(active[1].stateWord == "工作中")
+        #expect(active[1].agentName == "Claude Code")
+        #expect(active[1].elapsedMs == 41_000)
+        #expect(finished.map(\.id) == ["my-mac/runtime/claude:done-w"])
+        #expect(pill == WorkerSummaryPillModel(total: 3, errors: 0, waiting: 1, working: 1, done: 1))
+        #expect(!pill.allDone)
+    }
+
+    @Test func finishedTasksResolutionAndHiddenFiltering() throws {
+        let fleet = makeMultiComputerFleet()
+        let base = buildHomeModel(fleet, now: 10_000, ledger: true, owner: true, worktrees: true, trouble: true)
+        let api = try #require(base.machines.first?.projects.first { $0.id == "p-api" })
+        let finished = HomeLayoutRules.finishedTasks(for: api, machineId: "my-mac", in: fleet, ledger: true)
+        #expect(finished.map(\.id) == ["t-done"])
+
+        // Hiding an active task during the 5 s undo window removes it from active tasks and needs.
+        let hiddenModel = buildPhoneHomeModel(fleet, now: 10_000, hiddenTaskIds: ["t-auth"])
+        let hiddenApi = try #require(hiddenModel.machines.first?.projects.first { $0.id == "p-api" })
+        #expect(hiddenApi.tasks.isEmpty)
+        #expect(hiddenModel.needs.total == 0)
+    }
+
+    @Test func finishUndoHoldsRequestAndCancelsOnUndo() async {
+        let fleet = makeMultiComputerFleet()
+        var sent: [Bonfire_V1_Finish] = []
+        let controller = FinishUndoController(
+            undoDelay: .milliseconds(200),
+            fleetProvider: { _ in fleet },
+            sender: { _, req in
+                sent.append(req)
+                return .success([])
+            }
+        )
+
+        let idleTarget = FinishTarget.session(
+            hubId: "h1",
+            sessionKey: "my-mac/runtime/codex:review",
+            title: "审每个 diff",
+            memberKeys: ["my-mac/runtime/codex:review"]
+        )
+        controller.requestFinish(idleTarget, fleet: fleet, now: 10_000)
+        #expect(controller.pendingConfirm == nil)
+        #expect(controller.activeUndo?.target == idleTarget)
+        #expect(controller.isSessionHidden("my-mac/runtime/codex:review"))
+        #expect(sent.isEmpty)
+
+        controller.undoActive()
+        #expect(controller.activeUndo == nil)
+        #expect(!controller.isSessionHidden("my-mac/runtime/codex:review"))
+        try? await Task.sleep(for: .milliseconds(260))
+        #expect(sent.isEmpty)
+    }
+
+    @Test func finishBusyTaskPromptsConfirmHoldsUndoThenFlushesOnBackground() async throws {
+        let fleet = makeMultiComputerFleet()
+        var sent: [Bonfire_V1_Finish] = []
+        let controller = FinishUndoController(
+            undoDelay: .seconds(5),
+            fleetProvider: { _ in fleet },
+            sender: { _, req in
+                sent.append(req)
+                return .success([])
+            }
+        )
+
+        let taskTarget = FinishTarget.task(
+            hubId: "h1",
+            taskId: "t-auth",
+            title: "重构 auth 会话层",
+            memberKeys: [
+                "my-mac/runtime/claude:plan",
+                "my-mac/runtime/codex:review",
+                "my-mac/runtime/codex:migrate",
+                "my-mac/runtime/claude:tests",
+                "my-mac/runtime/claude:done-w",
+            ]
+        )
+        controller.requestFinish(taskTarget, fleet: fleet, now: 10_000)
+        let prompt = try #require(controller.pendingConfirm)
+        #expect(prompt.busy.count == 3)
+        #expect(sent.isEmpty)
+
+        controller.confirmPending()
+        #expect(controller.pendingConfirm == nil)
+        #expect(controller.activeUndo?.confirm == true)
+        #expect(controller.isTaskHidden("t-auth"))
+        #expect(sent.isEmpty)
+
+        controller.flushAll()
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(sent.count == 1)
+        #expect(sent[0].taskID == "t-auth")
+        #expect(sent[0].confirm == true)
+        #expect(!sent[0].requestID.isEmpty)
+    }
+
+    @Test func finishTimerExpirySendsAndHandlesServerReturnedRunning() async {
+        let fleet = makeMultiComputerFleet()
+        var sent: [Bonfire_V1_Finish] = []
+        let controller = FinishUndoController(
+            undoDelay: .milliseconds(40),
+            fleetProvider: { _ in fleet },
+            sender: { _, req in
+                sent.append(req)
+                return .success([SessionRef(key: "my-mac/runtime/claude:tests")])
+            }
+        )
+
+        let target = FinishTarget.session(
+            hubId: "h1",
+            sessionKey: "my-mac/runtime/codex:review",
+            title: "审每个 diff",
+            memberKeys: ["my-mac/runtime/codex:review"]
+        )
+        controller.requestFinish(target, fleet: fleet, now: 10_000)
+        try? await Task.sleep(for: .milliseconds(120))
+        #expect(sent.count == 1)
+        #expect(sent[0].confirm == false)
+        #expect(!controller.isSessionHidden("my-mac/runtime/codex:review"))
+        #expect(controller.pendingConfirm?.busy.map(\.key) == ["my-mac/runtime/claude:tests"])
+    }
+}

@@ -25,12 +25,12 @@ struct HomeModel: Encodable {
         }
     }
 
-    struct Worker: Encodable {
+    struct Worker: Encodable, Equatable {
         let id: String
         let title: String
     }
 
-    struct NeedRow: Encodable {
+    struct NeedRow: Encodable, Equatable {
         let targetSessionId: String
         let kind: NeedKind
         let since: Int64
@@ -49,19 +49,19 @@ struct HomeModel: Encodable {
         }
     }
 
-    struct NeedYou: Encodable {
+    struct NeedYou: Encodable, Equatable {
         let visible: [NeedRow]
         let overflow: [NeedRow]
     }
 
-    struct FireKeeper: Encodable {
+    struct FireKeeper: Encodable, Equatable {
         let sessionId: String?
         let working: Int
         let waiting: Int
     }
 
-    struct Project: Encodable {
-        struct Progress: Encodable {
+    struct Project: Encodable, Equatable {
+        struct Progress: Encodable, Equatable {
             var done = 0
             var total = 0
         }
@@ -76,11 +76,12 @@ struct HomeModel: Encodable {
         var progress: Progress?
     }
 
-    struct Machine: Encodable {
+    struct Machine: Encodable, Equatable {
         let id: String
         let name: String
         var online: Bool
         var expandedByDefault = false
+        var errors: Int? = nil
         var working = 0
         var waiting = 0
         var projects: [Project] = []
@@ -318,6 +319,7 @@ private struct HomeMachineAccumulator {
     var machine: HomeModel.Machine
     var activityAt: Int64 = 0
     var seenAt: Int64 = 0
+    var errors = 0
     var projects: [String: HomeProjectAccumulator] = [:]
     var soloIds: [String] = []
     var recentAt: Int64 { activityAt == 0 ? seenAt : activityAt }
@@ -407,8 +409,9 @@ func buildHomeModel(
         if let old = machines[id]?.activityAt { machines[id]?.activityAt = max(old, session.homeActivityAt) }
         let live = session.homeRunning
         if live && session.homeBaseMark == .working { machines[id]?.machine.working += 1 }
-        if session.isFireKeeper { continue }
         let userTroubled = trouble && session.activeTrouble.map { !$0.parentTold } == true
+        if userTroubled { machines[id]?.errors += 1 }
+        if session.isFireKeeper { continue }
         let team = session.role == .leader || session.role == .keeper || session.role == .worker
         if let pid = projectId(session), team {
             ensureProject(pid, on: id)
@@ -459,6 +462,7 @@ func buildHomeModel(
         machines: sorted.map { item in
             var m = item.machine
             m.expandedByDefault = m.id == local || m.id == phoneDefault || m.waiting > 0
+            m.errors = item.errors > 0 ? item.errors : nil
             m.projects = item.projects.values.sorted { a, b in
                 if a.project.pinned != b.project.pinned { return a.project.pinned }
                 if a.activityAt != b.activityAt { return a.activityAt > b.activityAt }

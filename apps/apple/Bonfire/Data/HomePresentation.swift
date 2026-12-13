@@ -506,6 +506,216 @@ enum HomeLayoutRules {
         }
         return projectName(s)
     }
+
+    // MARK: - Phone v7 Task-Grouped Presentation Helpers (layout 13.10, 14.1-14.4)
+
+    /// Full agent display name matching layout 13.10: Claude Code, Codex, Pi, Antigravity, Grok.
+    static func fullAgentName(_ agent: String) -> String {
+        switch agent.lowercased() {
+        case "claude", "claude-code": "Claude Code"
+        case "codex": "Codex"
+        case "pi": "Pi"
+        case "agy", "antigravity": "Antigravity"
+        case "grok": "Grok"
+        default: agent.isEmpty ? "Agent" : agent
+        }
+    }
+
+    /// Short state word for a `HomeModel.NeedRow` (design-system 4.2, layout 13.10, 14.1):
+    /// 待批准, 计划待批, 待回答, 已中断, 出错, 待处理.
+    static func needStateWord(for row: HomeModel.NeedRow, in fleet: Fleet) -> String {
+        switch row.kind {
+        case .error:
+            let session = fleet.sessions[row.targetSessionId]
+            return session?.activeTrouble?.kind == .interrupted ? "已中断" : "出错"
+        case .destructive:
+            return "待批准"
+        case .approval:
+            if let ixId = row.interactionId, case .plan? = fleet.interactions[ixId]?.content {
+                return "计划待批"
+            }
+            return "待批准"
+        case .question, .escalation:
+            return "待回答"
+        case .worktree, .board:
+            return "待处理"
+        }
+    }
+
+    /// Machine ID owning a `NeedRow`, used when filtering 待处理 by a selected computer strip pill.
+    static func machineId(for row: HomeModel.NeedRow, in fleet: Fleet) -> String? {
+        if row.kind == .board {
+            return fleet.envs[row.targetSessionId]?.machineID
+        }
+        return fleet.sessions[row.interactionSessionId ?? row.targetSessionId]?.ref.machineID
+            ?? fleet.sessions[row.targetSessionId]?.ref.machineID
+    }
+
+    /// Filters a `NeedYou` queue to a single machine when selected in the computer strip (layout 14.1).
+    static func filterNeedYou(_ needYou: HomeModel.NeedYou, machineId: String?, fleet: Fleet) -> HomeModel.NeedYou {
+        guard let machineId, !machineId.isEmpty else { return needYou }
+        let all = (needYou.visible + needYou.overflow).filter { Self.machineId(for: $0, in: fleet) == machineId }
+        return HomeModel.NeedYou(visible: Array(all.prefix(3)), overflow: Array(all.dropFirst(3)))
+    }
+
+    /// Resolves the Task ID (if any) associated with a session key in `fleet`.
+    static func taskId(forSessionKey key: String, in fleet: Fleet) -> String? {
+        guard let s = fleet.sessions[key] else { return nil }
+        if !s.taskID.isEmpty { return s.taskID }
+        if s.role == .worker, let parent = fleet.sessions[s.parent.key] {
+            if !parent.taskID.isEmpty { return parent.taskID }
+            if let found = fleet.tasks.values.first(where: { $0.leaderKeys.contains(parent.ref.key) }) {
+                return found.id
+            }
+            if parent.role == .leader { return parent.ref.key }
+        }
+        if let found = fleet.tasks.values.first(where: { $0.leaderKeys.contains(key) }) {
+            return found.id
+        }
+        return s.role == .leader ? key : nil
+    }
+
+    /// Display fields for a Phone v7 `待处理` row and Decision card context line (layout 14.1, 14.4):
+    /// - `title`: Worker title when from a Worker, else Task / Session title
+    /// - `stateWord`: 待批准 / 计划待批 / 待回答 / 已中断 / 出错 / 待处理
+    /// - `contextLine`: 「<电脑> · <任务>」 or 「<电脑> · <项目>」 or 「<电脑> · 其他会话」
+    static func phoneNeedDisplay(
+        _ row: HomeModel.NeedRow,
+        fleet: Fleet,
+        ledger: Bool
+    ) -> (title: String, stateWord: String, contextLine: String) {
+        let word = needStateWord(for: row, in: fleet)
+        if row.kind == .board {
+            let env = fleet.envs[row.targetSessionId]
+            let title = env.flatMap { envName($0).trimmed.nonEmpty ?? $0.envID.trimmed.nonEmpty } ?? row.targetSessionId
+            let mName = env.flatMap { fleet.machines[$0.machineID]?.name.nonEmpty ?? $0.machineID } ?? ""
+            let context = mName.isEmpty ? "看板" : "\(mName) · 看板"
+            return (title, word, context)
+        }
+        let targetSession = fleet.sessions[row.targetSessionId]
+        let sourceSession = row.worker.flatMap { fleet.sessions[$0.id] }
+            ?? row.interactionSessionId.flatMap { fleet.sessions[$0] }
+            ?? targetSession
+        let mId = sourceSession?.ref.machineID ?? targetSession?.ref.machineID ?? ""
+        let machineName = fleet.machines[mId]?.name.nonEmpty ?? mId
+
+        let title: String = {
+            if let w = row.worker, let wTitle = w.title.trimmed.nonEmpty {
+                return wTitle
+            }
+            guard let s = targetSession else { return row.targetSessionId }
+            if s.role == .keeper {
+                return HNames.projectKeeper(canonicalProjectName(for: s, fleet: fleet, ledger: ledger))
+            }
+            return s.brief.goal.trimmed.nonEmpty ?? s.title.trimmed.nonEmpty ?? s.ref.sessionID
+        }()
+
+        let taskTitle: String? = {
+            let refKey = targetSession?.ref.key ?? row.targetSessionId
+            guard let tid = taskId(forSessionKey: refKey, in: fleet) else { return nil }
+            if let t = fleet.tasks[tid], let g = t.goal.trimmed.nonEmpty { return g }
+            if let s = fleet.sessions[tid] {
+                return s.brief.goal.trimmed.nonEmpty ?? s.title.trimmed.nonEmpty
+            }
+            return nil
+        }()
+
+        let projectLabel: String = {
+            guard let s = targetSession ?? sourceSession else { return "其他会话" }
+            let pname = canonicalProjectName(for: s, fleet: fleet, ledger: ledger)
+            return pname.isEmpty ? "其他会话" : pname
+        }()
+
+        let secondPart: String = {
+            if row.worker != nil, let taskTitle, taskTitle != title {
+                return taskTitle
+            }
+            if let taskTitle, taskTitle != title {
+                return taskTitle
+            }
+            return projectLabel
+        }()
+        let contextLine = machineName.isEmpty ? secondPart : "\(machineName) · \(secondPart)"
+        return (title, word, contextLine)
+    }
+
+    /// Resolved finished task entry under a project's 「已完成 N」 disclosure (layout 14.1).
+    struct FinishedTaskEntry: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let leaderSessionKey: String?
+        let updatedAtMs: Int64
+    }
+
+    /// Lists finished tasks belonging to `(machineId, projectId)` in descending recency order.
+    static func finishedTasks(
+        for project: HomeModel.Project,
+        machineId: String,
+        in fleet: Fleet,
+        ledger: Bool,
+        owner: Bool = true,
+        worktrees: Bool = true,
+        trouble: Bool = true
+    ) -> [FinishedTaskEntry] {
+        let allNonHidden = fleet.sessions.values.filter {
+            !$0.ref.sessionID.isEmpty && !$0.ref.machineID.isEmpty && $0.hostStatus != .paneUnverified
+        }
+        let byKey = Dictionary(uniqueKeysWithValues: allNonHidden.map { ($0.ref.key, $0) })
+        let allLeaders = allNonHidden.filter { $0.role == .leader }
+        let matchesProject: (SessionSummary) -> Bool = { s in
+            if ledger { return s.projectID == project.id }
+            return projectName(s) == project.id
+        }
+        let isActiveSession: (SessionSummary) -> Bool = { s in
+            let archived = s.attention == .archived || (s.attention == .unspecified && s.archivedAtMs > 0)
+            let finished = s.finishedAtMs > 0 || s.doneAtMs > 0 || archived
+            if finished { return false }
+            let running = s.hostStatus != .notRunning
+            let userTroubled = trouble && s.activeTrouble.map { !$0.parentTold } == true
+            let wtAsk = owner && worktrees && !running && s.hasWorktree && s.worktree.state == .ask
+            return running || userTroubled || wtAsk
+        }
+
+        var entries: [FinishedTaskEntry] = []
+        var claimed: Set<String> = []
+        for taskId in fleet.tasks.keys.sorted() {
+            guard let t = fleet.tasks[taskId] else { continue }
+            var keys: [String] = []
+            var seen: Set<String> = []
+            for k in t.leaderKeys where byKey[k] != nil && seen.insert(k).inserted { keys.append(k) }
+            for s in allLeaders where s.taskID == t.id && seen.insert(s.ref.key).inserted { keys.append(s.ref.key) }
+            for k in keys { claimed.insert(k) }
+            let members = keys.compactMap { byKey[$0] }
+            if !members.isEmpty {
+                guard !members.contains(where: isActiveSession), let primary = members.first else { continue }
+                guard primary.ref.machineID == machineId,
+                      matchesProject(primary) || (ledger && t.projectID == project.id) else { continue }
+                let title = t.goal.trimmed.nonEmpty ?? primary.brief.goal.trimmed.nonEmpty ?? primary.title.trimmed.nonEmpty ?? t.id
+                let at = max(t.updatedAtMs, members.map(\.updatedAtMs).max() ?? 0)
+                entries.append(FinishedTaskEntry(id: t.id, title: title, leaderSessionKey: primary.ref.key, updatedAtMs: at))
+            } else if ledger && isTaskFinished(t.state) && t.projectID == project.id,
+                      let firstKey = t.leaderKeys.first,
+                      firstKey.split(separator: "/").first.map(String.init) == machineId {
+                let title = t.goal.trimmed.nonEmpty ?? t.id
+                entries.append(FinishedTaskEntry(id: t.id, title: title, leaderSessionKey: nil, updatedAtMs: t.updatedAtMs))
+            }
+        }
+        var grouped: [String: [SessionSummary]] = [:]
+        for s in allLeaders where !claimed.contains(s.ref.key) && s.ref.machineID == machineId && matchesProject(s) {
+            let gid = s.taskID.isEmpty ? s.ref.key : s.taskID
+            grouped[gid, default: []].append(s)
+        }
+        for (gid, members) in grouped {
+            guard !members.contains(where: isActiveSession), let primary = members.first else { continue }
+            let title = primary.brief.goal.trimmed.nonEmpty ?? primary.title.trimmed.nonEmpty ?? primary.ref.sessionID
+            let at = members.map(\.updatedAtMs).max() ?? 0
+            entries.append(FinishedTaskEntry(id: gid, title: title, leaderSessionKey: primary.ref.key, updatedAtMs: at))
+        }
+        return entries.sorted { a, b in
+            if a.updatedAtMs != b.updatedAtMs { return a.updatedAtMs > b.updatedAtMs }
+            return a.id < b.id
+        }
+    }
 }
 
 /// Deep-link and push notification routing rules (tested directly in `BonfireTests`).

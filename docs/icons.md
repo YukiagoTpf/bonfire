@@ -18,7 +18,7 @@ iOS 用 `BonfireIcon.worker.systemName`，React 从 `src/ui/icons.tsx` 导入。
 | 重试、刷新、重新连接 | arrow.clockwise | RotateCw | RetryIcon | 否 | ok | — | retry |
 | 关闭、收起 | xmark | X | CloseIcon | 是 | ok | — | close |
 | 标为看过、操作完成反馈 | checkmark | Check | DoneIcon | 否 | ok | — | done |
-| 完成任务、Leader、Worker | checkmark.circle | CircleCheck | CompleteIcon | 否 | ok | 已完成折叠行也用这个图标。 | complete |
+| 完成任务、Leader、Worker | checkmark.circle、checkmark.circle.fill | CircleCheck | CompleteIcon | 否 | ok | 已完成折叠行也用这个图标。 | complete |
 | 电脑 | desktopcomputer | Monitor | ComputerIcon | 否 | ok | — | computer |
 | 项目 | folder | Folder | ProjectIcon | 否 | ok | 头像里也用 folder.fill。 | project |
 | 终端、跑命令 | terminal | SquareTerminal | TerminalIcon | 否 | ok | — | terminal |
@@ -30,8 +30,8 @@ iOS 用 `BonfireIcon.worker.systemName`，React 从 `src/ui/icons.tsx` 导入。
 | 改名字 | character.cursor.ibeam | TextCursorInput | RenameIcon | 否 | ok | — | rename |
 | 草稿 | pencil | Pencil | DraftIcon | 否 | ok | — | draft |
 | 结束运行 | stop.circle | CircleStop | EndSessionIcon、StopTaskIcon | 否 | ok | 会话和后台任务行共用圆圈停止键，后者导出名为 StopTaskIcon。 | endSession |
-| 接管终端 | keyboard | — | — | 否 | pending | React 有接管操作，缺对应图标。 | takeTerminal |
-| 交还终端 | keyboard.chevron.compact.down | — | — | 否 | pending | React 有交还操作，缺对应图标。 | releaseTerminal |
+| 接管终端 | keyboard | Keyboard | TakeTerminalIcon | 否 | ok | — | takeTerminal |
+| 交还终端 | keyboard.chevron.compact.down | KeyboardOff | ReleaseTerminalIcon | 否 | ok | — | releaseTerminal |
 | Ctrl 锁定 | lock.fill | — | — | 否 | exception | 手机终端按键栏，电脑有实体键盘（第 6 节）。 | ctrlLock |
 | 后台任务 | timer | Timer | BackgroundTaskIcon | 否 | ok | — | backgroundTask |
 | 定时唤醒 | alarm | AlarmClock | WakeIcon | 否 | ok | — | wake |
@@ -54,15 +54,15 @@ iOS 用 `BonfireIcon.worker.systemName`，React 从 `src/ui/icons.tsx` 导入。
 | 首页规则 | line.3.horizontal.decrease | ListFilter | HomeRulesIcon | 否 | ok | Web 叫 Agents 规则。 | homeRules |
 | 看板 | rectangle.split.3x1 | Columns3 | BoardIcon | 否 | ok | — | board |
 | 其他会话 | circle.dashed | CircleDashed | SoloIcon | 否 | ok | 原「独行」。 | otherSessions |
-| 切到无头 | — | ArrowRightFromLine | MoveToHeadlessIcon | 否 | pending | iOS 缺对应图标。 | moveToHeadless |
-| 把卡片移到别的列 | arrow.right.square | — | — | 否 | pending | React 缺移列图标。 | moveCard |
+| 切到无头 | arrow.right.to.line | ArrowRightToLine | MoveToHeadlessIcon | 否 | ok | — | moveToHeadless |
+| 把卡片移到别的列 | arrow.right.square | SquareArrowRight | MoveCardIcon | 否 | ok | — | moveCard |
 | 添加电脑 | desktopcomputer.and.arrow.down | MonitorDown | AddComputerIcon | 否 | ok | 旧页面沿用电脑图标。 | addComputer |
 | 添加设备、配对二维码 | qrcode | QrCode | PairDeviceIcon | 否 | ok | 旧页面沿用添加图标。 | pairDevice |
 | 扫码配对 | qrcode.viewfinder | — | — | 否 | exception | 手机用摄像头扫码，电脑显示二维码（第 6 节）。 | scanPairing |
-| 粘贴配对链接 | doc.on.clipboard | — | — | 否 | pending | React 缺粘贴配对链接图标。 | pastePairing |
-| 就绪 | checkmark.circle.fill | — | — | 否 | pending | React 缺就绪图标。 | ready |
-| 未安装 | minus.circle | — | — | 否 | pending | React 缺未安装图标。 | missing |
-| 未就绪 | xmark.circle.fill | — | — | 否 | pending | React 缺未就绪图标。 | notReady |
+| 粘贴配对链接 | doc.on.clipboard | ClipboardPaste | PastePairingIcon | 否 | ok | — | pastePairing |
+| 就绪 | checkmark.seal.fill | BadgeCheck | ReadyIcon | 否 | ok | — | ready |
+| 未安装 | minus.circle | CircleMinus | MissingIcon | 否 | ok | — | missing |
+| 未就绪 | xmark.circle.fill | CircleX | NotReadyIcon | 否 | ok | — | notReady |
 | 账本、沉淀 | book.closed | BookOpen | LedgerIcon | 否 | ok | — | ledger |
 | 流水 | list.bullet.rectangle | ScrollText | LogIcon | 否 | ok | — | log |
 | 任务验收清单 | checklist | ListChecks | TaskIcon | 否 | ok | — | task |
@@ -72,8 +72,8 @@ iOS 用 `BonfireIcon.worker.systemName`，React 从 `src/ui/icons.tsx` 导入。
 | 插件密钥 | key | KeyRound | SecretIcon | 否 | ok | — | secret |
 | 个人空间 | house | Home | SpaceHomeIcon | 否 | ok | — | spaceHome |
 | 公司空间 | building.2 | Building2 | SpaceWorkIcon | 否 | ok | — | spaceWork |
-| 空间中转 | — | Route | SpaceRelayIcon | 否 | pending | iOS 现有字形与 git 分支重复，待改用独立字形。 | spaceRelay |
-| 代码块自动换行 | — | WrapText | WrapIcon | 否 | pending | iOS 缺换行开关图标。 | wrap |
+| 空间中转 | point.topleft.down.to.point.bottomright.curvepath | Route | SpaceRelayIcon | 否 | ok | — | spaceRelay |
+| 代码块自动换行 | arrow.turn.down.left | WrapText | WrapIcon | 否 | pending | iOS 代码块还没有自动换行开关。 | wrap |
 | git 检出与分支 | arrow.triangle.branch | GitBranch | BranchIcon | 否 | ok | — | branch |
 | Worker | hammer | Hammer | WorkerIcon | 否 | ok | — | worker |
 | 项目 Keeper | shield | Shield | ProjectKeeperIcon | 否 | ok | — | projectKeeper |
@@ -87,15 +87,15 @@ iOS 用 `BonfireIcon.worker.systemName`，React 从 `src/ui/icons.tsx` 导入。
 | 前进 | chevron.right | ChevronRight | ForwardIcon | 是 | ok | — | forward |
 | 展开 | chevron.down | ChevronDown | ExpandIcon | 是 | ok | — | expand |
 | 折起 | chevron.up | ChevronUp | CollapseIcon | 是 | ok | — | collapse |
-| 思考 | — | Brain | ThinkingIcon | 否 | pending | iOS 思考行用转圈，图标待定。 | thinking |
+| 思考 | brain | Brain | ThinkingIcon | 否 | ok | — | thinking |
 | 网页 | globe | Globe | WebIcon | 否 | ok | — | web |
-| 待办 | — | ListTodo | TodoIcon | 否 | pending | iOS 现有字形与任务验收清单重复。 | todo |
+| 待办 | checklist.unchecked | ListTodo | TodoIcon | 否 | ok | — | todo |
 | 计划 | list.clipboard | ClipboardList | PlanIcon | 否 | ok | — | plan |
 | 提问 | questionmark | CircleHelp | QuestionIcon | 否 | ok | — | question |
-| 权限 | — | ShieldQuestion | PermissionIcon | 否 | pending | iOS 现有盾牌已留给项目 Keeper。 | permission |
-| 附件 | — | Paperclip | AttachIcon | 否 | pending | iOS 缺独立的附件图标。 | attach |
-| 工作流 | — | Workflow | WorkflowIcon | 否 | pending | iOS 缺工作流图标。 | workflow |
-| 现在 | — | FlameKindling | NowIcon | 否 | pending | 原火焰已留给 Fire Keeper，iOS 标签图标待定。 | now |
-| 插话 | — | MessageSquarePlus | InterjectIcon | 否 | pending | iOS 缺列表插话图标。 | interject |
+| 权限 | hand.raised | Hand | PermissionIcon | 否 | ok | — | permission |
+| 附件 | paperclip | Paperclip | AttachIcon | 否 | ok | — | attach |
+| 工作流 | flowchart | Workflow | WorkflowIcon | 否 | ok | — | workflow |
+| 现在 | bolt | Zap | NowIcon | 否 | ok | — | now |
+| 插话 | plus.bubble | MessageSquarePlus | InterjectIcon | 否 | ok | — | interject |
 | 设置 | gearshape | Settings | SettingsIcon | 否 | ok | — | settings |
-| Leader | — | Compass | LeaderIcon | 否 | pending | iOS 尚未定 Leader 角色图标。 | leader |
+| Leader | flag | Flag | LeaderIcon | 否 | ok | — | leader |

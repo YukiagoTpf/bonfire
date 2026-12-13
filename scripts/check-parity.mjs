@@ -2,7 +2,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateIcons } from "./generate-icons-doc.mjs";
 import { generateComponents } from "./generate-components-doc.mjs";
-import { loadRegistry } from "./parity/registry.mjs";
+import { loadRegistry, swiftIcons } from "./parity/registry.mjs";
 import { scanSwift, scanWeb } from "./parity/source.mjs";
 
 function checkIcons(icons, exports, errors) {
@@ -21,7 +21,7 @@ function checkIcons(icons, exports, errors) {
   }
   for (const key of ["sf", "lucide"]) {
     const seen = new Map();
-    for (const row of icons) {
+    for (const row of key === "sf" ? swiftIcons(icons) : icons) {
       const glyph = row[key];
       if (!glyph) continue;
       const previous = seen.get(glyph);
@@ -107,7 +107,7 @@ export function checkParity(root, args, { allowPending = process.env.ALLOW_PENDI
   generateComponents(root, components, true);
   const errors = [];
   const web = scanWeb(root, errors);
-  const swift = scanSwift(root, new Set(icons.map(row => row.sf)));
+  const swift = scanSwift(root, new Set(swiftIcons(icons).map(row => row.sf)));
   checkIcons(icons, web.exports, errors);
   checkComponents(root, components, web, swift, errors);
   checkBaseline(root, swift.hits, args.includes("--update-baseline"), errors);

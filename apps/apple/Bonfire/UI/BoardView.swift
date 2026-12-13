@@ -360,7 +360,7 @@ struct BoardPage: View {
         // Open, not a submenu: one tap less.
         Section("移到…") {
             ForEach(cards.columns.filter { $0.id != c.id }, id: \.id) { to in
-                Button(to.name, systemImage: "arrow.right.square") { request(s, to: to) }.disabled(!to.droppable)
+                Button(to.name, systemImage: BonfireIcon.moveCard.systemName) { request(s, to: to) }.disabled(!to.droppable)
             }
         }
         Button("打开会话", systemImage: "bubble.left.and.text.bubble.right") { openCard(s) }

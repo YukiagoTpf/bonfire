@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { cn } from "./cn";
 import { enterAction } from "./enterToSend";
-import { AttachIcon, SendIcon } from "./icons";
+import { AttachIcon, type Icon, SendIcon } from "./icons";
 import { IconButton } from "./IconButton";
 import { useComposerComposition } from "./useComposerComposition";
 
@@ -25,6 +25,7 @@ export function LineInput({
   clearOnSend = true,
   focusOnMount = false,
   onAttach,
+  leadingIcon: LeadingIcon,
   otherLabel,
   label,
   busy = false,
@@ -51,6 +52,8 @@ export function LineInput({
   focusOnMount?: boolean;
   /** Add a picture or a file, as in the composer; none, no button (1.11). */
   onAttach?: () => void;
+  /** Non-interactive hint at the start of the input. */
+  leadingIcon?: Icon;
   /** ⌥Enter sends the other way, named here for the send button's hint: 「立即发送」. */
   otherLabel?: string;
 }) {
@@ -80,6 +83,7 @@ export function LineInput({
       )}
     >
       {onAttach ? <IconButton icon={AttachIcon} label="添加图片或文件" size="sm" shape="round" onClick={onAttach} /> : null}
+      {LeadingIcon ? <LeadingIcon aria-hidden className="mr-1 size-4 shrink-0 text-tertiary" /> : null}
       <input
         ref={field}
         type="text"

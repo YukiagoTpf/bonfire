@@ -8,7 +8,7 @@ import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Field } from "@/ui/Field";
-import { AddIcon, DeleteIcon } from "@/ui/icons";
+import { AddIcon, DeleteIcon, PastePairingIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Input } from "@/ui/Input";
 import { Notice, type NoticeTone } from "@/ui/Notice";
@@ -341,6 +341,7 @@ function AddSpaceSheet({
             autoComplete="off"
             spellCheck={false}
             value={code}
+            leading={<PastePairingIcon />}
             onChange={(e) => onInputChange("code", e.target.value)}
             placeholder="配对码或配对链接"
           />

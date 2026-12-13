@@ -79,6 +79,7 @@ targets:
     sources:
       - path: Notify
       - path: Shared
+      - path: Bonfire/UI/BonfireIcon.swift
     info:
       path: Notify/Info.plist
       properties:
@@ -100,6 +101,7 @@ targets:
     sources:
       - path: Widgets
       - path: Shared
+      - path: Bonfire/UI/BonfireIcon.swift
     entitlements:
       path: Widgets/BonfireWidgets.entitlements
       properties:

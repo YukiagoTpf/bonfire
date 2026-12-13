@@ -15,7 +15,7 @@ import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
-import { BackIcon, BoardIcon, DoneIcon, MoreIcon } from "@/ui/icons";
+import { BackIcon, BoardIcon, DoneIcon, MoveCardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem, MenuLabel } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
@@ -102,7 +102,7 @@ function BoardCardTile({
             <Menu
               trigger={
                 <IconButton
-                  icon={MoreIcon}
+                  icon={MoveCardIcon}
                   label={`${title} 移到…`}
                   size="sm"
                   variant="ghost"

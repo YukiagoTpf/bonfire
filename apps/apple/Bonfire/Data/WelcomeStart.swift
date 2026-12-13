@@ -14,7 +14,7 @@ enum StartRole: String, Equatable, Hashable, CaseIterable, Sendable {
 
     var symbol: String {
         switch self {
-        case .leader: "person.3"
+        case .leader: BonfireIcon.leader.systemName
         case .session: "terminal"
         }
     }

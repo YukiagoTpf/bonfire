@@ -167,14 +167,14 @@ nonisolated func toolLine(_ tool: String, _ about: String) -> String {
 /// The symbol of a kind of tool call.
 nonisolated func toolSymbolName(_ tool: String) -> String {
     switch tool {
-    case "": "lightbulb"
+    case "": BonfireIcon.thinking.systemName
     case "read": "doc.text"
     case "edit": "pencil"
     case "run": "terminal"
     case "search": "magnifyingglass"
     case "web": "globe"
     case "agent": "person.2"
-    case "tasks": "checklist"
+    case "tasks": BonfireIcon.todo.systemName
     default: "wrench.and.screwdriver"
     }
 }

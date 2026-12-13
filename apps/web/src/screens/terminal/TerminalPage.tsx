@@ -12,7 +12,7 @@ import { Badge, type BadgeTone } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { BackIcon, ComputerIcon, MoreIcon, RetryIcon, TerminalIcon } from "@/ui/icons";
+import { BackIcon, ComputerIcon, MoreIcon, ReleaseTerminalIcon, RetryIcon, TakeTerminalIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
@@ -456,13 +456,9 @@ export default function TerminalPage({ session, docked, onBack }: { session: Ses
           </Badge>
         </div>
         {driving ? (
-          <Button size="sm" variant="ghost" onClick={() => connection.current?.release()}>
-            交还终端
-          </Button>
+          <IconButton icon={ReleaseTerminalIcon} label="交还终端" size="sm" onClick={() => connection.current?.release()} />
         ) : access.control && status.mode !== "busy" && status.mode !== "ended" && status.mode !== "unsupported" ? (
-          <Button size="sm" variant="ghost" disabled={!status.ready} busy={taking} onClick={() => void take()}>
-            接管终端
-          </Button>
+          <IconButton icon={TakeTerminalIcon} label="接管终端" size="sm" disabled={!status.ready} busy={taking} onClick={() => void take()} />
         ) : null}
         {hasMore ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的终端操作`} noTooltip />}>
@@ -506,6 +502,7 @@ export default function TerminalPage({ session, docked, onBack }: { session: Ses
               ) : null}
               {showForce ? (
                 <Button size="sm" variant="secondary" busy={taking} disabled={!status.ready} onClick={() => void take(true)}>
+                  <TakeTerminalIcon aria-hidden />
                   强制接管终端
                 </Button>
               ) : null}

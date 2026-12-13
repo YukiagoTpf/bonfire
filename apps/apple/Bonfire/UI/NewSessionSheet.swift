@@ -917,7 +917,7 @@ struct NewSessionSheet: View {
                     }
                 }
             } label: {
-                OptionChip(symbol: p?.symbol ?? "hand.raised", text: p?.name ?? "权限模式", chosen: p != nil,
+                OptionChip(symbol: p?.symbol ?? BonfireIcon.permission.systemName, text: p?.name ?? "权限模式", chosen: p != nil,
                            tint: p?.loud == true ? .warning : nil)
             }
             .accessibilityLabel("选权限模式")

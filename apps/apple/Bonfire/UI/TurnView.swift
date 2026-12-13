@@ -19,8 +19,8 @@ func toolSymbol(_ k: ToolKind) -> String {
     case .search: "magnifyingglass"
     case .web: "globe"
     case .agent: "person.2"
-    case .tasks: "checklist"
-    case .unspecified: "lightbulb"
+    case .tasks: BonfireIcon.todo.systemName
+    case .unspecified: BonfireIcon.thinking.systemName
     default: "wrench.and.screwdriver"
     }
 }

@@ -69,7 +69,7 @@ struct HeadlessMoveHeaderNotice: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: onOpenConfirm) {
-                    Text(HeadlessMoveNoticeAction.openConfirm.label)
+                    Label(HeadlessMoveNoticeAction.openConfirm.label, systemImage: BonfireIcon.moveToHeadless.systemName)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.primary)
                         .fixedSize()

@@ -4,7 +4,7 @@ import { BonfireMark } from "@/ui/BonfireMark";
 import { Button } from "@/ui/Button";
 import { Disclosure } from "@/ui/Disclosure";
 import { Field } from "@/ui/Field";
-import { DoneIcon } from "@/ui/icons";
+import { DoneIcon, PastePairingIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { Separator } from "@/ui/Separator";
@@ -345,7 +345,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false, prefill, scan
                 {codeOnly ? (
                   <div className="flex flex-col gap-3 py-2">
                     <Field label="设备配对码">
-                      <Input mono required type="password" autoComplete="off" value={input.code}
+                      <Input mono required type="password" autoComplete="off" value={input.code} leading={<PastePairingIcon />}
                         onChange={(e) => change("code", e.target.value)} onPaste={pasteInvite} />
                     </Field>
                     {scanQr && <div><Button size="sm" variant="secondary" disabled={pairing} busy={scanning} onClick={() => void scan()}>扫码</Button></div>}
@@ -357,6 +357,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false, prefill, scan
                         mono
                         required={codeOpen}
                         type="password"
+                        leading={<PastePairingIcon />}
                         autoComplete="off"
                         value={input.code}
                         onChange={(e) => change("code", e.target.value)}

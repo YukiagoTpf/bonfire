@@ -136,9 +136,27 @@ test("duplicate glyphs on either platform fail except basic shapes, duplicate ex
   assert.throws(run, /Duplicate React/);
 });
 
+test("explicit fills share a meaning and are generated, scanned and checked for collisions", t => {
+  const { root, icons, run, save, write } = fixture(t);
+  write(swift, 'Image(systemName: "hammer.fill")');
+  assert.throws(run, /unregistered SF Symbol: hammer.fill/);
+  icons[0].sfFilled = "hammer.fill";
+  save();
+  run();
+  const source = readFileSync(join(root, "apps/apple/Bonfire/UI/BonfireIcon.swift"), "utf8");
+  assert.match(source, /case \.workerFilled: "hammer\.fill"/);
+  icons.push({ id: "other", meaning: "Other", sf: "hammer.fill", status: "pending", basic: false,
+    react: null, lucide: null, notes: "No export" });
+  save();
+  assert.throws(run, /Duplicate sf glyph hammer.fill/);
+  icons[1].id = "workerFilled";
+  save();
+  assert.throws(run, /Duplicate Swift case/);
+});
+
 test("registry validation rejects unknown fields, missing sides, invalid paths, duplicate IDs and missing reasons", t => {
   const { root, icons, components, write } = fixture(t);
-  for (const icon of [{ sf: null }, { lucide: null }, { basic: true }, { extra: 1 }, { status: "pending" },
+  for (const icon of [{ sf: null }, { sfFilled: "other.fill" }, { lucide: null }, { basic: true }, { extra: 1 }, { status: "pending" },
     { status: "exception", notes: " " }, { id: "bad-name" }, { react: "Bad()" }, { status: "unknown" }]) {
     write("design/icons.json", { $schema: "./icons.schema.json", icons: [{ ...icons[0], ...icon }] });
     assert.throws(() => loadRegistry(root, "icons"), /Invalid/);

@@ -125,6 +125,7 @@
       "id": "complete",
       "meaning": "完成任务、Leader、Worker",
       "sf": "checkmark.circle",
+      "sfFilled": "checkmark.circle.fill",
       "lucide": "CircleCheck",
       "react": "CompleteIcon",
       "status": "ok",
@@ -248,21 +249,21 @@
       "id": "takeTerminal",
       "meaning": "接管终端",
       "sf": "keyboard",
-      "lucide": null,
-      "react": null,
-      "status": "pending",
+      "lucide": "Keyboard",
+      "react": "TakeTerminalIcon",
+      "status": "ok",
       "basic": false,
-      "notes": "React 有接管操作，缺对应图标。"
+      "notes": ""
     },
     {
       "id": "releaseTerminal",
       "meaning": "交还终端",
       "sf": "keyboard.chevron.compact.down",
-      "lucide": null,
-      "react": null,
-      "status": "pending",
+      "lucide": "KeyboardOff",
+      "react": "ReleaseTerminalIcon",
+      "status": "ok",
       "basic": false,
-      "notes": "React 有交还操作，缺对应图标。"
+      "notes": ""
     },
     {
       "id": "ctrlLock",
@@ -487,22 +488,22 @@
     {
       "id": "moveToHeadless",
       "meaning": "切到无头",
-      "sf": null,
-      "lucide": "ArrowRightFromLine",
+      "sf": "arrow.right.to.line",
+      "lucide": "ArrowRightToLine",
       "react": "MoveToHeadlessIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 缺对应图标。"
+      "notes": ""
     },
     {
       "id": "moveCard",
       "meaning": "把卡片移到别的列",
       "sf": "arrow.right.square",
-      "lucide": null,
-      "react": null,
-      "status": "pending",
+      "lucide": "SquareArrowRight",
+      "react": "MoveCardIcon",
+      "status": "ok",
       "basic": false,
-      "notes": "React 缺移列图标。"
+      "notes": ""
     },
     {
       "id": "addComputer",
@@ -538,41 +539,41 @@
       "id": "pastePairing",
       "meaning": "粘贴配对链接",
       "sf": "doc.on.clipboard",
-      "lucide": null,
-      "react": null,
-      "status": "pending",
+      "lucide": "ClipboardPaste",
+      "react": "PastePairingIcon",
+      "status": "ok",
       "basic": false,
-      "notes": "React 缺粘贴配对链接图标。"
+      "notes": ""
     },
     {
       "id": "ready",
       "meaning": "就绪",
-      "sf": "checkmark.circle.fill",
-      "lucide": null,
-      "react": null,
-      "status": "pending",
+      "sf": "checkmark.seal.fill",
+      "lucide": "BadgeCheck",
+      "react": "ReadyIcon",
+      "status": "ok",
       "basic": false,
-      "notes": "React 缺就绪图标。"
+      "notes": ""
     },
     {
       "id": "missing",
       "meaning": "未安装",
       "sf": "minus.circle",
-      "lucide": null,
-      "react": null,
-      "status": "pending",
+      "lucide": "CircleMinus",
+      "react": "MissingIcon",
+      "status": "ok",
       "basic": false,
-      "notes": "React 缺未安装图标。"
+      "notes": ""
     },
     {
       "id": "notReady",
       "meaning": "未就绪",
       "sf": "xmark.circle.fill",
-      "lucide": null,
-      "react": null,
-      "status": "pending",
+      "lucide": "CircleX",
+      "react": "NotReadyIcon",
+      "status": "ok",
       "basic": false,
-      "notes": "React 缺未就绪图标。"
+      "notes": ""
     },
     {
       "id": "ledger",
@@ -667,22 +668,22 @@
     {
       "id": "spaceRelay",
       "meaning": "空间中转",
-      "sf": null,
+      "sf": "point.topleft.down.to.point.bottomright.curvepath",
       "lucide": "Route",
       "react": "SpaceRelayIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 现有字形与 git 分支重复，待改用独立字形。"
+      "notes": ""
     },
     {
       "id": "wrap",
       "meaning": "代码块自动换行",
-      "sf": null,
+      "sf": "arrow.turn.down.left",
       "lucide": "WrapText",
       "react": "WrapIcon",
       "status": "pending",
       "basic": false,
-      "notes": "iOS 缺换行开关图标。"
+      "notes": "iOS 代码块还没有自动换行开关。"
     },
     {
       "id": "branch",
@@ -817,12 +818,12 @@
     {
       "id": "thinking",
       "meaning": "思考",
-      "sf": null,
+      "sf": "brain",
       "lucide": "Brain",
       "react": "ThinkingIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 思考行用转圈，图标待定。"
+      "notes": ""
     },
     {
       "id": "web",
@@ -837,12 +838,12 @@
     {
       "id": "todo",
       "meaning": "待办",
-      "sf": null,
+      "sf": "checklist.unchecked",
       "lucide": "ListTodo",
       "react": "TodoIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 现有字形与任务验收清单重复。"
+      "notes": ""
     },
     {
       "id": "plan",
@@ -867,52 +868,52 @@
     {
       "id": "permission",
       "meaning": "权限",
-      "sf": null,
-      "lucide": "ShieldQuestion",
+      "sf": "hand.raised",
+      "lucide": "Hand",
       "react": "PermissionIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 现有盾牌已留给项目 Keeper。"
+      "notes": ""
     },
     {
       "id": "attach",
       "meaning": "附件",
-      "sf": null,
+      "sf": "paperclip",
       "lucide": "Paperclip",
       "react": "AttachIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 缺独立的附件图标。"
+      "notes": ""
     },
     {
       "id": "workflow",
       "meaning": "工作流",
-      "sf": null,
+      "sf": "flowchart",
       "lucide": "Workflow",
       "react": "WorkflowIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 缺工作流图标。"
+      "notes": ""
     },
     {
       "id": "now",
       "meaning": "现在",
-      "sf": null,
-      "lucide": "FlameKindling",
+      "sf": "bolt",
+      "lucide": "Zap",
       "react": "NowIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "原火焰已留给 Fire Keeper，iOS 标签图标待定。"
+      "notes": ""
     },
     {
       "id": "interject",
       "meaning": "插话",
-      "sf": null,
+      "sf": "plus.bubble",
       "lucide": "MessageSquarePlus",
       "react": "InterjectIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 缺列表插话图标。"
+      "notes": ""
     },
     {
       "id": "settings",
@@ -927,12 +928,12 @@
     {
       "id": "leader",
       "meaning": "Leader",
-      "sf": null,
-      "lucide": "Compass",
+      "sf": "flag",
+      "lucide": "Flag",
       "react": "LeaderIcon",
-      "status": "pending",
+      "status": "ok",
       "basic": false,
-      "notes": "iOS 尚未定 Leader 角色图标。"
+      "notes": ""
     }
   ]
 }

@@ -51,7 +51,7 @@ struct WelcomeView: View {
                     }
                     .answerStyle(primary: true)
                     Button { paste() } label: {
-                        Label("粘贴配对链接", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                        Label("粘贴配对链接", systemImage: BonfireIcon.pastePairing.systemName).frame(maxWidth: .infinity)
                     }
                     .answerStyle(primary: false)
                     if let error {
@@ -303,7 +303,7 @@ struct AddMachineView: View {
         List {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: BonfireIcon.completeFilled.systemName)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 48, height: 48)
@@ -419,9 +419,9 @@ struct SetupChecklist: View {
 
     @ViewBuilder private func mark(_ s: SetupItem.State) -> some View {
         switch s {
-        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(StateTone.unread.dot)
-        case .missing: Image(systemName: "minus.circle").foregroundStyle(.secondary)
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Color.danger)
+        case .ok: Image(systemName: BonfireIcon.ready.systemName).foregroundStyle(StateTone.unread.dot)
+        case .missing: Image(systemName: BonfireIcon.missing.systemName).foregroundStyle(.secondary)
+        case .failed: Image(systemName: BonfireIcon.notReady.systemName).foregroundStyle(Color.danger)
         }
     }
 

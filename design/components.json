@@ -362,12 +362,15 @@
       "react": [
         "apps/web/src/screens/main/layoutH/SwipeableTaskRow.tsx"
       ],
-      "swift": [],
-      "testdata": null,
+      "swift": [
+        "apps/apple/Bonfire/UI/LayoutH/PhoneHomeViews.swift",
+        "apps/apple/Bonfire/Data/TaskModel.swift"
+      ],
+      "testdata": "testdata/task-model/vectors.json",
       "gallery": [],
       "preview": [],
-      "status": "pending",
-      "notes": "React 手机端已实现任务行与共用测试向量 testdata/task-model/phone-vectors.json，待 iOS SwiftUI 对齐后补录 swift/testdata。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "taskCard",
@@ -489,15 +492,16 @@
         "apps/web/src/ui/agent/MachineChip.tsx"
       ],
       "swift": [
-        "apps/apple/Bonfire/UI/MachineGroupHeader.swift"
+        "apps/apple/Bonfire/UI/MachineGroupHeader.swift",
+        "apps/apple/Bonfire/UI/LayoutH/PhoneHomeViews.swift"
       ],
-      "testdata": null,
+      "testdata": "testdata/task-model/phone-home.json",
       "gallery": [
         "agent/live"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "iOS 只有电脑分组头，缺可切换的电脑胶囊。"
+      "status": "ok",
+      "notes": ""
     }
   ]
 }

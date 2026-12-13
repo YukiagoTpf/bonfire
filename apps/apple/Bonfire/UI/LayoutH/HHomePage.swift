@@ -209,7 +209,7 @@ struct HHomePage: View {
                 if visibleMachines.isEmpty && visibleNeedEntries.isEmpty {
                     Section {
                         ContentUnavailableView {
-                            Label("无进行中的任务", systemImage: BonfireSymbol.fireKeeper)
+                            Label("无进行中的任务", systemImage: BonfireIcon.fireKeeper.systemName)
                         } description: {
                             Text("点右下角「新建任务」开始。")
                         }
@@ -263,11 +263,11 @@ struct HHomePage: View {
                 spaceSwitcher(hub: hub)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("搜索", systemImage: BonfireSymbol.stepSearch) {
+                Button("搜索", systemImage: BonfireIcon.search.systemName) {
                     isSearching = true
                 }
                 .accessibilityIdentifier("home.search")
-                Button("设置", systemImage: BonfireSymbol.settings) {
+                Button("设置", systemImage: BonfireIcon.settings.systemName) {
                     openSettings()
                 }
                 .accessibilityIdentifier("home.settings")
@@ -342,7 +342,7 @@ struct HHomePage: View {
                             hubs.selectSpace(h.id)
                         } label: {
                             if isCurrent {
-                                Label(h.name, systemImage: BonfireSymbol.done)
+                                Label(h.name, systemImage: BonfireIcon.done.systemName)
                             } else if hasWaiting {
                                 Label("\(h.name) · 待处理", systemImage: "circle.fill")
                             } else {
@@ -356,7 +356,7 @@ struct HHomePage: View {
                             .font(.dsLg)
                             .foregroundStyle(Color.textPrimary)
                             .lineLimit(1)
-                        Image(systemName: BonfireSymbol.chevronDown)
+                        Image(systemName: BonfireIcon.expand.systemName)
                             .font(.dsXsMedium)
                             .foregroundStyle(Color.textSecondary)
                     }
@@ -455,7 +455,7 @@ struct HHomePage: View {
                             .font(.dsBaseMedium.monospacedDigit())
                             .foregroundStyle(Color.textSecondary)
                         Spacer(minLength: 0)
-                        Image(systemName: BonfireSymbol.chevronRight)
+                        Image(systemName: BonfireIcon.forward.systemName)
                             .font(.dsSmMedium)
                             .foregroundStyle(Color.textTertiary)
                             .accessibilityHidden(true)
@@ -546,7 +546,7 @@ struct HHomePage: View {
 
             if isDone {
                 HStack(spacing: Space.xs) {
-                    Image(systemName: BonfireSymbol.done)
+                    Image(systemName: BonfireIcon.done.systemName)
                     Text("已允许")
                 }
                 .font(.dsSmMedium)
@@ -569,7 +569,7 @@ struct HHomePage: View {
                 .accessibilityLabel("允许这一次：\(info.title)")
                 .accessibilityIdentifier("home.needAction.\(row.decisionId)")
             } else {
-                Image(systemName: BonfireSymbol.chevronRight)
+                Image(systemName: BonfireIcon.forward.systemName)
                     .font(.dsSmMedium)
                     .foregroundStyle(Color.textTertiary)
                     .accessibilityHidden(true)
@@ -605,7 +605,7 @@ struct HHomePage: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Image(systemName: BonfireSymbol.chevronRight)
+                Image(systemName: BonfireIcon.forward.systemName)
                     .font(.dsSmMedium)
                     .foregroundStyle(Color.textTertiary)
                     .accessibilityHidden(true)
@@ -630,7 +630,7 @@ struct HHomePage: View {
                 openFireKeeper(hubId: hubId)
             } label: {
                 HStack(spacing: Space.md + Space.xxs) {
-                    Image(systemName: BonfireSymbol.fireKeeper)
+                    Image(systemName: BonfireIcon.fireKeeper.systemName)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 17, height: 17)
@@ -657,7 +657,7 @@ struct HHomePage: View {
                         HStateMark(kind: .working, size: 9, slot: true)
                             .accessibilityHidden(true)
                     }
-                    Image(systemName: BonfireSymbol.chevronRight)
+                    Image(systemName: BonfireIcon.forward.systemName)
                         .font(.dsSmMedium)
                         .foregroundStyle(Color.textTertiary)
                         .accessibilityHidden(true)
@@ -743,7 +743,7 @@ struct HHomePage: View {
                             Button {
                                 requestFinish(task, hubId: hubId, fleet: fleet)
                             } label: {
-                                Label("完成", systemImage: BonfireSymbol.finish)
+                                Label("完成", systemImage: BonfireIcon.complete.systemName)
                             }
                             .tint(Color.ink)
                         }
@@ -753,12 +753,12 @@ struct HHomePage: View {
                             Button {
                                 requestFinish(task, hubId: hubId, fleet: fleet)
                             } label: {
-                                Label("完成任务", systemImage: BonfireSymbol.finish)
+                                Label("完成任务", systemImage: BonfireIcon.complete.systemName)
                             }
                         }
                         if let primaryKey = task.leaderSessionIds.first,
                            let primary = listedByKey[primaryKey] {
-                            Button("改名", systemImage: BonfireSymbol.stepEdit) {
+                            Button("改名", systemImage: BonfireIcon.rename.systemName) {
                                 actions.rename(primary.hubId, primary.session.ref.key)
                             }
                         }
@@ -770,7 +770,7 @@ struct HHomePage: View {
 
                 if finishedCount > 0 {
                     PhoneDisclosureRow(
-                        symbol: BonfireSymbol.finish,
+                        icon: .complete,
                         title: "已完成 \(finishedCount)",
                         expanded: finishedIsExpanded,
                         accessibilityId: "home.finished.\(machine.id).\(proj.id)"
@@ -825,7 +825,7 @@ struct HHomePage: View {
 
             if !soloSessions.isEmpty {
                 PhoneDisclosureRow(
-                    symbol: BonfireSymbol.otherSessions,
+                    icon: .otherSessions,
                     title: "其他会话 \(soloSessions.count)",
                     expanded: soloExpanded,
                     accessibilityId: "home.solo.\(machine.id)"
@@ -839,7 +839,7 @@ struct HHomePage: View {
                     }
                 }
                 .contextMenu {
-                    Button("查看全部其他会话", systemImage: BonfireSymbol.otherSessions) {
+                    Button("查看全部其他会话", systemImage: BonfireIcon.otherSessions.systemName) {
                         openSolo()
                     }
                 }
@@ -947,7 +947,7 @@ struct HHomePage: View {
                         } subtitle: {
                             EmptyView()
                         } trailing: {
-                            Image(systemName: BonfireSymbol.chevronRight)
+                            Image(systemName: BonfireIcon.forward.systemName)
                                 .font(.dsSmMedium)
                                 .foregroundStyle(Color.textTertiary)
                         }
@@ -975,7 +975,7 @@ struct HHomePage: View {
                         } subtitle: {
                             EmptyView()
                         } trailing: {
-                            Image(systemName: BonfireSymbol.chevronRight)
+                            Image(systemName: BonfireIcon.forward.systemName)
                                 .font(.dsSmMedium)
                                 .foregroundStyle(Color.textTertiary)
                         }
@@ -998,7 +998,7 @@ struct HHomePage: View {
                         } subtitle: {
                             Text([projectTitle(s.project), s.machine].filter { !$0.isEmpty }.joined(separator: " · "))
                         } trailing: {
-                            Image(systemName: BonfireSymbol.chevronRight)
+                            Image(systemName: BonfireIcon.forward.systemName)
                                 .font(.dsSmMedium)
                                 .foregroundStyle(Color.textTertiary)
                         }
@@ -1025,7 +1025,7 @@ struct HHomePage: View {
             }
             actions.askKeeper(ask)
         } label: {
-            Label("新建任务", systemImage: BonfireSymbol.newTask)
+            Label("新建任务", systemImage: BonfireIcon.newTask.systemName)
                 .font(.dsBaseMedium)
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xs)

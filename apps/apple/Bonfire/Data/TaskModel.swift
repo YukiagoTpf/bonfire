@@ -1,51 +1,693 @@
 import Foundation
 
-// Platform-neutral presentation models for the task-oriented phone UI
-// (docs/layout.md 13, 14; docs/design-system.md 4.2, 6, 7.1-7.3; docs/multiplatform.md 3.5, 4).
+// Platform-neutral task & phone home view models shared across web, desktop, Android, and iOS
+// (docs/layout.md 13, 14; docs/design-system.md 4.2, 6, 7.1-7.3; docs/multiplatform.md 4.3).
 //
-// Single source for task rules will align with `testdata/task-model/vectors.json`
-// once desktop slice 1 merges, and phone-home view-model cases live in
-// `testdata/agent-ui/phone-home.json` so React and Swift verify identical outputs.
+// `buildTaskModel` mirrors `apps/web/src/model/tasks.ts` and is validated directly against
+// `testdata/task-model/vectors.json`. Phone-home view-model cases live in
+// `testdata/agent-ui/phone-home.json`.
 
-/// Registered SF Symbols from docs/multiplatform.md §3.5 and docs/ui-guidelines.md §1.9.
-/// Use these constants instead of ad-hoc `systemName:` literals.
-nonisolated enum BonfireSymbol {
-    // docs/multiplatform.md §3.5
-    static let newTask = "square.and.pencil"
-    static let worker = "hammer"
-    static let subagent = "person.2"
-    static let teamInternal = "person.3"
-    static let keeper = "shield"
-    static let fireKeeper = "flame"
-    static let finish = "checkmark.circle"
-    static let toolCalls = "wrench.adjustable"
-    static let duration = "clock"
-    static let stepRead = "doc.text"
-    static let stepSearch = "magnifyingglass"
-    static let stepEdit = "pencil.line"
-    static let stepRun = "terminal"
-    static let changes = "plus.forwardslash.minus"
-    static let otherSessions = "circle.dashed"
-    static let back = "chevron.left"
+// MARK: - Shared Task View Model Contract (apps/web/src/model/tasks.ts, testdata/task-model/vectors.json)
 
-    // docs/ui-guidelines.md §1.9 + basic directional/chrome glyphs (§3.4)
-    static let computer = "desktopcomputer"
-    static let project = "folder"
-    static let projectFilled = "folder.fill"
-    static let more = "ellipsis.circle"
-    static let morePlain = "ellipsis"
-    static let add = "plus"
-    static let close = "xmark"
-    static let send = "arrow.up"
-    static let stop = "stop.fill"
-    static let done = "checkmark"
-    static let alert = "exclamationmark.triangle.fill"
-    static let branch = "arrow.triangle.branch"
-    static let settings = "gearshape"
-    static let chevronRight = "chevron.right"
-    static let chevronDown = "chevron.down"
-    static let photo = "photo"
-    static let inspector = "sidebar.right"
+enum TaskViewState: String, Encodable, Equatable {
+    case error, needs, working, new, idle, done
+
+    var rank: Int {
+        switch self {
+        case .error: 0
+        case .needs: 1
+        case .working: 2
+        case .new: 3
+        case .idle: 4
+        case .done: 5
+        }
+    }
+}
+
+enum WorkerViewState: String, Encodable, Equatable {
+    case error, needs, working, stopped, done
+
+    var rank: Int {
+        switch self {
+        case .error: 0
+        case .needs: 1
+        case .working: 2
+        case .stopped: 3
+        case .done: 4
+        }
+    }
+}
+
+enum TaskNeedKind: String, Encodable, Equatable {
+    case approval, plan, question, trouble, worktree
+}
+
+struct WorkerCounts: Encodable, Equatable {
+    let total: Int
+    let live: Int
+    let error: Int
+    let needs: Int
+    let working: Int
+    let stopped: Int
+    let done: Int
+}
+
+struct TaskWorkerEntry: Encodable, Equatable, Identifiable {
+    let id: String
+    let parentLeaderId: String
+    let taskId: String
+    let title: String
+    let state: WorkerViewState
+    let closed: Bool
+    let live: Bool
+    let elapsedSec: Int
+    let latestLine: String
+}
+
+struct TaskDiff: Encodable, Equatable {
+    let added: Int
+    let removed: Int
+}
+
+struct TaskEntry: Encodable, Equatable, Identifiable {
+    let id: String
+    let projectId: String?
+    let projectName: String?
+    let machineId: String?
+    let title: String
+    let byKeeper: Bool
+    let leaderIds: [String]
+    let allLeaderIds: [String]
+    let workers: [TaskWorkerEntry]
+    let counts: WorkerCounts
+    let state: TaskViewState
+    let waitingForWorkers: Bool
+    let branch: String?
+    let diff: TaskDiff?
+    let previewLine: String
+    let lastActivityAt: Int64
+    let done: Bool
+}
+
+struct TaskNeedEntry: Encodable, Equatable, Identifiable {
+    let key: String
+    let kind: TaskNeedKind
+    let label: String
+    let title: String
+    let taskId: String?
+    let taskTitle: String?
+    let projectId: String?
+    let sessionId: String
+    let leaderId: String?
+    let isWorker: Bool
+    let since: Int64
+
+    var id: String { key }
+}
+
+struct TaskModelOptions {
+    var finishingTaskIds: Set<String> = []
+    var finishingSessionIds: Set<String> = []
+    var ledger: Bool = true
+    var owner: Bool = true
+    var userLeaders: Bool = true
+    var trouble: Bool = true
+}
+
+struct TaskModel: Encodable, Equatable {
+    let tasks: [TaskEntry]
+    let doneTasks: [TaskEntry]
+    let needs: [TaskNeedEntry]
+}
+
+private enum MappedAttention: Equatable {
+    case waiting, new, working, quiet, archived
+}
+
+private func mappedAttention(_ s: SessionSummary) -> MappedAttention {
+    switch s.attention {
+    case .waitingOnYou: return .waiting
+    case .new: return .new
+    case .running: return .working
+    case .quiet: return .quiet
+    case .archived: return .archived
+    case .team: return s.state == .working ? .working : .quiet
+    default: break
+    }
+    if s.archivedAtMs > 0 || s.doneAtMs > 0 { return .archived }
+    if s.state == .needsYou { return .waiting }
+    if s.muted { return .quiet }
+    if s.state == .working { return .working }
+    if s.state == .unread { return .new }
+    return .quiet
+}
+
+private func mappedUpdatedAt(_ s: SessionSummary, now: Int64) -> Int64 {
+    let v = max(s.updatedAtMs, s.lastTurnEndedAtMs, s.turnStartedAtMs, s.activitySinceMs)
+    return v > 0 ? v : now
+}
+
+private func mappedEnded(_ s: SessionSummary) -> Bool {
+    s.hostStatus == .notRunning || s.doneAtMs > 0
+}
+
+private func mappedProjectName(_ s: SessionSummary, fleet: Fleet, ledger: Bool) -> String {
+    if ledger {
+        if !s.projectID.isEmpty, let name = fleet.projects[s.projectID]?.name.nonEmpty {
+            return name
+        }
+        return !s.projectID.isEmpty ? projectName(s) : ""
+    }
+    return projectName(s)
+}
+
+private func mappedProjectKey(_ s: SessionSummary, fleet: Fleet, ledger: Bool) -> String? {
+    if ledger {
+        if !s.projectID.isEmpty { return s.projectID }
+        return nil
+    }
+    let name = projectName(s).trimmed
+    return name.isEmpty ? nil : name
+}
+
+private func taskSessionDisplayTitle(_ s: SessionSummary, fleet: Fleet, ledger: Bool) -> String {
+    if s.isFireKeeper { return "Fire Keeper" }
+    let project = mappedProjectName(s, fleet: fleet, ledger: ledger)
+    let rawTitle = s.title.trimmed.nonEmpty
+        ?? s.agentTitle.trimmed.nonEmpty
+        ?? project.nonEmpty
+        ?? projectName(s)
+    if s.role == .keeper {
+        if !project.isEmpty { return "\(project) Keeper" }
+        let chosen = (s.titleByUser ? rawTitle : (s.brief.goal.trimmed.nonEmpty ?? rawTitle)).trimmed
+        return chosen.isEmpty ? "Keeper" : chosen
+    }
+    let chosen = (s.titleByUser ? rawTitle : (s.brief.goal.trimmed.nonEmpty ?? rawTitle)).trimmed
+    return chosen.isEmpty ? s.ref.key : chosen
+}
+
+private func taskSingleLinePlain(_ text: String) -> String {
+    guard let line = taskSingleLine(text) else { return "" }
+    return line
+        .replacingOccurrences(of: "[*`#>_]", with: "", options: .regularExpression)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private func sharedInteractionLabel(_ ix: Interaction) -> (kind: TaskNeedKind, label: String) {
+    switch ix.content {
+    case .permission: (.approval, "待批准")
+    case .plan: (.plan, "计划待批")
+    default: (.question, "待回答")
+    }
+}
+
+private func sharedInteractionSummary(_ ix: Interaction) -> String {
+    switch ix.content {
+    case .permission(let p): return taskSingleLine(p.summary) ?? ""
+    case .question(let q): return q.questions.first.flatMap { taskSingleLine($0.question) } ?? ""
+    case .plan: return "计划待批"
+    case .dialog(let d): return taskSingleLine(d.header.nonEmpty ?? d.question) ?? ""
+    case .form(let f): return taskSingleLine(f.title.nonEmpty ?? f.message) ?? ""
+    case nil: return ""
+    }
+}
+
+/// Derives the shared platform-neutral `TaskModel` directly from `Fleet`, matching
+/// `apps/web/src/model/tasks.ts` and passing `testdata/task-model/vectors.json`.
+func buildTaskModel(
+    _ fleet: Fleet,
+    now: Int64,
+    options: TaskModelOptions = TaskModelOptions()
+) -> TaskModel {
+    let finishingTaskIds = options.finishingTaskIds
+    let finishingSessionIds = options.finishingSessionIds
+    let ledger = options.ledger
+
+    let isBoardSession: (SessionSummary) -> Bool = {
+        fleet.envs[$0.ref.machineID + "/" + $0.ref.envID]?.board.columns.isEmpty == false
+    }
+    let visibleSessions = fleet.sessions.values
+        .filter {
+            !$0.ref.sessionID.isEmpty
+                && !$0.ref.machineID.isEmpty
+                && $0.hostStatus != .paneUnverified
+                && !isBoardSession($0)
+        }
+        .sorted { taskOrder($0.ref.key, $1.ref.key) }
+
+    let allLeaders = visibleSessions.filter { $0.role == .leader }
+    let visibleWorkers = visibleSessions.filter { $0.role == .worker }
+    let leaderById = Dictionary(uniqueKeysWithValues: allLeaders.map { ($0.ref.key, $0) })
+
+    let pendingBySession: [String: [Interaction]] = Dictionary(
+        grouping: fleet.interactions.values.filter { ix in
+            ix.state == .pending
+                && ix.content != nil
+                && ix.handledBy.sessionID.isEmpty
+                && (ix.expiresAtMs <= 0 || ix.expiresAtMs > now)
+        },
+        by: { $0.session.key }
+    ).mapValues { list in
+        list.sorted { a, b in
+            if a.createdAtMs != b.createdAtMs { return a.createdAtMs < b.createdAtMs }
+            return taskOrder(a.id, b.id)
+        }
+    }
+
+    let isFinished: (SessionSummary) -> Bool = { s in
+        finishingSessionIds.contains(s.ref.key)
+            || s.finishedAtMs > 0
+            || mappedAttention(s) == .archived
+            || s.archivedAtMs > 0
+    }
+    let isBusy: (SessionSummary) -> Bool = { s in
+        if mappedEnded(s) || s.finishedAtMs > 0 || mappedAttention(s) == .archived || s.archivedAtMs > 0 {
+            return false
+        }
+        return mappedAttention(s) == .working || s.state == .working
+    }
+    let activeTroubleOf: (SessionSummary) -> Bonfire_V1_SessionTrouble? = { s in
+        guard options.trouble, s.hasTrouble,
+              s.trouble.kind == .stalled || s.trouble.kind == .interrupted,
+              mappedAttention(s) != .archived,
+              s.hostStatus != .paneUnverified
+        else { return nil }
+        return s.trouble
+    }
+    let hasUserTroubleOf: (SessionSummary) -> Bool = { s in
+        guard let t = activeTroubleOf(s), !t.parentTold else { return false }
+        if t.kind == .stalled { return !mappedEnded(s) && mappedAttention(s) == .waiting }
+        return true
+    }
+    let hasWorktreeAskOf: (SessionSummary) -> Bool = { s in
+        options.userLeaders && options.owner
+            && mappedEnded(s)
+            && mappedAttention(s) != .archived
+            && s.hasWorktree
+            && s.worktree.state == .ask
+    }
+    let sessionNeedsNow: (SessionSummary) -> Bool = { s in
+        if s.hostStatus == .paneUnverified || isFinished(s) { return false }
+        if hasUserTroubleOf(s) || hasWorktreeAskOf(s) { return true }
+        if mappedEnded(s) { return false }
+        if !pendingBySession[s.ref.key, default: []].isEmpty { return true }
+        return mappedAttention(s) == .waiting || s.pendingInteractions > 0
+    }
+    let workerState: (SessionSummary) -> WorkerViewState = { w in
+        if isFinished(w) { return .done }
+        if activeTroubleOf(w)?.kind == .interrupted { return .stopped }
+        if sessionNeedsNow(w) { return .needs }
+        if isBusy(w) { return .working }
+        return .done
+    }
+    let workerLatest: (SessionSummary, WorkerViewState) -> String = { w, st in
+        switch st {
+        case .error:
+            return taskSingleLinePlain(w.lastText).nonEmpty ?? taskSingleLinePlain(w.brief.now).nonEmpty ?? "出错"
+        case .needs:
+            if let card = pendingBySession[w.ref.key, default: []].first {
+                return sharedInteractionSummary(card).nonEmpty ?? taskSingleLine(w.brief.ask) ?? "待批准"
+            }
+            return taskSingleLine(w.brief.ask) ?? taskSingleLine(w.escalation.text) ?? "待批准"
+        case .working:
+            return taskSingleLine(w.activity)
+                ?? w.recent.last.flatMap(taskSingleLine)
+                ?? taskSingleLinePlain(w.brief.now)
+        case .stopped:
+            return ""
+        case .done:
+            return taskSingleLinePlain(w.lastText).nonEmpty ?? taskSingleLinePlain(w.brief.now)
+        }
+    }
+    let workerElapsed: (SessionSummary, WorkerViewState) -> Int = { w, st in
+        let updatedAt = mappedUpdatedAt(w, now: now)
+        let start = w.turnStartedAtMs > 0 ? w.turnStartedAtMs : updatedAt
+        let end = st == .working ? now : max(updatedAt, start)
+        return max(0, Int((end - start) / 1000))
+    }
+    let leaderWaiting: (SessionSummary, [TaskWorkerEntry]) -> Bool = { leader, workers in
+        if leader.role != .leader || mappedEnded(leader) || leader.finishedAtMs > 0
+            || mappedAttention(leader) == .archived || leader.archivedAtMs > 0 {
+            return false
+        }
+        if isBusy(leader) { return false }
+        if leader.waitingForWorkers { return true }
+        return workers.contains { $0.parentLeaderId == leader.ref.key && !$0.closed && $0.live }
+    }
+    let isKeeperStarted: (SessionSummary) -> Bool = { leader in
+        if leader.userDriven { return false }
+        guard !leader.parent.sessionID.isEmpty, let parent = fleet.sessions[leader.parent.key] else { return false }
+        return parent.role == .keeper
+    }
+
+    struct RawGroup {
+        let id: String
+        let task: HubTask?
+        let leaders: [SessionSummary]
+    }
+    var rawGroups: [RawGroup] = []
+    var claimedLeaders: Set<String> = []
+
+    for taskId in fleet.tasks.keys.sorted(by: taskOrder) {
+        guard let task = fleet.tasks[taskId] else { continue }
+        let orderedIds = task.leaderKeys
+        var members: [SessionSummary] = []
+        for lid in orderedIds {
+            if let leader = leaderById[lid], claimedLeaders.insert(leader.ref.key).inserted {
+                members.append(leader)
+            }
+        }
+        let extra = allLeaders
+            .filter { $0.taskID == task.id && !claimedLeaders.contains($0.ref.key) }
+            .sorted { a, b in
+                let ua = mappedUpdatedAt(a, now: now), ub = mappedUpdatedAt(b, now: now)
+                if ua != ub { return ua < ub }
+                return taskOrder(a.ref.key, b.ref.key)
+            }
+        for leader in extra {
+            claimedLeaders.insert(leader.ref.key)
+            members.append(leader)
+        }
+        if !members.isEmpty {
+            rawGroups.append(RawGroup(id: task.id, task: task, leaders: members))
+        }
+    }
+
+    for leader in allLeaders {
+        guard claimedLeaders.insert(leader.ref.key).inserted else { continue }
+        let sameTask: [SessionSummary] = leader.taskID.isEmpty ? [] : allLeaders
+            .filter { $0.taskID == leader.taskID && !claimedLeaders.contains($0.ref.key) }
+            .sorted { a, b in
+                let ua = mappedUpdatedAt(a, now: now), ub = mappedUpdatedAt(b, now: now)
+                if ua != ub { return ua < ub }
+                return taskOrder(a.ref.key, b.ref.key)
+            }
+        for other in sameTask { claimedLeaders.insert(other.ref.key) }
+        let gid = leader.taskID.isEmpty ? "session:\(leader.ref.key)" : leader.taskID
+        rawGroups.append(RawGroup(id: gid, task: nil, leaders: [leader] + sameTask))
+    }
+
+    var activeTasks: [TaskEntry] = []
+    var doneTasks: [TaskEntry] = []
+    var needs: [TaskNeedEntry] = []
+    var coveredSessionIds: Set<String> = []
+
+    func collectNeeds(
+        session: SessionSummary,
+        taskId: String? = nil,
+        taskTitle: String? = nil,
+        projectId: String? = nil,
+        leaderId: String? = nil
+    ) {
+        guard session.hostStatus != .paneUnverified, !isFinished(session) else { return }
+        let isWorker = session.role == .worker
+        let baseTitle = isWorker
+            ? taskSessionDisplayTitle(session, fleet: fleet, ledger: ledger)
+            : (taskTitle?.nonEmpty ?? taskSessionDisplayTitle(session, fleet: fleet, ledger: ledger))
+        let updatedAt = mappedUpdatedAt(session, now: now)
+
+        let cards = pendingBySession[session.ref.key, default: []]
+        if !cards.isEmpty {
+            for card in cards {
+                let (kind, label) = sharedInteractionLabel(card)
+                let since = card.createdAtMs > 0 ? card.createdAtMs : (session.hasEscalation && session.escalation.atMs > 0 ? session.escalation.atMs : updatedAt)
+                needs.append(TaskNeedEntry(
+                    key: "\(session.ref.key):\(card.id)",
+                    kind: kind,
+                    label: label,
+                    title: baseTitle,
+                    taskId: taskId,
+                    taskTitle: taskTitle,
+                    projectId: projectId,
+                    sessionId: session.ref.key,
+                    leaderId: leaderId,
+                    isWorker: isWorker,
+                    since: since
+                ))
+            }
+            return
+        }
+        if hasUserTroubleOf(session) {
+            let since = (session.hasTrouble && session.trouble.sinceMs > 0) ? session.trouble.sinceMs : updatedAt
+            needs.append(TaskNeedEntry(
+                key: "\(session.ref.key):trouble",
+                kind: .trouble,
+                label: "待回答",
+                title: baseTitle,
+                taskId: taskId,
+                taskTitle: taskTitle,
+                projectId: projectId,
+                sessionId: session.ref.key,
+                leaderId: leaderId,
+                isWorker: isWorker,
+                since: since
+            ))
+            return
+        }
+        if hasWorktreeAskOf(session) {
+            needs.append(TaskNeedEntry(
+                key: "\(session.ref.key):worktree",
+                kind: .worktree,
+                label: "待回答",
+                title: baseTitle,
+                taskId: taskId,
+                taskTitle: taskTitle,
+                projectId: projectId,
+                sessionId: session.ref.key,
+                leaderId: leaderId,
+                isWorker: isWorker,
+                since: updatedAt
+            ))
+            return
+        }
+        if !mappedEnded(session) && (mappedAttention(session) == .waiting || session.pendingInteractions > 0) {
+            if session.role == .leader, session.hasEscalation, !session.escalation.interactionID.isEmpty,
+               let ix = fleet.interactions[session.escalation.interactionID],
+               let cardOwner = fleet.sessions[ix.session.key],
+               cardOwner.role == .worker, cardOwner.hostStatus != .paneUnverified {
+                return
+            }
+            let since = (session.hasEscalation && session.escalation.atMs > 0) ? session.escalation.atMs : updatedAt
+            needs.append(TaskNeedEntry(
+                key: "\(session.ref.key):waiting",
+                kind: isWorker ? .approval : .question,
+                label: isWorker ? "待批准" : "待回答",
+                title: baseTitle,
+                taskId: taskId,
+                taskTitle: taskTitle,
+                projectId: projectId,
+                sessionId: session.ref.key,
+                leaderId: leaderId,
+                isWorker: isWorker,
+                since: since
+            ))
+        }
+    }
+
+    for group in rawGroups {
+        let optimisticallyDone = finishingTaskIds.contains(group.id)
+        let activeLeaders = optimisticallyDone ? [] : group.leaders.filter { !isFinished($0) }
+        let displayLeaders = activeLeaders.isEmpty ? group.leaders : activeLeaders
+        let primary = displayLeaders[0]
+        let leaderSet = Set(group.leaders.map(\.ref.key))
+
+        for l in group.leaders { coveredSessionIds.insert(l.ref.key) }
+        let groupWorkers = visibleWorkers.filter { !$0.parent.sessionID.isEmpty && leaderSet.contains($0.parent.key) }
+        let workerByKey = Dictionary(uniqueKeysWithValues: groupWorkers.map { ($0.ref.key, $0) })
+        for w in groupWorkers { coveredSessionIds.insert(w.ref.key) }
+
+        let workers: [TaskWorkerEntry] = groupWorkers.map { w in
+            let st: WorkerViewState = optimisticallyDone ? .done : workerState(w)
+            let closed = st == .done
+            return TaskWorkerEntry(
+                id: w.ref.key,
+                parentLeaderId: w.parent.key,
+                taskId: group.id,
+                title: taskSessionDisplayTitle(w, fleet: fleet, ledger: ledger),
+                state: st,
+                closed: closed,
+                live: st == .error || st == .needs || st == .working,
+                elapsedSec: workerElapsed(w, st),
+                latestLine: workerLatest(w, st)
+            )
+        }.sorted { a, b in
+            if a.state.rank != b.state.rank { return a.state.rank < b.state.rank }
+            let ua = mappedUpdatedAt(workerByKey[a.id]!, now: now)
+            let ub = mappedUpdatedAt(workerByKey[b.id]!, now: now)
+            if ua != ub { return ua > ub }
+            return taskOrder(a.id, b.id)
+        }
+
+        var cErr = 0, cNeeds = 0, cWork = 0, cStop = 0, cDone = 0
+        for w in workers {
+            switch w.state {
+            case .error: cErr += 1
+            case .needs: cNeeds += 1
+            case .working: cWork += 1
+            case .stopped: cStop += 1
+            case .done: cDone += 1
+            }
+        }
+        let counts = WorkerCounts(
+            total: workers.count,
+            live: cErr + cNeeds + cWork,
+            error: cErr,
+            needs: cNeeds,
+            working: cWork,
+            stopped: cStop,
+            done: cDone
+        )
+
+        let done = optimisticallyDone
+            || group.task?.state == .done
+            || (activeLeaders.isEmpty && !group.leaders.contains { hasUserTroubleOf($0) || hasWorktreeAskOf($0) })
+
+        let openWorkerIds = Set(workers.filter { !$0.closed }.map(\.id))
+        let activeWorkerSessions = groupWorkers.filter { openWorkerIds.contains($0.ref.key) }
+
+        let state: TaskViewState = {
+            if done { return .done }
+            if counts.error > 0
+                || group.task?.state == .failed
+                || activeLeaders.contains(where: { $0.team.failed > 0 }) {
+                return .error
+            }
+            if counts.needs > 0
+                || activeWorkerSessions.contains(where: hasUserTroubleOf)
+                || activeLeaders.contains(where: sessionNeedsNow) {
+                return .needs
+            }
+            if counts.working > 0
+                || activeLeaders.contains(where: { isBusy($0) || leaderWaiting($0, workers) }) {
+                return .working
+            }
+            if activeLeaders.contains(where: { mappedAttention($0) == .new }) {
+                return .new
+            }
+            return .idle
+        }()
+
+        let waitingForWorkers = !done && activeLeaders.contains { leaderWaiting($0, workers) }
+        let projectId = group.task?.projectID.nonEmpty ?? mappedProjectKey(primary, fleet: fleet, ledger: ledger)
+        let projectName = projectId.flatMap { fleet.projects[$0]?.name.nonEmpty }
+            ?? mappedProjectName(primary, fleet: fleet, ledger: ledger).nonEmpty
+        let machineId = primary.ref.machineID.nonEmpty
+        let branch = group.task?.branch.trimmed.nonEmpty
+            ?? displayLeaders.compactMap { $0.hasWorktree ? $0.worktree.branch.trimmed.nonEmpty : nil }.first
+
+        let diff: TaskDiff? = {
+            let added = displayLeaders.reduce(0) { $0 + Int($1.linesAdded) }
+            let removed = displayLeaders.reduce(0) { $0 + Int($1.linesRemoved) }
+            return (added + removed) > 0 ? TaskDiff(added: added, removed: removed) : nil
+        }()
+
+        let leaderMax = group.leaders.map { max(mappedUpdatedAt($0, now: now), $0.turnStartedAtMs) }.max() ?? 0
+        let workerMax = groupWorkers.map { max(mappedUpdatedAt($0, now: now), $0.turnStartedAtMs) }.max() ?? 0
+        let lastActivityAt = max(group.task?.updatedAtMs ?? 0, leaderMax, workerMax)
+        let title = group.task?.goal.trimmed.nonEmpty ?? taskSessionDisplayTitle(primary, fleet: fleet, ledger: ledger)
+
+        let previewLine: String = {
+            if !done {
+                for l in displayLeaders where !isFinished(l) {
+                    if let card = pendingBySession[l.ref.key, default: []].first {
+                        return sharedInteractionLabel(card).label
+                    }
+                }
+                if isBusy(primary), let step = taskSingleLine(primary.activity) {
+                    return step
+                }
+                let openWorkers = workers.filter { !$0.closed }
+                let pressing = openWorkers.first(where: { $0.state == .error })
+                    ?? openWorkers.first(where: { $0.state == .needs })
+                    ?? openWorkers.first(where: { $0.state == .working })
+                if let p = pressing {
+                    if p.state == .needs {
+                        let card = pendingBySession[p.id, default: []].first
+                        let label = card.map { sharedInteractionLabel($0).label } ?? "待批准"
+                        return "\(p.title) · \(label)"
+                    }
+                    if p.state == .error {
+                        return "\(p.title) · \(p.latestLine.isEmpty ? "出错" : p.latestLine)"
+                    }
+                    if !p.latestLine.isEmpty { return p.latestLine }
+                }
+            }
+            for l in displayLeaders {
+                let excerpt = taskSingleLinePlain(l.lastText)
+                if !excerpt.isEmpty { return excerpt }
+            }
+            return taskSingleLinePlain(primary.brief.now)
+        }()
+
+        let entry = TaskEntry(
+            id: group.id,
+            projectId: projectId,
+            projectName: projectName,
+            machineId: machineId,
+            title: title,
+            byKeeper: isKeeperStarted(primary),
+            leaderIds: displayLeaders.map(\.ref.key),
+            allLeaderIds: group.leaders.map(\.ref.key),
+            workers: workers,
+            counts: counts,
+            state: state,
+            waitingForWorkers: waitingForWorkers,
+            branch: branch,
+            diff: diff,
+            previewLine: previewLine,
+            lastActivityAt: lastActivityAt,
+            done: done
+        )
+
+        if done {
+            doneTasks.append(entry)
+        } else {
+            activeTasks.append(entry)
+            for w in workers where !w.closed {
+                if let session = workerByKey[w.id] {
+                    collectNeeds(
+                        session: session,
+                        taskId: entry.id,
+                        taskTitle: entry.title,
+                        projectId: entry.projectId,
+                        leaderId: w.parentLeaderId
+                    )
+                }
+            }
+            for leader in activeLeaders {
+                collectNeeds(
+                    session: leader,
+                    taskId: entry.id,
+                    taskTitle: entry.title,
+                    projectId: entry.projectId
+                )
+            }
+        }
+    }
+
+    for session in visibleSessions where !coveredSessionIds.contains(session.ref.key) && !session.isFireKeeper {
+        if session.role == .keeper {
+            collectNeeds(session: session, projectId: mappedProjectKey(session, fleet: fleet, ledger: ledger))
+        } else if session.role == .unspecified || session.role == .worker {
+            collectNeeds(session: session)
+        }
+    }
+
+    needs.sort { a, b in
+        if a.since != b.since { return a.since < b.since }
+        return taskOrder(a.key, b.key)
+    }
+    doneTasks.sort { a, b in
+        if a.lastActivityAt != b.lastActivityAt { return a.lastActivityAt > b.lastActivityAt }
+        return taskOrder(a.id, b.id)
+    }
+    activeTasks.sort { a, b in
+        if a.state.rank != b.state.rank { return a.state.rank < b.state.rank }
+        if a.lastActivityAt != b.lastActivityAt { return a.lastActivityAt > b.lastActivityAt }
+        return taskOrder(a.id, b.id)
+    }
+
+    return TaskModel(tasks: activeTasks, doneTasks: doneTasks, needs: needs)
 }
 
 // MARK: - Phone Home & Task View Models (platform-neutral, JSON-testable)

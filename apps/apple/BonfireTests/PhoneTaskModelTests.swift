@@ -10,10 +10,50 @@ struct PhoneTaskModelTests {
         .with { $0.machineID = machine; $0.envID = env; $0.sessionID = session }
     }
 
-    @Test func sharedPhoneHomeVectors() throws {
+    private func repoRootURL() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // BonfireTests
+            .deletingLastPathComponent() // apple
+            .deletingLastPathComponent() // apps
+            .deletingLastPathComponent() // repo root
+    }
+
+    private func loadTaskModelFixture(resource: String, repoRelativePath: String) throws -> Data {
         let bundle = Bundle(for: PhoneTaskModelFixtureBundle.self)
-        let url = try #require(bundle.url(forResource: "phone-home", withExtension: "json"))
-        let data = try Data(contentsOf: url)
+        if let url = bundle.url(forResource: resource, withExtension: "json", subdirectory: "task-model") {
+            return try Data(contentsOf: url)
+        }
+        return try Data(contentsOf: repoRootURL().appendingPathComponent(repoRelativePath))
+    }
+
+    @Test func sharedTaskModelVectors() throws {
+        let data = try loadTaskModelFixture(resource: "vectors", repoRelativePath: "testdata/task-model/vectors.json")
+        let vectors = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(!vectors.isEmpty)
+        for vector in vectors {
+            let name = try #require(vector["name"] as? String)
+            let now = try #require(vector["now"] as? Int64)
+            let fleetObj = try #require(vector["fleet"] as? [String: Any])
+            let update = try Bonfire_V1_FleetUpdate(jsonUTF8Bytes: JSONSerialization.data(withJSONObject: fleetObj))
+            let expected = try #require(vector["expected"] as? NSDictionary)
+            let finishingTaskIds = Set((vector["finishingTaskIds"] as? [String]) ?? [])
+            let finishingSessionIds = Set((vector["finishingSessionIds"] as? [String]) ?? [])
+            let fleet = Fleet().applying(update)
+            let model = buildTaskModel(
+                fleet,
+                now: now,
+                options: TaskModelOptions(
+                    finishingTaskIds: finishingTaskIds,
+                    finishingSessionIds: finishingSessionIds
+                )
+            )
+            let actual = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(model)) as? NSDictionary)
+            #expect(actual == expected, "\(name): \(actual)")
+        }
+    }
+
+    @Test func sharedPhoneHomeVectors() throws {
+        let data = try loadTaskModelFixture(resource: "phone-home", repoRelativePath: "testdata/task-model/phone-home.json")
         let vectors = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
         #expect(!vectors.isEmpty)
         for vector in vectors {

@@ -1,8 +1,8 @@
 import SwiftUI
 
 // Phone v7 Home building blocks (docs/layout.md 14.1, 14.5; docs/design-system.md 4.2, 6, 7.1;
-// docs/multiplatform.md 3.5). All symbols come from `BonfireSymbol`; all type sizes come from
-// `Theme.swift` ladder tokens.
+// docs/multiplatform.md 3.5). All symbols come from generated `BonfireIcon`; all type sizes come
+// from `Theme.swift` ladder tokens.
 
 /// Compact status mark + non-zero count cluster shared across the computer strip,
 /// computer headers, task rows, and task Worker pills (docs/design-system.md 4.2, 6).
@@ -19,7 +19,7 @@ struct MarkCountCluster: View {
         HStack(spacing: Space.sm) {
             if errors > 0 {
                 HStack(spacing: Space.xxs) {
-                    Image(systemName: BonfireSymbol.alert)
+                    Image(systemName: BonfireIcon.alert.systemName)
                         .resizable()
                         .scaledToFit()
                         .frame(width: markSize + 1, height: markSize + 1)
@@ -198,7 +198,7 @@ struct PhoneProjectSubheader: View {
                     HStateMark(kind: .unseen, size: 7)
                         .accessibilityHidden(true)
                 }
-                Image(systemName: BonfireSymbol.chevronRight)
+                Image(systemName: BonfireIcon.forward.systemName)
                     .font(.ds2xsMedium)
                     .foregroundStyle(Color.textPlaceholder)
                     .accessibilityHidden(true)
@@ -242,7 +242,7 @@ struct PhoneTaskRow: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         if task.fromKeeper {
-                            Image(systemName: BonfireSymbol.keeper)
+                            Image(systemName: BonfireIcon.projectKeeper.systemName)
                                 .resizable()
                                 .scaledToFit()
                                 .frame(width: 11, height: 11)
@@ -275,7 +275,7 @@ struct PhoneTaskRow: View {
 
                         if workerCount > 0 {
                             HStack(spacing: Space.xxs) {
-                                Image(systemName: BonfireSymbol.worker)
+                                Image(systemName: BonfireIcon.worker.systemName)
                                     .resizable()
                                     .scaledToFit()
                                     .frame(width: 11, height: 11)
@@ -333,7 +333,7 @@ struct PhoneTaskRow: View {
 
 /// Compact disclosure row for 「已完成 N」 and 「其他会话 N」 (docs/layout.md 14.1, multiplatform 3.5).
 struct PhoneDisclosureRow: View {
-    let symbol: String
+    let icon: BonfireIcon
     let title: String
     let expanded: Bool
     let accessibilityId: String
@@ -342,7 +342,7 @@ struct PhoneDisclosureRow: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: Space.md + Space.xxs) {
-                Image(systemName: symbol)
+                Image(systemName: icon.systemName)
                     .resizable()
                     .scaledToFit()
                     .frame(width: 15, height: 15)
@@ -354,7 +354,7 @@ struct PhoneDisclosureRow: View {
                     .foregroundStyle(Color.textSecondary)
                     .lineLimit(1)
                 Spacer(minLength: Space.sm)
-                Image(systemName: BonfireSymbol.chevronRight)
+                Image(systemName: BonfireIcon.forward.systemName)
                     .font(.dsSmMedium)
                     .foregroundStyle(Color.textTertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
@@ -417,7 +417,7 @@ struct FinishUndoToast: View {
 
     var body: some View {
         HStack(spacing: Space.md) {
-            Image(systemName: BonfireSymbol.finish)
+            Image(systemName: BonfireIcon.complete.systemName)
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)

@@ -194,10 +194,14 @@ export function TaskScreen({
     [hub, leaderIds],
   );
   const multiLeader = leaderSessions.length > 1;
-  const leaderNames = useMemo(
-    () => new Map(leaderSessions.map((s) => [s.id, taskSessionTitle(s)])),
-    [leaderSessions],
-  );
+  const leaderNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const id of new Set([...leaderIds, ...(task?.allLeaderIds ?? [])])) {
+      const session = sessionById(hub, id);
+      if (session) names.set(id, taskSessionTitle(session));
+    }
+    return names;
+  }, [hub, leaderIds, task?.allLeaderIds]);
   const workerById = useMemo(
     () => new Map((task?.workers ?? []).map((w) => [w.id, w])),
     [task],
@@ -292,6 +296,7 @@ export function TaskScreen({
             key={entry.id}
             hub={hub}
             entry={entry}
+            parentLeaderName={multiLeader ? leaderNames.get(entry.parentLeaderId) : undefined}
             onOpen={openWorkerConversation}
           />
         ))}
@@ -299,6 +304,7 @@ export function TaskScreen({
           hub={hub}
           workers={closed}
           variant="inline"
+          leaderNames={multiLeader ? leaderNames : undefined}
           onOpenWorker={openWorkerConversation}
         />
       </div>

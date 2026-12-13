@@ -280,10 +280,28 @@ describe("TaskScreen & WorkerSheet (layout 14.2)", () => {
     expect(tabs[0]?.textContent).toContain("方案和实现");
     expect(tabs[1]?.textContent).toContain("审每个 diff");
 
-    // Keeper origin bubble, inline Worker card, completed Workers fold, and 「在等 Worker」 line.
+    // Keeper origin bubble, inline Worker card (with owner Leader at end of meta line), completed Workers fold, and 「在等 Worker」 line.
     expect(host.querySelector('[data-origin-prompt="keeper"]')?.textContent).toContain("acme-api Keeper");
-    expect(host.querySelector('[data-turn-workers] [data-worker-card="codex:w-login-1"]')).toBeTruthy();
-    expect(host.querySelector('[data-completed-workers="inline"]')).toBeTruthy();
+    const inlineWorker = host.querySelector('[data-turn-workers] [data-worker-card="codex:w-login-1"]');
+    expect(inlineWorker).toBeTruthy();
+    const inlineMeta = inlineWorker?.querySelector("[data-worker-meta]");
+    const inlineOwner = inlineMeta?.querySelector("[data-worker-owner-leader]");
+    expect(inlineOwner?.textContent).toBe("方案和实现");
+    expect((inlineMeta?.children.length ?? 0) >= 3).toBe(true);
+    expect(inlineMeta?.lastElementChild).toBe(inlineOwner);
+
+    const completedFold = host.querySelector('[data-completed-workers="inline"]');
+    expect(completedFold).toBeTruthy();
+    act(() => {
+      completedFold?.querySelector<HTMLButtonElement>("button")?.click();
+    });
+    await flushMicrotasks();
+    const foldedWorker = host.querySelector('[data-completed-workers="inline"] [data-worker-card="claude:w-done-1"]');
+    expect(foldedWorker).toBeTruthy();
+    const foldedMeta = foldedWorker?.querySelector("[data-worker-meta]");
+    const foldedOwner = foldedMeta?.querySelector("[data-worker-owner-leader]");
+    expect(foldedOwner?.textContent).toBe("方案和实现");
+    expect(foldedMeta?.lastElementChild).toBe(foldedOwner);
     expect(host.querySelector("[data-waiting-for-workers]")?.textContent).toContain("在等 Worker");
 
     // Switch to second Leader tab updates transcript.
@@ -292,6 +310,44 @@ describe("TaskScreen & WorkerSheet (layout 14.2)", () => {
     });
     await flushMicrotasks();
     expect(host.textContent).toContain("目前看着没问题");
+
+    transport.dispose();
+  });
+
+  it("omits owner Leader name on inline Worker cards when the task has only one Leader", async () => {
+    const snap = makeMultiLeaderTaskSnapshot({ byKeeper: true });
+    snap.sessions = snap.sessions.filter((s) => s.id !== "codex:l-review");
+    delete snap.details["codex:l-review"];
+    snap.tasks[0]!.leaderSessionIds = ["claude:l-login"];
+    const transport = new FakeTransport({ title: "task-single-leader", snapshot: () => snap });
+    const model = buildPhoneHomeModel(transport.getSnapshot());
+    const task = model.tasks.find((t) => t.id === "t-auth")!;
+
+    renderScreen(
+      transport,
+      <TaskScreen
+        task={task}
+        canFinish
+        onBack={() => {}}
+        onOpenSession={() => {}}
+        onOpenProject={() => {}}
+      />,
+    );
+    await flushMicrotasks();
+
+    expect(host.querySelector("[data-leader-tabs]")).toBeNull();
+    const inlineWorker = host.querySelector('[data-turn-workers] [data-worker-card="codex:w-login-1"]');
+    expect(inlineWorker).toBeTruthy();
+    expect(inlineWorker?.querySelector("[data-worker-owner-leader]")).toBeNull();
+
+    const completedFold = host.querySelector('[data-completed-workers="inline"]');
+    act(() => {
+      completedFold?.querySelector<HTMLButtonElement>("button")?.click();
+    });
+    await flushMicrotasks();
+    const foldedWorker = host.querySelector('[data-completed-workers="inline"] [data-worker-card="claude:w-done-1"]');
+    expect(foldedWorker).toBeTruthy();
+    expect(foldedWorker?.querySelector("[data-worker-owner-leader]")).toBeNull();
 
     transport.dispose();
   });
@@ -374,6 +430,10 @@ describe("TaskScreen & WorkerSheet (layout 14.2)", () => {
     expect(host.querySelector("[data-worker-sheet-contained]")).toBeTruthy();
     expect(host.querySelector('[data-worker-sheet-header="list"]')?.textContent).toContain("Worker");
     expect(host.querySelector('[data-completed-workers="sheet"]')?.textContent).toContain("已完成 1");
+    const sheetMeta = host.querySelector('[data-worker-sheet-list] [data-worker-card="codex:w-login-1"] [data-worker-meta]');
+    const sheetOwner = sheetMeta?.querySelector("[data-worker-owner-leader]");
+    expect(sheetOwner?.textContent).toBe("方案和实现");
+    expect(sheetMeta?.lastElementChild).toBe(sheetOwner);
 
     // Tap active Worker card -> switches to full-height Worker conversation.
     act(() => {

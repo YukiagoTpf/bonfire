@@ -9,9 +9,12 @@ import { splitProjects } from "@/model/projectGroups";
 import { projectById, sessionProjectKey } from "@/model/selectors";
 import {
   buildTaskModel,
+  groupOtherSessions,
   isSessionBusy,
   isSessionFinished,
+  lastTurnFailed,
   pendingInteractionsOf,
+  type OtherSessionSummary,
   type TaskEntry,
   type TaskModel,
   type TaskModelOptions,
@@ -70,6 +73,7 @@ export interface PhoneMachineGroup {
   projects: PhoneProjectGroup[];
   quietProjects: PhoneProjectGroup[];
   otherSessionIds: string[];
+  otherSessionSummary: OtherSessionSummary;
   lastActivityAt: number;
 }
 
@@ -163,11 +167,6 @@ function machineNameOf(hub: HubSnapshot, machineId: string | undefined, fallback
   return fallback || machineId || "";
 }
 
-function lastTurnFailed(hub: HubSnapshot, sessionId: string): boolean {
-  const turn = hub.details[sessionId]?.turns.at(-1);
-  return Boolean(turn?.blocks.some((b) => b.kind === "notice" && b.tone === "error"));
-}
-
 function needContext(
   machineName: string,
   opts: { isWorker: boolean; taskTitle?: string; projectName?: string; isFireKeeper?: boolean },
@@ -231,7 +230,7 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
         lastActivityAt: number;
       }
     >;
-    otherSessionIds: string[];
+    otherSessions: Map<string, SessionView>;
   }
 
   const machineMap = new Map<string, MachineAcc>();
@@ -252,7 +251,7 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
       needsCount: 0,
       workingCount: 0,
       projects: new Map(),
-      otherSessionIds: [],
+      otherSessions: new Map(),
     };
     machineMap.set(id, acc);
     return acc;
@@ -291,14 +290,6 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
   }
 
   // Attach active and finished tasks from the shared TaskModel.
-  const otherSessionsByMachine = new Map<string, SessionView[]>();
-  const addOtherSession = (mId: string, session: SessionView) => {
-    const list = otherSessionsByMachine.get(mId) ?? [];
-    if (list.some((s) => s.id === session.id)) return;
-    list.push(session);
-    otherSessionsByMachine.set(mId, list);
-  };
-
   const allTasks = [...taskModel.tasks, ...taskModel.doneTasks];
   for (const task of allTasks) {
     const firstLeader = sessionById.get(task.leaderIds[0] ?? task.allLeaderIds[0] ?? "");
@@ -314,9 +305,9 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
         for (const lid of task.leaderIds) {
           const ls = sessionById.get(lid);
           if (!ls || isSessionFinished(ls, finishingSessionIds, hub) || !isLiveOrUserTroubled(hub, ls)) continue;
-          addOtherSession(mId, ls);
+          machine.otherSessions.set(ls.id, ls);
           if (isSessionBusy(ls)) machine.workingCount++;
-          if (lastTurnFailed(hub, ls.id)) machine.errorCount++;
+          if (lastTurnFailed(hub, ls) || (ls.workers?.failed ?? 0) > 0) machine.errorCount++;
         }
       }
       continue;
@@ -367,21 +358,16 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
           proj.keeperWorking = true;
           machine.workingCount++;
         }
-        if (lastTurnFailed(hub, session.id)) machine.errorCount++;
+        if (lastTurnFailed(hub, session)) machine.errorCount++;
       }
       continue;
     }
 
     if (isLiveOrUserTroubled(hub, session)) {
-      addOtherSession(mId, session);
+      machine.otherSessions.set(session.id, session);
       if (isSessionBusy(session)) machine.workingCount++;
-      if (lastTurnFailed(hub, session.id)) machine.errorCount++;
+      if (lastTurnFailed(hub, session)) machine.errorCount++;
     }
-  }
-
-  for (const [mId, list] of otherSessionsByMachine) {
-    list.sort((a, b) => b.updatedAt - a.updatedAt || compare(a.id, b.id));
-    ensureMachine(mId).otherSessionIds = list.map((s) => s.id);
   }
 
   // Enrich cross-computer 待处理 items from TaskModel.needs.
@@ -474,7 +460,7 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
         hasUnread: project.hasUnread,
         keeperWorking,
       }))),
-      otherSessionIds: m.otherSessionIds,
+      ...groupOtherSessions(hub, [...m.otherSessions.values()]),
       lastActivityAt: m.lastActivityAt,
     }));
 

@@ -29,3 +29,13 @@
     padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* Hide scrollbars on horizontal touch strips (ui-guidelines 8.16). */
+[data-machine-strip],
+[data-recent-targets] {
+  scrollbar-width: none;
+}
+[data-machine-strip]::-webkit-scrollbar,
+[data-recent-targets]::-webkit-scrollbar {
+  display: none;
+}

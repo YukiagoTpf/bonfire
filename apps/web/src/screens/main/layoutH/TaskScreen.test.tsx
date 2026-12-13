@@ -427,7 +427,7 @@ describe("TaskScreen & WorkerSheet (layout 14.2)", () => {
     renderScreen(transport, <PhoneH initial={{ page: "fire-keeper" }} />);
     await flushMicrotasks();
 
-    const row = host.querySelector<HTMLButtonElement>('[data-task-row="t-auth"] > button:last-of-type')!;
+    const row = host.querySelector<HTMLButtonElement>('[data-task-row="t-auth"] button')!;
     expect(row).toBeTruthy();
     act(() => {
       row.click();

@@ -191,17 +191,13 @@ struct PhoneProjectSubheader: View {
                 }
                 Text(display)
                     .font(.dsXsMedium)
-                    .foregroundStyle(Color.textSecondary)
+                    .foregroundStyle(Color.textTertiary)
                     .lineLimit(1)
                 Spacer(minLength: Space.sm)
                 if projectGroup.hasUnread {
                     HStateMark(kind: .unseen, size: 7)
                         .accessibilityHidden(true)
                 }
-                Image(systemName: BonfireIcon.forward.systemName)
-                    .font(.ds2xsMedium)
-                    .foregroundStyle(Color.textPlaceholder)
-                    .accessibilityHidden(true)
             }
             .frame(minHeight: 32)
             .contentShape(.rect)

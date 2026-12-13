@@ -13,6 +13,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { elapsed } from "@/model/format";
 import {
   batchToolCalls,
+  blocksToRhythm,
   processSummary,
   relativeToCwd,
   STEP_VERB,
@@ -211,29 +212,6 @@ export function toolCallToTrailRow(
     detail: call.output,
     diff: call.diff,
   };
-}
-
-function blocksToRhythm(blocks: readonly Block[]): RhythmBar[] {
-  const bars: RhythmBar[] = [];
-  for (const block of blocks) {
-    if (block.kind === "thinking") {
-      bars.push({ id: block.id, kind: "think" });
-    } else if (block.kind === "tools") {
-      for (const call of block.calls) {
-        const kind = call.failed
-          ? "error"
-          : call.kind === "edit"
-            ? "edit"
-            : call.kind === "run"
-              ? "run"
-              : "read";
-        bars.push({ id: call.id, kind, label: call.summary || STEP_VERB[call.kind] });
-      }
-    } else if (block.kind === "subagent") {
-      bars.push({ id: block.id, kind: block.state === "failed" ? "error" : "run", label: block.name });
-    }
-  }
-  return bars.slice(-16);
 }
 
 /** Map finished-turn `Block[]` into batched `ToolTrailProps` (preserving `batchToolCalls`). */

@@ -146,6 +146,7 @@ struct TurnView<B: View>: View {
                             turnStartedAtMs: t.startedAtMs,
                             items: items,
                             open: $open,
+                            showFiles: process.changes == nil,
                             onEnsureLoaded: ensureLoaded,
                             onQuote: onQuote,
                             onRetry: onRetry,

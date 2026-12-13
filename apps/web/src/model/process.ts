@@ -416,6 +416,41 @@ export function turnFileEdits(blocks: readonly Block[]): TurnChanges {
   return { files, added: totalAdded, removed: totalRemoved };
 }
 
+export type ProcessRhythmKind = "think" | "read" | "run" | "edit" | "error";
+
+export interface ProcessRhythmBar {
+  id: string;
+  kind: ProcessRhythmKind;
+  label?: string;
+}
+
+/**
+ * Derive up to 16 chronological micro-rhythm bars for a folded turn header
+ * (docs/layout.md 13.5, docs/design-system.md 6, testdata/agent-ui/turn-vectors.json).
+ */
+export function blocksToRhythm(blocks: readonly Block[]): ProcessRhythmBar[] {
+  const bars: ProcessRhythmBar[] = [];
+  for (const block of blocks) {
+    if (block.kind === "thinking") {
+      bars.push({ id: block.id, kind: "think" });
+    } else if (block.kind === "tools") {
+      for (const call of block.calls) {
+        const kind: ProcessRhythmKind = call.failed
+          ? "error"
+          : call.kind === "edit"
+            ? "edit"
+            : call.kind === "run"
+              ? "run"
+              : "read";
+        bars.push({ id: call.id, kind, label: call.summary || STEP_VERB[call.kind] });
+      }
+    } else if (block.kind === "subagent") {
+      bars.push({ id: block.id, kind: block.state === "failed" ? "error" : "run", label: block.name });
+    }
+  }
+  return bars.slice(-16);
+}
+
 /** A step's own time, written only from a second up (U2). */
 export function stepTime(ms: number | undefined): string {
   return ms !== undefined && ms >= 1000 ? elapsed(ms) : "";

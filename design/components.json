@@ -28,21 +28,22 @@
         "apps/web/src/ui/agent/ToolTrail.tsx",
         "apps/web/src/ui/agent/FoldPanel.tsx",
         "apps/web/src/screens/session/Timeline.tsx",
-        "apps/web/src/screens/session/ToolCalls.tsx"
+        "apps/web/src/screens/session/ToolCalls.tsx",
+        "apps/web/src/model/process.ts"
       ],
       "swift": [
         "apps/apple/Bonfire/UI/ProcessStepsView.swift",
         "apps/apple/Bonfire/UI/TurnView.swift",
         "apps/apple/Bonfire/Data/Process.swift"
       ],
-      "testdata": null,
+      "testdata": "testdata/agent-ui/turn-vectors.json",
       "gallery": [
         "agent/work",
         "session/claude"
       ],
       "preview": [],
-      "status": "pending",
-      "notes": "桌面/Web 端已接入图标计数和节奏条；iOS 仍用文字汇总。"
+      "status": "ok",
+      "notes": ""
     },
     {
       "id": "subagent",

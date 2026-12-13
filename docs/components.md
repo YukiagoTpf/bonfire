@@ -8,7 +8,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 组件 | React | Swift | 共用数据 | gallery | iOS 预览 | 状态 | 说明 | ID |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 状态标记 | ui/agent/StatusMark.tsx、model/home.ts | UI/Components.swift、UI/SessionChildrenViews.swift、Data/HomeModel.swift | testdata/home-model/vectors.json | agent/live | — | ok | — | stateMark |
-| 轮次折行和展开步骤 | ui/agent/ToolTrail.tsx、ui/agent/FoldPanel.tsx、screens/session/Timeline.tsx、screens/session/ToolCalls.tsx | UI/ProcessStepsView.swift、UI/TurnView.swift、Data/Process.swift | — | agent/work、session/claude | — | pending | 桌面/Web 端已接入图标计数和节奏条；iOS 仍用文字汇总。 | turn |
+| 轮次折行和展开步骤 | ui/agent/ToolTrail.tsx、ui/agent/FoldPanel.tsx、screens/session/Timeline.tsx、screens/session/ToolCalls.tsx、model/process.ts | UI/ProcessStepsView.swift、UI/TurnView.swift、Data/Process.swift | testdata/agent-ui/turn-vectors.json | agent/work、session/claude | — | ok | — | turn |
 | 子 agent 行 | screens/session/ToolCalls.tsx | UI/ProcessStepsView.swift、Data/ProcessSubagent.swift | — | session/claude、render/gaps | — | ok | — | subagent |
 | Worker 卡 | screens/main/layoutI/WorkerCard.tsx、screens/main/layoutI/WorkerPanel.tsx、screens/session/WorkerDisclosure.tsx、screens/session/WorkerPane.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionTeam.swift、UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift、Data/TaskPresentation.swift | — | session/claude | — | ok | — | workerCard |
 | 已完成 Worker 折叠行 | screens/main/layoutI/WorkerCard.tsx、screens/main/layoutI/WorkerPanel.tsx、ui/agent/TeamTree.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionChildrenViews.swift、UI/LayoutH/TaskWorkerCardView.swift | — | agent/team | — | ok | — | completedWorkers |

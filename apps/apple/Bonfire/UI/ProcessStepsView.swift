@@ -116,6 +116,7 @@ struct ProcessFoldView<B: View>: View {
     let turnStartedAtMs: Int64
     let items: [UInt64: Item]
     @Binding var open: Set<String>
+    var showFiles: Bool = true
     let onEnsureLoaded: () -> Void
     let onQuote: (String) -> Void
     let onRetry: (() -> Void)?
@@ -128,6 +129,7 @@ struct ProcessFoldView<B: View>: View {
         turnStartedAtMs: Int64,
         items: [UInt64: Item],
         open: Binding<Set<String>>,
+        showFiles: Bool = true,
         onEnsureLoaded: @escaping () -> Void,
         onQuote: @escaping (String) -> Void,
         onRetry: (() -> Void)?,
@@ -139,6 +141,7 @@ struct ProcessFoldView<B: View>: View {
         self.turnStartedAtMs = turnStartedAtMs
         self.items = items
         self._open = open
+        self.showFiles = showFiles
         self.onEnsureLoaded = onEnsureLoaded
         self.onQuote = onQuote
         self.onRetry = onRetry
@@ -161,29 +164,56 @@ struct ProcessFoldView<B: View>: View {
                     onEnsureLoaded()
                 }
             } label: {
-                HStack(spacing: Space.sm) {
-                    Image(systemName: "chevron.right")
+                HStack(alignment: .center, spacing: Space.sm) {
+                    Image(systemName: BonfireIcon.forward.systemName)
                         .font(.ds2xsMedium)
                         .foregroundStyle(Color.textTertiary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                         .frame(width: 12)
-                    Text(fold.summary.line)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .monospacedDigit()
-                    if fold.summary.failed > 0, let err = fold.summary.errorLabel {
-                        HStack(spacing: Space.xs) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Color.danger)
-                            Text(err)
-                                .foregroundStyle(Color.danger)
+                        .accessibilityHidden(true)
+
+                    FlowLayout(spacing: Space.md, lineSpacing: Space.xs, verticalAlignment: .center) {
+                        Text(fold.summary.header)
+                            .font(.dsSmMedium)
+                            .foregroundStyle(Color.textSecondary)
+                            .monospacedDigit()
+                            .fixedSize()
+
+                        ForEach(fold.summary.chips) { chip in
+                            HStack(spacing: Space.xs) {
+                                Image(systemName: chip.symbol.systemName)
+                                    .font(.dsXs)
+                                    .foregroundStyle(Color.textTertiary)
+                                    .accessibilityHidden(true)
+                                Text("\(chip.count)")
+                                    .font(.rowMeta)
+                                    .foregroundStyle(Color.textSecondary)
+                                if chip.kind == .edit && (chip.added > 0 || chip.removed > 0) {
+                                    DiffCountsLabel(added: chip.added, removed: chip.removed)
+                                }
+                            }
+                            .fixedSize()
                         }
-                        .fixedSize()
+
+                        if !fold.summary.rhythm.isEmpty {
+                            RhythmView(bars: fold.summary.rhythm, size: .sm, hideCaption: true, plain: true)
+                                .accessibilityHidden(true)
+                        }
+
+                        if fold.summary.failed > 0, let err = fold.summary.errorLabel {
+                            HStack(spacing: Space.xs) {
+                                Image(systemName: BonfireIcon.alert.systemName)
+                                    .font(.dsXs)
+                                    .foregroundStyle(Color.danger)
+                                Text(err)
+                                    .font(.rowMeta)
+                                    .foregroundStyle(Color.danger)
+                            }
+                            .fixedSize()
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(.dsSmMedium)
-                .foregroundStyle(Color.textSecondary)
                 .frame(minHeight: 36)
                 .contentShape(.rect)
             }
@@ -215,11 +245,11 @@ struct ProcessFoldView<B: View>: View {
                         onRetry: onRetry,
                         bubble: bubble
                     )
-                    let fileChips = foldFileEdits
+                    let fileChips = showFiles ? foldFileEdits : []
                     if !fileChips.isEmpty {
                         Divider().overlay(Color.line)
                         FlowLayout(spacing: Space.sm) {
-                            ForEach(fileChips.prefix(6)) { file in
+                            ForEach(fileChips.prefix(3)) { file in
                                 HStack(spacing: Space.xs) {
                                     Text(fileName(file.path))
                                         .font(.mono)
@@ -233,8 +263,8 @@ struct ProcessFoldView<B: View>: View {
                                 .padding(.vertical, Space.xs)
                                 .background(Color.sunken, in: .rect(cornerRadius: Radius.chip))
                             }
-                            if fileChips.count > 6 {
-                                Text("+\(fileChips.count - 6) 个")
+                            if fileChips.count > 3 {
+                                Text("还有 \(fileChips.count - 3) 个")
                                     .font(.rowMeta)
                                     .foregroundStyle(Color.textSecondary)
                                     .padding(.horizontal, Space.md)

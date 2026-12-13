@@ -72,6 +72,9 @@ export function Timeline({
   onOpenSession,
   onRetryOutgoing,
   onOpenTerminal,
+  renderOriginPrompt,
+  renderLaunchedWorkers,
+  hideInternalWakes = false,
 }: {
   turns: TurnView[];
   /** Optimistic local user bubbles for in-flight or unconfirmed sends. */
@@ -88,26 +91,50 @@ export function Timeline({
   onOpenSession?: (id: string) => void;
   onRetryOutgoing?: (localId: string) => void;
   onOpenTerminal?: () => void;
+  /** Optional renderer for the first Leader/Keeper prompt bubble (docs/layout.md 13.5, 14.2). */
+  renderOriginPrompt?: (turn: TurnView, index: number) => React.ReactNode;
+  /** Optional renderer for inline Worker cards launched during a turn (docs/layout.md 13.5, 14.2). */
+  renderLaunchedWorkers?: (workerIds: readonly string[], turn: TurnView) => React.ReactNode;
+  /** Suppress pure internal wake prompts with no visible output (docs/layout.md 13.1, 13.5). */
+  hideInternalWakes?: boolean;
 }) {
   // One live line per timeline: only the newest running turn says what the agent does (design-system 6).
   const liveTurnId = live ? turns.findLast((t) => t.state === "running")?.id : undefined;
   return (
     <SessionCwdProvider cwd={cwd}>
       <ol className="flex flex-col gap-6">
-        {turns.map((turn) => (
-          <li key={turn.id} className="flex flex-col">
-            <TurnBody
-              turn={turn}
-              session={session}
-              appear
-              live={turn.id === liveTurnId}
-              now={now}
-              onRespond={onRespond}
-              onOpenSession={onOpenSession}
-              onOpenTerminal={onOpenTerminal}
-            />
-          </li>
-        ))}
+        {turns.map((turn, index) => {
+          if (
+            hideInternalWakes &&
+            turn.cause === "wake" &&
+            turn.blocks.length === 0 &&
+            !(turn.launchedWorkers && turn.launchedWorkers.length > 0)
+          ) {
+            return null;
+          }
+          const originNode = renderOriginPrompt?.(turn, index) ?? null;
+          const workersNode =
+            turn.launchedWorkers && turn.launchedWorkers.length > 0
+              ? (renderLaunchedWorkers?.(turn.launchedWorkers, turn) ?? null)
+              : null;
+          return (
+            <li key={turn.id} className="flex flex-col">
+              <TurnBody
+                turn={turn}
+                session={session}
+                appear
+                live={turn.id === liveTurnId}
+                now={now}
+                originNode={originNode}
+                workersNode={workersNode}
+                hideWakePrompt={hideInternalWakes && turn.cause === "wake"}
+                onRespond={onRespond}
+                onOpenSession={onOpenSession}
+                onOpenTerminal={onOpenTerminal}
+              />
+            </li>
+          );
+        })}
         {outgoing?.map((item) => (
           <li key={item.localId} className="flex flex-col">
             <OutgoingBubble message={item} onRetry={onRetryOutgoing} onOpenTerminal={onOpenTerminal} />
@@ -124,6 +151,9 @@ function TurnBody({
   appear = false,
   live,
   now,
+  originNode,
+  workersNode,
+  hideWakePrompt = false,
   onRespond,
   onOpenSession,
   onOpenTerminal,
@@ -133,6 +163,9 @@ function TurnBody({
   appear?: boolean;
   live: boolean;
   now: number;
+  originNode?: React.ReactNode;
+  workersNode?: React.ReactNode;
+  hideWakePrompt?: boolean;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onOpenTerminal?: () => void;
@@ -162,7 +195,7 @@ function TurnBody({
 
     return (
       <article className={cn("flex flex-col gap-4", appear && "motion-appear")}>
-        <TurnStart turn={turn} />
+        {originNode ?? (hideWakePrompt ? null : <TurnStart turn={turn} />)}
         {pieces.map((piece) =>
           piece.kind === "fold" ? (
             <ProcessFold
@@ -178,6 +211,7 @@ function TurnBody({
           ),
         )}
         {changes.files.length > 0 ? <Changes {...turnChangesToProps(changes, cwd, { maxVisible: 3 })} /> : null}
+        {workersNode}
         <TurnEnd turn={turn} session={session} live={live} now={now} />
         {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
       </article>
@@ -187,7 +221,7 @@ function TurnBody({
   const blocks = mergeAdjacentTools(turn.blocks);
   return (
     <article className={cn("flex flex-col gap-4", appear && "motion-appear")}>
-      <TurnStart turn={turn} />
+      {originNode ?? (hideWakePrompt ? null : <TurnStart turn={turn} />)}
       {blocks.map((block, index) => {
         if (block.kind === "tools") {
           return <ToolsBlockView key={block.id} calls={block.calls} activeBatchOpen={index === blocks.length - 1} />;
@@ -196,6 +230,7 @@ function TurnBody({
         if (block.kind === "subagent") return <SubagentStep key={block.id} block={block} />;
         return renderOutside(block);
       })}
+      {workersNode}
       <TurnEnd turn={turn} session={session} live={live} now={now} />
       {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
     </article>

@@ -68,7 +68,8 @@
       "meaning": "Worker 卡",
       "react": [
         "apps/web/src/screens/session/WorkerDisclosure.tsx",
-        "apps/web/src/screens/session/WorkerPane.tsx"
+        "apps/web/src/screens/session/WorkerPane.tsx",
+        "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
         "apps/apple/Bonfire/UI/SessionTeam.swift",
@@ -80,13 +81,14 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "两端只有旧卡或列表，缺模型、强度和工具次数。"
+      "notes": "React 手机端已实现新版 Worker 卡（含模型、强度、工具次数与用时），桌面端与 iOS 仍待对齐。"
     },
     {
       "id": "completedWorkers",
       "meaning": "已完成 Worker 折叠行",
       "react": [
-        "apps/web/src/ui/agent/TeamTree.tsx"
+        "apps/web/src/ui/agent/TeamTree.tsx",
+        "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
         "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
@@ -97,18 +99,20 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "两端团队树能折叠，任务页还缺带 Worker 和完成图标的汇总行。"
+      "notes": "React 手机端已实现带 Worker 和完成图标的折叠汇总行，桌面端与 iOS 仍待对齐。"
     },
     {
       "id": "waitingForWorkers",
       "meaning": "在等 Worker 行",
-      "react": [],
+      "react": [
+        "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
+      ],
       "swift": [],
       "testdata": null,
       "gallery": [],
       "preview": [],
       "status": "pending",
-      "notes": "两端还没有 Leader 等待 Worker 的状态行。"
+      "notes": "React 手机端已实现「在等 Worker」三余烬点状态行，桌面端与 iOS 仍待补齐。"
     },
     {
       "id": "thinking",
@@ -136,7 +140,8 @@
       "id": "origin",
       "meaning": "来源气泡",
       "react": [
-        "apps/web/src/screens/session/Timeline.tsx"
+        "apps/web/src/screens/session/Timeline.tsx",
+        "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
         "apps/apple/Bonfire/UI/SessionTeam.swift",
@@ -149,7 +154,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "两端仍把首条派活消息折进队伍内部的话。"
+      "notes": "React 手机端已实现 Keeper 与 Leader 左侧来源气泡，桌面端与 iOS 仍待对齐。"
     },
     {
       "id": "changes",
@@ -384,7 +389,8 @@
       "id": "workerCount",
       "meaning": "Worker 计数胶囊",
       "react": [
-        "apps/web/src/screens/session/WorkerDisclosure.tsx"
+        "apps/web/src/screens/session/WorkerDisclosure.tsx",
+        "apps/web/src/screens/main/layoutH/PhoneWorkerCard.tsx"
       ],
       "swift": [
         "apps/apple/Bonfire/UI/SessionChildrenViews.swift"
@@ -395,7 +401,7 @@
       ],
       "preview": [],
       "status": "pending",
-      "notes": "旧入口只有汇总，缺任务级的分状态计数。"
+      "notes": "React 手机端已实现任务级分状态 Worker 计数胶囊，桌面端与 iOS 仍待对齐。"
     },
     {
       "id": "rhythm",

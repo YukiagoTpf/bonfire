@@ -10,11 +10,11 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 状态标记 | ui/agent/StatusMark.tsx、model/home.ts | UI/Components.swift、UI/SessionChildrenViews.swift、Data/HomeModel.swift | testdata/home-model/vectors.json | agent/live | — | ok | — | stateMark |
 | 轮次折行和展开步骤 | ui/agent/ToolTrail.tsx、ui/agent/FoldPanel.tsx、screens/session/Timeline.tsx、screens/session/ToolCalls.tsx | UI/ProcessStepsView.swift、UI/TurnView.swift、Data/Process.swift | — | agent/work、session/claude | — | pending | 两端折行仍用文字汇总，缺图标计数和节奏条。 | turn |
 | 子 agent 行 | screens/session/ToolCalls.tsx | UI/ProcessStepsView.swift、Data/ProcessSubagent.swift | — | session/claude、render/gaps | — | ok | — | subagent |
-| Worker 卡 | screens/session/WorkerDisclosure.tsx、screens/session/WorkerPane.tsx | UI/SessionTeam.swift、UI/SessionChildrenViews.swift | — | session/claude | — | pending | 两端只有旧卡或列表，缺模型、强度和工具次数。 | workerCard |
-| 已完成 Worker 折叠行 | ui/agent/TeamTree.tsx | UI/SessionChildrenViews.swift | — | agent/team | — | pending | 两端团队树能折叠，任务页还缺带 Worker 和完成图标的汇总行。 | completedWorkers |
-| 在等 Worker 行 | — | — | — | — | — | pending | 两端还没有 Leader 等待 Worker 的状态行。 | waitingForWorkers |
+| Worker 卡 | screens/session/WorkerDisclosure.tsx、screens/session/WorkerPane.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionTeam.swift、UI/SessionChildrenViews.swift | — | session/claude | — | pending | React 手机端已实现新版 Worker 卡（含模型、强度、工具次数与用时），桌面端与 iOS 仍待对齐。 | workerCard |
+| 已完成 Worker 折叠行 | ui/agent/TeamTree.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionChildrenViews.swift | — | agent/team | — | pending | React 手机端已实现带 Worker 和完成图标的折叠汇总行，桌面端与 iOS 仍待对齐。 | completedWorkers |
+| 在等 Worker 行 | screens/main/layoutH/PhoneWorkerCard.tsx | — | — | — | — | pending | React 手机端已实现「在等 Worker」三余烬点状态行，桌面端与 iOS 仍待补齐。 | waitingForWorkers |
 | 思考行 | ui/agent/ThinkingLine.tsx、screens/session/Timeline.tsx、screens/session/ChatTimeline.tsx | UI/AgentComponents.swift、UI/ProcessStepsView.swift、UI/TurnView.swift | — | agent/live、session/streaming | — | ok | — | thinking |
-| 来源气泡 | screens/session/Timeline.tsx | UI/SessionTeam.swift、UI/TurnView.swift | — | session/claude、session/codex | — | pending | 两端仍把首条派活消息折进队伍内部的话。 | origin |
+| 来源气泡 | screens/session/Timeline.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionTeam.swift、UI/TurnView.swift | — | session/claude、session/codex | — | pending | React 手机端已实现 Keeper 与 Leader 左侧来源气泡，桌面端与 iOS 仍待对齐。 | origin |
 | 改动卡 | ui/agent/Changes.tsx、screens/session/Timeline.tsx | UI/ProcessStepsView.swift、UI/TurnView.swift | — | agent/work | — | ok | — | changes |
 | 批准卡和危险操作两步确认 | ui/agent/ApprovalCard.tsx、screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/destructive | — | ok | — | approval |
 | 计划卡 | screens/session/InteractionCard.tsx | UI/InteractionPanel.swift | — | session/plan | — | ok | — | plan |
@@ -28,7 +28,7 @@ React 路径相对 `apps/web/src/`，Swift 路径相对 `apps/apple/Bonfire/`，
 | 炉丝 | ui/agent/HearthFilament.tsx、ui/Composer.tsx | UI/LayoutH/HomeComponents.swift、UI/SessionView.swift | — | agent/live | — | ok | — | filament |
 | 任务行 | screens/main/layoutH/SwipeableTaskRow.tsx | — | — | — | — | pending | React 手机端已实现任务行与共用测试向量 testdata/task-model/phone-vectors.json，待 iOS SwiftUI 对齐后补录 swift/testdata。 | taskRow |
 | 任务卡 | — | — | — | — | — | pending | 两端尚未接入多 Leader 的任务卡。 | taskCard |
-| Worker 计数胶囊 | screens/session/WorkerDisclosure.tsx | UI/SessionChildrenViews.swift | — | session/claude | — | pending | 旧入口只有汇总，缺任务级的分状态计数。 | workerCount |
+| Worker 计数胶囊 | screens/session/WorkerDisclosure.tsx、screens/main/layoutH/PhoneWorkerCard.tsx | UI/SessionChildrenViews.swift | — | session/claude | — | pending | React 手机端已实现任务级分状态 Worker 计数胶囊，桌面端与 iOS 仍待对齐。 | workerCount |
 | 节奏条 | ui/agent/Rhythm.tsx | — | — | agent/activity | — | pending | iOS 还没有节奏条。 | rhythm |
 | 任务环 | ui/agent/TaskRing.tsx、screens/main/layoutH/HomeMarks.tsx | UI/LayoutH/HomeComponents.swift | — | agent/team | — | ok | — | taskRing |
 | 清单 | ui/agent/TaskList.tsx、screens/main/layoutI/Inspector.tsx | UI/SessionInspector.swift | — | agent/team | — | pending | iOS 当前步骤仍是静态圆点，缺转圈。 | taskList |

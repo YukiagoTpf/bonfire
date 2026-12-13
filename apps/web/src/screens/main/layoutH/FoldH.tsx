@@ -30,10 +30,11 @@ import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { nameOf } from "./names";
 import { NavStack, type NavFrame } from "./NavStack";
 import { RoutePage, SoloPage } from "./Pages";
-import { buildPhoneHomeModel } from "./phoneModel";
+import { buildPhoneHomeModel, findTaskForSession } from "./phoneModel";
 import { PhoneSearchSheet } from "./PhoneSearchSheet";
 import { ProjectScreen } from "./ProjectScreen";
 import { RootList } from "./RootList";
+import { TaskScreen } from "./TaskScreen";
 import { useAsks, type NeedYouItem } from "./useAsks";
 import { usePhoneFinish } from "./usePhoneFinish";
 
@@ -45,6 +46,7 @@ type LeftFrame =
 type FoldDetail =
   | { kind: "fire-keeper" }
   | { kind: "start"; seed?: StartPageSeed }
+  | { kind: "task"; taskId: string; initialLeaderId?: string; initialWorkerId?: string; openSeq?: number }
   | { kind: "session"; id: string; jumpSeq?: number }
   | { kind: "board"; id: string }
   | { kind: "no-smith"; repoKey: string }
@@ -75,8 +77,18 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const [selectedMachineId, setSelectedMachineId] = useState<string>("all");
   const [searchOpen, setSearchOpen] = useState(false);
   const taskByIdRef = useRef<Map<string, TaskEntry>>(new Map());
+  const detailRef = useRef<FoldDetail>({ kind: "fire-keeper" });
+  const openSeqRef = useRef(0);
   const finish = usePhoneFinish(hub, transport, {
     findTask: (taskId) => taskByIdRef.current.get(taskId),
+    onOptimisticHide: (target) => {
+      if (target.kind !== "task") return;
+      const cur = detailRef.current;
+      if (cur.kind !== "task" || cur.taskId !== target.taskId) return;
+      const snapshot = cur;
+      setDetail({ kind: "fire-keeper" });
+      return () => setDetail(snapshot);
+    },
   });
   const phoneModel = useMemo(
     () =>
@@ -106,7 +118,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   const [leftStack, setLeftStack] = useState<LeftFrame[]>(() => {
     if (initialSmithRepo) return [{ kind: "project", repoKey: initialSmithRepo.key }];
-    if (initial?.session) {
+    if (initial?.session && !findTaskForSession(phoneModel, initial.session)) {
       const repo = repoOfSession(hub, repos, initial.session);
       if (repo) return [{ kind: "project", repoKey: repo.key }];
     }
@@ -139,10 +151,22 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     if (initial?.session) {
       const s = sessionById(hub, initial.session);
       if (s?.role === "super") return { kind: "fire-keeper" };
+      const matched = findTaskForSession(phoneModel, initial.session);
+      if (matched) {
+        return {
+          kind: "task",
+          taskId: matched.task.id,
+          initialLeaderId: matched.leaderId,
+          initialWorkerId: matched.workerId,
+        };
+      }
       return { kind: "session", id: initial.session };
     }
     return { kind: "fire-keeper" };
   });
+  useEffect(() => {
+    detailRef.current = detail;
+  }, [detail]);
 
   const [rightOverlay, setRightOverlay] = useState<RightOverlay | null>(null);
   useBackHandler(!leftStack.length && !rightOverlay && detail.kind !== "fire-keeper", () => {
@@ -163,6 +187,11 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     switch (detail.kind) {
       case "start":
         return { page: "agents", start: detail.seed ?? true };
+      case "task": {
+        const task = phoneModel.tasks.find((t) => t.id === detail.taskId) ?? phoneModel.doneTasks.find((t) => t.id === detail.taskId);
+        const sessionId = detail.initialLeaderId ?? task?.leaderIds[0] ?? task?.allLeaderIds[0];
+        return sessionId ? { page: "agents", session: sessionId } : { page: "agents" };
+      }
       case "fire-keeper":
         return { page: "fire-keeper", ...(initial?.openFireKeeper ? { openFireKeeper: true } : {}) };
       case "session":
@@ -178,7 +207,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       case "manage":
         return { page: "fire-keeper", manage: true };
     }
-  }, [detail, rightOverlay, repos, initial?.openFireKeeper]);
+  }, [detail, rightOverlay, repos, initial?.openFireKeeper, phoneModel.tasks, phoneModel.doneTasks]);
 
   useReportPlace(reportedPlace, initial, onPlace);
 
@@ -207,6 +236,19 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       setDetail({ kind: "fire-keeper" });
       return;
     }
+    const matched = findTaskForSession(phoneModel, id);
+    if (matched) {
+      setRightOverlay(null);
+      openSeqRef.current += 1;
+      setDetail({
+        kind: "task",
+        taskId: matched.task.id,
+        initialLeaderId: matched.leaderId,
+        initialWorkerId: matched.workerId,
+        openSeq: openSeqRef.current,
+      });
+      return;
+    }
     if (s?.role === "worker") {
       const parent = s.parentId ? sessionById(hub, s.parentId) : undefined;
       if (parent) {
@@ -224,9 +266,16 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const replaceWithSmith = (id: string) =>
     setDetail((current) => current === detail ? { kind: "session", id } : current);
 
-  const openTask = (task: TaskEntry) => {
-    const primary = task.leaderIds[0] ?? task.allLeaderIds[0];
-    if (primary) openSession(primary);
+  const openTask = (task: TaskEntry, opts?: { leaderId?: string; workerId?: string }) => {
+    setRightOverlay(null);
+    openSeqRef.current += 1;
+    setDetail({
+      kind: "task",
+      taskId: task.id,
+      initialLeaderId: opts?.leaderId ?? task.leaderIds[0] ?? task.allLeaderIds[0],
+      initialWorkerId: opts?.workerId,
+      openSeq: openSeqRef.current,
+    });
   };
 
   const openProjectFromRoot = (repo: Repo) => {
@@ -302,6 +351,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   };
 
   const selectedSessionId = detail.kind === "session" ? detail.id : undefined;
+  const selectedTaskId = detail.kind === "task" && !rightOverlay ? detail.taskId : undefined;
   const topLeft = leftStack[leftStack.length - 1];
   const selectedProjectKey = topLeft?.kind === "project" ? topLeft.repoKey : undefined;
 
@@ -320,6 +370,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           variant="fold"
           selectedFireKeeper={detail.kind === "fire-keeper" && !rightOverlay}
           selectedSessionId={selectedSessionId}
+          selectedTaskId={selectedTaskId}
           selectedProjectKey={selectedProjectKey}
           selectedBoardId={detail.kind === "board" && !rightOverlay ? detail.id : undefined}
           onOpenFireKeeper={() => {
@@ -454,6 +505,57 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
         />
       );
       break;
+    case "task": {
+      const task =
+        phoneModel.tasks.find((t) => t.id === detail.taskId) ??
+        phoneModel.doneTasks.find((t) => t.id === detail.taskId);
+      rightBase = (
+        <TaskScreen
+          key={detail.taskId}
+          task={task}
+          initialLeaderId={detail.initialLeaderId}
+          initialWorkerId={detail.initialWorkerId}
+          openSeq={detail.openSeq}
+          containedSheets
+          canFinish={finish.canFinish}
+          onOpenSession={(id) => openSession(id)}
+          onReplaceSession={(id) => openSession(id)}
+          onOpenProject={(id, tab) => openProjectPage(id, tab)}
+          onAddLeader={
+            canLaunch
+              ? (targetTask) =>
+                  openStart({
+                    projectId: targetTask.projectId,
+                    machineId: targetTask.machineId,
+                    role: "leader",
+                  })
+              : undefined
+          }
+          onAddWorker={
+            canLaunch
+              ? (targetTask) =>
+                  openStart({
+                    projectId: targetTask.projectId,
+                    machineId: targetTask.machineId,
+                    role: "leader",
+                  })
+              : undefined
+          }
+          onFinishTask={(targetTask) =>
+            finish.requestFinish({
+              kind: "task",
+              taskId: targetTask.id,
+              title: targetTask.title,
+              fallbackSessionId: targetTask.leaderIds[0] ?? targetTask.allLeaderIds[0],
+            })
+          }
+          onFinishSession={(sessionId, title) =>
+            finish.requestFinish({ kind: "session", sessionId, title })
+          }
+        />
+      );
+      break;
+    }
     case "fire-keeper":
       rightBase = (
         <FireKeeperPage

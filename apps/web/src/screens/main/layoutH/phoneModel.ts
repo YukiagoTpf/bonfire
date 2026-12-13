@@ -533,3 +533,28 @@ export function buildPhoneHomeModel(hub: HubSnapshot, options: PhoneHomeOptions 
     doneTasks: taskModel.doneTasks,
   };
 }
+
+export interface TaskSessionMatch {
+  task: TaskEntry;
+  leaderId?: string;
+  workerId?: string;
+}
+
+/** Look up the active or done TaskEntry owning a Leader or Worker session. */
+export function findTaskForSession(
+  model: Pick<PhoneHomeModel, "tasks" | "doneTasks">,
+  sessionId: string,
+): TaskSessionMatch | undefined {
+  for (const list of [model.tasks, model.doneTasks]) {
+    for (const task of list) {
+      if (task.allLeaderIds.includes(sessionId)) {
+        return { task, leaderId: sessionId };
+      }
+      const worker = task.workers.find((w) => w.id === sessionId);
+      if (worker) {
+        return { task, leaderId: worker.parentLeaderId, workerId: worker.id };
+      }
+    }
+  }
+  return undefined;
+}

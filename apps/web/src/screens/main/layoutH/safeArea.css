@@ -7,7 +7,7 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Keep the last scrolled row clear of the bottom-right 「派活」 button + safe area. */
+/* Keep the last scrolled row clear of the bottom-right 「新建任务」 button + safe area. */
 [data-safe-bottom-fab] {
   padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
 }

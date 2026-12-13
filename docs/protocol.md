@@ -84,7 +84,7 @@ message Error {
 | 编号 | 用途 |
 | --- | --- |
 | 100–199 | 握手和通用应答（`ClientHello` 100、`Welcome` 101、`DaemonHello` 102、`DaemonWelcome` 103、`Ok` 110） |
-| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节） |
+| 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节），完成会话或任务 295–296（第 5.12 节） |
 | 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（第 11.12 节），草稿恢复 `RestoreDraft` 432、`RestoreDraftResult` 433（第 8.4 节）。后两组由 daemon 发给 hub |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
 | 700–719 | 登录请求（第 9.8 节）：`GetPairRequest` 700、`PairRequest` 701、`AnswerPairRequest` 702、`PairRequestsUpdate` 703（事件）、机器连接上的 `RequestLocalPairing` 704 和应答 `LocalPairingTicket` 705。和 950 段一样同时走客户端和机器连接 |
@@ -141,6 +141,7 @@ message Error {
 | `remove_project` | 客户端握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。没有这一项时客户端不显示「移除项目」（第 5.9 节） |
 | `folders` | herdr 和运行时环境，含在线 WSL | 此环境接受 `BrowseFolders`、`CheckFolder`。插件环境省略此项 |
 | `user_leaders` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`） | 用户开的 Leader 和客户端开会话时的 worktree：`StartSession.role = LEADER`、`StartSession.worktree`、`SessionSummary.user_driven`、`.worktree`，接 `ResolveWorktree`（第 5.12 节）。没有这一项时客户端不显示「Leader」和「新开 worktree」 |
+| `task_groups` | Web、Apple 的 `ClientHello`，hub 仅对报了此项的 owner 回 `Welcome` | 加入已有任务、完成会话或任务（第 5.12 节） |
 | `user_workers` | Web、Apple 的 `ClientHello`，hub 仅对报了此项的 owner 回 `Welcome` | 指定 Leader 开 Worker（第 5.12 节），`StartSession.parent_session_id` 和 `SessionSummary.user_driven` |
 | `worktrees` | 运行时环境（`EnvInfo.caps`） | 此环境接受 `StartSession.worktree` 和 `RemoveWorktree`（第 5.12 节）。没有这一项时客户端不显示「新开 worktree」，hub 也不转 |
 | `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
@@ -759,7 +760,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 **attention 怎么算**（hub，按顺序，先中先算）：
 
 1. 有给用户的卡片（不是 `handled_by` 别人的）、有 `escalation`、这一轮失败了、有轮到用户的 `trouble`（第 5.10 节）→ 等你。
-2. Worker、没被接管 → 队伍里。
+2. `finished_at_ms` 和 `archived_at_ms` 都有值 → 归档。其他没被接管的 Worker 留在队伍里。
 3. `archived_at_ms` 或 `done_at_ms` 有值 → 归档。
 4. 工作中 → 工作中。
 5. 上次看以后有一轮做完 → 新进展。
@@ -932,13 +933,22 @@ hub 在会话报告、环境更新（同一台电脑的所有环境）和 daemon
 
 2026-12-09 加，hub 能力 `user_leaders`，运行时环境能力 `worktrees`。用户在开始页（`layout.md` 第 12.11 节）直接在项目上开 Leader，自己指挥；客户端开会话（Leader 或普通会话）时可以让 daemon 先建一个 git worktree。
 
+**任务分组和完成**
+
+- 协商 `task_groups` 和 `user_leaders` 的 owner 开新 Leader 可以传 `StartSession.task_id`（34）。Keeper 的 `TeamSpawn.task_id`（10）作用相同。只接受同一个未归档项目的开放任务。恢复、其他角色或跨项目不能指定。省略时每个新 Leader 建自己的任务。旧 hub 没有协商能力时，客户端禁止发加入请求。
+- `Task.leader_session_ids`（12）按加入顺序列完整会话键，第一项也写旧字段 `leader_session_id`。读取旧记录时从旧字段补单成员列表。续接替换对应的一项。成员和下属 Worker 的 `SessionSummary.task_id`（87）相同。上级关系和权限保持独立。
+- `Finish`（295）只给协商了 `task_groups` 的 owner。必填 `request_id`，在 `session`（Leader 或 Worker）和 `task_id` 中选一个。会话包含它的下属，任务包含全部 Leader 和 Worker。默认预检未结束的轮次、主机忙碌、压缩、待答卡片、排队输入、草稿和迁移。有一项忙就返回 `FinishResult`（296）的 `running` 会话引用，整组不动。确认用新 ID 和 `confirm=true`，重试同一请求沿用原 ID。
+- 从子会话开始逐个发 `EndSession{close_pane:true}`，只有确认过才能强制停止。终端请求 agent 退出并关窗格，无头会话由运行时停止。未确认和自动完成都带 `EndSession.only_if_idle`（4）。新运行时在发送锁内复核轮次、队列和卡片，旧运行时只能依靠 hub 的检查。收到成功应答或确认已经结束后写 `SessionSummary.finished_at_ms`（88）和 `archived_at_ms`，保留对话和 worktree。部分失败保留已经确认的会话，整组成功才置任务为 `DONE`。成功返回空的 `running`。
+- 支持恢复的会话仍用 `StartSession.resume_agent_session_id`，无需带任务 ID。恢复后清除该会话的完成、归档和熄火时间，已结束任务回到 `WORKING`，不重启其余成员。不能恢复的 agent 仍受原来的限制。
+- 原有结束命令保留自己的语义。熄火写 `done_at_ms`，沿用 `endWhenIdle` 延迟等空闲。主动完成遇忙返回名单。自动完成只针对 Worker。直接上级读到最后一份完整成功结果的 5 分钟后，hub 检查同一结果、空闲、子会话和接管状态。还有输入、待答卡片或新工作时不关。用户接管后永不自动关。只收到长结果的摘要不算读完。
+
 **开 Leader**：`StartSession{role: LEADER, task_title, worktree, prompt, …}`。
 
 - 只有 owner，且双方报了 `user_leaders`。不满足时 hub 照旧清掉 `role`；客户端只在 `Welcome` 有这一项时显示「Leader」。指定上级开 Worker 的规则见下文。
 - `task_title` 可空，hub 用首条消息第一行，截到 12 个字。
 - 上级：这个项目在同一台电脑、同一文件系统上在跑的 Keeper（第 5.9 节）；没有就没有上级，以后开的 Keeper 也不接管它。
 - 项目按 cwd 归（`ledger.md` 第 2.3 节）。worktree 在仓库里，归到同一个项目。hub 用项目名作工作区名。
-- hub 给它建任务（`Task.branch` 是 worktree 的分支），记一条流水；摘要 `user_driven = true`。
+- 摘要带 `user_driven = true`。未指定 `task_id` 时，hub 建任务并记一条流水，`Task.branch` 取实际的 worktree 分支。加入已有任务时保留原分支和目标。
 - 首条消息是用户的话，照常显示，不算队伍的话（不静音）。
 - 和别的 Leader 一样能 `bonfire team spawn` 开 Worker。
 
@@ -1622,9 +1632,10 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 | `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个 `ModelOption` 带它支持的强度 `efforts`、是否支持图片 `supports_image` 与上下文窗口 `context_window`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库；Agy 用 `agy models` |
 | `Compact{session, instructions}` | `Ok` | 请求压缩上下文，可以附一句要保留什么。herdr、Claude 和 ACP 在投递后应答。Codex 等 `thread/compact/start` 确认接收。Pi 的原生应答同时返回压缩结果或错误 |
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
-| `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
+| `Finish{session, task_id, confirm, request_id}` | `FinishResult{running}` | 完成会话或任务，权限和确认流程见第 5.12 节 |
+| `EndSession{session, close_pane, force, only_if_idle}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
-- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title, worktree, request_id, parent_session_id}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。客户端可按第 5.12 节协商 `user_leaders` 或 `user_workers` 来指定角色、短名和上级。hub 决定发给 daemon 的启动参数。恢复按已有关系启动（第 11.12 节）。`worktree` 见第 5.12 节。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
+- 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title, worktree, request_id, parent_session_id, task_id}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。客户端可按第 5.12 节协商 `user_leaders` 或 `user_workers` 来指定角色、短名和上级。hub 决定发给 daemon 的启动参数。恢复按已有关系启动（第 11.12 节）。`worktree` 见第 5.12 节。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。

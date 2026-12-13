@@ -58,9 +58,17 @@ func newProjectIndex() projectIndex {
 
 func (l *ledgerState) retainTask(t *pb.Task) {
 	if old := l.tasks[t.Id]; old != nil {
-		delete(l.byLeader, old.LeaderSessionId)
+		for _, key := range old.LeaderSessionIds {
+			delete(l.byLeader, key)
+		}
 	}
-	l.tasks[t.Id], l.byLeader[t.LeaderSessionId] = t, t.Id
+	if len(t.LeaderSessionIds) == 0 && t.LeaderSessionId != "" {
+		t.LeaderSessionIds = []string{t.LeaderSessionId}
+	}
+	l.tasks[t.Id] = t
+	for _, key := range t.LeaderSessionIds {
+		l.byLeader[key] = t.Id
+	}
 }
 
 func ledgerID() string { return strings.ToLower(rand.Text()) }

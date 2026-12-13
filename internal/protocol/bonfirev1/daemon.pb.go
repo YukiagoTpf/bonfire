@@ -2577,8 +2577,10 @@ type TeamSpawn struct {
 	Model          string `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
 	Effort         string `protobuf:"bytes,8,opt,name=effort,proto3" json:"effort,omitempty"`
 	PermissionMode string `protobuf:"bytes,9,opt,name=permission_mode,json=permissionMode,proto3" json:"permission_mode,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// A Keeper may start another Leader in its project's task.
+	TaskId        string `protobuf:"bytes,10,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TeamSpawn) Reset() {
@@ -2670,6 +2672,13 @@ func (x *TeamSpawn) GetEffort() string {
 func (x *TeamSpawn) GetPermissionMode() string {
 	if x != nil {
 		return x.PermissionMode
+	}
+	return ""
+}
+
+func (x *TeamSpawn) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
 	}
 	return ""
 }
@@ -3559,7 +3568,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x04stop\x18\x12 \x01(\v2\x14.bonfire.v1.TeamStopH\x00R\x04stop\x128\n" +
 	"\x06ledger\x18\x13 \x01(\v2\x1e.bonfire.v1.AgentLedgerRequestH\x00R\x06ledger\x12\x18\n" +
 	"\x06result\x18\x14 \x01(\tH\x00R\x06resultB\x04\n" +
-	"\x02op\"\x85\x02\n" +
+	"\x02op\"\x9e\x02\n" +
 	"\tTeamSpawn\x12+\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x17.bonfire.v1.SessionRoleR\x04role\x12\x1a\n" +
 	"\blauncher\x18\x02 \x01(\tR\blauncher\x12\x18\n" +
@@ -3569,7 +3578,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x05title\x18\x06 \x01(\tR\x05title\x12\x14\n" +
 	"\x05model\x18\a \x01(\tR\x05model\x12\x16\n" +
 	"\x06effort\x18\b \x01(\tR\x06effort\x12'\n" +
-	"\x0fpermission_mode\x18\t \x01(\tR\x0epermissionMode\"8\n" +
+	"\x0fpermission_mode\x18\t \x01(\tR\x0epermissionMode\x12\x17\n" +
+	"\atask_id\x18\n" +
+	" \x01(\tR\x06taskId\"8\n" +
 	"\bTeamSend\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\"(\n" +

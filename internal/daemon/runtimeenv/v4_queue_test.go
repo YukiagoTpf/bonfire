@@ -697,7 +697,20 @@ func TestV4QueueActions(t *testing.T) {
 	})
 }
 
-// Ending a session cancels what it had queued and says so.
+// Work that arrived after the hub's idle check must survive a gentle Finish.
+func TestOrch3FinishRechecksIdle(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	req := &pb.Envelope{Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: r.ref, OnlyIfIdle: true}}}
+	if _, err := r.env.HandleRequest(r.ctx, req); err == nil {
+		t.Fatal("idle-only close cancelled active work")
+	}
+	r.waitQueued("A")
+}
+
+// Explicitly ending a session cancels what it had queued and says so.
 func TestV4EndSessionCancelsTheQueue(t *testing.T) {
 	r := newV4Rig(t, runtime.KindClaude, nil)
 	r.turnStart("t0", "", "work")

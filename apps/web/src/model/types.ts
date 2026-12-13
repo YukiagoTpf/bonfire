@@ -188,6 +188,7 @@ export interface SessionView {
   pendingCards?: number;
   taskId?: string;
   waitingForWorkers?: boolean;
+  finishedAt?: number;
   /** Leader of a worker, keeper of a leader. */
   parentId?: string;
   /** What it is doing right now, while working: 「正在跑 npm test」. */
@@ -505,6 +506,7 @@ export interface HubCapabilities {
   headlessMove?: boolean;
   userLeaders?: boolean;
   userWorkers?: boolean;
+  taskGroups?: boolean;
 }
 
 export type InviteTarget = "device" | "machine";
@@ -682,6 +684,7 @@ export interface TaskView {
   state: TaskState;
   /** Full session key: machine/env/session (proto Task.leader_session_id). */
   leaderSessionId: string;
+  leaderSessionIds?: string[];
   /** Where the work happens, usually a git worktree (proto Task.dir). */
   dir: string;
   /** The leader's worktree branch when it started in one (proto Task.branch). */

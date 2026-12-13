@@ -97,6 +97,7 @@ func teamSpawn(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 	launcher := fs.String("agent", "", "launcher on the target machine (default: your agent's)")
 	machine := fs.String("machine", "", "machine name (default: this one)")
 	dir := fs.String("dir", "", "working directory (default: yours)")
+	task := fs.String("task", "", "existing project task ID (Keeper only)")
 	title := fs.String("title", "", "short task name, 12 characters or less")
 	model := fs.String("model", "", "model")
 	effort := fs.String("effort", "", "effort")
@@ -108,7 +109,7 @@ func teamSpawn(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 	if len(pos) == 0 {
 		return nil, errors.New(`usage: bonfire team spawn [-role leader|worker] [-title t] [-dir d] "<task>"`)
 	}
-	s := &pb.TeamSpawn{Launcher: *launcher, Machine: *machine, Prompt: strings.Join(pos, " "),
+	s := &pb.TeamSpawn{TaskId: *task, Launcher: *launcher, Machine: *machine, Prompt: strings.Join(pos, " "),
 		Title: *title, Model: *model, Effort: *effort, PermissionMode: *mode}
 	switch *role {
 	case "":

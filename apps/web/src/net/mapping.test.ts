@@ -292,6 +292,7 @@ describe("turns", () => {
   });
 
   it("maps a Leader wait, launch and wake without reading the prompt", () => {
+    expect(sessionView(summary("member", { taskId: "g", finishedAtMs: 345n }), EMPTY_FLEET)).toMatchObject({ taskId: "g", finishedAt: 345 });
     expect(sessionView(summary("l", { waitingForWorkers: true }), EMPTY_FLEET).waitingForWorkers).toBe(true);
     const t = turn({
       launchedWorkers: [ref("a")],
@@ -809,6 +810,7 @@ describe("L3 ledger, project, task and Fire Keeper mapping", () => {
       projectId: "proj-1",
       state: "review",
       leaderSessionId: "m1/native/claude:lead",
+      leaderSessionIds: ["m1/native/claude:lead"],
     });
     expect(snap.tasks[0]?.acceptance.evidence[0]?.attachment.url).toBe("/v1/blobs/0123456789abcdef0123456789abcdef?session=m1%2Fnative%2Fclaude%3Alead");
     expect(snap.sessions[0]?.role).toBe("super");

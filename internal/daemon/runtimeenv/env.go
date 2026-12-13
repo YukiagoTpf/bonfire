@@ -3570,6 +3570,10 @@ func (e *Env) endSession(ctx context.Context, m *pb.EndSession) error {
 		e.mu.Unlock()
 		return nil
 	}
+	if m.OnlyIfIdle && (s.turnActive || len(s.queue) > 0 || e.hasOpenInteractionLocked(s.id)) {
+		e.mu.Unlock()
+		return refused(pb.Refusal_REFUSAL_BUSY, "会话正在工作或等待回复")
+	}
 	if s.sleeping || s.runner == nil {
 		holderID := s.holderID
 		if !s.sleeping && holderID != "" {

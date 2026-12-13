@@ -461,6 +461,10 @@ message SessionSummary {
   bool user_driven = 85;
   // The Leader has yielded to its Workers. Other state fields remain compatible.
   bool waiting_for_workers = 86;
+  // Hub-owned membership, inherited by Workers.
+  string task_id = 87;
+  // Set on acknowledged Finish. Cleared by resume.
+  int64 finished_at_ms = 88;
   uint64 rev = 31;
 }
 

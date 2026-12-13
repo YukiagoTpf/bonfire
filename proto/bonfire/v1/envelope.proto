@@ -119,6 +119,8 @@ message Envelope {
     DesktopNotification desktop_notification = 292;
     NudgeSession nudge_session = 293;
     ResolveTrouble resolve_trouble = 294;
+    Finish finish = 295;
+    FinishResult finish_result = 296;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

@@ -503,6 +503,9 @@ func (s *Store) appendItems(skey string, reset bool, items []*pb.Item, turns []*
 	}
 	defer tx.Rollback()
 	if reset {
+		if err := restoreLaunches(tx, skey, turns); err != nil {
+			return err
+		}
 		for _, q := range []string{`DELETE FROM items WHERE skey = ?`, `DELETE FROM turns WHERE skey = ?`} {
 			if _, err := tx.Exec(q, skey); err != nil {
 				return err

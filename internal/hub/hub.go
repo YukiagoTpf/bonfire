@@ -299,9 +299,22 @@ func (h *Hub) load() error {
 		}
 	}
 	for _, s := range h.sessions {
+		migrated := false
+		if s.sum.TaskId == "" {
+			for parent, depth := s, 0; parent != nil && depth <= teamDepthMax; depth++ {
+				if task := h.findTaskLocked(sessionKey(parent.sum.Ref)); task != nil {
+					s.sum.TaskId, migrated = task.Id, true
+					break
+				}
+				if parent.sum.Parent == nil {
+					break
+				}
+				parent = h.sessions[sessionKey(parent.sum.Parent)]
+			}
+		}
 		// Recompute a hidden member's parent's counts even when the stored
 		// status already reflects that the hub is offline.
-		if st := h.stateLocked(s.sum); st != s.sum.State || paneUnverified(s.sum) && s.sum.GetParent() != nil {
+		if st := h.stateLocked(s.sum); migrated || st != s.sum.State || paneUnverified(s.sum) && s.sum.GetParent() != nil {
 			s.sum.State = st
 			changed = append(changed, s.sum)
 		}

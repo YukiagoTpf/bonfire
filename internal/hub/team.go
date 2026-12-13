@@ -296,7 +296,7 @@ func (h *Hub) teamPublishLocked(objs []proto.Message) []proto.Message {
 	}
 	for _, obj := range objs {
 		if sum, ok := obj.(*pb.SessionSummary); ok {
-			sum.WaitingForWorkers = sum.Role == pb.SessionRole_SESSION_ROLE_LEADER && idle(sum) && sum.DoneAtMs == 0 && sum.PendingInteractions == 0 && sum.Team.GetWorking() > 0
+			sum.WaitingForWorkers = sum.Role == pb.SessionRole_SESSION_ROLE_LEADER && idle(sum) && sum.DoneAtMs == 0 && sum.FinishedAtMs == 0 && sum.PendingInteractions == 0 && sum.Team.GetWorking() > 0
 		}
 	}
 	return objs
@@ -325,6 +325,7 @@ func (h *Hub) teamCarryLocked(old, sum *pb.SessionSummary) []proto.Message {
 	if sum.Parent == nil || (old.UserDriven && !sum.UserDriven) {
 		sum.Parent = cloneRef(old.Parent)
 	}
+	sum.TaskId = old.TaskId
 	sum.TakenOver = sum.TakenOver || old.TakenOver
 	sum.UserDriven = sum.UserDriven || old.UserDriven
 	okey := sessionKey(old.Ref)

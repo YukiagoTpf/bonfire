@@ -200,6 +200,18 @@ func TestOrch2EndAfterRestart(t *testing.T) {
 	if _, err := r.teamDone(r.skey("claude:s1"), &pb.TeamDone{}); err != nil {
 		t.Fatal(err)
 	}
+	// Isolate the idle deadline. A crash before the child's acknowledgement
+	// must replay that child too (covered by TestOrch3StopRecovery).
+	waitFor(t, "durable child stop", func() bool {
+		var n int
+		return r.store.db.QueryRow("SELECT count(*) FROM commands WHERE kind='done-children' AND status='done'").Scan(&n) == nil && n == 1
+	})
+	if len(r.ends) != 1 {
+		t.Fatalf("expected a single child stop, got %d", len(r.ends))
+	}
+	if e := <-r.ends; e.Session.SessionId != "claude:s2" || !e.Force {
+		t.Fatalf("child end: %v", e)
+	}
 	h := afterCommandRestart(t, r.testHub)
 	h.now = r.clock.now
 	d := h.connect(t)

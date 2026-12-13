@@ -33,6 +33,10 @@ func TestTeamArgs(t *testing.T) {
 		t.Fatal("keepers are not spawned")
 	}
 
+	if join, err := buildTeam(t, "spawn", "--role", "leader", "--task", "group", "review"); err != nil || join.GetSpawn().GetTaskId() != "group" {
+		t.Fatalf("spawn in task %v %v", join, err)
+	}
+
 	req, _ = buildTeam(t, "wait", "a", "b", "-until", "needs", "-timeout", "9000")
 	if w := req.GetWait(); len(w.Sessions) != 2 || w.Until != pb.TeamWaitUntil_TEAM_WAIT_UNTIL_NEEDS || w.TimeoutS != 600 {
 		t.Fatalf("wait %v", w)

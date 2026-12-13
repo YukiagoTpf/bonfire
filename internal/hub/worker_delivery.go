@@ -284,7 +284,17 @@ func (h *Hub) bindWake(tx *sql.Tx, key string, t *pb.Turn, msgID string) error {
 		return err
 	}
 	_, err = tx.Exec(`UPDATE worker_events SET delivery=CASE WHEN preview=0 THEN 'read' ELSE 'sent' END WHERE batch=? AND delivery IN ('pending','sent')`, id)
-	return err
+	if err != nil {
+		return err
+	}
+	for _, notice := range t.WorkerNotices {
+		if notice.Outcome == workerDone {
+			if err := h.armAutoFinish(tx, sessionKey(notice.Worker)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (h *Hub) workerResult(parent, query string) (*pb.TeamReply, error) {
@@ -310,7 +320,7 @@ func (h *Hub) workerResult(parent, query string) (*pb.TeamReply, error) {
 	if len(parts) == 2 {
 		id = parts[1]
 	}
-	err = tx.QueryRow(`SELECT id,result FROM worker_events WHERE parent=? AND worker=? AND delivery!='void' AND (?='' OR id=?) ORDER BY rowid DESC LIMIT 1`, parent, sessionKey(s.sum.Ref), id, id).Scan(&id, &text)
+	err = tx.QueryRow(`SELECT id,result FROM worker_events WHERE parent=? AND worker=? AND delivery IN ('sent','read') AND (?='' OR id=?) ORDER BY rowid DESC LIMIT 1`, parent, sessionKey(s.sum.Ref), id, id).Scan(&id, &text)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound("Worker result")
 	}
@@ -320,7 +330,43 @@ func (h *Hub) workerResult(parent, query string) (*pb.TeamReply, error) {
 	if _, err = tx.Exec("UPDATE worker_events SET delivery='read' WHERE id=?", id); err != nil {
 		return nil, err
 	}
+	if err := h.armAutoFinish(tx, sessionKey(s.sum.Ref)); err != nil {
+		return nil, err
+	}
 	return &pb.TeamReply{Message: text}, tx.Commit()
+}
+
+// Turn IDs are sequence-based. Reusing one for a different prompt after a
+// rewrite must not attach an earlier launch to unrelated work.
+func restoreLaunches(tx *sql.Tx, key string, turns []*pb.Turn) error {
+	rows, err := tx.Query(`SELECT t.turn_id,t.data FROM turns t JOIN
+ (SELECT DISTINCT launch FROM worker_tasks WHERE parent=? AND launch!='') w
+ ON w.launch=t.turn_id WHERE t.skey=?`, key, key)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byID := make(map[string]*pb.Turn, len(turns))
+	for _, turn := range turns {
+		byID[turn.TurnId] = turn
+	}
+	for rows.Next() {
+		var id string
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return err
+		}
+		if current := byID[id]; current != nil {
+			old := &pb.Turn{}
+			if err := proto.Unmarshal(data, old); err != nil {
+				return err
+			}
+			if old.Prompt == current.Prompt {
+				current.LaunchedWorkers = old.LaunchedWorkers
+			}
+		}
+	}
+	return rows.Err()
 }
 
 func (h *Hub) workerTurns(tx *sql.Tx, s *pb.SessionSummary, st Stream, from uint64, items []*pb.Item, turns []*pb.Turn, reset bool) error {
@@ -340,6 +386,14 @@ func (h *Hub) workerTurns(tx *sql.Tx, s *pb.SessionSummary, st Stream, from uint
 			}
 			if err := h.bindWake(tx, key, t, msgID); err != nil {
 				return err
+			}
+			if !reset && s.Role == pb.SessionRole_SESSION_ROLE_WORKER && t.Prompt != "" && t.SeqFrom >= from {
+				if err := cancelTimer(tx, "auto-finish", key); err != nil {
+					return err
+				}
+				if _, err := tx.Exec("UPDATE worker_tasks SET latest=NULL WHERE worker=?", key); err != nil {
+					return err
+				}
 			}
 			if !reset && t.Prompt != "" && !t.FromTeam && t.SeqFrom >= from { // new owner input re-arms the parent
 				if _, err := tx.Exec("DELETE FROM worker_stops WHERE parent=?", key); err != nil {

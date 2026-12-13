@@ -141,11 +141,18 @@ export interface StartSessionInput {
 
 /** Input to start a user-driven Leader under a project's Keeper (proto StartSession.role = LEADER). */
 export interface StartLeaderInput extends StartSessionInput {
+  taskId?: string;
   title?: string;
 }
 
+/** Retry with the same ID. Confirmation is a separate command. */
+export type FinishInput = { requestId: string; confirm?: boolean } & (
+  | { taskId: string; sessionId?: never }
+  | { sessionId: string; taskId?: never }
+);
+
 /** A new Worker shares its Leader's machine and environment. */
-export interface StartWorkerInput extends Omit<StartLeaderInput, "machineId" | "envId" | "projectId" | "cwd" | "launcher"> {
+export interface StartWorkerInput extends Omit<StartLeaderInput, "taskId" | "machineId" | "envId" | "projectId" | "cwd" | "launcher"> {
   parentId: string;
   cwd?: string;
   launcher?: string;
@@ -279,6 +286,7 @@ export interface Transport {
   startSession(input: StartSessionInput): Promise<SessionView>;
   /** Starts a user-driven Leader under a project's Keeper (owner + user_leaders, StartSession{role: LEADER}). */
   startLeader?(input: StartLeaderInput): Promise<SessionView>;
+  finish?(input: FinishInput): Promise<string[]>;
   startWorker?(input: StartWorkerInput): Promise<SessionView>;
   /** Keeps or removes a session's worktree after it ended (owner + user_leaders, ResolveWorktree §5.12). */
   resolveWorktree?(sessionId: string, action: "keep" | "delete", force?: boolean): Promise<WorktreeResultView>;

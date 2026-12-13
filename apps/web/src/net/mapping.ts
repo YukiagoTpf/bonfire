@@ -540,6 +540,8 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     escalation: escalationOf(s, fleet),
     pendingCards: s.pendingInteractions || undefined,
     parentId: parent,
+    ...(s.taskId ? { taskId: s.taskId } : {}),
+    ...(s.finishedAtMs ? { finishedAt: ms(s.finishedAtMs) } : {}),
     ...(s.waitingForWorkers ? { waitingForWorkers: true } : {}),
     activity,
     cwd: s.cwd || undefined,
@@ -1487,6 +1489,7 @@ export function taskView(t: PTask): TaskView {
     goal: t.goal,
     state: PROTO_TASK_STATE[t.state] ?? "planning",
     leaderSessionId: t.leaderSessionId,
+    leaderSessionIds: t.leaderSessionIds.length ? [...t.leaderSessionIds] : t.leaderSessionId ? [t.leaderSessionId] : [],
     dir: t.dir,
     ...(t.branch ? { branch: t.branch } : {}),
     acceptance: {

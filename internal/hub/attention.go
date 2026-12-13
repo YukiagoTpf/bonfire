@@ -184,6 +184,9 @@ func (h *Hub) attentionLocked(skey string, s *pb.SessionSummary) pb.Attention {
 	if h.waitsOnUserLocked(skey, s) {
 		return pb.Attention_ATTENTION_WAITING_ON_YOU
 	}
+	if s.FinishedAtMs != 0 && s.ArchivedAtMs != 0 {
+		return pb.Attention_ATTENTION_ARCHIVED
+	}
 	if s.Role == pb.SessionRole_SESSION_ROLE_WORKER && !s.TakenOver {
 		return pb.Attention_ATTENTION_TEAM
 	}

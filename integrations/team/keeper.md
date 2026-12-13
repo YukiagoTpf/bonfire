@@ -8,7 +8,7 @@ Team commands accept `--json` for the hub's reply. A session can be identified b
 
 | Command | Result |
 | --- | --- |
-| `bonfire team spawn --role leader [--title <name>] [--dir <dir>] [--agent <launcher>] [--machine <name>] [--model <model>] [--effort <effort>] [--mode <mode>] "<task>"` | Starts a Leader session and returns its ID. |
+| `bonfire team spawn --role leader [--task <task-id>] [--title <name>] [--dir <dir>] [--agent <launcher>] [--machine <name>] [--model <model>] [--effort <effort>] [--mode <mode>] "<task>"` | Starts a Leader session and returns its ID. Use --task to join an open task in this project. |
 | `bonfire team status [<session>…]` | Returns Leader states, briefs and open cards. |
 | `bonfire team wait [<session>…] [--until done\|needs\|any] [--timeout <seconds>]` | Waits for a turn to finish or a card to open on a Leader started by the Keeper. Defaults to `any` and a 600-second timeout. |
 | `bonfire team send <session> "<text>"` | Sends a message to a Leader. |

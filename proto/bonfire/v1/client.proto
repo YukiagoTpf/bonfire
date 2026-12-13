@@ -302,6 +302,21 @@ message StartSession {
   string parent_session_id = 32;
   // Hub to a team_limits runtime: adopt uploads now, wait for SendMessage.
   bool defer_first_message = 33;
+  // task_groups: join an open task when starting a new Leader.
+  string task_id = 34;
+}
+
+// Owner only. Supply exactly one target. Confirmation uses a fresh request ID.
+message Finish {
+  SessionRef session = 1;
+  string task_id = 2;
+  bool confirm = 3;
+  string request_id = 4;
+}
+
+message FinishResult {
+  // Nonempty means nothing was closed.
+  repeated SessionRef running = 1;
 }
 
 // What StartSession.worktree asks for (docs/protocol.md §5.12).
@@ -589,6 +604,8 @@ message EndSession {
   // is closed without asking it to exit. Set by the hub for team members
   // it ends (StopTeam, bonfire team stop and done).
   bool force = 3;
+  // Finish preflight can race a new turn. Check again under the runtime's send lock.
+  bool only_if_idle = 4;
 }
 
 // The models the agent offers the session. Reply: ModelList.

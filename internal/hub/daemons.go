@@ -579,6 +579,14 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedTitle(sum, ds, d.link != nil)
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
+		if prevStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING && running(sum) && sum.FinishedAtMs != 0 {
+			clearFinish(sum)
+			if task := h.ledger.tasks[sum.TaskId]; task != nil && taskFinished(task.State) {
+				if err := h.setTaskStateLocked(task, pb.TaskState_TASK_STATE_WORKING, "继续"); err != nil {
+					h.log.Error("resuming finished task", "err", err)
+				}
+			}
+		}
 		s.defaultCodexPaneAttribution = defaultCodex && ds.Agent == "codex"
 		s.discoverySince = time.Time{}
 		if ds.HostStatus != pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || !batch.includesCandidate(ds.SessionId, at) {

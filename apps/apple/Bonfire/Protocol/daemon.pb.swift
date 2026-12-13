@@ -1277,6 +1277,9 @@ public nonisolated struct Bonfire_V1_TeamSpawn: Sendable {
 
   public var permissionMode: String = String()
 
+  /// A Keeper may start another Leader in its project's task.
+  public var taskID: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3403,7 +3406,7 @@ nonisolated extension Bonfire_V1_TeamRequest: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TeamSpawn"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}role\0\u{1}launcher\0\u{1}machine\0\u{1}cwd\0\u{1}prompt\0\u{1}title\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}role\0\u{1}launcher\0\u{1}machine\0\u{1}cwd\0\u{1}prompt\0\u{1}title\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}task_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3420,6 +3423,7 @@ nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf
       case 7: try { try decoder.decodeSingularStringField(value: &self.model) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.effort) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self.permissionMode) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.taskID) }()
       default: break
       }
     }
@@ -3453,6 +3457,9 @@ nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf
     if !self.permissionMode.isEmpty {
       try visitor.visitSingularStringField(value: self.permissionMode, fieldNumber: 9)
     }
+    if !self.taskID.isEmpty {
+      try visitor.visitSingularStringField(value: self.taskID, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3466,6 +3473,7 @@ nonisolated extension Bonfire_V1_TeamSpawn: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.model != rhs.model {return false}
     if lhs.effort != rhs.effort {return false}
     if lhs.permissionMode != rhs.permissionMode {return false}
+    if lhs.taskID != rhs.taskID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

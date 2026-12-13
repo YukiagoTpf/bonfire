@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS commands (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, session_key TEXT NOT NULL,
  status TEXT NOT NULL, result BLOB, created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS task_operations (
+ command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL, finishing INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_busy ON task_operations(task_id,finishing);
 CREATE INDEX IF NOT EXISTS commands_age ON commands(created_at) WHERE status!='pending';
 CREATE TABLE IF NOT EXISTS changes (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT, rev INTEGER,

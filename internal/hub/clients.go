@@ -61,6 +61,7 @@ type clientConn struct {
 	removeProject     atomic.Bool
 	userLeaders       atomic.Bool
 	userWorkers       atomic.Bool
+	taskGroups        atomic.Bool
 	fireKeeperSwap    atomic.Bool
 	headlessMove      atomic.Bool
 	spaces            atomic.Bool
@@ -420,6 +421,14 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return okReply(h.unregisterPush(c.dev))
 	case *pb.Envelope_RegisterLiveActivity:
 		return okReply(h.registerLiveActivity(c.dev, b.RegisterLiveActivity))
+	case *pb.Envelope_Finish:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, forbiddenf("only owners can finish tasks or sessions")
+		}
+		if !c.taskGroups.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "task_groups capability is required")
+		}
+		return h.finish(c.dev.ID, b.Finish)
 	case *pb.Envelope_StopTeam:
 		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not end sessions")
@@ -541,6 +550,10 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 		if protocol.HasCap(hello.Capabilities, protocol.CapUserLeaders) {
 			c.userLeaders.Store(true)
 			caps = append(caps, protocol.CapUserLeaders)
+		}
+		if protocol.HasCap(hello.Capabilities, protocol.CapTaskGroups) {
+			c.taskGroups.Store(true)
+			caps = append(caps, protocol.CapTaskGroups)
 		}
 		if protocol.HasCap(hello.Capabilities, protocol.CapUserWorkers) {
 			c.userWorkers.Store(true)

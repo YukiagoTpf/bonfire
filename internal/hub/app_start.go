@@ -26,6 +26,17 @@ func (c *clientConn) startSession(in *pb.StartSession) (*pb.Envelope, error) {
 		if m.GetDeferFirstMessage() {
 			return forbiddenf("only the hub may defer the first message")
 		}
+		if m.TaskId != "" {
+			if c.dev == nil || c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+				return forbiddenf("only owners can join a task")
+			}
+			if !c.taskGroups.Load() || !c.userLeaders.Load() {
+				return protocol.Errorf(protocol.CodeUnsupported, "task_groups and user_leaders are required")
+			}
+			if m.Role != pb.SessionRole_SESSION_ROLE_LEADER || m.ResumeAgentSessionId != "" || m.ParentSessionId != "" {
+				return invalidf("task_id requires a new Leader")
+			}
+		}
 		m.Agent = ""
 		if m.ParentSessionId != "" || m.Role == pb.SessionRole_SESSION_ROLE_WORKER && c.userWorkers.Load() {
 			if c.dev == nil || c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
@@ -71,6 +82,9 @@ func (c *clientConn) startSession(in *pb.StartSession) (*pb.Envelope, error) {
 			m.Role = pb.SessionRole_SESSION_ROLE_LEADER
 			m.TaskTitle = teamTaskTitle(title, m.Prompt)
 			projectID = h.deepestLocked(m.MachineId, m.EnvId, m.Cwd)
+			if err := h.checkTaskJoinLocked(m.TaskId, projectID); err != nil {
+				return err
+			}
 			if p := h.ledger.projects[projectID]; p != nil {
 				m.Workspace = p.Name
 				parent, _ = h.keeperTargetLocked(p, &pb.ProjectLocation{MachineId: m.MachineId, EnvId: m.EnvId})
@@ -120,7 +134,7 @@ func (h *Hub) checkWorkerParentLocked(ref *pb.SessionRef) error {
 		return errNotFound("parent Leader")
 	case leader.sum.Role != pb.SessionRole_SESSION_ROLE_LEADER:
 		return invalidf("the parent session must be a Leader")
-	case !running(leader.sum) || leader.sum.DoneAtMs != 0 || paneUnverified(leader.sum):
+	case !running(leader.sum) || leader.sum.DoneAtMs != 0 || leader.sum.FinishedAtMs != 0 || paneUnverified(leader.sum):
 		return invalidf("the parent Leader has ended")
 	case h.machines[ref.MachineId].GetHubId() != "":
 		return protocol.Errorf(protocol.CodeUnsupported, "teams are not supported over a hub link")

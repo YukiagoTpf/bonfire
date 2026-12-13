@@ -162,15 +162,21 @@ func (h *Hub) answeredEscalation(skey string) {
 // takeOver gives a worker's cards to the user from now on (TakeOver) and
 // tells its leader.
 func (h *Hub) takeOver(ref *pb.SessionRef) error {
+	// Serialize with the last idle check and the actual close. Whichever
+	// acquires the lock second must see the first operation's result.
+	if lock := h.sendLock(sessionKey(ref)); lock != nil {
+		lock.Lock()
+		defer lock.Unlock()
+	}
 	h.mu.Lock()
 	s := h.sessions[sessionKey(ref)]
 	if s == nil {
 		h.mu.Unlock()
 		return errNotFound("session")
 	}
-	if s.sum.Role != pb.SessionRole_SESSION_ROLE_WORKER {
+	if s.sum.Role != pb.SessionRole_SESSION_ROLE_WORKER || s.sum.FinishedAtMs != 0 {
 		h.mu.Unlock()
-		return invalidf("only a worker can be taken over")
+		return invalidf("only an unfinished worker can be taken over")
 	}
 	var changed []proto.Message
 	if !s.sum.TakenOver {

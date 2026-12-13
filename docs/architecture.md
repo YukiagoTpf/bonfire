@@ -436,6 +436,9 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 ### 5.8 Agent 队伍
 
+- owner 可用 `Finish` 完成单个 Worker、一个 Leader 的队伍或整个任务。先列出仍在工作的成员供确认。子会话先关，逐个保存应答和剩余名单。会话保留历史和 worktree，恢复时按原关系重开。
+- Worker 的最后一份成功结果被直接上级读完 5 分钟后，hub 再检查空闲、输入、卡片和子会话。用户接管的 Worker 不自动关闭。具体约定见 [协议 5.12](protocol.md#512-用户开的-leader-和-worktree)。
+
 2026-11-05 定。[编排](orchestration.md)第 1、2 步已合入，第 3 步在 `wt/orch-3` 实现。用户的话：「给 agent 去操作 Bonfire 对话的能力……我只需要关注管家 agent 和 leader agent，leader 下面的我就不管了，但是保留我进去看的能力。」「充分利用 herdr 的能力，让 agent 自己派发其他 agent，不要老是用 subagent。」
 
 **命令和执行顺序**（[协议 2.5](protocol.md#25-命令回执和待办)）
@@ -451,13 +454,13 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | 角色 | 界面上 | 一个项目里 | 干什么 |
 | --- | --- | --- | --- |
 | `keeper` | 「<项目名> Keeper」 | 通常 1 个常驻，目录迁移后可有多个 | 用户跟它说要做什么；它拆成事、开 Leader、汇总、回答 Leader 拿不准的 |
-| `leader` | Leader | 每件事 1 个 | 定计划、开 Worker、验收合并、写简报；做完「熄火」 |
+| `leader` | Leader | 每个任务 1–N 个 | 定计划、开 Worker、验收合并、写简报；做完「熄火」 |
 | `worker` | Worker | 每个 Leader 0–N 个 | 干具体的活。是真的 agent 进程，不是 subagent |
 | 空 | 独行 | 任意 | 用户开的普通会话 |
 
 - 每个项目对应一台电脑、一个文件系统里的一个目录（同一文件系统上的环境算同一个地方，`ledger.md` 第 2.1.1 节）。`AskKeeper` 按项目 id 找 Keeper。两个同名项目各有自己的 Keeper。
 - 队伍成员（Keeper、Leader、Worker）都在无界面运行时环境里跑（2026-12-07 用户定，`ledger.md` 第 2.9 节）：从终端里的 Keeper 派出的 Leader 也一样。没有运行时环境的电脑启动失败并说明怎么开。
-- 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
+- 同一个任务可以有多个 Leader。每个 Leader 管自己的 Worker。任务归属和队伍上下级分开记录，加入任务不会获得指挥其他 Leader 的权限。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
 - owner 可以从开始页开 Leader，首条消息按用户消息显示。hub 把同一项目、同一电脑和文件系统上在跑的 Keeper 记为上级。没有 Keeper 时留空，以后开的 Keeper 也不接管。
 - 用户直接指挥自己开的 Leader。它的求助、Worker 超时未答的卡片和第一档卡住都给用户。Keeper 的 `status` 标出这类 Leader，`wait` 不等它，`send`、`answer`、`stop` 由用户操作。
 - 新开 Leader 或普通会话时可以请支持 `worktrees` 的运行时先建 worktree。会话结束后首页请用户选择保留或删除，不发推送（`protocol.md` 第 5.12 节）。
@@ -562,7 +565,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker，忙着的也结束（直接关窗格）；到了本机上限，`spawn` 报错，Leader 自己求助。
 
-**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、文件系统和所选目录保存项目。会话按工作目录归到最深的项目根。worktree 内的目录按原检出里的相对位置归项目。Git 远端只供显示。Keeper 或用户开 Leader 时创建任务，记录 worktree 的实际分支。Leader 退出时收尾，显式失败保留，在一轮中间退出时记「中断」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
+**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、文件系统和所选目录保存项目。会话按工作目录归到最深的项目根。worktree 内的目录按原检出里的相对位置归项目。Git 远端只供显示。Keeper 或用户开 Leader 时默认创建任务，也可以加入同项目的开放任务。首个 Leader 决定任务的 worktree 分支。最后一个 Leader 退出时收尾，显式失败保留，在一轮中间退出时记「中断」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
 
 agent 手动记的流水带会话名和会话标识，和轮次摘要用同一来源。
 

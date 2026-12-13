@@ -82,6 +82,9 @@ func (h *Hub) dispatchLocked() {
 	if len(h.outbox.active) >= effectParallelism || h.outbox.ctx.Err() != nil {
 		return
 	}
+	if err := h.dispatchAutoFinishLocked(); err != nil {
+		h.log.Error("finishing idle Workers", "err", err)
+	}
 	if err := h.flushWakesLocked(); err != nil {
 		h.log.Error("preparing wakes", "err", err)
 	}
@@ -151,7 +154,7 @@ func unknownEffect() error {
 
 func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
 	mid, env, timeout := e.target()
-	if m := e.req.GetSendMessage(); m != nil {
+	if e.req.GetSendMessage() != nil || e.plan.Stop != nil && e.plan.Stop.Finish {
 		if lock := h.sendLock(e.Key); lock != nil {
 			if !lock.TryLock() {
 				return h.delayEffect(e, "typing in progress")
@@ -184,6 +187,22 @@ func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
 	}
 	if e.plan.Stop != nil {
 		s := h.sessions[e.Key]
+		p := e.plan.Stop
+		if p.Auto != "" {
+			ok, err := h.autoEligibleLocked(e.Key, p.Auto)
+			if err != nil {
+				h.mu.Unlock()
+				return err
+			}
+			if !ok || len(h.runningBelowLocked(e.Key)) != 0 {
+				h.mu.Unlock()
+				return h.resolveEffect(e, nil, protocol.Errorf("conflict", "Worker changed before auto-finish"))
+			}
+		}
+		if s != nil && p.Finish && !p.Force && finishBusy(s) {
+			h.mu.Unlock()
+			return h.resolveEffect(e, nil, protocol.Errorf("busy", "session became busy before finish"))
+		}
 		if s == nil || !running(s.sum) {
 			h.mu.Unlock()
 			return h.resolveEffect(e, &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil)

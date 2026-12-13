@@ -3185,10 +3185,14 @@ type SessionSummary struct {
 	// Leader. Only user-started Leaders bypass their Keeper.
 	UserDriven bool `protobuf:"varint,85,opt,name=user_driven,json=userDriven,proto3" json:"user_driven,omitempty"`
 	// The Leader has yielded to its Workers. Other state fields remain compatible.
-	WaitingForWorkers bool   `protobuf:"varint,86,opt,name=waiting_for_workers,json=waitingForWorkers,proto3" json:"waiting_for_workers,omitempty"`
-	Rev               uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	WaitingForWorkers bool `protobuf:"varint,86,opt,name=waiting_for_workers,json=waitingForWorkers,proto3" json:"waiting_for_workers,omitempty"`
+	// Hub-owned membership, inherited by Workers.
+	TaskId string `protobuf:"bytes,87,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// Set on acknowledged Finish. Cleared by resume.
+	FinishedAtMs  int64  `protobuf:"varint,88,opt,name=finished_at_ms,json=finishedAtMs,proto3" json:"finished_at_ms,omitempty"`
+	Rev           uint64 `protobuf:"varint,31,opt,name=rev,proto3" json:"rev,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionSummary) Reset() {
@@ -3765,6 +3769,20 @@ func (x *SessionSummary) GetWaitingForWorkers() bool {
 		return x.WaitingForWorkers
 	}
 	return false
+}
+
+func (x *SessionSummary) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *SessionSummary) GetFinishedAtMs() int64 {
+	if x != nil {
+		return x.FinishedAtMs
+	}
+	return 0
 }
 
 func (x *SessionSummary) GetRev() uint64 {
@@ -8719,7 +8737,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xa9\x17\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xe8\x17\n" +
 	"\x0eSessionSummary\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x14\n" +
@@ -8818,7 +8836,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\bworktree\x18T \x01(\v2\x1b.bonfire.v1.SessionWorktreeR\bworktree\x12\x1f\n" +
 	"\vuser_driven\x18U \x01(\bR\n" +
 	"userDriven\x12.\n" +
-	"\x13waiting_for_workers\x18V \x01(\bR\x11waitingForWorkers\x12\x10\n" +
+	"\x13waiting_for_workers\x18V \x01(\bR\x11waitingForWorkers\x12\x17\n" +
+	"\atask_id\x18W \x01(\tR\x06taskId\x12$\n" +
+	"\x0efinished_at_ms\x18X \x01(\x03R\ffinishedAtMs\x12\x10\n" +
 	"\x03rev\x18\x1f \x01(\x04R\x03rev\"\x9d\x01\n" +
 	"\x0fSessionWorktree\x12\x10\n" +
 	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x16\n" +

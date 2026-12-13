@@ -14,6 +14,9 @@ type stopPlan struct {
 	Remaining []string
 	Force     bool
 	Interrupt bool
+	Finish    bool
+	TaskID    string
+	Auto      string
 }
 
 func (p *stopPlan) enqueue(t *transition) {
@@ -24,7 +27,7 @@ func (p *stopPlan) enqueue(t *transition) {
 	key := p.Remaining[0]
 	p.Remaining = p.Remaining[1:]
 	ref := splitKey(key)
-	req := &pb.Envelope{Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, ClosePane: true, Force: p.Force}}}
+	req := &pb.Envelope{Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, ClosePane: true, Force: p.Force, OnlyIfIdle: p.Finish && !p.Force}}}
 	if p.Interrupt {
 		req.Body = &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: ref}}
 	}
@@ -54,10 +57,25 @@ func prepareStop(t *transition, refs []*pb.SessionRef, p *stopPlan) {
 }
 
 func (h *Hub) advanceStopLocked(t *transition, e *effect) {
+	p := e.plan.Stop
 	if t.failure != nil {
+		t.write = func(tx *sql.Tx) error {
+			for _, key := range append([]string{e.Key}, p.Remaining...) {
+				if _, err := tx.Exec("DELETE FROM worker_stops WHERE parent=?", key); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		return
 	}
-	e.plan.Stop.enqueue(t)
+	if p.Finish {
+		h.finishedSessionLocked(t, e.Key)
+	}
+	p.enqueue(t)
+	if p.Finish && t.next == nil {
+		h.completeFinishLocked(t, p)
+	}
 }
 
 func (h *Hub) teamStop(caller string, op *pb.TeamStop) (*pb.TeamReply, error) {

@@ -352,7 +352,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 		interrupts := watchInterrupts(r.d, 0)
 		fs := listenTroublePushes(t, r.testHub)
 		row := troubleRow("keeper", pb.HostStatus_HOST_STATUS_WORKING)
-		row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
+		r.seedTeamMember(r.skey(row.SessionId), pb.SessionRole_SESSION_ROLE_KEEPER, "")
 		row.PaneId = "p1"
 		troubleReport(r, row)
 		since := r.now().Add(-12 * time.Minute).UnixMilli()
@@ -433,7 +433,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 		r := newTeamRig(t)
 		interrupts := watchInterrupts(r.d, 0)
 		row := troubleRow("keeper", pb.HostStatus_HOST_STATUS_WORKING)
-		row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
+		r.seedTeamMember(r.skey(row.SessionId), pb.SessionRole_SESSION_ROLE_KEEPER, "")
 		row.PaneId = "p1"
 		troubleReport(r, row)
 		ref := sessionRefOf(t, r, row.SessionId)
@@ -473,7 +473,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 		r := newTeamRig(t)
 		interrupts := watchInterrupts(r.d, 0)
 		row := troubleRow("keeper", pb.HostStatus_HOST_STATUS_WORKING)
-		row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
+		r.seedTeamMember(r.skey(row.SessionId), pb.SessionRole_SESSION_ROLE_KEEPER, "")
 		since := r.now().Add(-12 * time.Minute).UnixMilli()
 		stallOn(row, since, 1)
 		troubleReport(r, row)
@@ -697,10 +697,10 @@ func TestScenarioMassRestart(t *testing.T) {
 			parent.Title = "fix login"
 			one := troubleRow("one", pb.HostStatus_HOST_STATUS_WORKING)
 			one.Title = "one"
-			one.TeamRole, one.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
+			r.seedTeamMember(r.skey(one.SessionId), pb.SessionRole_SESSION_ROLE_WORKER, r.skey(parent.SessionId))
 			two := troubleRow("two", pb.HostStatus_HOST_STATUS_WORKING)
 			two.Title = "two"
-			two.TeamRole, two.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
+			r.seedTeamMember(r.skey(two.SessionId), pb.SessionRole_SESSION_ROLE_WORKER, r.skey(parent.SessionId))
 			troubleReport(r, parent, one, two)
 			restartTestHerdr(r.testHub, pb.EnvStatus_ENV_STATUS_HOST_DOWN)
 			troubleReport(r, parent)

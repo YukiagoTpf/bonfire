@@ -107,6 +107,10 @@ type scenarioMachine struct {
 }
 
 func (s *coreScenario) machine(name string) scenarioMachine {
+	return s.machineWithTeam(name, TeamConfig{})
+}
+
+func (s *coreScenario) machineWithTeam(name string, team TeamConfig) scenarioMachine {
 	s.t.Helper()
 	home := filepath.Join(s.root, name)
 	cwd := filepath.Join(s.root, "workspace")
@@ -118,7 +122,7 @@ func (s *coreScenario) machine(name string) scenarioMachine {
 	}
 	// Build only the headless daemon environment. There is no herdr socket,
 	// local IPC, updater, avatar lookup, emoji picker, or brief generator.
-	cfg := &Config{Runtime: RuntimeConfig{
+	cfg := &Config{Team: team, Runtime: RuntimeConfig{
 		Enabled:   new(true),
 		Launchers: []RuntimeLauncher{{Name: scenarioLauncher, Agent: string(runtime.KindAgy)}},
 	}}
@@ -198,7 +202,7 @@ func (s *coreScenario) app(name string) *scenarioApp {
 
 func (a *scenarioApp) connect() {
 	a.t.Helper()
-	a.wire = dialWire(a.t.Context(), a.t, a.server.URL, a.pin, a.device.ID, a.token, protocol.CapRuntime)
+	a.wire = dialWire(a.t.Context(), a.t, a.server.URL, a.pin, a.device.ID, a.token, protocol.CapRuntime, protocol.CapUserLeaders, "user_workers")
 	a.fleet, a.full = client.NewFleet(), false
 	a.subscribe("fleet", 0, "")
 	a.wait("full fleet snapshot", func() bool { return a.full })

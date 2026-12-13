@@ -47,11 +47,10 @@ func (h *Hub) restoreOutboxLocked() error {
 		if err != nil {
 			return err
 		}
-		m := e.req.GetStartSession()
 		if e.Kind == "keeper" {
 			h.outbox.keeperStarts[e.plan.Project] = true
 		}
-		h.reserveStartLocked(m.MachineId+"/"+m.EnvId, e.plan)
+		h.reserveStartLocked(e.plan)
 	}
 	return nil
 }
@@ -67,6 +66,7 @@ func (h *Hub) runOutbox(ctx context.Context) {
 	for {
 		h.mu.Lock()
 		h.dispatchLocked()
+		h.dispatchEndsLocked()
 		h.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -82,7 +82,7 @@ func (h *Hub) dispatchLocked() {
 	if len(h.outbox.active) >= effectParallelism || h.outbox.ctx.Err() != nil {
 		return
 	}
-	rows, err := h.store.db.Query(`SELECT id,session_key FROM outbox o WHERE available_at<=?
+	rows, err := h.store.db.Query(`SELECT id,session_key FROM outbox o WHERE o.kind IN ('start','send') AND available_at<=?
  AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.session_key=o.session_key AND p.ordinal<o.ordinal)
  ORDER BY ordinal LIMIT ?`, time.Now().UnixMilli(), effectParallelism)
 	if err != nil {
@@ -154,8 +154,27 @@ func (h *Hub) attemptEffect(ctx context.Context, e *effect) error {
 		}
 	}
 	h.mu.Lock()
+	if e.plan.Card != "" {
+		it := h.ixs[e.plan.Card]
+		if it == nil || it.ix.State != pb.InteractionState_INTERACTION_STATE_PENDING || sessionKey(it.ix.HandledBy) != e.Key {
+			h.mu.Unlock()
+			return h.resolveEffect(e, &pb.Envelope{}, nil)
+		}
+	}
 	d := h.daemons[mid]
 	online := d != nil && h.canForwardLocked(mid, env, e.req)
+	// An admitted start can wait in the FIFO through a restart. Recheck
+	// before first dispatch only. A replay may already have a result.
+	if online && e.plan.UserWorker && e.attempts == 0 {
+		err := h.checkWorkerParentLocked(splitKey(e.plan.Parent))
+		if err == nil {
+			err = workerRuntime(h.envs[mid+"/"+env])
+		}
+		if err != nil {
+			h.mu.Unlock()
+			return h.resolveEffect(e, nil, err)
+		}
+	}
 	capable := d != nil && d.link == nil && protocol.HasCap(d.caps, protocol.CapEffectIDs)
 	h.mu.Unlock()
 	if e.attempts > 0 && (!e.replayable || time.Since(time.UnixMilli(e.created)) >= protocol.EffectReplayWindow) {

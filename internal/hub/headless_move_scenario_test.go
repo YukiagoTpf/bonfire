@@ -213,6 +213,8 @@ func newHL(t *testing.T, runtimeCap bool, keeperStatus pb.HostStatus) *hlWorld {
 	})
 	w.owner = owner
 	seedProject(t, h, hlHerdr, hlDir, "")
+	h.seedTeamMember(sessionKey(w.old), pb.SessionRole_SESSION_ROLE_KEEPER, "")
+	h.seedTeamMember(h.dev.ID+"/"+hlRuntime+"/"+hlLeader, pb.SessionRole_SESSION_ROLE_LEADER, sessionKey(w.old))
 	d.send(t, sessionsOn(hlHerdr, w.keeperRow(keeperStatus)))
 	waitFor(t, "keeper settings", func() bool {
 		s := w.sum(hlHerdr, hlUUID)

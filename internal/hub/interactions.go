@@ -75,7 +75,7 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 	if ix.CreatedAtMs == 0 {
 		ix.CreatedAtMs = now.UnixMilli()
 	}
-	h.routeCardLocked(ix, now)
+	h.routeCardLocked(ix)
 	changed := []proto.Message{ix}
 	if s := h.refreshLocked(sessionKey(ix.Session)); s != nil {
 		changed = append(changed, s)

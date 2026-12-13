@@ -1379,10 +1379,8 @@ export type SessionSummary = Message<"bonfire.v1.SessionSummary"> & {
   worktree?: SessionWorktree | undefined;
 
   /**
-   * A leader the user started from an app and drives (docs/architecture.md
-   * §5.8): its escalations and the cards its workers pass up go to the
-   * user, not to the project's keeper; the keeper sees it but may not send
-   * it words, answer its cards or stop it. Set by the hub.
+   * Started by the user. A user-started Worker still reports to its
+   * Leader. Only user-started Leaders bypass their Keeper.
    *
    * @generated from field: bool user_driven = 85;
    */

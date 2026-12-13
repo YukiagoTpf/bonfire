@@ -100,11 +100,8 @@ type Env struct {
 	terminalBindings atomic.Pointer[terminalBindingSnapshot]
 }
 
-// teamPlaces is what the environment asks of the daemon's team record: a
-// pane's place, for its session's report, and to forget closed panes. It
-// locks on its own, after the environment.
+// teamPlaces prunes local launch and layout records after a snapshot.
 type teamPlaces interface {
-	place(paneID string) (pb.SessionRole, string)
 	mark() int
 	prune(mark int, live func(paneID string) bool)
 }
@@ -119,37 +116,35 @@ func (e *Env) useTeam(t teamPlaces) {
 }
 
 type session struct {
-	id             string
-	input          *sessionInput
-	adapter        agent.Adapter
-	ident          *agent.Identity
-	paneID         string
-	pane           herdr.Pane
-	status         string
-	stall          paneStall
-	workspace      string
-	tab            string
-	title          string
-	paneTitle      string
-	launcher       string
-	launched       bool
-	live           bool
-	lastPaneProof  time.Time
-	claim          paneClaim
-	quietEndUntil  time.Time
-	restartLost    bool // the old binding ended on a confirmed restart
-	approvalRev    string
-	teamRole       pb.SessionRole
-	teamParentPane string
-	updatedAt      int64
-	touchedAt      time.Time // last time we wrote to the pane
-	remoteAt       time.Time // last time a device acted on it from afar (bonfire warp)
-	continued      string
-	renamed        string
-	tr             agent.Transcript
-	synced         bool   // the hub's cursor for this session is known
-	prevCursor     string // cursor the hub holds
-	answers        int    // assistant texts reported, for LiveTails
+	id            string
+	input         *sessionInput
+	adapter       agent.Adapter
+	ident         *agent.Identity
+	paneID        string
+	pane          herdr.Pane
+	status        string
+	stall         paneStall
+	workspace     string
+	tab           string
+	title         string
+	paneTitle     string
+	launcher      string
+	launched      bool
+	live          bool
+	lastPaneProof time.Time
+	claim         paneClaim
+	quietEndUntil time.Time
+	restartLost   bool // the old binding ended on a confirmed restart
+	approvalRev   string
+	updatedAt     int64
+	touchedAt     time.Time // last time we wrote to the pane
+	remoteAt      time.Time // last time a device acted on it from afar (bonfire warp)
+	continued     string
+	renamed       string
+	tr            agent.Transcript
+	synced        bool   // the hub's cursor for this session is known
+	prevCursor    string // cursor the hub holds
+	answers       int    // assistant texts reported, for LiveTails
 	// The seq the hub gives the next item reported; 0: not known (an
 	// older hub). Turn digests name their turn by it.
 	nextSeq uint64
@@ -825,10 +820,6 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 		s := e.sessions[id]
 		ds := s.proto()
 		unverified := e.paneUnverifiedLocked(id)
-		if e.team != nil && !unverified {
-			s.teamRole, s.teamParentPane = e.team.place(s.paneID)
-		}
-		ds.TeamRole, ds.TeamParentPane = s.teamRole, s.teamParentPane
 		if unverified {
 			ds.HostStatus = pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED
 			ds.PaneId, ds.WorkspaceName, ds.TabName = "", "", ""

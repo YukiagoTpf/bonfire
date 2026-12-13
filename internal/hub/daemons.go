@@ -365,7 +365,7 @@ func (h *Hub) reindexProjectsLocked(machine string) []proto.Message {
 	var changed []proto.Message
 	for _, skey := range h.sessionsOfLocked(machine + "/") {
 		s := h.sessions[skey]
-		if s == nil || s.sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole {
+		if s == nil || s.sum.Role == fireKeeperRole || s.reportedFire {
 			continue
 		}
 		if id := h.deepestLocked(s.sum.Ref.MachineId, s.sum.Ref.EnvId, projectDirForSession(s.sum)); id != s.sum.ProjectId {
@@ -521,13 +521,17 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			}
 		}
 		s := h.sessionLocked(ref)
-		s.teamStarted = time.Time{}
+		firstReport := s.awaitingReport
+		s.awaitingReport = false
 		s.agentSessionID = ds.AgentSessionId
 		if validID(ds.RenamedFrom) && ds.RenamedFrom != ds.SessionId {
 			s.reportRenamedFrom = ds.RenamedFrom
 		}
 		if d.link == nil {
-			s.teamHint, s.teamParentPane = ds.TeamRole, ds.TeamParentPane
+			s.reportedFire = ds.TeamRole == fireKeeperRole && s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED
+			if ds.ParentSessionId != "" && s.sum.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Parent.GetSessionId() != ds.ParentSessionId {
+				h.log.Warn("runtime reported a different parent", "session", ds.SessionId, "reported", ds.ParentSessionId, "expected", s.sum.Parent.GetSessionId())
+			}
 		}
 		before := proto.Clone(s.sum)
 		sum := s.sum
@@ -581,7 +585,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			s.preDiscoveryStatus = pb.HostStatus_HOST_STATUS_UNSPECIFIED
 		}
 		applyWorktreeReport(sum, ds.Worktree)
-		if swap := h.ledger.fireSwap; d.link == nil && ds.TeamRole == fireKeeperRole &&
+		if swap := h.ledger.fireSwap; d.link == nil && s.reportedFire &&
 			h.swapEnvironmentLocked(m, r.EnvId) && matchesFireKeeperSwap(sum, swap) {
 			sum.Role = fireKeeperRole
 			sum.FireKeeperReplaces = cloneRef(swap.Request.Previous)
@@ -615,7 +619,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 				}
 			}
 			sum.ProjectId = h.deepestLocked(m, r.EnvId, projectDirForSession(sum))
-			if sum.Role == fireKeeperRole || ds.TeamRole == fireKeeperRole {
+			if sum.Role == fireKeeperRole || s.reportedFire {
 				sum.RepoKey, sum.ProjectId = "", ""
 			}
 			h.applyTurnDigestLocked(skey, s, ds)
@@ -647,7 +651,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			}
 		}
 		sum.State = h.stateLocked(sum)
-		if !proto.Equal(before, sum) {
+		if firstReport || !proto.Equal(before, sum) {
 			changed = append(changed, sum)
 		}
 	}
@@ -664,8 +668,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if present[skey] {
 			continue
 		}
-		// Started for a team a moment ago: the daemon may not know it yet.
-		if !s.teamStarted.IsZero() && at.Sub(s.teamStarted) < teamSpawnGrace {
+		if s.awaitingReport && !forget[skey] {
 			continue
 		}
 		id := s.sum.Ref.SessionId
@@ -740,7 +743,12 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 	}
 	if d.link == nil {
-		changed = append(changed, h.teamHintsLocked(present, at)...)
+		// A known Worker can now reach a previously unavailable Leader.
+		for _, key := range keys {
+			if s := h.sessions[key]; s != nil && s.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && running(s.sum) {
+				changed = h.routeUnassignedWorkerCardsLocked(changed, key)
+			}
+		}
 		for _, key := range keys {
 			if s := h.sessions[key]; s != nil && h.refreshHeadlessOfferLocked(s) {
 				changed = append(changed, s.sum)
@@ -945,10 +953,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		if s.watchedLocked() || quiet && sum.SeenAtMs >= prevEnd {
 			sum.SeenAtMs = sum.LastTurnEndedAtMs
 		}
-		s.quietEnd = 0
-		if quiet {
-			s.quietEnd = sum.LastTurnEndedAtMs
-		}
+		s.queueTurnPush = !quiet && sum.LastTurnEndedAtMs > prevEnd && sum.SeenAtMs < sum.LastTurnEndedAtMs
 		for _, t := range turns {
 			if t.State != pb.TurnState_TURN_STATE_RUNNING {
 				sum.LastTurnDurationMs = t.GetStats().GetDurationMs()

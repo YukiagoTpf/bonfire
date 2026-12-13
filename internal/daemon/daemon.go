@@ -49,6 +49,10 @@ var DefaultHolderManager = func(homeDir string) runtimeenv.HolderManager {
 // guides. envID names it to the hub; filesEnvID is the herdr environment
 // it runs beside, whose folders it sees (docs/ledger.md §2.1.1).
 func BuildRuntimeEnv(home string, cfg *Config, envID, filesEnvID string, files *Files, adapters []agentrt.Adapter, holders runtimeenv.HolderManager, log *slog.Logger) (*runtimeenv.Env, error) {
+	return buildRuntimeEnv(home, cfg, envID, filesEnvID, files, adapters, holders, loadTeamState(filepath.Join(home, teamFile)), log)
+}
+
+func buildRuntimeEnv(home string, cfg *Config, envID, filesEnvID string, files *Files, adapters []agentrt.Adapter, holders runtimeenv.HolderManager, team *teamState, log *slog.Logger) (*runtimeenv.Env, error) {
 	if holders == nil {
 		holders = DefaultHolderManager(home)
 	}
@@ -70,6 +74,15 @@ func BuildRuntimeEnv(home string, cfg *Config, envID, filesEnvID string, files *
 			DisableStartSession: cfg.Policy.DisableStartSession,
 			DisableSend:         cfg.Policy.DisableSend,
 			AllowedDirs:         cfg.Policy.AllowedDirs,
+		},
+		Team: runtimeenv.TeamLimits{
+			Disabled:            cfg.Team.Disable,
+			AllowWorkerSpawn:    cfg.Team.AllowWorkerSpawn,
+			MaxWorkers:          cfg.Team.maxWorkers(),
+			MaxWorkersPerLeader: cfg.Team.maxWorkersPerLeader(),
+			CountSpawn: func(now time.Time) error {
+				return team.spawn(now, cfg.Team.maxSpawnsPerDay())
+			},
 		},
 		IdleTimeout:  cfg.Runtime.EffectiveIdleTimeout(),
 		StallMinutes: cfg.Stall.Minutes,
@@ -119,7 +132,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	// runtimeenv must never block herdr startup or hub connection (R4 #4).
 	var rtEnv *runtimeenv.Env
 	if cfg.Runtime.IsEnabled() {
-		candidate, rerr := BuildRuntimeEnv(home, cfg, cfg.Runtime.EffectiveEnvID(), "native", st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
+		candidate, rerr := buildRuntimeEnv(home, cfg, cfg.Runtime.EffectiveEnvID(), "native", st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), st.actions.team, log)
 		if rerr != nil {
 			log.Error("headless runtime env init failed; continuing with herdr only", "err", rerr)
 		} else {

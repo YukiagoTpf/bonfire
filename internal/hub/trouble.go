@@ -29,8 +29,8 @@ type troubleNotice struct {
 }
 
 type troubleHistory struct {
-	told, waited troubleNotice
-	stall        *stallActions
+	told  troubleNotice
+	stall *stallActions
 }
 
 func userTrouble(s *pb.SessionSummary) bool {
@@ -103,7 +103,7 @@ func (h *Hub) reportStallLocked(s *session, ds *pb.DaemonSession, at time.Time) 
 	if tr.Step == 1 {
 		switch sum.Role {
 		case pb.SessionRole_SESSION_ROLE_LEADER, pb.SessionRole_SESSION_ROLE_WORKER:
-			tr.ParentTold = !sum.UserDriven && h.liveTroubleParentLocked(sum.Parent) != nil
+			tr.ParentTold = !userDrivenLeader(sum) && h.liveTroubleParentLocked(sum.Parent) != nil
 		case pb.SessionRole_SESSION_ROLE_KEEPER:
 			if actions != nil && !actions.Attempted && tr.SinceMs >= at.Add(-troubleRetention).UnixMilli() &&
 				sum.PendingInteractions == 0 && sum.State == pb.SessionState_SESSION_STATE_WORKING {

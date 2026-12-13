@@ -127,7 +127,7 @@ func TestRemoveProjectArchiveAndRestore(t *testing.T) {
 	next := callLedger(t, owner, addLedgerRequest(project.Id, "second")).GetLedgerEntry()
 	note := callLedger(t, owner, saveLedgerRequest(project.Id, &pb.LedgerNote{Kind: pb.LedgerNoteKind_LEDGER_NOTE_KIND_DECISION, Title: "Keep this"})).GetLedgerNote()
 	leader := ledgerSession("lead", "", root+"/src")
-	leader.TeamRole = pb.SessionRole_SESSION_ROLE_LEADER
+	h.seedTeamMember(h.skey("lead"), pb.SessionRole_SESSION_ROLE_LEADER, "")
 	fire := ledgerSession("fire", "", root)
 	fire.TeamRole = fireKeeperRole
 	h.sessionsReport(&daemonConn{dev: h.dev}, sessionsReport(leader, fire).GetSessionsReport())

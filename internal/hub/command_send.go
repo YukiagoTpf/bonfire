@@ -47,6 +47,14 @@ func (h *Hub) finishSendLocked(t *transition, e *effect, rep *pb.Envelope) {
 			h.log.Warn("initial prompt failed", "session", e.Key, "err", t.failure)
 			t.failure = nil
 		}
+		if t.Kind == "start" {
+			if s == nil {
+				t.failure = errNotFound("started Worker")
+				return
+			}
+			t.reply = sessionStartReply(s.sum)
+			return
+		}
 		t.teamReply(h.spawnReplyLocked(s, e.req.GetSendMessage().Session, p.Message))
 		return
 	}

@@ -26,7 +26,7 @@ func started(d *fakeDaemon) *startSpy {
 		case m != nil:
 			got.starts <- m
 			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
-				Ref: &pb.SessionRef{EnvId: m.EnvId, SessionId: "claude:new"}, Agent: "claude", Cwd: m.Cwd,
+				Ref: &pb.SessionRef{EnvId: m.EnvId, SessionId: "claude:" + ledgerID()}, Agent: "claude", Cwd: m.Cwd,
 				HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
 			}}}, nil
 		case req.GetListLaunchers() != nil:

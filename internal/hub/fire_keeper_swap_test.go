@@ -61,7 +61,7 @@ func TestSwapFireKeeperWaitsForOldSessionToStop(t *testing.T) {
 	waitFor(t, "old session reported", func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return h.sessions[sessionKey(old)].teamStarted.IsZero()
+		return !h.sessions[sessionKey(old)].awaitingReport
 	})
 	request := &pb.Envelope{Body: &pb.Envelope_SwapFireKeeper{SwapFireKeeper: &pb.SwapFireKeeper{
 		Previous: old, MachineId: old.MachineId, EnvId: old.EnvId, Launcher: "claude",

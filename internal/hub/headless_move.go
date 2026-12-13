@@ -77,7 +77,7 @@ func (h *Hub) headlessOfferLocked(s *session) (string, pb.HeadlessMoveMethod) {
 	d := h.daemons[machine]
 	if d == nil || d.link != nil || !h.envOnlineLocked(machine, env) || source != "" && source != herdrHostKind ||
 		sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED || sum.HostStatus == pb.HostStatus_HOST_STATUS_PANE_UNVERIFIED || !running(sum) || sum.ContinuedBy != "" ||
-		sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole ||
+		sum.Role == fireKeeperRole || s.reportedFire ||
 		moveInProgress(sum.HeadlessMove) || sum.GetHeadlessMove().GetPhase() == moveSucceeded {
 		return "", 0
 	}
@@ -201,9 +201,10 @@ func (h *Hub) moveToHeadless(m *pb.MoveToHeadless) error {
 		Model: old.Model, Effort: old.Effort, PermissionMode: old.PermissionMode, SandboxMode: old.SandboxMode,
 		Workspace: old.WorkspaceName, ResumeAgentSessionId: headlessNativeID(s),
 	}
-	h.sessionStartPlaceLocked(restore, old)
+	h.memberLaunchLocked(restore, old)
 	start := proto.CloneOf(restore)
 	start.EnvId, start.Agent, start.ParentPaneId = target, old.Agent, ""
+	h.memberLaunchLocked(start, old)
 	if method != moveResume {
 		start.ResumeAgentSessionId = ""
 	}
@@ -528,7 +529,7 @@ func (h *Hub) restoreHeadlessSource(ctx context.Context, ref *pb.SessionRef, op 
 	if validID(got.GetRef().GetSessionId()) && running(got) {
 		s := h.recordHeadlessStartLocked(op.restore, got)
 		if !running(s.sum) {
-			s.sum.HostStatus, s.teamStarted = got.HostStatus, h.now()
+			s.sum.HostStatus, s.awaitingReport = got.HostStatus, true
 			s.sum.State = h.stateLocked(s.sum)
 		}
 		restored = true
@@ -560,7 +561,7 @@ func (h *Hub) recordHeadlessStartLocked(m *pb.StartSession, got *pb.SessionSumma
 		s = h.sessionLocked(ref)
 		s.sum = proto.CloneOf(got)
 		s.sum.Ref = ref
-		s.teamStarted = h.now()
+		s.awaitingReport = true
 		if s.sum.UpdatedAtMs == 0 {
 			s.sum.UpdatedAtMs = h.now().UnixMilli()
 		}

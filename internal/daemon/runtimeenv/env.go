@@ -141,6 +141,7 @@ type Config struct {
 	Launchers         []runtime.LauncherConfig
 	Files             FileStore
 	Policy            Policy
+	Team              TeamLimits
 	IdleTimeout       time.Duration
 	StallMinutes      *int // nil uses the default; zero disables stall detection
 	IdleCheckInterval time.Duration
@@ -320,6 +321,7 @@ type Env struct {
 	files             FileStore
 	folders           folders.Browser
 	policy            Policy
+	team              TeamLimits
 	idleTimeout       time.Duration
 	stallMinutes      *int
 	idleCheckInterval time.Duration
@@ -350,8 +352,9 @@ type Env struct {
 	// worktrees. Never hold it when notifying the hub.
 	worktreeMu sync.Mutex
 
-	mu     sync.Mutex
-	uplink Uplink
+	mu           sync.Mutex
+	uplink       Uplink
+	workerStarts map[string]string // reserved Worker slots by session key, guarded by mu
 	// started is set once Start has restored every session (R5 #2). Until
 	// then Attach only remembers the hub (pendingUplink, attachCursors) and
 	// returns (R6 #2), and requests are refused: SessionsReport is the full
@@ -482,6 +485,8 @@ func New(cfg Config) (*Env, error) {
 		host:              host,
 		files:             cfg.Files,
 		policy:            cfg.Policy,
+		team:              cfg.Team,
+		workerStarts:      map[string]string{},
 		idleTimeout:       cfg.IdleTimeout,
 		stallMinutes:      cfg.StallMinutes,
 		idleCheckInterval: cfg.IdleCheckInterval,
@@ -544,6 +549,9 @@ func (e *Env) infoLocked() *pb.EnvInfo {
 		HostKind:   "runtime",
 		Caps:       slices.Clone(runtimeEnvCaps),
 		Setup:      e.setup,
+	}
+	if e.team.CountSpawn != nil {
+		info.Caps = append(info.Caps, protocol.EnvCapTeamLimits)
 	}
 	for kind, ad := range e.adapters {
 		caps := ad.Caps()
@@ -2170,6 +2178,19 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 		return nil, e.validateHeadlessResume(ctx, ad, l, cwd, resumeNative)
 	}
 
+	if resumeNative != "" && e.team.Disabled && m.GetRole() >= pb.SessionRole_SESSION_ROLE_KEEPER &&
+		m.GetRole() <= pb.SessionRole_SESSION_ROLE_WORKER {
+		m = proto.CloneOf(m)
+		m.Role, m.ParentPaneId = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""
+	}
+
+	key := "s_" + randomHex(12)
+	release, err := e.reserveTeamStart(m, key)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	permMode, sandboxMode := splitLegacyPermissionMode(m.GetPermissionMode(), m.GetSandboxMode())
 	opts := runtime.SessionOptions{
 		Model:          m.GetModel(),
@@ -2203,7 +2224,6 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 			return nil, mapRuntimeErrorLog(e.log, runtime.ErrSessionInUse)
 		}
 		// Reserve the native session ID while Open is in flight to block races.
-		key := "s_" + randomHex(12)
 		prior := e.endedWorktrees[canonical]
 		if prior != nil {
 			key = prior.SessionKey
@@ -2233,7 +2253,6 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 		return e.sessionSummary(s), nil
 	}
 
-	key := "s_" + randomHex(12)
 	s, err := e.openStartedSession(ctx, ad, l, key, cwd, "", opts, m, nil)
 	if err != nil {
 		return nil, err
@@ -2480,11 +2499,11 @@ func (e *Env) openNewSession(
 
 	e.reportSessions(ctx)
 
-	// Send optional initial prompt + adopted attachments.
-	if m != nil && (strings.TrimSpace(m.GetPrompt()) != "" || len(m.GetAttachments()) > 0) {
-		if e.files != nil && len(m.GetAttachments()) > 0 {
-			e.files.Adopt(s.key, m.GetAttachments())
-		}
+	// Adopt uploads at launch, before the hub can send a deferred Worker prompt.
+	if e.files != nil && len(m.GetAttachments()) > 0 {
+		e.files.Adopt(s.key, m.GetAttachments())
+	}
+	if !m.GetDeferFirstMessage() && (strings.TrimSpace(m.GetPrompt()) != "" || len(m.GetAttachments()) > 0) {
 		_, err := e.sendMessage(ctx, &pb.SendMessage{
 			Session:     &pb.SessionRef{EnvId: e.id, SessionId: s.id},
 			Text:        m.GetPrompt(),
@@ -5674,7 +5693,12 @@ func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
 	if wsName == "" && s.cwd != "" {
 		wsName = filepath.Base(s.cwd)
 	}
+	parent := s.parentSession
+	if leader := e.byKey[parent]; leader != nil {
+		parent = leader.id
+	}
 	ds := &pb.DaemonSession{
+		ParentSessionId:   parent,
 		SessionId:         s.id,
 		Agent:             string(s.ref.Agent),
 		AgentSessionId:    s.ref.NativeID,

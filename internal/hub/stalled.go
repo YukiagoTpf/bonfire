@@ -120,6 +120,7 @@ func (h *Hub) interruptOpenTurnLocked(skey string, s *session, at time.Time) boo
 	h.log.Info("interrupted open turn of stopped agent", "session", skey, "turn", t.TurnId)
 	sum := s.sum
 	sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
+	s.queueTurnPush = t.EndedAtMs > sum.LastTurnEndedAtMs && !s.watchedLocked()
 	sum.LastTurnEndedAtMs = t.EndedAtMs
 	if s.watchedLocked() {
 		sum.SeenAtMs = t.EndedAtMs

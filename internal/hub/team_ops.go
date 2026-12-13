@@ -239,48 +239,6 @@ func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (strin
 	return mid, env, nil
 }
 
-// startTeamSession starts a session for a team and records its role and
-// parent. It runs in the runtime environment sharing the filesystem of the
-// environment it was meant for (docs/ledger.md §2.9).
-func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*session, error) {
-	h.mu.Lock()
-	err := h.routeStartLocked(m)
-	if err == nil && m.Role == pb.SessionRole_SESSION_ROLE_KEEPER && h.movingKeeperLocked(m) {
-		err = protocol.Errorf("conflict", "the project Keeper is moving to headless")
-	}
-	h.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	reply, err := h.forward(m.MachineId, m.EnvId, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: m}}, startTimeout)
-	if err != nil {
-		return nil, err
-	}
-	got := reply.GetSessionSummary()
-	if got == nil || !validID(got.GetRef().GetSessionId()) {
-		return nil, protocol.Errorf(protocol.CodeInternal, "the machine did not say which session it started")
-	}
-	ref := &pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: got.Ref.SessionId}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	s := h.startedSessionLocked(m, got)
-	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
-	s.sum.ProjectId = h.deepestLocked(ref.MachineId, ref.EnvId, projectDirForSession(s.sum))
-	if m.Role == fireKeeperRole {
-		s.sum.ProjectId = ""
-	}
-	s.sum.State = h.stateLocked(s.sum)
-	if m.Role == pb.SessionRole_SESSION_ROLE_LEADER && parent != nil {
-		if err := h.createTaskLocked(s.sum, m.Prompt); err != nil {
-			return nil, err
-		}
-	} else {
-		changed := h.routeUnassignedWorkerCardsLocked([]proto.Message{s.sum}, sessionKey(ref), h.now())
-		h.publishLocked(changed, nil)
-	}
-	return s, nil
-}
-
 func (h *Hub) startedSessionLocked(m *pb.StartSession, got *pb.SessionSummary) *session {
 	ref := &pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: got.Ref.SessionId}
 	s := h.sessions[sessionKey(ref)]
@@ -289,8 +247,7 @@ func (h *Hub) startedSessionLocked(m *pb.StartSession, got *pb.SessionSummary) *
 		s = h.sessionLocked(ref)
 		s.sum = proto.CloneOf(got)
 		s.sum.Ref = ref
-		// Reports that do not have it yet leave it be for a while.
-		s.teamStarted = h.now()
+		s.awaitingReport = true
 	}
 	s.sum.Cwd = orElse(s.sum.Cwd, m.Cwd)
 	reported := s.sum.Worktree
@@ -299,48 +256,6 @@ func (h *Hub) startedSessionLocked(m *pb.StartSession, got *pb.SessionSummary) *
 	}
 	applyWorktreeReport(s.sum, reported)
 	return s
-}
-
-// resumedPlaceLocked gives a StartSession from an app that resumes a team
-// member (resume_agent_session_id) the member's place, from what the hub
-// holds for that session on the same machine and filesystem. The app may not set
-// it (it is cleared before this), but the daemon starts a team member in
-// its place and in the mode that asks nothing (unless [team]
-// ask_permissions) only when StartSession says its role, so without this a
-// member ended and resumed in the app came back as a plain session. Its
-// task name is a keeper's tab name, a leader's tab name as last reported,
-// else its title now; a worker's parent pane is the
-// one its leader runs in now, none when the leader does not run (the
-// daemon then opens it in a tab of its own). The parent the hub records
-// stays as it is.
-func (h *Hub) resumedPlaceLocked(m *pb.StartSession) *session {
-	id := m.GetResumeAgentSessionId()
-	if !validID(id) {
-		return nil
-	}
-	// The member may still be recorded on the herdr environment the start
-	// was routed away from: it is the same filesystem.
-	s := h.sessionOnFilesLocked(m.MachineId, m.EnvId, id)
-	if s != nil && s.sum.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Role != fireKeeperRole {
-		h.sessionStartPlaceLocked(m, s.sum)
-	}
-	return s
-}
-
-func (h *Hub) sessionStartPlaceLocked(m *pb.StartSession, s *pb.SessionSummary) {
-	m.Role = s.Role
-	if m.Role == pb.SessionRole_SESSION_ROLE_KEEPER {
-		m.TaskTitle = keeperTitle
-	} else if t := s.TabName; m.Role == pb.SessionRole_SESSION_ROLE_LEADER && t != "" {
-		m.TaskTitle = clipTitle(t, teamTitleMax)
-	} else {
-		m.TaskTitle = clipTitle(sessionTitle(s), teamTitleMax)
-	}
-	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
-		if p := h.liveLocked(s.Parent); p != nil {
-			m.ParentPaneId = p.sum.PaneId
-		}
-	}
 }
 
 func (h *Hub) teamSpawn(caller string, op *pb.TeamSpawn) (*pb.TeamReply, error) {
@@ -391,7 +306,7 @@ func (h *Hub) membersLocked(caller string, names []string) ([]*session, error) {
 
 func (h *Hub) keeperSeesUserLeaderLocked(caller string, leader *pb.SessionSummary) bool {
 	k := h.sessions[caller]
-	return leader.UserDriven && k != nil && k.sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER &&
+	return userDrivenLeader(leader) && k != nil && k.sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER &&
 		leader.ProjectId != "" && k.sum.ProjectId == leader.ProjectId && h.sameFilesLocked(k.sum.Ref, leader.Ref)
 }
 
@@ -405,7 +320,9 @@ func (h *Hub) teamStatus(caller string, op *pb.TeamStatus) (*pb.TeamReply, error
 	r := &pb.TeamReply{}
 	for _, s := range ss {
 		m := h.memberLocked(s)
-		if s.sum.UserDriven {
+		if s.sum.UserDriven && s.sum.Role == pb.SessionRole_SESSION_ROLE_WORKER {
+			m.Title += " (started by the user)"
+		} else if userDrivenLeader(s.sum) {
 			m.Title += " (driven by the user)"
 		}
 		r.Members = append(r.Members, m)

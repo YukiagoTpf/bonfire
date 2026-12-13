@@ -34,9 +34,6 @@ const (
 	// before ending it, checking this often, for at most this long.
 	doneEndPoll = 2 * time.Second
 	doneEndWait = 10 * time.Minute
-	// A session a team request started stays, running, this long for the
-	// daemon to report it: reports sent meanwhile do not have it yet.
-	teamSpawnGrace = 3 * time.Minute
 )
 
 // teamState is what the hub keeps about teams beyond the summaries, in
@@ -44,14 +41,6 @@ const (
 type teamState struct {
 	// Closed and replaced at every fleet change, for TeamWait.
 	changed chan struct{}
-	// A card's handler (Interaction.handled_by): since when, and whether it
-	// was told in its input box.
-	routedAt map[string]time.Time
-	told     map[string]string // card id → session key told
-	// What TeamWait reported to a caller already: a child's last turn end
-	// and its ending, and cards ("caller\x00child", "caller\x00card").
-	seenTurn map[string]int64
-	seenCard map[string]bool
 	// Questions with files a keeper got from its leaders (bonfire team
 	// escalate) and has not passed on yet, newest last, by the keeper's
 	// session key: its next escalate carries the newest one's files.
@@ -68,14 +57,10 @@ type teamState struct {
 
 func newTeamState() teamState {
 	return teamState{
-		changed:  make(chan struct{}),
-		routedAt: map[string]time.Time{},
-		told:     map[string]string{},
-		seenTurn: map[string]int64{},
-		seenCard: map[string]bool{},
-		relay:    map[string][]relayed{},
-		said:     map[string][]saidLine{},
-		spawned:  map[string]time.Time{},
+		changed: make(chan struct{}),
+		relay:   map[string][]relayed{},
+		said:    map[string][]saidLine{},
+		spawned: map[string]time.Time{},
 	}
 }
 
@@ -155,8 +140,12 @@ func (h *Hub) liveLocked(ref *pb.SessionRef) *session {
 	return s
 }
 
+func userDrivenLeader(sum *pb.SessionSummary) bool {
+	return sum.GetUserDriven() && sum.GetRole() == pb.SessionRole_SESSION_ROLE_LEADER
+}
+
 func (h *Hub) escalationParentLocked(s *session) *session {
-	if s == nil || s.sum.UserDriven {
+	if s == nil || userDrivenLeader(s.sum) {
 		return nil
 	}
 	return h.liveLocked(s.sum.Parent)
@@ -166,7 +155,7 @@ func (h *Hub) escalationParentLocked(s *session) *session {
 // only the user and agents within that team can direct the work.
 func (h *Hub) teamControlLocked(caller string, s *session) error {
 	for i := 0; i < teamDepthMax && s != nil && sessionKey(s.sum.Ref) != caller; i++ {
-		if s.sum.UserDriven {
+		if userDrivenLeader(s.sum) {
 			return forbiddenf("this Leader is driven by the user")
 		}
 		s = h.sessions[sessionKey(s.sum.Parent)]
@@ -284,8 +273,6 @@ func (h *Hub) teamPublishLocked(objs []proto.Message) []proto.Message {
 			}
 			if m.State != pb.InteractionState_INTERACTION_STATE_PENDING {
 				closed[m.Id] = true
-				delete(h.team.routedAt, m.Id)
-				delete(h.team.told, m.Id)
 			}
 		}
 	}
@@ -365,90 +352,6 @@ func (h *Hub) teamContinuedLocked(okey string, next *pb.SessionRef) []proto.Mess
 	n.sum.State = h.stateLocked(n.sum)
 	h.log.Info("team member went on under a new id", "session", okey, "next", next.SessionId, "role", roleName(n.sum.Role))
 	return append(changed, n.sum)
-}
-
-// teamHintsLocked puts back the team place of reported sessions the hub
-// lost it for, from what their daemon recorded for the pane
-// (DaemonSession.team_role, team_parent_pane): the role where the hub
-// holds none, the parent where it has none and one is found running. Never
-// over a role the hub holds. Cards that went to the user meanwhile go to
-// the leader now. It returns what changed.
-func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Message {
-	var changed []proto.Message
-	var hinted []*session
-	// Those put back now: their open cards are handed on below.
-	back := map[*session]bool{}
-	for skey := range present {
-		s := h.sessions[skey]
-		if s == nil || s.teamHint < pb.SessionRole_SESSION_ROLE_KEEPER || s.teamHint > pb.SessionRole_SESSION_ROLE_WORKER || !running(s.sum) {
-			continue
-		}
-		switch s.sum.Role {
-		case pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
-			s.sum.Role = s.teamHint
-			h.log.Info("team role put back from the daemon", "session", skey, "role", roleName(s.teamHint))
-			changed = append(changed, s.sum)
-			back[s] = true
-		case s.teamHint:
-		default:
-			continue
-		}
-		hinted = append(hinted, s)
-	}
-	// Parents after roles: a leader's keeper may have been put back above.
-	for _, s := range hinted {
-		sum := s.sum
-		// The runtime reports before it replies to StartSession. Leave a
-		// Leader's parent unset until its app start can record who drives it.
-		pendingUserStart := sum.Role == pb.SessionRole_SESSION_ROLE_LEADER &&
-			h.userLeaderStarts[sum.Ref.MachineId+"/"+sum.Ref.EnvId] > 0
-		if sum.Parent == nil && sum.Role != pb.SessionRole_SESSION_ROLE_KEEPER && !sum.UserDriven && !pendingUserStart {
-			if p := h.hintedParentLocked(s); p != nil {
-				sum.Parent = cloneRef(p.sum.Ref)
-				h.log.Info("team parent put back from the daemon", "session", sessionKey(sum.Ref), "parent", p.sum.Ref.SessionId)
-				changed = append(changed, sum)
-				back[s] = true
-			}
-		}
-		sum.State = h.stateLocked(sum)
-		if back[s] {
-			changed = h.routeUnassignedWorkerCardsLocked(changed, sessionKey(sum.Ref), now)
-		}
-	}
-	return changed
-}
-
-// hintedParentLocked finds a session's parent from its daemon's word: for
-// a worker, the running session in the pane it names, in its environment;
-// for a leader, the running keeper of its project on the same machine and
-// filesystem (a keeper may be in a terminal while its leader runs headless).
-func (h *Hub) hintedParentLocked(s *session) *session {
-	ref := s.sum.Ref
-	var found *session
-	for _, o := range h.sessions {
-		osum := o.sum
-		if o == s || osum.Ref.MachineId != ref.MachineId || !running(osum) {
-			continue
-		}
-		switch s.teamHint {
-		case pb.SessionRole_SESSION_ROLE_WORKER:
-			if osum.Ref.EnvId != ref.EnvId {
-				continue
-			}
-			if s.teamParentPane != "" && osum.PaneId == s.teamParentPane {
-				return o
-			}
-		case pb.SessionRole_SESSION_ROLE_LEADER:
-			if h.filesEnvLocked(ref.MachineId, osum.Ref.EnvId) != h.filesEnvLocked(ref.MachineId, ref.EnvId) {
-				continue
-			}
-			if osum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && s.sum.ProjectId != "" && osum.ProjectId == s.sum.ProjectId &&
-				(found == nil || osum.UpdatedAtMs > found.sum.UpdatedAtMs) {
-				found = o
-			}
-		}
-	}
-	return found
 }
 
 // escalatedLocked reports whether a card was passed up to the user: some

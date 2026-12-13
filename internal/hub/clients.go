@@ -60,6 +60,7 @@ type clientConn struct {
 	addProject        atomic.Bool
 	removeProject     atomic.Bool
 	userLeaders       atomic.Bool
+	userWorkers       atomic.Bool
 	fireKeeperSwap    atomic.Bool
 	headlessMove      atomic.Bool
 	spaces            atomic.Bool
@@ -540,6 +541,10 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 		if protocol.HasCap(hello.Capabilities, protocol.CapUserLeaders) {
 			c.userLeaders.Store(true)
 			caps = append(caps, protocol.CapUserLeaders)
+		}
+		if protocol.HasCap(hello.Capabilities, protocol.CapUserWorkers) {
+			c.userWorkers.Store(true)
+			caps = append(caps, protocol.CapUserWorkers)
 		}
 	}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(caps, protocol.CapLedger) {

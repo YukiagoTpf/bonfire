@@ -65,7 +65,7 @@ func RunEnv(ctx context.Context, id string, r io.Reader, w io.Writer, log *slog.
 	// herdr or the parent.
 	var rtEnv *runtimeenv.Env
 	if cfg.Runtime.IsEnabled() {
-		candidate, rerr := BuildRuntimeEnv(home, cfg, RuntimeEnvIDFor(id, cfg), id, st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
+		candidate, rerr := buildRuntimeEnv(home, cfg, RuntimeEnvIDFor(id, cfg), id, st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), st.actions.team, log)
 		if rerr != nil {
 			log.Error("headless runtime env init failed; continuing with herdr only", "err", rerr)
 		} else {

@@ -453,11 +453,7 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
     set {_uniqueStorage()._subgroup = newValue}
   }
 
-  /// The team place the daemon gave the session's pane when the hub had it
-  /// started for a team (StartSession.role, ~/.bonfire/team.json), and the
-  /// pane of the session above it (a worker's leader); unset: none. The hub
-  /// takes these only to put back a role it lost, never over one it holds
-  /// (docs/protocol.md §11.12).
+  /// Compatibility reports only. The hub owns all team relationships.
   public var teamRole: Bonfire_V1_SessionRole {
     get {_storage._teamRole}
     set {_uniqueStorage()._teamRole = newValue}
@@ -603,6 +599,12 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
   public var hasWorktree: Bool {_storage._worktree != nil}
   /// Clears the value of `worktree`. Subsequent reads from it will return its default value.
   public mutating func clearWorktree() {_uniqueStorage()._worktree = nil}
+
+  /// Headless parent's session id. Diagnostic only, never grants authority.
+  public var parentSessionID: String {
+    get {_storage._parentSessionID}
+    set {_uniqueStorage()._parentSessionID = newValue}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1903,7 +1905,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{1}trouble\0\u{4}\u{2}board_column\0\u{1}sleeping\0\u{3}busy_default\0\u{3}repo_key\0\u{3}repo_root\0\u{3}stalled_since_ms\0\u{3}stall_step\0\u{1}worktree\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{1}trouble\0\u{4}\u{2}board_column\0\u{1}sleeping\0\u{3}busy_default\0\u{3}repo_key\0\u{3}repo_root\0\u{3}stalled_since_ms\0\u{3}stall_step\0\u{1}worktree\0\u{3}parent_session_id\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1947,6 +1949,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _stalledSinceMs: Int64 = 0
     var _stallStep: UInt32 = 0
     var _worktree: Bonfire_V1_SessionWorktree? = nil
+    var _parentSessionID: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1998,6 +2001,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _stalledSinceMs = source._stalledSinceMs
       _stallStep = source._stallStep
       _worktree = source._worktree
+      _parentSessionID = source._parentSessionID
     }
   }
 
@@ -2057,6 +2061,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 65: try { try decoder.decodeSingularInt64Field(value: &_storage._stalledSinceMs) }()
         case 66: try { try decoder.decodeSingularUInt32Field(value: &_storage._stallStep) }()
         case 67: try { try decoder.decodeSingularMessageField(value: &_storage._worktree) }()
+        case 68: try { try decoder.decodeSingularStringField(value: &_storage._parentSessionID) }()
         default: break
         }
       }
@@ -2192,6 +2197,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       try { if let v = _storage._worktree {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 67)
       } }()
+      if !_storage._parentSessionID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._parentSessionID, fieldNumber: 68)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2242,6 +2250,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._stalledSinceMs != rhs_storage._stalledSinceMs {return false}
         if _storage._stallStep != rhs_storage._stallStep {return false}
         if _storage._worktree != rhs_storage._worktree {return false}
+        if _storage._parentSessionID != rhs_storage._parentSessionID {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -721,6 +721,12 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 			return nil, forbidden("start sessions")
 		}
 		m := b.StartSession
+		if m.GetDeferFirstMessage() {
+			return nil, forbidden("defer the first message")
+		}
+		if m.GetParentSessionId() != "" {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "teams are not supported over a hub link")
+		}
 		if m.GetValidateHeadlessMove() {
 			return nil, forbidden("validate a headless move")
 		}

@@ -23,7 +23,19 @@ func (c *clientConn) startSession(in *pb.StartSession) (*pb.Envelope, error) {
 		if m.GetValidateHeadlessMove() {
 			return forbiddenf("only the hub may validate a headless move")
 		}
+		if m.GetDeferFirstMessage() {
+			return forbiddenf("only the hub may defer the first message")
+		}
 		m.Agent = ""
+		if m.ParentSessionId != "" || m.Role == pb.SessionRole_SESSION_ROLE_WORKER && c.userWorkers.Load() {
+			if c.dev == nil || c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+				return forbiddenf("only owners can start Workers")
+			}
+			if !c.userWorkers.Load() {
+				return protocol.Errorf(protocol.CodeUnsupported, "user_workers capability is required")
+			}
+			return h.prepareWorkerLocked(t, m)
+		}
 		if m.GetRole() == fireKeeperRole {
 			if !c.supportsLedger() {
 				return ledgerUnsupported()
@@ -50,7 +62,6 @@ func (c *clientConn) startSession(in *pb.StartSession) (*pb.Envelope, error) {
 		if h.resumesFireKeeperLocked(m) {
 			return invalidf("start a new Fire Keeper instead of resuming the old session")
 		}
-		envKey := m.MachineId + "/" + m.EnvId
 		var parent *pb.SessionRef
 		projectID := ""
 		if userDriven {
@@ -65,23 +76,58 @@ func (c *clientConn) startSession(in *pb.StartSession) (*pb.Envelope, error) {
 				parent, _ = h.keeperTargetLocked(p, &pb.ProjectLocation{MachineId: m.MachineId, EnvId: m.EnvId})
 			}
 		}
-		resuming := h.resumedPlaceLocked(m)
-		if resuming != nil && resuming.sum.Worktree != nil && resuming.worktreeRemoving {
-			return protocol.Errorf("busy", "正在删除这个会话的 worktree。")
-		}
 		p := effectPlan{UserLeader: userDriven, Project: projectID}
 		if parent != nil {
 			p.Parent = sessionKey(parent)
 		}
-		if resuming != nil {
-			p.Resume = sessionKey(resuming.sum.Ref)
+		if id := m.ResumeAgentSessionId; validID(id) {
+			if existing := h.sessionOnFilesLocked(m.MachineId, m.EnvId, id); existing != nil {
+				p.Resume = sessionKey(existing.sum.Ref)
+			}
 		}
 		if err := h.queueStartLocked(t, m, p); err != nil {
 			return err
 		}
-		t.after = func() { h.reserveStartLocked(envKey, p) }
+		t.after = func() { h.reserveStartLocked(p) }
 		return nil
 	})
+}
+
+func (h *Hub) prepareWorkerLocked(t *transition, m *pb.StartSession) error {
+	if m.Role != pb.SessionRole_SESSION_ROLE_WORKER || m.ResumeAgentSessionId != "" {
+		return invalidf("parent_session_id is only for starting a new Worker")
+	}
+	ref := &pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: m.ParentSessionId}
+	if !validID(ref.MachineId) || !validID(ref.EnvId) || !validID(ref.SessionId) {
+		return invalidf("missing or invalid parent Leader reference")
+	}
+	for _, file := range m.Attachments {
+		if !protocol.ValidBlobID(file.GetBlobId()) {
+			return invalidf("invalid first message attachment")
+		}
+	}
+	if err := h.checkWorkerParentLocked(ref); err != nil {
+		return err
+	}
+	m.ParentSessionId, m.ParentPaneId = "", ""
+	return h.queueChildLocked(t, m, h.sessions[sessionKey(ref)].sum, true)
+}
+
+func (h *Hub) checkWorkerParentLocked(ref *pb.SessionRef) error {
+	leader := h.sessions[sessionKey(ref)]
+	switch {
+	case leader == nil:
+		return errNotFound("parent Leader")
+	case leader.sum.Role != pb.SessionRole_SESSION_ROLE_LEADER:
+		return invalidf("the parent session must be a Leader")
+	case !running(leader.sum) || leader.sum.DoneAtMs != 0 || paneUnverified(leader.sum):
+		return invalidf("the parent Leader has ended")
+	case h.machines[ref.MachineId].GetHubId() != "":
+		return protocol.Errorf(protocol.CodeUnsupported, "teams are not supported over a hub link")
+	case !h.envOnlineLocked(ref.MachineId, ref.EnvId):
+		return protocol.Errorf(protocol.CodeEnvOffline, "the parent Leader's environment is offline")
+	}
+	return nil
 }
 
 func (h *Hub) prepareFireStartLocked(t *transition, m *pb.StartSession) error {

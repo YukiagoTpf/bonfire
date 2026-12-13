@@ -116,12 +116,11 @@ func TestResumeWithoutRoleHasNone(t *testing.T) {
 	}
 
 	// The worker's id under another env is not this worker.
-	m := &pb.StartSession{MachineId: r.dev.ID, EnvId: "other", ResumeAgentSessionId: "claude:s2"}
 	r.Hub.mu.Lock()
-	r.resumedPlaceLocked(m)
+	other := r.sessionOnFilesLocked(r.dev.ID, "other", "claude:s2")
 	r.Hub.mu.Unlock()
-	if m.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || m.ParentPaneId != "" || m.TaskTitle != "" {
-		t.Fatalf("other env %v", m)
+	if other != nil {
+		t.Fatal("matched a Worker on another filesystem")
 	}
 }
 

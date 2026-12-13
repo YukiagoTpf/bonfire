@@ -447,6 +447,8 @@ func TestTeamDone(t *testing.T) {
 	if e := <-r.ends; e.Session.SessionId != "claude:s2" || !e.ClosePane {
 		t.Fatalf("first end %v", e)
 	}
+	r.clock.add(doneEndDelay)
+	go r.runOutbox(t.Context())
 	if e := <-r.ends; e.Session.SessionId != "claude:s1" || !e.ClosePane {
 		t.Fatalf("leader end %v (%s)", e, rep.Message)
 	}
@@ -702,18 +704,20 @@ func TestTeamSpawnRace(t *testing.T) {
 		t.Fatalf("spawned worker %s", p)
 	}
 
-	// One the daemon never reports ends after the grace, and keeps its
-	// place though it has no items.
+	// An unseen launch stays pending even after an hour of stale snapshots.
 	if _, err := r.team(t, "claude:s1", spawn(pb.SessionRole_SESSION_ROLE_WORKER, "lint", "lint it")); err != nil {
 		t.Fatal(err)
 	}
 	<-r.starts
-	r.clock.add(teamSpawnGrace)
+	r.clock.add(time.Hour)
 	r.put(t, &pb.DaemonSession{SessionId: "claude:k", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
 		WorkspaceName: "proj", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
-	waitFor(t, "lost spawn ended", func() bool { return !running(r.sum("claude:s4")) })
+	waitFor(t, "keeper idle", func() bool { return idle(r.sum("claude:k")) })
+	if !running(r.sum("claude:s4")) {
+		t.Fatal("stale report ended an unseen worker")
+	}
 	if p := r.place("claude:s4"); p != "SESSION_ROLE_WORKER/claude:s1/false" {
-		t.Fatalf("ended worker %s", p)
+		t.Fatalf("unseen worker %s", p)
 	}
 }
 
@@ -818,30 +822,13 @@ func TestAppSendMessageKeepsTeamPlace(t *testing.T) {
 	}
 }
 
-// A leader the hub lost the role of gets it back from its daemon, with
-// its project's keeper on that machine; a role the hub holds stays.
-func TestTeamHintRestoresLeader(t *testing.T) {
+// An old daemon cannot grant team privileges to an ordinary session.
+func TestTeamIgnoresLegacyPlace(t *testing.T) {
 	r := keeperLeaderWorker(t)
-	r.put(t, &pb.DaemonSession{SessionId: "claude:k2", Agent: "claude", Cwd: "/home/me/other",
-		WorkspaceName: "other", PaneId: "w2:p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, UpdatedAtMs: 99})
-	waitFor(t, "other keeper", func() bool { return r.sum("claude:k2") != nil })
-	r.setRole(t, "claude:k2", pb.SessionRole_SESSION_ROLE_KEEPER)
-	r.Hub.mu.Lock()
-	l := r.sessions[r.skey("claude:s1")].sum
-	l.Role, l.Parent = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, nil
-	r.Hub.mu.Unlock()
-
-	r.put(t, &pb.DaemonSession{SessionId: "claude:s1", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
-		WorkspaceName: "proj", PaneId: "w1:p2", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, TeamRole: pb.SessionRole_SESSION_ROLE_LEADER})
-	waitFor(t, "leader back", func() bool { return r.place("claude:s1") == "SESSION_ROLE_LEADER/claude:k/false" })
-
-	// Never over the hub's word.
-	r.put(t, &pb.DaemonSession{SessionId: "claude:s2", Agent: "claude", Cwd: "/home/me/proj", Title: "tests",
-		WorkspaceName: "proj", PaneId: "w1:p3", HostStatus: pb.HostStatus_HOST_STATUS_IDLE,
-		TeamRole: pb.SessionRole_SESSION_ROLE_LEADER, TeamParentPane: "w2:p1"})
-	waitFor(t, "worker idle", func() bool { return r.sum("claude:s2").HostStatus == pb.HostStatus_HOST_STATUS_IDLE })
-	if p := r.place("claude:s2"); p != "SESSION_ROLE_WORKER/claude:s1/false" {
-		t.Fatalf("worker %s", p)
+	r.put(t, &pb.DaemonSession{SessionId: "claude:plain", Agent: "claude", TeamRole: pb.SessionRole_SESSION_ROLE_LEADER, TeamParentPane: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
+	waitFor(t, "plain session", func() bool { return r.sum("claude:plain") != nil })
+	if s := r.sum("claude:plain"); s.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || s.Parent != nil {
+		t.Fatalf("daemon granted role: %v", s)
 	}
 }
 
@@ -860,30 +847,6 @@ func pushTeam(t *testing.T) *pushRig {
 	return r
 }
 
-// A worker the hub lost the role of gets it back from its daemon, its
-// leader by pane; its card that went to the user goes to the leader, and
-// the push is taken down.
-func TestTeamHintRestoresWorker(t *testing.T) {
-	r := pushTeam(t)
-	openQuestion(r.d, t, "q1")
-	waitFor(t, "card push", func() bool { return len(r.fs.kinds()) == 1 })
-
-	r.d.send(t, sessionsReport(
-		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
-			TeamRole: pb.SessionRole_SESSION_ROLE_WORKER, TeamParentPane: "p0"},
-		&pb.DaemonSession{SessionId: "claude:l", Agent: "claude", Title: "lead", PaneId: "p0", HostStatus: pb.HostStatus_HOST_STATUS_WORKING},
-	))
-	waitFor(t, "card to the leader", func() bool { return r.fleet.ix("q1").GetHandledBy().GetSessionId() == "claude:l" })
-	s := r.fleet.session(r.skey("claude:a"))
-	if s.Role != pb.SessionRole_SESSION_ROLE_WORKER || s.Parent.GetSessionId() != "claude:l" {
-		t.Fatalf("worker %v %v", s.Role, s.Parent)
-	}
-	waitFor(t, "dismiss", func() bool { return len(r.fs.kinds()) == 2 })
-	if d := r.fs.last().Data; d["kind"] != "dismiss" || d["ix"] != "q1" {
-		t.Fatalf("push %v", d)
-	}
-}
-
 // A card of a session the hub cannot place yet waits before it is pushed:
 // handed to a leader by then, never pushed; else pushed late. Ordinary
 // sessions push at once.
@@ -897,9 +860,12 @@ func TestTeamCardPushWaits(t *testing.T) {
 		&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
 			TeamRole: pb.SessionRole_SESSION_ROLE_WORKER, TeamParentPane: "p0"},
 	))
-	waitFor(t, "worker role", func() bool {
-		return r.fleet.session(r.skey("claude:a")).GetRole() == pb.SessionRole_SESSION_ROLE_WORKER
-	})
+	waitFor(t, "worker report", func() bool { return r.fleet.session(r.skey("claude:a")) != nil })
+	r.mu.Lock()
+	w := r.sessions[r.skey("claude:a")].sum
+	w.Role, w.Parent = pb.SessionRole_SESSION_ROLE_WORKER, splitKey(r.skey("claude:l"))
+	r.publishLocked([]proto.Message{w}, nil)
+	r.mu.Unlock()
 	openQuestion(r.d, t, "q1")
 	waitFor(t, "card", func() bool { return r.fleet.ix("q1") != nil })
 	time.Sleep(100 * time.Millisecond)
@@ -928,6 +894,7 @@ func TestTeamCardPushWaits(t *testing.T) {
 	if k := r.fs.kinds(); len(k) != 0 {
 		t.Fatalf("pushed at once %v", k)
 	}
+	r.clock.add(teamCardWait)
 	waitFor(t, "late push", func() bool { return len(r.fs.kinds()) == 1 })
 	if d := r.fs.last().Data; d["kind"] != "needs_you" || d["ix"] != "q2" {
 		t.Fatalf("push %v", d)

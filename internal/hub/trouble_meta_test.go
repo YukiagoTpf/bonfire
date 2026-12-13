@@ -83,7 +83,7 @@ func TestTroubleExpiredKeeperReplay(t *testing.T) {
 	h := newTestHub(t)
 	h.connect(t)
 	row := troubleRow("keeper", pb.HostStatus_HOST_STATUS_WORKING)
-	row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
+	h.seedTeamMember(h.skey(row.SessionId), pb.SessionRole_SESSION_ROLE_KEEPER, "")
 	row.StallStep, row.StalledSinceMs = 1, h.now().Add(-8*24*time.Hour).UnixMilli()
 	key := stallActionKey(h.skey(row.SessionId), row.StalledSinceMs)
 	if err := h.store.SetMeta(key, fmt.Sprintf("{\"Since\":%d,\"Attempted\":true}", row.StalledSinceMs)); err != nil {

@@ -193,7 +193,7 @@ export interface SessionView {
   activity?: string;
   /** True while creating a worktree or booting the agent before the first turn starts producing output. */
   starting?: boolean;
-  /** True when the user started this Leader from an app and drives it directly (proto SessionSummary.user_driven). */
+  /** True when the user started this Leader or Worker from an app (proto SessionSummary.user_driven). */
   userDriven?: boolean;
   /** Git worktree created by the daemon for this session (proto SessionSummary.worktree). */
   worktree?: SessionWorktreeView;
@@ -494,6 +494,7 @@ export interface HubCapabilities {
   trouble?: boolean;
   headlessMove?: boolean;
   userLeaders?: boolean;
+  userWorkers?: boolean;
 }
 
 export type InviteTarget = "device" | "machine";

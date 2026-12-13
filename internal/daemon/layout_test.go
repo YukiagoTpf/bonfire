@@ -425,7 +425,7 @@ func TestTeamLayout(t *testing.T) {
 
 	// A worker's pane closes: the others share the column again.
 	r.host.PaneClose(r.ctx, workers[2])
-	r.act.tidyAfterEnd(r.ctx, workers[2], teamPane{Role: "worker", Tab: tab})
+	r.act.tidyAfterEnd(r.ctx, workers[2], teamPane{Split: true, Tab: tab})
 	for _, w := range []string{workers[1], workers[3]} {
 		if got := r.host.rect(w); got.Height < 16 || got.Height > 17 {
 			t.Fatalf("after a worker left %s %+v, tree %s", w, got, r.host.tree(tab))
@@ -433,7 +433,7 @@ func TestTeamLayout(t *testing.T) {
 	}
 	// The leader ends: its tab goes, workers and all.
 	r.host.PaneClose(r.ctx, leader)
-	r.act.tidyAfterEnd(r.ctx, leader, teamPane{Role: "leader", Tab: tab})
+	r.act.tidyAfterEnd(r.ctx, leader, teamPane{CloseTab: true, Tab: tab})
 	if got := r.host.tabOrder("w1"); !slices.Equal(got, []string{"Keeper", "docs", "mine"}) {
 		t.Fatalf("tabs after the leader ended: %v", got)
 	}
@@ -631,12 +631,12 @@ func TestTeamResume(t *testing.T) {
 
 	kept := loadTeamState(filepath.Join(r.stateDir, teamFile))
 	for pane, want := range map[string]teamPane{
-		keeper: {Role: "keeper"}, leader2: {Role: "leader"},
-		w1: {Role: "worker", Parent: leader}, w2: {Role: "worker", Parent: leader},
-		lone: {Role: "worker"}, orphan: {Role: "worker"},
+		keeper: {}, leader2: {CloseTab: true},
+		w1: {Split: true, Anchor: leader}, w2: {Split: true, Anchor: leader},
+		lone: {Split: true}, orphan: {Split: true},
 	} {
 		got, ok := kept.pane(pane)
-		if !ok || got.Role != want.Role || got.Parent != want.Parent || got.Tab != r.host.tabOf(pane) {
+		if !ok || got.Split != want.Split || got.CloseTab != want.CloseTab || got.Anchor != want.Anchor || got.Tab != r.host.tabOf(pane) {
 			t.Errorf("team.json for %s: %+v (%v), want %+v", pane, got, ok, want)
 		}
 	}

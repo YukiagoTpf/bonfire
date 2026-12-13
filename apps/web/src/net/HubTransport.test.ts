@@ -2058,6 +2058,36 @@ describe("HubTransport", () => {
     t.stop();
   });
 
+  it("negotiates user_workers and passes a stable command id and selected parent", async () => {
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["user_workers"] });
+    await flush();
+    sock.okAll("subscribe");
+    await flush();
+    expect(CAPABILITIES).toContain("user_workers");
+    expect(t.getSnapshot().hub.caps.userWorkers).toBe(true);
+    const pending = t.startWorker({ parentId: KEY, prompt: "cover the parser", title: "Tests", requestId: "worker-retry" });
+    await flush();
+    const req = sock.requests("startSession").at(-1);
+    if (req?.body.case !== "startSession") throw new Error("missing startSession");
+    expect(req.body.value).toMatchObject({
+      requestId: "worker-retry", parentSessionId: "claude:a", machineId: "m1", envId: "native",
+      prompt: "cover the parser", role: SessionRole.WORKER, taskTitle: "Tests", effectId: "", deferFirstMessage: false,
+    });
+    sock.reply(req.id, { case: "sessionSummary", value: create(SessionSummarySchema, {
+      ref: ref("claude:child"), parent: ref("claude:a"), role: SessionRole.WORKER, userDriven: true,
+    }) });
+    await expect(pending).resolves.toMatchObject({ role: "worker", parentId: KEY, userDriven: true });
+    const refused = expect(t.startWorker({ parentId: KEY })).rejects.toThrow("Leader has ended");
+    await flush();
+    const retry = sock.requests("startSession").at(-1)!;
+    expect(lastBody(sock, "startSession")).toMatchObject({ requestId: expect.stringMatching(/.+/) });
+    sock.replyError(retry.id, "invalid", "the parent Leader has ended");
+    await refused;
+    t.stop();
+  });
+
   it("gates startLeader and resolveWorktree when hub lacks user_leaders", async () => {
     const { t, last } = setup();
     const sock = last();
@@ -2076,6 +2106,7 @@ describe("HubTransport", () => {
         prompt: "hi",
       }),
     ).rejects.toThrow(/Leader/u);
+    await expect(t.startWorker({ parentId: KEY })).rejects.toThrow(/Worker/u);
     await expect(t.resolveWorktree(KEY, "delete", false)).rejects.toThrow(/worktree/u);
     expect(sock.requests("startSession")).toHaveLength(0);
     expect(sock.requests("resolveWorktree")).toHaveLength(0);

@@ -144,6 +144,13 @@ export interface StartLeaderInput extends StartSessionInput {
   title?: string;
 }
 
+/** A new Worker shares its Leader's machine and environment. */
+export interface StartWorkerInput extends Omit<StartLeaderInput, "machineId" | "envId" | "projectId" | "cwd" | "launcher"> {
+  parentId: string;
+  cwd?: string;
+  launcher?: string;
+}
+
 export interface SendOptions {
   /** Message ID of the original attempt when retrying an unsure send. */
   retryOf?: string;
@@ -272,6 +279,7 @@ export interface Transport {
   startSession(input: StartSessionInput): Promise<SessionView>;
   /** Starts a user-driven Leader under a project's Keeper (owner + user_leaders, StartSession{role: LEADER}). */
   startLeader?(input: StartLeaderInput): Promise<SessionView>;
+  startWorker?(input: StartWorkerInput): Promise<SessionView>;
   /** Keeps or removes a session's worktree after it ended (owner + user_leaders, ResolveWorktree §5.12). */
   resolveWorktree?(sessionId: string, action: "keep" | "delete", force?: boolean): Promise<WorktreeResultView>;
   /** Starts the hub's Fire Keeper session (owner only, StartSession{role: FIRE_KEEPER}). Throws ConflictError if already running/starting. */

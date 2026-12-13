@@ -162,7 +162,7 @@ func (a *Actions) openKeeper(ctx context.Context, lh LayoutHost, cwd, workspace 
 			a.log.Warn("keeper tab not moved first", "tab", tabID, "err", err)
 		}
 	}
-	return paneID, &teamPane{Role: "keeper", Workspace: wsID, Tab: tabID}, nil
+	return paneID, &teamPane{Workspace: wsID, Tab: tabID}, nil
 }
 
 // openLeader opens a tab for the Leader, after the Keeper's and the other
@@ -181,7 +181,7 @@ func (a *Actions) openLeader(ctx context.Context, lh LayoutHost, cwd, workspace,
 			}
 		}
 	}
-	return paneID, &teamPane{Role: "leader", Workspace: wsID, Tab: tabID}, nil
+	return paneID, &teamPane{CloseTab: true, Workspace: wsID, Tab: tabID}, nil
 }
 
 // leaderTabIndex says where tabID is in its workspace and where a new
@@ -190,7 +190,7 @@ func (a *Actions) leaderTabIndex(snap *herdr.Snapshot, wsID, tabID string) (at, 
 	teamTabs := map[string]bool{}
 	a.team.mu.Lock()
 	for _, p := range a.team.Panes {
-		if p.Role == "keeper" || p.Role == "leader" {
+		if !p.Split {
 			teamTabs[p.Tab] = true
 		}
 	}
@@ -228,7 +228,7 @@ func (a *Actions) openWorker(ctx context.Context, lh LayoutHost, cwd, workspace,
 		if err != nil {
 			return "", nil, err
 		}
-		return paneID, &teamPane{Role: "worker", Workspace: wsID, Tab: tabID}, nil
+		return paneID, &teamPane{Split: true, Workspace: wsID, Tab: tabID}, nil
 	}
 	if tabID == "" {
 		return "", nil, protocol.Errorf(protocol.CodeInvalid, "pane %s is not here", parent)
@@ -241,7 +241,7 @@ func (a *Actions) openWorker(ctx context.Context, lh LayoutHost, cwd, workspace,
 	if err := lh.PaneRename(ctx, p.PaneID, title); err != nil {
 		a.log.Warn("worker pane not renamed", "pane", p.PaneID, "err", err)
 	}
-	return p.PaneID, &teamPane{Role: "worker", Workspace: wsID, Tab: tabID, Parent: parent}, nil
+	return p.PaneID, &teamPane{Split: true, Workspace: wsID, Tab: tabID, Anchor: parent}, nil
 }
 
 // workerSpot picks the pane to split for the next Worker in a tab, and
@@ -260,7 +260,7 @@ func (a *Actions) workerSpot(snap *herdr.Snapshot, tabID, parent string) (string
 	var workers []w
 	a.team.mu.Lock()
 	for id, p := range a.team.Panes {
-		if p.Role == "worker" && p.Tab == tabID && here[id] {
+		if p.Split && p.Tab == tabID && here[id] {
 			workers = append(workers, w{id, p.Seq})
 		}
 	}
@@ -313,7 +313,7 @@ func (a *Actions) rebalance(ctx context.Context, lh LayoutHost, tabID string) er
 		}
 		ratio := float64(units(n.First, n.Direction)) / float64(units(n, n.Direction))
 		if n.First.Type == "pane" {
-			if p, ok := a.team.pane(n.First.PaneID); ok && p.Role != "worker" {
+			if p, ok := a.team.pane(n.First.PaneID); ok && !p.Split {
 				ratio = 0.5
 			}
 		}
@@ -365,8 +365,8 @@ func (a *Actions) tidyAfterEnd(ctx context.Context, paneID string, tp teamPane) 
 	if err != nil {
 		return
 	}
-	switch tp.Role {
-	case "leader":
+	switch {
+	case tp.CloseTab:
 		snap, err := a.env.host.Snapshot(ctx)
 		if err != nil {
 			return
@@ -376,7 +376,7 @@ func (a *Actions) tidyAfterEnd(ctx context.Context, paneID string, tp teamPane) 
 				a.log.Warn("leader tab not closed", "tab", tp.Tab, "err", err)
 			}
 		}
-	case "worker":
+	case tp.Split:
 		if err := a.rebalance(ctx, lh, tp.Tab); err != nil {
 			a.log.Warn("team layout not evened out", "tab", tp.Tab, "err", err)
 		}

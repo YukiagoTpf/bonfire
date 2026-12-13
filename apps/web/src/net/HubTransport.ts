@@ -48,6 +48,7 @@ import {
   type SessionOption,
   type StartLeaderInput,
   type StartSessionInput,
+  type StartWorkerInput,
   type Transport,
   type UploadedFile,
   type WorktreeResultView,
@@ -218,6 +219,7 @@ export const CAPABILITIES = [
   "trouble",
   "headless_move",
   "user_leaders",
+  "user_workers",
 ];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
@@ -520,7 +522,7 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false, headlessMove: false, userLeaders: false };
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false, headlessMove: false, userLeaders: false, userWorkers: false };
   private readonly startingSessions = new Set<string>();
   private role: ViewDeviceRole = "readonly";
   private serverVersion?: string;
@@ -592,6 +594,7 @@ export class HubTransport implements Transport {
           trouble: welcome.capabilities.includes("trouble"),
           headlessMove: welcome.capabilities.includes("headless_move"),
           userLeaders: welcome.capabilities.includes("user_leaders"),
+          userWorkers: welcome.capabilities.includes("user_workers"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -1726,6 +1729,13 @@ export class HubTransport implements Transport {
     return this.launchSession(input, SessionRole.LEADER);
   }
 
+  async startWorker(input: StartWorkerInput): Promise<SessionView> {
+    if (this.role !== "owner" || !this.caps.userWorkers) throw new Error("这台 Firelink 还不支持直接开 Worker");
+    const { machineId, envId, sessionId } = refParts(input.parentId);
+    if (!machineId || !envId || !sessionId) throw new Error("选择上级 Leader");
+    return this.launchSession({ ...input, machineId, envId, launcher: input.launcher ?? "" }, SessionRole.WORKER, sessionId);
+  }
+
   async resolveWorktree(sessionId: string, action: "keep" | "delete", force = false): Promise<WorktreeResultView> {
     if (this.role !== "owner" || !this.caps.userLeaders) {
       throw new Error("这台 Firelink 还不支持处理 worktree");
@@ -1778,6 +1788,7 @@ export class HubTransport implements Transport {
   private async launchSession(
     input: Partial<StartLeaderInput> & { machineId: string; envId: string; launcher: string; cwd?: string },
     role: SessionRole,
+    parentSessionId = "",
   ): Promise<SessionView> {
     if (input.worktree) {
       if (this.role !== "owner" || !this.caps.userLeaders) {
@@ -1804,7 +1815,8 @@ export class HubTransport implements Transport {
             effort: input.effort ?? "",
             permissionMode: input.permissionMode ?? "",
             sandboxMode: input.sandboxMode ?? "",
-            taskTitle: role === SessionRole.LEADER ? (input.title ?? "") : "",
+            parentSessionId,
+            taskTitle: role === SessionRole.LEADER || role === SessionRole.WORKER ? (input.title ?? "") : "",
             attachments: (input.attachments ?? []).map((file) =>
               create(AttachmentSchema, {
                 blobId: file.blobId,

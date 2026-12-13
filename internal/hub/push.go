@@ -146,7 +146,6 @@ type pusher struct {
 	mu       sync.Mutex // sessions and timers, also used by timer callbacks
 	sessions map[string]*pb.SessionSummary
 	machines map[string]string // id → name
-	timers   map[string]*time.Timer
 	// Per session: its pending cards, the card we notified about (one per
 	// session), and a take-down held back for cardSettle.
 	cards map[string]map[string]bool
@@ -155,12 +154,6 @@ type pusher struct {
 	// Pending cards already notified before their pane became unverified.
 	// Keep these IDs until the cards close, across any number of restores.
 	withdrawn map[string]bool
-	// Per session: cards held back while someone has it open
-	// (push_watched.go).
-	watched map[string]*watchedHold
-	// Cards held back until the hub knows whose they are, by card id
-	// (push_team.go).
-	teamHeld map[string]*teamHold
 	// Interruption notifications wait for their environment's batch to fill.
 	troubleBatches map[string]*pendingTroublePush
 }
@@ -189,27 +182,24 @@ func (p *pusher) push(ev *pb.Envelope) {
 func (h *Hub) runPusher(ctx context.Context) {
 	h.refreshPushable()
 	p := &pusher{h: h, in: make(chan *pb.FleetUpdate, pushQueue), ixs: map[string]*pb.Interaction{},
-		sessions: map[string]*pb.SessionSummary{}, machines: map[string]string{}, timers: map[string]*time.Timer{},
+		sessions: map[string]*pb.SessionSummary{}, machines: map[string]string{},
 		cards: map[string]map[string]bool{}, shown: map[string]shownCard{}, held: map[string]*heldDismiss{},
-		withdrawn: map[string]bool{}, watched: map[string]*watchedHold{}, teamHeld: map[string]*teamHold{},
+		withdrawn:      map[string]bool{},
 		troubleBatches: map[string]*pendingTroublePush{}}
 	if err := h.subscribeFleet(p, 0); err != nil {
 		h.log.Error("push: following the fleet failed", "err", err)
 		return
 	}
 	defer h.drop(p)
+	check := time.NewTicker(min(watchedCheck, turnDoneDelay, time.Second))
+	defer check.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			p.mu.Lock()
-			for _, t := range p.timers {
-				t.Stop()
-			}
 			for _, d := range p.held {
 				d.t.Stop()
 			}
-			p.stopWatchedLocked()
-			p.stopTeamHeldLocked()
 			for _, batch := range p.troubleBatches {
 				batch.timer.Stop()
 			}
@@ -218,6 +208,9 @@ func (h *Hub) runPusher(ctx context.Context) {
 			return
 		case u := <-p.in:
 			p.handle(u)
+		case <-check.C:
+			p.deliverCardTimers()
+			p.deliverTurnTimers()
 		}
 	}
 }
@@ -233,13 +226,10 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 		p.sessions = map[string]*pb.SessionSummary{}
 		p.cards, p.shown = map[string]map[string]bool{}, map[string]shownCard{}
 		clear(p.withdrawn)
-		p.stopWatchedLocked()
-		p.stopTeamHeldLocked()
 	}
 	for _, m := range u.Machines {
 		p.machines[m.MachineId] = m.Name
 	}
-	var ended []*pb.SessionSummary
 	var dismiss []*pb.Interaction
 	var restored []string
 	for _, s := range u.Sessions {
@@ -258,21 +248,11 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 		if s.Trouble != nil {
 			p.scheduleTroubleLocked(s, prev, u.Full)
 		}
-		if !first && prev != nil && s.LastTurnEndedAtMs > prev.LastTurnEndedAtMs {
-			ended = append(ended, s)
-		}
 	}
 	for _, d := range u.Deleted {
 		if d.Kind == kindSession {
 			delete(p.sessions, d.Key)
-			if t := p.timers[d.Key]; t != nil {
-				t.Stop()
-				delete(p.timers, d.Key)
-			}
 		}
-	}
-	for _, s := range ended {
-		p.scheduleLocked(s)
 	}
 	p.mu.Unlock()
 	for _, ix := range dismiss {
@@ -320,23 +300,9 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 }
 
 func (p *pusher) hideSessionLocked(key string, ref *pb.SessionRef) *pb.Interaction {
-	if t := p.timers[key]; t != nil {
-		t.Stop()
-		delete(p.timers, key)
-	}
 	if d := p.held[key]; d != nil {
 		d.t.Stop()
 		delete(p.held, key)
-	}
-	if w := p.watched[key]; w != nil {
-		w.t.Stop()
-		delete(p.watched, key)
-	}
-	for id := range p.cards[key] {
-		if w := p.teamHeld[id]; w != nil {
-			w.t.Stop()
-			delete(p.teamHeld, id)
-		}
 	}
 	shown := p.shown[key]
 	delete(p.shown, key)
@@ -351,8 +317,8 @@ func (p *pusher) hideSessionLocked(key string, ref *pb.SessionRef) *pb.Interacti
 
 func (p *pusher) oldestCardLocked(key string) *pb.Interaction {
 	var next *pb.Interaction
-	for id := range p.cards[key] {
-		if p.withdrawn[id] {
+	for id, ready := range p.cards[key] {
+		if !ready || p.withdrawn[id] {
 			continue
 		}
 		if c := p.ixs[id]; c != nil && (next == nil || c.CreatedAtMs < next.CreatedAtMs ||
@@ -367,33 +333,21 @@ func (p *pusher) oldestCardLocked(key string) *pb.Interaction {
 // already (docs/protocol.md §13.2).
 func (p *pusher) cardOpened(ix *pb.Interaction, push bool) {
 	key := sessionKey(ix.Session)
+	deferred := p.deferred(ix.Id)
 	p.mu.Lock()
 	if p.cards[key] == nil {
 		p.cards[key] = map[string]bool{}
 	}
-	p.cards[key][ix.Id] = true
+	p.cards[key][ix.Id] = !deferred
 	if d := p.held[key]; d != nil {
 		d.t.Stop()
 		delete(p.held, key)
 	}
 	push = push && !p.withdrawn[ix.Id] && !paneUnverified(p.sessions[key]) && p.shown[key].id == ""
 	p.mu.Unlock()
-	if !push {
-		return
+	if push && !deferred {
+		p.showCard(key, ix)
 	}
-	if p.h.cardWaitsOnTeam(ix) {
-		p.holdForTeam(key, ix)
-		return
-	}
-	p.pushCard(key, ix)
-}
-
-// pushCard pushes a card, unless someone has its session open.
-func (p *pusher) pushCard(key string, ix *pb.Interaction) {
-	if p.holdWhileWatched(key, ix) {
-		return
-	}
-	p.showCard(key, ix)
 }
 
 // cardClosed takes the session's notification down once it has no card
@@ -403,16 +357,11 @@ func (p *pusher) cardClosed(ix *pb.Interaction) {
 	key := sessionKey(ix.Session)
 	local := ix.GetResolvedBy().GetDeviceId() == localDeviceID
 	p.mu.Lock()
+	held := !p.cards[key][ix.Id]
 	delete(p.cards[key], ix.Id)
 	shown := p.shown[key]
 	hidden := paneUnverified(p.sessions[key])
 	withdrawn := p.withdrawn[ix.Id]
-	// Held until the hub knew whose it was, and never pushed.
-	held := p.teamHeld[ix.Id] != nil
-	if held {
-		p.teamHeld[ix.Id].t.Stop()
-		delete(p.teamHeld, ix.Id)
-	}
 	if left := p.cards[key]; len(left) > 0 {
 		// Still needs you. A card answered away from the computer takes
 		// its notification along, and the next card gets one.
@@ -470,21 +419,48 @@ func shownAs(ix *pb.Interaction, shown string) *pb.Interaction {
 	return c
 }
 
-// scheduleLocked pushes a finished turn later, unless someone looks first.
-func (p *pusher) scheduleLocked(s *pb.SessionSummary) {
-	key, endedAt := sessionKey(s.Ref), s.LastTurnEndedAtMs
-	if t := p.timers[key]; t != nil {
-		t.Stop()
+// Recheck the payload under the hub lock: a newer turn can replace
+// this deadline between the scan and the claim.
+func (p *pusher) deliverTurnTimers() {
+	if !p.started {
+		return
 	}
-	p.timers[key] = time.AfterFunc(turnDoneDelay, func() { p.turnDone(key, endedAt) })
+	h := p.h
+	timers, err := h.store.timers("push-turn")
+	if err != nil {
+		h.log.Error("reading turn deadlines", "err", err)
+		return
+	}
+	for _, t := range timers {
+		if t.due > time.Now().UnixMilli() {
+			continue
+		}
+		end, err := strconv.ParseInt(t.payload, 10, 64)
+		if err != nil {
+			h.log.Error("reading turn timestamp", "err", err)
+			continue
+		}
+		h.mu.Lock()
+		s := h.sessions[t.key]
+		if s != nil && (s.sum.Rev != p.sessions[t.key].GetRev() || s.sum.State == pb.SessionState_SESSION_STATE_OFFLINE) {
+			h.mu.Unlock()
+			continue
+		}
+		claimed, err := h.store.claimPush("push-turn", t)
+		h.mu.Unlock()
+		if err != nil {
+			h.log.Error("consuming turn deadline", "err", err)
+			continue
+		}
+		if claimed {
+			go p.turnDone(t.key, end)
+		}
+	}
 }
 
 func (p *pusher) turnDone(key string, endedAt int64) {
 	p.mu.Lock()
 	s := p.sessions[key]
-	if t := p.timers[key]; t != nil {
-		delete(p.timers, key)
-	}
 	var sum *pb.SessionSummary
 	if s != nil {
 		sum = proto.Clone(s).(*pb.SessionSummary)
@@ -496,9 +472,6 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 	}
 	if sum.Role == pb.SessionRole_SESSION_ROLE_WORKER && !sum.TakenOver {
 		return // its leader looks after it (docs/architecture.md §5.8)
-	}
-	if p.h.quietTurnEnd(key, endedAt) {
-		return // the team put the turn in (docs/protocol.md §11.12)
 	}
 	if !pushesTurnDone(sum, p.h.onBoard(sum.Ref)) {
 		return

@@ -1383,6 +1383,7 @@ const DEFAULT_CAPS: HubCapabilities = {
   trouble: false,
   headlessMove: false,
   userLeaders: false,
+  userWorkers: false,
 };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {

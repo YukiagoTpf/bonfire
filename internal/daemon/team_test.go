@@ -147,16 +147,33 @@ func TestTeamWaitFor(t *testing.T) {
 	}
 }
 
+func TestOrch2LegacyLayout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "team.json")
+	legacy := `{"launches":{"token":"p2"},"panes":{"p1":{"role":"leader","tab":"a"},"p2":{"role":"worker","tab":"a","parent":"p1"}}}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := loadTeamState(path)
+	if !s.Panes["p1"].CloseTab || !s.Panes["p2"].Split || s.Panes["p2"].Anchor != "p1" || s.launchPane("token") != "p2" {
+		t.Fatal("lost local layout or identity")
+	}
+	s.saveLocked()
+	b, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(b), `"role"`) || strings.Contains(string(b), `"parent"`) {
+		t.Fatalf("rewritten layout %s: %v", b, err)
+	}
+}
+
 func TestTeamStateKept(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "team.json")
 	s := loadTeamState(path)
-	s.started("tok", "w1:p2", &teamPane{Role: "worker", Tab: "w1:t2", Parent: "w1:p1"})
+	s.started("tok", "w1:p2", &teamPane{Split: true, Tab: "w1:t2", Anchor: "w1:p1"})
 	now := time.Date(2026, 11, 5, 10, 0, 0, 0, time.Local)
 	if err := s.spawn(now, 1); err != nil {
 		t.Fatal(err)
 	}
 	s = loadTeamState(path)
-	if p, ok := s.pane("w1:p2"); !ok || p.Parent != "w1:p1" || s.launchPane("tok") != "w1:p2" {
+	if p, ok := s.pane("w1:p2"); !ok || p.Anchor != "w1:p1" || s.launchPane("tok") != "w1:p2" {
 		t.Fatalf("not kept: %+v", s)
 	}
 	if err := s.spawn(now, 1); protocol.CodeOf(err) != protocol.CodeForbidden {
@@ -209,7 +226,7 @@ func reportedIn(up *fakeUplink, pane string) *pb.DaemonSession {
 	return nil
 }
 
-func TestTeamPlacesReported(t *testing.T) {
+func TestTeamReportsOmitLayout(t *testing.T) {
 	r := newTeamRig(t)
 	leader := r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_LEADER, TaskTitle: "a"})
 	worker := r.mustStart(t, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_WORKER, ParentPaneId: leader, TaskTitle: "b"})
@@ -223,8 +240,8 @@ func TestTeamPlacesReported(t *testing.T) {
 	}
 	reports := func(up *fakeUplink) {
 		t.Helper()
-		waitFor(t, "the worker's place", place(up, worker, pb.SessionRole_SESSION_ROLE_WORKER, leader))
-		waitFor(t, "the leader's place", place(up, leader, pb.SessionRole_SESSION_ROLE_LEADER, ""))
+		waitFor(t, "worker without hints", place(up, worker, pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""))
+		waitFor(t, "leader without hints", place(up, leader, pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""))
 		// The user's own session in a pane the team did not open.
 		waitFor(t, "no place for the user's session", place(up, "w1:p1", pb.SessionRole_SESSION_ROLE_UNSPECIFIED, ""))
 	}
@@ -259,15 +276,15 @@ func TestTeamPlacesReported(t *testing.T) {
 
 func TestTeamPruneSparesNewPanes(t *testing.T) {
 	s := loadTeamState("")
-	s.started("tok1", "w1:p2", &teamPane{Role: "leader"})
+	s.started("tok1", "w1:p2", &teamPane{CloseTab: true})
 	mark := s.mark() // the snapshot is taken here
-	s.started("tok2", "w1:p3", &teamPane{Role: "worker", Parent: "w1:p2"})
+	s.started("tok2", "w1:p3", &teamPane{Split: true, Anchor: "w1:p2"})
 	// The snapshot has neither: only the pane written before it goes.
 	s.prune(mark, func(string) bool { return false })
 	if _, ok := s.pane("w1:p2"); ok {
 		t.Fatal("a pane gone by the snapshot is forgotten")
 	}
-	if role, parent := s.place("w1:p3"); role != pb.SessionRole_SESSION_ROLE_WORKER || parent != "w1:p2" || s.launchPane("tok2") != "w1:p3" {
-		t.Fatalf("a pane opened after the snapshot is kept: %v %q", role, parent)
+	if p, ok := s.pane("w1:p3"); !ok || !p.Split || p.Anchor != "w1:p2" || s.launchPane("tok2") != "w1:p3" {
+		t.Fatalf("a pane opened after the snapshot is kept: %+v", p)
 	}
 }

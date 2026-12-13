@@ -481,8 +481,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 再多：最大的那个 Worker（一样大取最早的）宽就向右分、窄就向下分，于是排成两列；
   - 每开一个、每结束一个（`EndSession` 带 `close_pane`）都重调一次比例：Leader 占一半，Worker 均分剩下的。
 - 项目工作区按名字找（`StartSession.workspace`，空就用目录名），没有就新建；新建的工作区第 1 个页签直接改名。已经有工作区时，Keeper 新开页签「Keeper」再挪到第 1 个，Leader 的页签挪到 Keeper 和别的 Leader 后面。
-- daemon 记在 `~/.bonfire/team.json`：哪个窗格是谁、`BONFIRE_LAUNCH` 在哪个窗格、今天开了几个。
-  - 每个会话的报告带上它窗格记的角色和上级窗格（`DaemonSession.team_role`、`team_parent_pane`），hub 丢了角色时拿来补（`protocol.md` 第 11.12 节）。
+- daemon 在 `~/.bonfire/team.json` 保存 `BONFIRE_LAUNCH` 与窗格的对应关系、页签布局、分屏锚点和每日启动次数。旧文件的角色和上级窗格仅用于读入布局，再写入时去掉旧字段。
+  - hub 负责成员身份。无界面运行时上报 `DaemonSession.parent_session_id` 供核对。旧 daemon 的 `team_role`、`team_parent_pane` 不能授予角色或修改上级。
   - 窗格关了才删；`/clear`、原地恢复的窗格留着。刚开、取快照时还没有的窗格不删。
 - 用户自己在这个工作区开的页签不动，排在 Leader 后面。
 - 用户在电脑上切到那个页签、在窗格里打字就是接手；App 里那个会话显示电脑上有人在用（第 9.1 节）。
@@ -524,10 +524,11 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 理由：卡片要经 Leader、Keeper 一级级往上转，权限卡多了队伍就停着等；Worker 各在自己的 worktree 里干活，合并前 Leader 还要看一遍。
   - 本机配置 `[team] ask_permissions = true` 改回去：照带来的模式开（继承上级、项目上一个会话的）。
   - 只管开的那一下。之后在 App 里改模式照常，普通会话（`role` 空）不受影响。
-  - 在 App 里结束再恢复的成员也是：hub 照自己记的把角色填回恢复用的 `StartSession`，daemon 照队伍成员开、摆回原位（`protocol.md` 第 11.12 节「队伍里的位置」）。上级 Leader 不在运行的 Worker 开在自己的页签里。
+  - 恢复和迁移时，启动命令沿用 hub 保存的成员配置，让 daemon 继续选择相应的手册、权限和布局。客户端不能借恢复改变成员身份。
   - 必须写在启动参数里：Claude 只有带 `--permission-mode bypassPermissions`（或 `--dangerously-skip-permissions`、`--allow-dangerously-skip-permissions`）启动的，才能进 bypass，开起来以后 `SetPermissionMode` 切不过去。启动配置自己的命令里带了 `--permission-mode`（比如 `auto`），或 Codex 的 `-a`、`-s`，有要的模式时先去掉，命令行上只留一个。
   - Claude 第一次用 bypass 启动会弹「Bypass Permissions mode」确认框，选之前 agent 停在那里（2.1.308 查过：用户设置、本地设置、`--settings`、托管设置里有 `skipDangerousModePermissionPrompt: true` 就不弹）。daemon 给这种会话换一份 hook 设置 `claude-hooks-bypass.json`（hook 一样，多这一个键），经 `--settings` 只给这个进程，不写用户的 `~/.claude`。
-- hub 按队伍关系设置角色和上级。协商了 `user_leaders` 的 owner 可以从 App 发 `role = LEADER` 和 `task_title`（`protocol.md` 第 5.12、8.3 节）。恢复队伍成员时，hub 按自己的记录填回角色和位置。
+- hub 在一笔事务里写入命令回执、角色与上级、启动待办。启动结果把会话引用挂到关系上，同时发布摘要。daemon 先报会话也不会自行赋予它队伍权限。
+- owner 协商 `user_leaders` 后可以直接开 Leader。协商 `user_workers` 后可以选择同一台本地电脑上仍在运行的 Leader 开 Worker。目标运行时要支持 `team_limits`。两种开 Worker 的方式共用限额和上级，用户开的 Worker 仍向 Leader 求助。用户首条消息照常显示。Leader 的工具手册和 `status` 说明来源。
   - 队伍开的会话照样走新建会话的检查，所以 `[policy]` 的 `disable_start_session`、`allowed_dirs` 也管它们。hub 放宽不了本机的限制。`--machine` 开到别的电脑时，按那台电脑的配置。
 
 **Worker 的卡片**（hub 管）：
@@ -540,7 +541,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 管它的那一级已经不在运行了，卡片马上往上转（`internal/hub/team_cards.go`）。
   - 转到用户的卡片、用户接管了的 Worker 的卡片照常推送。
 - 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
-- 队伍里的位置不轻易丢（`protocol.md` 第 11.12 节「队伍里的位置」）：刚开的会话等 daemon 报上来，结束的成员不删，`/clear` 后新会话接着当，hub 丢了的从 daemon 记的 `team.json` 补回。hub 还定不了谁管的卡片先等 60 秒再推，免得 Worker 的卡片直接到「等你」。
+- 第一次报告前，hub 持久保存待确认的会话引用。第一次报告后按正常规则处理失联和结束。`/clear`、改名时转移 hub 保存的关系。卡片归属未定时等 60 秒再推送。
+- 卡片转交、空闲提醒、`done` 后结束 Leader，以及卡片和回合通知的等待都随对应状态写进 outbox。重启沿用原截止时间。每次 `wait` 在回复前提交本次看到的轮次、结束、卡片和异常。
 
 **工具手册**
 
@@ -1337,7 +1339,7 @@ daemon 按入队顺序转发输入、调整尺寸及滚动。队列按需分配�
 | 程序 | `~/.bonfire/bin/`（Windows 上还有 `bonfirew.exe`、`bonfire-linux`） |
 | 本机 socket | `~/.bonfire/run/daemon.sock`；Windows 上是同名路径前加 `\\.\pipe\` 的命名管道 |
 | Bonfire 启动的窗格 | `~/.bonfire/launched-panes.json`（第 5.3 节） |
-| 队伍 | `~/.bonfire/team.json`（第 5.8 节） |
+| 队伍 | hub 的会话摘要、`team_relations`、`team_wait` 和 outbox。daemon 的 `~/.bonfire/team.json` 只管本机身份、布局和计数（第 5.8 节） |
 | 每轮的摘要 | `~/.bonfire/digest.json`（第 5.4 节）；调 Claude 用的临时目录 `~/.bonfire/run/digest/`、`~/.bonfire/run/emoji/` |
 | 插件的工作目录 | `~/.bonfire/plugins/<名字>/`（第 5.7 节） |
 | 跟随的 WSL 发行版 | `~/.bonfire/wsl.json`（只在 Windows 上，第 12.2 节） |

@@ -1,10 +1,11 @@
 import { cva } from "class-variance-authority";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { useMediaUrl, usePersonaUrl, useProjectRepoAvatar } from "@/model/hub";
 import { modelFamily, safePersonaUrl, safeRepoAvatarUrl, type PersonaFamily } from "@/model/personas";
 import { projectColorIndex } from "@/model/projectColor";
 
+import { AGENT_LOGO_ID, agentLogos } from "./agentLogos.gen";
 import { cn } from "./cn";
 import { ProjectIcon, SoloIcon, SuperAgentIcon } from "./icons";
 
@@ -134,55 +135,40 @@ export function ProjectAvatar({
   );
 }
 
-/** Monochrome vector marks for the 5 agents (v7 / design-system 4.2, ui-guidelines 1.10). */
+/**
+ * The agent's brand logo (design/agent-logos, docs/multiplatform.md 3.6): Claude and
+ * Antigravity in their own colours, Codex, Pi and Grok in the text colour. The only colour
+ * that is not a state (design-system 2.2). Unknown agents show their first two letters.
+ */
 export function AgentMark({
   agent,
   size = "sm",
 }: {
   agent: AgentKind;
-  /** `xs` (10 px) inside avatar corner badges; `sm` (14 px) standalone on cards, tabs and pickers. */
+  /** `xs` (10 px) inside avatar corner badges and agent circles; `sm` (14 px) standalone on cards, tabs and pickers. */
   size?: "xs" | "sm";
 }) {
-  const cls = cn("shrink-0", size === "xs" ? "size-2.5" : "size-3.5 text-secondary");
-  switch (agent) {
-    case "claude":
-      return (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" data-agent-mark="claude" className={cls} aria-hidden>
-          <path d="M8 2.4v11.2M2.4 8h11.2M4 4l8 8M12 4l-8 8" />
-        </svg>
-      );
-    case "codex":
-      return (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" data-agent-mark="codex" className={cls} aria-hidden>
-          <path d="m3.5 5 3 3-3 3M8.5 11.5h4" />
-        </svg>
-      );
-    case "pi":
-      return (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" data-agent-mark="pi" className={cls} aria-hidden>
-          <path d="M3 4.5h10M6 4.5v8M10 4.5v6.3c0 .8.5 1.3 1.3 1.3" />
-        </svg>
-      );
-    case "agy":
-      return (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" data-agent-mark="agy" className={cls} aria-hidden>
-          <path d="M8 2.6 13.4 13H2.6L8 2.6Z" />
-        </svg>
-      );
-    case "grok":
-      return (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" data-agent-mark="grok" className={cls} aria-hidden>
-          <circle cx="8" cy="8" r="5.4" />
-          <path d="m4.6 11.4 6.8-6.8" />
-        </svg>
-      );
-    default:
-      return (
-        <span data-agent-mark={agent} className="font-mono text-2xs leading-none text-secondary">
-          {agent.slice(0, 2)}
-        </span>
-      );
+  // Antigravity's logo has masks and filters; ids must be unique per rendered copy.
+  const prefix = useId().replace(/[^\w-]/g, "") + "-";
+  const logo = Object.hasOwn(agentLogos, agent) ? agentLogos[agent] : undefined;
+  if (!logo) {
+    return (
+      <span data-agent-mark={agent} className="font-mono text-2xs leading-none text-secondary">
+        {agent.slice(0, 2)}
+      </span>
+    );
   }
+  return (
+    <svg
+      viewBox={logo.viewBox}
+      fill="currentColor"
+      data-agent-mark={agent}
+      className={cn("shrink-0", size === "xs" ? "size-2.5" : "size-3.5 text-secondary")}
+      aria-hidden
+      // Static markup generated from the repo's own logo files, never from data.
+      dangerouslySetInnerHTML={{ __html: logo.body.replaceAll(AGENT_LOGO_ID, prefix) }}
+    />
+  );
 }
 
 /**

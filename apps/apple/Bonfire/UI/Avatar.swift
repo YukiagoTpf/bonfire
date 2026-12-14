@@ -63,7 +63,9 @@ struct SessionAvatar: View {
                 PersonaCircle(image: persona,
                               ring: PersonaFamilies.color(PersonaFamilies.family(model: model, agent: agent)))
             } else {
+                // The logo at about 10 of the badge's 17.6 pt (40 pt avatar), as on the web.
                 AgentGlyph(agent: agent)
+                    .padding(size * 0.088)
             }
         case .persona:
             if emoji.isEmpty {
@@ -208,7 +210,10 @@ private struct EmojiTile: View {
     }
 }
 
-/// The agent's sign: Claude ✳, Codex >_, Pi π.
+/// The agent's brand logo, filling its frame: Claude and Antigravity in their
+/// own colours, Codex, Pi and Grok in the foreground style (React `AgentMark`;
+/// images generated from design/agent-logos, docs/multiplatform.md 3.6).
+/// Other agents: the first letter of their name.
 struct AgentGlyph: View {
     let agent: String
 
@@ -216,24 +221,25 @@ struct AgentGlyph: View {
         GeometryReader { g in
             let s = g.size.width
             Group {
-                switch agent {
-                // Drawn: as a character it may come from the emoji font, a
-                // green square (docs/ui-guidelines.md 1.10), as on Android.
-                case "claude": Asterisk().stroke(.primary, style: StrokeStyle(lineWidth: s * 0.09, lineCap: .round))
-                    .frame(width: s * 0.5, height: s * 0.5)
-                case "codex": Text(">_").font(.system(size: s * 0.46, weight: .heavy, design: .monospaced)).kerning(-0.5)
-                case "pi": Text("π").font(.system(size: s * 0.66, weight: .semibold, design: .serif))
-                default: Text(agentLabel(agent).prefix(1).uppercased()).font(.system(size: s * 0.56, weight: .bold, design: .rounded))
+                if AgentLogo.ids.contains(agent) {
+                    Image("agent-" + agent)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                } else {
+                    Text(agentLabel(agent).prefix(1).uppercased())
+                        .font(.system(size: s * 0.56, weight: .bold, design: .rounded))
                 }
             }
             .foregroundStyle(.primary)
             .frame(width: s, height: s)
         }
+        .accessibilityHidden(true)
     }
 }
 
-/// Framed monochrome agent mark inside a sunken 16 pt circle with a hairline ring
-/// (phone-src.html `.ag`, React `AgentCircle` / `AgentMark`, docs/layout.md 14.1, 14.2).
+/// An agent's logo inside a sunken 16 pt circle with a hairline ring, the logo
+/// at 10 pt of 16 (phone-src.html `.ag`, React `AgentCircle`, docs/layout.md 14.1, 14.2).
 struct AgentMarkBadge: View {
     let agent: String
     var size: CGFloat = 16
@@ -244,28 +250,13 @@ struct AgentMarkBadge: View {
     var body: some View {
         let hairline = 1 / max(displayScale, 1)
         AgentGlyph(agent: agent)
+            .frame(width: size * 0.62, height: size * 0.62)
             .frame(width: size, height: size)
             .foregroundStyle(foreground)
             .background(Color.sunken, in: Circle())
             .overlay {
                 Circle().strokeBorder(Color.lineStrong, lineWidth: hairline)
             }
-    }
-}
-
-/// Claude's eight-spoked asterisk: four strokes through the middle.
-nonisolated struct Asterisk: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        let r = min(rect.width, rect.height) / 2
-        for i in 0..<4 {
-            let a = Double.pi * Double(i) / 4
-            let d = CGPoint(x: cos(a) * r, y: sin(a) * r)
-            p.move(to: CGPoint(x: c.x - d.x, y: c.y - d.y))
-            p.addLine(to: CGPoint(x: c.x + d.x, y: c.y + d.y))
-        }
-        return p
     }
 }
 

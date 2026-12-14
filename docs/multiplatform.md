@@ -55,6 +55,13 @@
 | 其他会话 | `circle.dashed` | `CircleDashed` | 原「独行」 |
 | 返回 | `chevron.left` | `ChevronLeft` | 基本字形 |
 
+- 3.6 **agent 的 logo**（2026-12-14 定）。Claude Code、Codex、Pi、Antigravity、Grok 用各家真 logo，不用系统图标，也不自己画：
+  - 唯一的源文件是 `design/agent-logos/<agent>.svg`，取自 [lobe-icons](https://github.com/lobehub/lobe-icons)（MIT），商标归各公司（`THIRD_PARTY_NOTICES.md`）。Claude 用星芒，Codex 用 Codex 自己的标（不用 OpenAI 的花）。
+  - 颜色：Claude、Antigravity 带 logo 本身的颜色，Codex、Pi、Grok 跟文字同色（`design-system.md` 2.2 的例外）。没有自己 `fill` 的 SVG 就是跟文字同色的。
+  - 改了源文件后运行 `node scripts/generate-agent-logos.mjs`，一起提交它生成的：React 的 `apps/web/src/ui/agentLogos.gen.ts`（`AgentMark` 用），iOS 资源目录 `Assets.xcassets/AgentLogos/agent-<agent>`（`AgentGlyph` 用）和 `UI/AgentLogo.swift`。`make parity-check` 带 `--check` 比对，源文件和两端不一致就报错。
+  - iOS 画不了的 SVG（Antigravity 用了模糊滤镜）在旁边放同名 PNG（144 像素，从这个 SVG 渲染），iOS 用 PNG，网页仍用 SVG。
+  - 尺寸：单独出现（选择器、胶囊、卡片）14 点；头像角标和 Worker 的圆形标里 10 点。没有 logo 的 agent 显示名字的头一两个字母。
+
 ## 4. agent 运行时组件
 
 - 4.1 下面这些各端都有，信息和状态一致，从同一个视图模型画：

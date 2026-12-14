@@ -6,6 +6,7 @@ import { baseSnapshot, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM } from "@/dev/fixtures/b
 import { TransportProvider } from "@/model/hub";
 import type { Transport } from "@/model/transport";
 
+import { AGENT_LOGO_ID } from "./agentLogos.gen";
 import { FireKeeperAvatar } from "./FireKeeperAvatar";
 import { AgentMark, ProjectAvatar, SessionAvatar, SuperAgentAvatar } from "./Avatar";
 
@@ -142,15 +143,45 @@ describe("Avatar radii", () => {
 });
 
 describe("AgentMark", () => {
-  it("renders monochrome SVG vector marks for all 5 agents instead of letter fallbacks", () => {
+  it("renders the brand logo for all 5 agents instead of letter fallbacks", () => {
     for (const agent of ["claude", "codex", "pi", "agy", "grok"] as const) {
       const html = renderToStaticMarkup(<AgentMark agent={agent} />);
       expect(html).toContain("<svg");
       expect(html).toContain(`data-agent-mark="${agent}"`);
       expect(html).toContain("size-3.5");
+      expect(html).not.toContain(AGENT_LOGO_ID);
     }
     const badgeHtml = renderToStaticMarkup(<AgentMark agent="codex" size="xs" />);
     expect(badgeHtml).toContain("size-2.5");
     expect(badgeHtml).not.toContain("&gt;_");
+  });
+
+  it("keeps Claude's and Antigravity's own colours and tints the rest", () => {
+    expect(renderToStaticMarkup(<AgentMark agent="claude" />)).toContain('fill="#D97757"');
+    for (const agent of ["codex", "pi", "grok"] as const) {
+      const html = renderToStaticMarkup(<AgentMark agent={agent} />);
+      expect(html).toContain('fill="currentColor"');
+      expect(html.match(/fill="/g)).toHaveLength(1);
+    }
+  });
+
+  it("gives each Antigravity copy its own mask and filter ids", () => {
+    const html = renderToStaticMarkup(
+      <>
+        <AgentMark agent="agy" />
+        <AgentMark agent="agy" />
+      </>,
+    );
+    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(2);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const [, ref] of html.matchAll(/url\(#([^)]+)\)/g)) expect(ids).toContain(ref);
+  });
+
+  it("falls back to two letters for an unknown agent", () => {
+    const html = renderToStaticMarkup(<AgentMark agent="cursor" />);
+    expect(html).toContain('data-agent-mark="cursor"');
+    expect(html).toContain(">cu<");
+    expect(html).not.toContain("<svg");
   });
 });

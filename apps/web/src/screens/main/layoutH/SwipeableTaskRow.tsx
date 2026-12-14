@@ -69,7 +69,8 @@ export function AgentCircle({ agent, size = "sm" }: { agent: AgentKind; size?: "
         size === "xs" ? "size-4" : "size-4.5",
       )}
     >
-      <AgentMark agent={agent} />
+      {/* Logos fill their box; 10 px leaves the same margin inside the circle as iOS AgentMarkBadge. */}
+      <AgentMark agent={agent} size="xs" />
     </span>
   );
 }

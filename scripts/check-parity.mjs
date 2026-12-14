@@ -1,5 +1,6 @@
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { generateAgentLogos, SOURCE as AGENT_LOGOS } from "./generate-agent-logos.mjs";
 import { generateIcons } from "./generate-icons-doc.mjs";
 import { generateComponents } from "./generate-components-doc.mjs";
 import { loadRegistry, swiftIcons } from "./parity/registry.mjs";
@@ -105,6 +106,8 @@ export function checkParity(root, args, { allowPending = process.env.ALLOW_PENDI
 
   generateIcons(root, icons, true);
   generateComponents(root, components, true);
+  // Web and iOS draw the same agent logos (multiplatform 3.6). Registry-only fixtures have none.
+  if (existsSync(join(root, AGENT_LOGOS))) generateAgentLogos(root, true);
   const errors = [];
   const web = scanWeb(root, errors);
   const swift = scanSwift(root, new Set(swiftIcons(icons).map(row => row.sf)));

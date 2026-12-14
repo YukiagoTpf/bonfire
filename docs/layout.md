@@ -65,7 +65,7 @@ iOS 在「管理 › 头像」切换模式：
 
 | 模式 | 大的 | 角标（右下角） |
 | --- | --- | --- |
-| 任务（默认） | 任务 emoji；还没有时是项目的头像（仓库头像或文件夹图块） | 人设的小图；没有人设图时是 agent 的符号（Claude ✳、Codex `>_`、Pi π） |
+| 任务（默认） | 任务 emoji；还没有时是项目的头像（仓库头像或文件夹图块） | 人设的小图；没有人设图时是 agent 的 logo（`multiplatform.md` 3.6） |
 | 人设 | 人设图；没有导入时是家族首字的圆标 | 任务 emoji |
 
 - 满屏都是 Claude 的人设时，靠角标的 emoji 区分；任务模式反过来。
@@ -265,7 +265,7 @@ iOS 在「管理 › 头像」切换模式：
 
 ### 9.4 头像（第一版）
 
-- `SessionAvatar`：项目名、任务 emoji、agent、模型、人设图、仓库头像、模式都是参数。任务模式：有 emoji 画 emoji（底是项目颜色的浅色），没有就画项目的头像（2026-11-04 前是首字图块）；右下角是 agent 符号（Claude ✳、Codex `>_`、Pi π），有人设图时换成人设图。人设模式见第 9.6 节。Claude 的 ✳ 是画出来的，和 Android 一样（2026-11-03，`ui-guidelines.md` 1.10）。
+- `SessionAvatar`：项目名、任务 emoji、agent、模型、人设图、仓库头像、模式都是参数。任务模式：有 emoji 画 emoji（底是项目颜色的浅色），没有就画项目的头像（2026-11-04 前是首字图块）；右下角是 agent 的 logo（`AgentGlyph`，资源目录里的 `agent-<id>`，`multiplatform.md` 3.6），有人设图时换成人设图。人设模式见第 9.6 节。2026-12-14 前是自己画的符号（Claude ✳、Codex `>_`、Pi π）。
 - `ProjectAvatar`：仓库头像（白底、圆角方块、0.5 点的分隔线色描边），没有时是项目色加白色 `folder.fill`（2026-11-04，第 5 节）。`ProjectFace` 从 `RepoFaces` 取项目的图（`Project.face`：最近有动静、带图的会话）。
 - `RepoFaces`（`Data/RepoFaces.swift`）：按 blob id 经 `Files` 取图、存在缓存目录，缩到 192 像素放在内存；取不到 1 分钟内不再问。
 - 颜色、首字：和 Android 一样（第 5 节）。2026-11-03 从原来自己的 8 色调色板换过来：原来同一个项目两端颜色不一样（比如 bonfire 在 iOS 上紫、在 Android 上蓝）。
